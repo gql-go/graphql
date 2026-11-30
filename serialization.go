@@ -2,6 +2,8 @@ package graphql
 
 import (
 	"context"
+	"database/sql/driver"
+	"encoding"
 	"fmt"
 	"math"
 	"reflect"
@@ -75,8 +77,23 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 	valid := false
 	if recovered != nil {
 		message = cannotRepresent(returnType, result)
+	} else if !isCheckedLeaf(returnType) {
+		valid = true
 	} else {
-		message, valid = checkSerialization(returnType, result, completed)
+		unwrapped, null, ok := unwrapLeaf(returnType, result)
+		switch {
+		case !ok:
+			message = cannotRepresent(returnType, result)
+		case null:
+			// A wrapper whose value is null, such as an invalid sql.NullString:
+			// strict mode returns null; report mode keeps the lenient result.
+			if config.Mode == SerializationStrict {
+				return nil
+			}
+			return completed
+		default:
+			message, valid = checkSerialization(returnType, result, unwrapped, completed)
+		}
 	}
 	if valid {
 		return completed
@@ -155,39 +172,102 @@ func reportsNaN(eCtx *executionContext, returnType Type, result interface{}) boo
 	return false
 }
 
-// checkSerialization reports whether value is valid for a built-in scalar or
-// an enum, following graphql-js. A value the lenient serializer turns into
-// null is invalid too, since it would silently become null.
-func checkSerialization(t Leaf, value, lenient interface{}) (string, bool) {
+// checkSerialization reports whether a value is valid for a built-in scalar or
+// an enum, following graphql-js: the unwrapped value must pass the rules of
+// the type, and the lenient result must be its correct serialization, so that
+// a value the lenient serializer turns into null or converts differently is
+// reported. Messages show the original value, except where graphql-js shows
+// the unwrapped one (Int, Float and Boolean).
+func checkSerialization(t Leaf, original, unwrapped, lenient interface{}) (string, bool) {
+	if enum, ok := t.(*Enum); ok {
+		expected := enum.Serialize(unwrapped)
+		if isNullish(expected) || isNullish(lenient) || lenient != expected {
+			return cannotRepresent(enum, original), false
+		}
+		return "", true
+	}
 	var problem string
 	switch t {
 	case Int:
-		problem = checkInt(value)
+		problem = checkInt(unwrapped)
 	case Float:
-		problem = checkFloat(value)
+		problem = checkFloat(unwrapped)
 	case String:
-		problem = checkString(value)
+		if checkString(unwrapped) != "" {
+			problem = cannotRepresent(t, original)
+		}
 	case Boolean:
-		problem = checkBoolean(value)
+		problem = checkBoolean(unwrapped)
 	case ID:
-		problem = checkID(value)
-	default:
-		enum, ok := t.(*Enum)
-		if !ok {
-			return "", true
+		if checkID(unwrapped) != "" {
+			problem = cannotRepresent(t, original)
 		}
-		if isNullish(lenient) {
-			return cannotRepresent(enum, value), false
-		}
-		return "", true
 	}
 	if problem != "" {
 		return problem, false
 	}
-	if isNullish(lenient) || !matchesExpected(t, value, lenient) {
-		return cannotRepresent(t, value), false
+	if isNullish(lenient) || !matchesExpected(t, unwrapped, lenient) {
+		return cannotRepresent(t, original), false
 	}
 	return "", true
+}
+
+// unwrapLeaf is the counterpart of serializeObject in graphql-js. A
+// driver.Valuer is replaced by its value when that value is primitive (like
+// valueOf); a null value reports null. For String and ID, a value that is
+// still not primitive is replaced by its encoding.TextMarshaler text (like
+// toJSON) or, failing that, by its fmt.Stringer text, which graphql-js has no
+// counterpart for. ok is false when a method fails or panics.
+func unwrapLeaf(t Leaf, value interface{}) (unwrapped interface{}, null, ok bool) {
+	switch value.(type) {
+	case bool, string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		// Built-in types have no methods to unwrap.
+		return value, false, true
+	}
+	defer func() {
+		if recover() != nil {
+			unwrapped, null, ok = nil, false, false
+		}
+	}()
+	if valuer, isValuer := value.(driver.Valuer); isValuer {
+		v, err := valuer.Value()
+		if err != nil {
+			return nil, false, false
+		}
+		if v == nil {
+			return nil, true, true
+		}
+		if b, isBytes := v.([]byte); isBytes {
+			return string(b), false, true
+		}
+		if isPrimitive(v) {
+			return v, false, true
+		}
+	}
+	if (t == String || t == ID) && !isPrimitive(value) {
+		if marshaler, isMarshaler := value.(encoding.TextMarshaler); isMarshaler {
+			text, err := marshaler.MarshalText()
+			if err != nil {
+				return nil, false, false
+			}
+			return string(text), false, true
+		}
+		if stringer, isStringer := value.(fmt.Stringer); isStringer {
+			return stringer.String(), false, true
+		}
+	}
+	return value, false, true
+}
+
+func isPrimitive(value interface{}) bool {
+	switch indirect(value).Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
 }
 
 // matchesExpected reports whether the lenient result of a value that passed the

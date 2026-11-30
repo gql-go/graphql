@@ -2,10 +2,14 @@ package graphql_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
 	"math"
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/parser"
@@ -354,6 +358,148 @@ func TestSerializationCallbackWithoutContext(t *testing.T) {
 	graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
 	if len(rec.ctxs) != 1 || rec.ctxs[0] == nil {
 		t.Fatalf("callback contexts = %v, want one non-nil context", rec.ctxs)
+	}
+}
+
+// testUUID has the method set of github.com/google/uuid.UUID.
+type testUUID [16]byte
+
+func (u testUUID) String() string {
+	return fmt.Sprintf("%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:])
+}
+func (u testUUID) MarshalText() ([]byte, error) { return []byte(u.String()), nil }
+func (u testUUID) Value() (driver.Value, error) { return u.String(), nil }
+
+// testJSONText has the method set of github.com/jmoiron/sqlx/types.JSONText.
+type testJSONText []byte
+
+func (j testJSONText) String() string               { return string(j) }
+func (j testJSONText) Value() (driver.Value, error) { return []byte(j), nil }
+
+// wrappedLeafValues covers values that lenient mode serializes through fmt or
+// not at all. The sql.Null* types are what null-wrapper packages such as
+// github.com/guregu/null build on, with the same driver.Valuer behaviour.
+var wrappedLeafValues = []struct {
+	name    string
+	typ     graphql.Output
+	value   interface{}
+	lenient interface{}
+	// reported values call the callback in report mode and are field errors
+	// in strict mode.
+	reported bool
+	message  string
+	// strictNull values (a wrapper holding null) are null in strict mode,
+	// without an error or a callback.
+	strictNull bool
+}{
+	{name: "uuid", typ: graphql.String,
+		value:   testUUID{0x5e, 0x5e, 0x5e, 0x5e, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1},
+		lenient: "5e5e5e5e-0000-4000-8000-000000000001"},
+	{name: "JSON text", typ: graphql.String, value: testJSONText(`{"a":1}`), lenient: `{"a":1}`},
+	{name: "time", typ: graphql.String, value: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC),
+		lenient: "2026-11-30 10:00:00 +0000 UTC", reported: true,
+		message: "String cannot represent value: 2026-11-30 10:00:00 +0000 UTC"},
+	{name: "valid NullString", typ: graphql.String, value: sql.NullString{String: "ABC", Valid: true},
+		lenient: "{ABC true}", reported: true, message: "String cannot represent value: {ABC true}"},
+	{name: "invalid NullString", typ: graphql.String, value: sql.NullString{}, lenient: "{ false}", strictNull: true},
+	{name: "valid NullBool", typ: graphql.Boolean, value: sql.NullBool{Bool: true, Valid: true},
+		lenient: false, reported: true, message: "Boolean cannot represent value: {true true}"},
+	{name: "invalid NullBool", typ: graphql.Boolean, value: sql.NullBool{}, lenient: false, strictNull: true},
+	{name: "valid NullFloat64", typ: graphql.Float, value: sql.NullFloat64{Float64: 1.5, Valid: true},
+		lenient: nil, reported: true, message: "Float cannot represent value: {1.5 true}"},
+	{name: "invalid NullFloat64", typ: graphql.Float, value: sql.NullFloat64{}, lenient: nil, strictNull: true},
+	{name: "valid NullInt64", typ: graphql.Int, value: sql.NullInt64{Int64: 3, Valid: true},
+		lenient: nil, reported: true, message: "Int cannot represent value: {3 true}"},
+	{name: "invalid NullInt64", typ: graphql.Int, value: sql.NullInt64{}, lenient: nil, strictNull: true},
+	{name: "enum with invalid NullString", typ: statusEnum, value: sql.NullString{}, lenient: nil, strictNull: true},
+	{name: "enum with valid NullString", typ: statusEnum, value: sql.NullString{String: "active", Valid: true},
+		lenient: nil, reported: true, message: `Enum "Status" cannot represent value: {active true}`},
+}
+
+func TestSerializationUnwrapsValues(t *testing.T) {
+	for _, tc := range wrappedLeafValues {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport, graphql.SerializationStrict} {
+				rec := &recorder{}
+				schema := leafSchema(t, mode, rec, tc.typ, tc.value)
+				result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
+				got := result.Data.(map[string]interface{})["v"]
+
+				want, wantErrors, wantCallbacks := tc.lenient, 0, 0
+				switch {
+				case mode == graphql.SerializationReport && tc.reported:
+					wantCallbacks = 1
+				case mode == graphql.SerializationStrict && tc.reported:
+					want, wantErrors, wantCallbacks = nil, 1, 1
+				case mode == graphql.SerializationStrict && tc.strictNull:
+					want = nil
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("mode %d: v = %#v, want %#v", mode, got, want)
+				}
+				if len(result.Errors) != wantErrors {
+					t.Errorf("mode %d: errors = %v, want %d", mode, result.Errors, wantErrors)
+				}
+				if len(rec.errors) != wantCallbacks {
+					t.Errorf("mode %d: callback errors = %+v, want %d", mode, rec.errors, wantCallbacks)
+				}
+				if wantCallbacks == 1 && rec.errors[0].Message != tc.message {
+					t.Errorf("mode %d: message = %q, want %q", mode, rec.errors[0].Message, tc.message)
+				}
+			}
+		})
+	}
+}
+
+type stringerOnly struct{}
+
+func (stringerOnly) String() string { return "from String" }
+
+// valuerOfTime returns a non-primitive driver value, so unwrapping falls back
+// to MarshalText of the original value, as graphql-js falls back from valueOf
+// to toJSON.
+type valuerOfTime struct{ time.Time }
+
+func (v valuerOfTime) Value() (driver.Value, error) { return v.Time, nil }
+
+type failingMarshaler struct{}
+
+func (failingMarshaler) MarshalText() ([]byte, error) { return nil, fmt.Errorf("broken") }
+
+func TestSerializationUnwrapPrecedence(t *testing.T) {
+	rec := &recorder{}
+	schema := leafSchema(t, graphql.SerializationStrict, rec, graphql.String, stringerOnly{})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
+	if got := result.Data.(map[string]interface{})["v"]; got != "from String" || len(result.Errors) != 0 || len(rec.errors) != 0 {
+		t.Fatalf("Stringer: v = %#v, errors = %v, callback = %+v", got, result.Errors, rec.errors)
+	}
+
+	rec = &recorder{}
+	value := valuerOfTime{time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)}
+	schema = leafSchema(t, graphql.SerializationReport, rec, graphql.String, value)
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
+	// MarshalText gives RFC 3339, which differs from the lenient fmt result.
+	if len(rec.errors) != 1 || rec.errors[0].Message != "String cannot represent value: 2026-11-30 10:00:00 +0000 UTC" {
+		t.Fatalf("Valuer of time: callback = %+v", rec.errors)
+	}
+}
+
+type failingValuer struct{}
+
+func (failingValuer) Value() (driver.Value, error) { return nil, fmt.Errorf("broken") }
+
+type panickingMarshaler struct{}
+
+func (panickingMarshaler) MarshalText() ([]byte, error) { panic("broken") }
+
+func TestSerializationReportsFailingUnwrap(t *testing.T) {
+	for _, value := range []interface{}{failingValuer{}, panickingMarshaler{}, failingMarshaler{}} {
+		rec := &recorder{}
+		schema := leafSchema(t, graphql.SerializationStrict, rec, graphql.String, value)
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
+		if len(result.Errors) != 1 || len(rec.errors) != 1 {
+			t.Fatalf("%T: errors = %v, callback = %+v, want one each", value, result.Errors, rec.errors)
+		}
 	}
 }
 
