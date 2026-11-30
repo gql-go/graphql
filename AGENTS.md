@@ -215,6 +215,10 @@ the tests again.
   minor version. Then it creates the tag, publishes a GitHub Release with
   generated notes grouped by type label and crediting authors, and warms the Go
   module proxy. Do not create release tags by hand.
+- Patches of an older minor line (security fixes, see the security policy) are
+  released from its `release-X.Y` branch, for example `release-0.9`: fixes reach
+  it through pull requests, and the `Release` workflow runs from that branch
+  with the patch version.
 - Release notes live in GitHub Releases; there is no `CHANGELOG.md`.
 - After a minor release, the maintainer who cut it posts an announcement in
   [Discussions](https://github.com/orgs/gql-go/discussions/categories/announcements),
