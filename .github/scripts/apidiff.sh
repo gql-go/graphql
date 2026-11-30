@@ -8,7 +8,8 @@ set -euo pipefail
 base=${1:?usage: apidiff.sh <base-revision>}
 apidiff_version=v0.0.0-20261124000051-d6646c509b6d
 
-module=$(go list -m)
+# GOWORK=off: inside a go.work, `go list -m` lists every workspace module.
+module=$(GOWORK=off go list -m)
 work=$(mktemp -d)
 cleanup() {
 	git worktree remove --force "$work/base" >/dev/null 2>&1 || true
