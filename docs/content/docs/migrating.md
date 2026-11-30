@@ -62,7 +62,8 @@ the same way.
    ```
 
    If your module has a `vendor` directory, run `go mod vendor` after
-   `go mod tidy` to update it.
+   `go mod tidy` to update it. In a workspace (`go.work`) that vendors its
+   dependencies, run `go work vendor` instead.
 
 3. Build and run your tests:
 
