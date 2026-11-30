@@ -1,3 +1,5 @@
+![gql-go/graphql: code-first GraphQL for Go](.github/banner.webp)
+
 # graphql
 
 [![CI](https://github.com/gql-go/graphql/actions/workflows/ci.yml/badge.svg)](https://github.com/gql-go/graphql/actions/workflows/ci.yml)
@@ -254,3 +256,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the guidelines.
 ## License
 
 [MIT](LICENSE), the same as the original project.
+
+The Go gopher in the banner was designed by [Renée French](https://reneefrench.blogspot.com/)
+and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
