@@ -216,6 +216,9 @@ the tests again.
   generated notes grouped by type label and crediting authors, and warms the Go
   module proxy. Do not create release tags by hand.
 - Release notes live in GitHub Releases; there is no `CHANGELOG.md`.
+- After a minor release, the maintainer who cut it posts an announcement in
+  [Discussions](https://github.com/orgs/gql-go/discussions/categories/announcements),
+  using the prefilled link in the `Release` run summary.
 - Tags are immutable. Never delete, move or re-push a published tag; the Go
   module proxy caches every version permanently. To withdraw a bad release, add
   a `retract` directive to `go.mod` and publish a new version.
