@@ -76,6 +76,13 @@ request in the description, and say whether you are its author. These pull
 requests get the `port-from-upstream` label and are rebase-merged instead of
 squash-merged, which keeps every original commit.
 
+## Code of conduct
+
+Everyone taking part in gql-go follows the
+[Contributor Covenant](https://github.com/gql-go/.github/blob/master/CODE_OF_CONDUCT.md).
+Report unacceptable behaviour through the form linked there; reports can be
+anonymous.
+
 ## Governance
 
 How decisions are made and how contributors become maintainers is described in
