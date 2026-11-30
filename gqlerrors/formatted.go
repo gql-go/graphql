@@ -23,6 +23,11 @@ func (g FormattedError) OriginalError() error {
 	return g.originalError
 }
 
+// Unwrap returns the original error wrapped by g, or nil when none was recorded.
+func (g FormattedError) Unwrap() error {
+	return g.originalError
+}
+
 func (g FormattedError) Error() string {
 	return g.Message
 }
