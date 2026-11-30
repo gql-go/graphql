@@ -103,6 +103,19 @@ Replace the import prefix across your code:
 github.com/graphql-go/graphql  ->  github.com/gql-go/graphql
 ```
 
+### Go version
+
+gql-go requires Go 1.27 or newer. The original library supported Go 1.21, which
+has been out of support since 2024; as a project starting over, gql-go moved to
+the current Go release to use the language as it is today and to stay on Go
+versions that receive fixes ([#5](https://github.com/gql-go/graphql/issues/5)).
+With the default `GOTOOLCHAIN=auto`, the `go` command downloads Go 1.27 when
+needed.
+
+If you cannot upgrade Go yet, stay on `v0.9.x`: it builds with Go 1.21 and
+receives security fixes until Go 1.27 reaches end of support, expected in August
+2027.
+
 ## What is supported today
 
 - **Operations:** queries, mutations and subscriptions (`Do`, `Execute`,

@@ -82,10 +82,16 @@ break them, and add a test when you touch code near them.
 
 ## Go version
 
-The minimum supported Go version is the one in `go.mod` (`go 1.21`). Do not
-change the `go` directive or add a `toolchain` line as a side effect of local
-tooling; raising the minimum is a deliberate, separately reviewed decision.
-Developing with a newer local Go is fine.
+The minimum supported Go version is the one in `go.mod` (`go 1.27`). CI tests
+it (`Go minimum`, read from `go.mod`) and the latest release (`Go stable`).
+
+Raising the minimum is a deliberate decision, discussed in an issue: it ships in
+a minor release, stays on a Go version that the Go team supports, and is
+announced in the release notes and in Discussions. The previous minor line keeps
+receiving security fixes for the period stated in the
+[security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md).
+Do not change the `go` directive or add a `toolchain` line as a side effect of
+local tooling. Developing with a newer local Go is fine.
 
 ## Build and test
 
