@@ -61,6 +61,9 @@ the same way.
    go mod tidy
    ```
 
+   If your module has a `vendor` directory, run `go mod vendor` after
+   `go mod tidy` to update it.
+
 3. Build and run your tests:
 
    ```sh
