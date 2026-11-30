@@ -1,0 +1,53 @@
+# Documentation site for github.com/gql-go/graphql, published at
+# https://gql-go.github.io/graphql/ by .github/workflows/docs.yml.
+baseURL: https://gql-go.github.io/graphql/
+locale: en-US
+title: gql-go/graphql
+
+enableGitInfo: true
+# A broken ref or relref link fails the build.
+refLinksErrorLevel: ERROR
+
+module:
+  # Hugo modules are resolved from this directory's go.mod only, never from a
+  # go.work in a parent directory.
+  workspace: "off"
+  imports:
+    - path: github.com/imfing/hextra
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+  highlight:
+    noClasses: false
+
+menu:
+  main:
+    - name: Docs
+      pageRef: /docs
+      weight: 1
+    - name: API reference
+      url: https://pkg.go.dev/github.com/gql-go/graphql
+      weight: 2
+    - name: Search
+      weight: 3
+      params:
+        type: search
+    - name: GitHub
+      weight: 4
+      url: https://github.com/gql-go/graphql
+      params:
+        icon: github
+
+params:
+  description: A code-first implementation of GraphQL in Go.
+  navbar:
+    displayTitle: true
+    displayLogo: false
+  footer:
+    displayCopyright: false
+    displayPoweredBy: true
+  editURL:
+    enable: true
+    base: https://github.com/gql-go/graphql/edit/master/docs/content

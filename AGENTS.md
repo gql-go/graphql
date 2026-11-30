@@ -166,6 +166,23 @@ code and the tests carry the detail.
 symbols need a doc comment starting with their name (`revive`), and doc
 comments end with a period (`godot`). Length and content are checked in review.
 
+## Documentation
+
+The guides at <https://gql-go.github.io/graphql/> are a [Hugo](https://gohugo.io/)
+site in `docs/`, with the [Hextra](https://imfing.github.io/hextra/) theme as a
+Hugo module, published from `master` by the `Docs` workflow. API reference
+stays in doc comments and `Example` functions on pkg.go.dev; the guides explain
+how to use the library and link there instead of repeating signatures.
+
+- A change that adds or alters behaviour updates the guides in the same pull
+  request. A feature added after `v0.9.0` is marked with the version that
+  introduced it.
+- Preview with `hugo server` from `docs/` (Hugo extended, the version in
+  `.github/workflows/docs.yml`, and Go). The build fails on warnings and broken
+  internal links.
+- Update the theme with `hugo mod get -u` from `docs/`, not `go mod tidy`:
+  no Go code imports the theme, so tidy removes it.
+
 ## Commits and pull requests
 
 - Commit messages and pull request titles follow

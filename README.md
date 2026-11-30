@@ -12,6 +12,9 @@ implementation [`graphql-js`](https://github.com/graphql/graphql-js).
 This is a community-maintained continuation of
 [`graphql-go/graphql`](https://github.com/graphql-go/graphql).
 
+Guides: [gql-go.github.io/graphql](https://gql-go.github.io/graphql/). API
+reference: [pkg.go.dev](https://pkg.go.dev/github.com/gql-go/graphql).
+
 ## Why this repository exists
 
 `graphql-go/graphql` was created by [Hafiz Ismail](https://github.com/sogko) and
