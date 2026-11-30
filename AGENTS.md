@@ -106,16 +106,8 @@ go tool cover -func=coverage.out | tail -1
 Run `go vet ./...` and `go test ./...` before opening a pull request, and the
 race detector when the change touches concurrency, caching or shared state.
 
-On Windows, `examples/httpdynamic` does not build (`syscall.SIGUSR1`) and
-`TestRace` needs a C toolchain. Use WSL, or run:
-
-```sh
-GOOS=linux go vet ./...
-go test $(go list ./... | grep -v /examples/httpdynamic)
-```
-
-and expect `TestRace` to fail without a C toolchain; CI runs everything on
-Linux.
+On Windows, `TestRace` needs a C toolchain for the race detector; without
+one, expect it to fail locally. CI runs everything on Linux.
 
 CI also runs:
 
