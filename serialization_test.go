@@ -74,6 +74,7 @@ var invalidLeafValues = []struct {
 	{"Int/fraction", graphql.Int, 1.5, `Int cannot represent non-integer value: 1.5`},
 	{"Int/NaN", graphql.Int, math.NaN(), `Int cannot represent non-integer value: NaN`},
 	{"Int/int64 out of range", graphql.Int, int64(5000000000), `Int cannot represent non 32-bit signed integer value: 5000000000`},
+	{"Int/float out of range", graphql.Int, 1e10, `Int cannot represent non 32-bit signed integer value: 1e+10`},
 	{"Int/uint64 out of range", graphql.Int, uint64(math.MaxInt32 + 1), `Int cannot represent non 32-bit signed integer value: 2147483648`},
 	{"Int/struct", graphql.Int, struct{ A int }{1}, `Int cannot represent non-integer value: {1}`},
 	{"Int/named type", graphql.Int, myInt(7), `Int cannot represent value: 7`},
@@ -82,8 +83,10 @@ var invalidLeafValues = []struct {
 	{"Float/struct", graphql.Float, struct{}{}, `Float cannot represent non numeric value: {}`},
 	{"String/struct", graphql.String, struct{ A int }{1}, `String cannot represent value: {1}`},
 	{"String/slice", graphql.String, []int{1}, `String cannot represent value: [1]`},
+	{"String/infinity", graphql.String, math.Inf(-1), `String cannot represent value: -Inf`},
 	{"Boolean/string", graphql.Boolean, "true", `Boolean cannot represent a non boolean value: "true"`},
 	{"Boolean/struct", graphql.Boolean, struct{}{}, `Boolean cannot represent a non boolean value: {}`},
+	{"Boolean/NaN", graphql.Boolean, math.NaN(), `Boolean cannot represent a non boolean value: NaN`},
 	{"ID/fraction", graphql.ID, 1.5, `ID cannot represent value: 1.5`},
 	{"ID/boolean", graphql.ID, true, `ID cannot represent value: true`},
 	{"Enum/unknown value", statusEnum, "archived", `Enum "Status" cannot represent value: "archived"`},
@@ -173,16 +176,21 @@ func TestSerializationStrictAcceptsValidValues(t *testing.T) {
 		{graphql.Int, 3.0, 3},
 		{graphql.Int, "12", 12},
 		{graphql.Int, true, 1},
+		{graphql.Int, false, 0},
 		{graphql.Float, 1.5, 1.5},
 		{graphql.Float, 2, 2.0},
 		{graphql.Float, "1.5", 1.5},
+		{graphql.Float, true, 1.0},
 		{graphql.String, "a", "a"},
 		{graphql.String, 1, "1"},
 		{graphql.String, true, "true"},
+		{graphql.String, 1.5, "1.5"},
 		{graphql.Boolean, true, true},
 		{graphql.Boolean, 0, false},
+		{graphql.Boolean, 1.5, true},
 		{graphql.ID, "x", "x"},
 		{graphql.ID, 7, "7"},
+		{graphql.ID, 7.0, "7"},
 		{statusEnum, "active", "ACTIVE"},
 	}
 	for _, tc := range cases {
@@ -291,6 +299,61 @@ func TestSerializationStrictWithExecutePlan(t *testing.T) {
 	}
 	if len(rec.errors) != 1 {
 		t.Fatalf("callback called %d times, want 1", len(rec.errors))
+	}
+}
+
+func TestSerializationIgnoresCustomScalars(t *testing.T) {
+	custom := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Custom",
+		Serialize: func(value interface{}) interface{} { return nil },
+	})
+	rec := &recorder{}
+	schema := leafSchema(t, graphql.SerializationStrict, rec, custom, "anything")
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
+	if len(result.Errors) != 0 || len(rec.errors) != 0 {
+		t.Fatalf("errors = %v, callback = %+v; custom scalars are not checked", result.Errors, rec.errors)
+	}
+	if got := result.Data.(map[string]interface{})["v"]; got != nil {
+		t.Fatalf("v = %#v, want null", got)
+	}
+}
+
+func TestSerializationStrictKeepsNullResults(t *testing.T) {
+	object := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Thing",
+		Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	rec := &recorder{}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"scalar": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) { return nil, nil }},
+				"object": &graphql.Field{Type: object, Resolve: func(p graphql.ResolveParams) (interface{}, error) { return nil, nil }},
+			},
+		}),
+		Serialization: graphql.SerializationConfig{Mode: graphql.SerializationStrict, OnInvalidValue: rec.record},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ scalar object { name } }`})
+	want := map[string]interface{}{"scalar": nil, "object": nil}
+	if len(result.Errors) != 0 || len(rec.errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("data = %#v, errors = %v, callback = %+v; want nulls without errors", result.Data, result.Errors, rec.errors)
+	}
+}
+
+func TestSerializationCallbackWithoutContext(t *testing.T) {
+	rec := &recorder{}
+	schema := leafSchema(t, graphql.SerializationReport, rec, graphql.Int, "12.50")
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ v }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+	if len(rec.ctxs) != 1 || rec.ctxs[0] == nil {
+		t.Fatalf("callback contexts = %v, want one non-nil context", rec.ctxs)
 	}
 }
 

@@ -82,11 +82,9 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 		return completed
 	}
 	if config.OnInvalidValue != nil {
-		ctx := eCtx.Context
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		config.OnInvalidValue(ctx, SerializationError{
+		// ExecutePlan, which every execution goes through, sets a background
+		// context when none is given.
+		config.OnInvalidValue(eCtx.Context, SerializationError{
 			Path:          path.AsArray(),
 			ParentType:    info.ParentType.Name(),
 			FieldName:     info.FieldName,
@@ -233,11 +231,10 @@ func numberOf(v reflect.Value) float64 {
 		return float64(v.Uint())
 	case reflect.Float32, reflect.Float64:
 		return v.Float()
-	case reflect.String:
-		f, _ := strconv.ParseFloat(v.String(), 64)
-		return f
 	}
-	return 0
+	// Strings; other kinds do not pass the checks.
+	f, _ := strconv.ParseFloat(v.String(), 64)
+	return f
 }
 
 // numericString matches the decimal numbers that JavaScript's Number accepts,
