@@ -82,11 +82,16 @@ func getDescription(raw interface{}) string {
 		desc = getMapValueString(node, "Description.Value")
 	}
 	if desc != "" {
-		sep := ""
+		const delimiter = `"""`
+		desc = strings.ReplaceAll(desc, delimiter, `\`+delimiter)
 		if strings.ContainsRune(desc, '\n') {
-			sep = "\n"
+			return delimiter + "\n" + desc + "\n" + delimiter
 		}
-		desc = join([]string{`"""`, desc, `"""`}, sep)
+		// Keep a trailing quote or backslash separate from the closing delimiter.
+		if strings.HasSuffix(desc, `"`) || strings.HasSuffix(desc, `\`) {
+			return delimiter + desc + "\n" + delimiter
+		}
+		return delimiter + desc + delimiter
 	}
 	return desc
 }
