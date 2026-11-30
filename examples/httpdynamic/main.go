@@ -6,9 +6,6 @@ import (
 	"io/ioutil"
 	"net/http"
 	"os"
-	"os/signal"
-	"strconv"
-	"syscall"
 
 	"github.com/gql-go/graphql"
 )
@@ -117,7 +114,7 @@ func importJSONDataFromFile(fileName string) error {
 func main() {
 	// Catch SIGUSR1 and reload the data file
 	c := make(chan os.Signal, 1)
-	signal.Notify(c, syscall.SIGUSR1)
+	reloadHint := notifyReload(c)
 	go handleSIGUSR1(c)
 
 	err := importJSONDataFromFile(jsonDataFile)
@@ -133,6 +130,8 @@ func main() {
 
 	fmt.Println("Now server is running on port 8080")
 	fmt.Println("Test with Get      : curl -g 'http://localhost:8080/graphql?query={user(name:\"Dan\"){id,surname}}'")
-	fmt.Printf("Reload json file   : kill -SIGUSR1 %s\n", strconv.Itoa(os.Getpid()))
+	if reloadHint != "" {
+		fmt.Printf("Reload json file   : %s\n", reloadHint)
+	}
 	http.ListenAndServe(":8080", nil)
 }
