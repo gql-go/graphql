@@ -30,8 +30,8 @@ the same way.
 1. Replace the import paths in your Go files. On Linux and macOS:
 
    ```sh
-   perl -pi -e 's#github\.com/graphql-go/(graphql|handler)\b#github.com/gql-go/$1#g' \
-     $(grep -rl --include='*.go' 'github.com/graphql-go/' .)
+   grep -rl --null --include='*.go' 'github.com/graphql-go/' . |
+     xargs -0 perl -pi -e 's#github\.com/graphql-go/(graphql|handler)\b#github.com/gql-go/$1#g'
    ```
 
    Or use your editor's search and replace:
@@ -41,7 +41,8 @@ the same way.
    github.com/graphql-go/handler  ->  github.com/gql-go/handler
    ```
 
-2. Add the new modules and drop the old ones from `go.mod`:
+2. Add the new modules and drop the old ones from `go.mod`. With Go 1.27 or
+   newer:
 
    ```sh
    go get github.com/gql-go/graphql@latest
@@ -50,6 +51,15 @@ the same way.
    ```
 
    `go get` raises the `go` directive of your module to 1.27 if it is lower.
+
+   To stay on Go 1.21, use the `v0.9` line of the library and the `v0.3` line
+   of the handler, which build with it:
+
+   ```sh
+   go get github.com/gql-go/graphql@v0.9
+   go get github.com/gql-go/handler@v0.3     # if you use the handler
+   go mod tidy
+   ```
 
 3. Build and run your tests:
 
