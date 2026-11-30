@@ -81,7 +81,6 @@ var invalidLeafValues = []struct {
 	{"Int/float out of range", graphql.Int, 1e10, `Int cannot represent non 32-bit signed integer value: 1e+10`},
 	{"Int/uint64 out of range", graphql.Int, uint64(math.MaxInt32 + 1), `Int cannot represent non 32-bit signed integer value: 2147483648`},
 	{"Int/struct", graphql.Int, struct{ A int }{1}, `Int cannot represent non-integer value: {1}`},
-	{"Int/named type", graphql.Int, myInt(7), `Int cannot represent value: 7`},
 	{"Float/infinity", graphql.Float, math.Inf(1), `Float cannot represent non numeric value: +Inf`},
 	{"Float/non-numeric string", graphql.Float, "abc", `Float cannot represent non numeric value: "abc"`},
 	{"Float/struct", graphql.Float, struct{}{}, `Float cannot represent non numeric value: {}`},
@@ -97,10 +96,6 @@ var invalidLeafValues = []struct {
 	{"Enum/unhashable value", statusEnum, []int{1}, `Enum "Status" cannot represent value: [1]`},
 	{"Int/hexadecimal float string", graphql.Int, "0x1p2", `Int cannot represent non-integer value: "0x1p2"`},
 	{"Float/hexadecimal float string", graphql.Float, "0x1p2", `Float cannot represent non numeric value: "0x1p2"`},
-	{"String/pointer to int", graphql.String, &pointedSeven, `String cannot represent value: 7`},
-	{"ID/pointer to int", graphql.ID, &pointedSeven, `ID cannot represent value: 7`},
-	{"Boolean/named type", graphql.Boolean, flag(true), `Boolean cannot represent value: true`},
-	{"Boolean/uintptr", graphql.Boolean, uintptr(1), `Boolean cannot represent value: 1`},
 }
 
 func TestSerializationStrictReportsFieldErrors(t *testing.T) {
@@ -124,8 +119,8 @@ func TestSerializationStrictReportsFieldErrors(t *testing.T) {
 			if len(result.Errors[0].Locations) != 1 {
 				t.Fatalf("locations = %v, want one", result.Errors[0].Locations)
 			}
-			if len(rec.errors) != 1 {
-				t.Fatalf("callback called %d times, want 1", len(rec.errors))
+			if len(rec.errors) != 1 || rec.errors[0].Kind != graphql.SerializationInvalid || rec.errors[0].StrictResult != nil {
+				t.Fatalf("callback errors = %+v, want one invalid without a strict result", rec.errors)
 			}
 		})
 	}
@@ -146,8 +141,8 @@ func TestSerializationReportKeepsLenientResult(t *testing.T) {
 			if !reflect.DeepEqual(report, lenient) {
 				t.Fatalf("report result = %#v, want lenient result %#v", report, lenient)
 			}
-			if len(rec.errors) != 1 || rec.errors[0].Message != tc.message {
-				t.Fatalf("callback errors = %+v, want one with message %q", rec.errors, tc.message)
+			if len(rec.errors) != 1 || rec.errors[0].Message != tc.message || rec.errors[0].Kind != graphql.SerializationInvalid {
+				t.Fatalf("callback errors = %+v, want one invalid with message %q", rec.errors, tc.message)
 			}
 		})
 	}
@@ -189,6 +184,8 @@ func TestSerializationStrictAcceptsValidValues(t *testing.T) {
 		{graphql.String, 1, "1"},
 		{graphql.String, true, "true"},
 		{graphql.String, 1.5, "1.5"},
+		{graphql.String, uint8(3), "3"},
+		{graphql.String, 0.0, "0"},
 		{graphql.Boolean, true, true},
 		{graphql.Boolean, 0, false},
 		{graphql.Boolean, 1.5, true},
@@ -218,6 +215,7 @@ func TestSerializationErrorContent(t *testing.T) {
 	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`, Context: ctx})
 
 	want := graphql.SerializationError{
+		Kind:          graphql.SerializationInvalid,
 		Path:          []interface{}{"v"},
 		ParentType:    "Query",
 		FieldName:     "v",
@@ -376,78 +374,140 @@ type testJSONText []byte
 func (j testJSONText) String() string               { return string(j) }
 func (j testJSONText) Value() (driver.Value, error) { return []byte(j), nil }
 
-// wrappedLeafValues covers values that lenient mode serializes through fmt or
-// not at all. The sql.Null* types are what null-wrapper packages such as
-// github.com/guregu/null build on, with the same driver.Valuer behaviour.
-var wrappedLeafValues = []struct {
-	name    string
-	typ     graphql.Output
-	value   interface{}
-	lenient interface{}
-	// reported values call the callback in report mode and are field errors
-	// in strict mode.
-	reported bool
-	message  string
-	// strictNull values (a wrapper holding null) are null in strict mode,
-	// without an error or a callback.
-	strictNull bool
+// differingLeafValues covers values whose lenient and strict results can
+// differ. The sql.Null* types are what null-wrapper packages such as
+// github.com/guregu/null build on, with the same driver.Valuer behaviour. The
+// rule: there is a callback exactly when the strict result differs from the
+// lenient one.
+var differingLeafValues = []struct {
+	name  string
+	typ   graphql.Output
+	value interface{}
+	// lenient is the result of lenient and report modes; skipped when
+	// anyLenient is set (a pointer address).
+	lenient    interface{}
+	anyLenient bool
+	// kind is zero when strict mode agrees with lenient mode.
+	kind    graphql.SerializationErrorKind
+	strict  interface{}
+	message string
 }{
 	{name: "uuid", typ: graphql.String,
 		value:   testUUID{0x5e, 0x5e, 0x5e, 0x5e, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1},
 		lenient: "5e5e5e5e-0000-4000-8000-000000000001"},
 	{name: "JSON text", typ: graphql.String, value: testJSONText(`{"a":1}`), lenient: `{"a":1}`},
 	{name: "time", typ: graphql.String, value: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC),
-		lenient: "2026-11-30 10:00:00 +0000 UTC", reported: true,
-		message: "String cannot represent value: 2026-11-30 10:00:00 +0000 UTC"},
+		lenient: "2026-11-30 10:00:00 +0000 UTC", kind: graphql.SerializationCorrected, strict: "2026-11-30T10:00:00Z",
+		message: `String value changes from "2026-11-30 10:00:00 +0000 UTC" to "2026-11-30T10:00:00Z"`},
 	{name: "valid NullString", typ: graphql.String, value: sql.NullString{String: "ABC", Valid: true},
-		lenient: "{ABC true}", reported: true, message: "String cannot represent value: {ABC true}"},
-	{name: "invalid NullString", typ: graphql.String, value: sql.NullString{}, lenient: "{ false}", strictNull: true},
+		lenient: "{ABC true}", kind: graphql.SerializationCorrected, strict: "ABC",
+		message: `String value changes from "{ABC true}" to "ABC"`},
+	{name: "invalid NullString", typ: graphql.String, value: sql.NullString{},
+		lenient: "{ false}", kind: graphql.SerializationCorrected, strict: nil,
+		message: `String value changes from "{ false}" to null`},
 	{name: "valid NullBool", typ: graphql.Boolean, value: sql.NullBool{Bool: true, Valid: true},
-		lenient: false, reported: true, message: "Boolean cannot represent value: {true true}"},
-	{name: "invalid NullBool", typ: graphql.Boolean, value: sql.NullBool{}, lenient: false, strictNull: true},
+		lenient: false, kind: graphql.SerializationCorrected, strict: true,
+		message: "Boolean value changes from false to true"},
+	{name: "invalid NullBool", typ: graphql.Boolean, value: sql.NullBool{},
+		lenient: false, kind: graphql.SerializationCorrected, strict: nil,
+		message: "Boolean value changes from false to null"},
 	{name: "valid NullFloat64", typ: graphql.Float, value: sql.NullFloat64{Float64: 1.5, Valid: true},
-		lenient: nil, reported: true, message: "Float cannot represent value: {1.5 true}"},
-	{name: "invalid NullFloat64", typ: graphql.Float, value: sql.NullFloat64{}, lenient: nil, strictNull: true},
+		lenient: nil, kind: graphql.SerializationCorrected, strict: 1.5,
+		message: "Float value changes from null to 1.5"},
+	{name: "invalid NullFloat64", typ: graphql.Float, value: sql.NullFloat64{}, lenient: nil},
 	{name: "valid NullInt64", typ: graphql.Int, value: sql.NullInt64{Int64: 3, Valid: true},
-		lenient: nil, reported: true, message: "Int cannot represent value: {3 true}"},
-	{name: "invalid NullInt64", typ: graphql.Int, value: sql.NullInt64{}, lenient: nil, strictNull: true},
-	{name: "enum with invalid NullString", typ: statusEnum, value: sql.NullString{}, lenient: nil, strictNull: true},
+		lenient: nil, kind: graphql.SerializationCorrected, strict: 3,
+		message: "Int value changes from null to 3"},
+	{name: "invalid NullInt64", typ: graphql.Int, value: sql.NullInt64{}, lenient: nil},
+	{name: "fraction for Int", typ: graphql.Int, value: 4.5,
+		lenient: 4, kind: graphql.SerializationInvalid, message: "Int cannot represent non-integer value: 4.5"},
+	{name: "int64 out of range", typ: graphql.Int, value: int64(5_000_000_000),
+		lenient: nil, kind: graphql.SerializationInvalid,
+		message: "Int cannot represent non 32-bit signed integer value: 5000000000"},
+	{name: "empty string for Int", typ: graphql.Int, value: "",
+		lenient: nil, kind: graphql.SerializationInvalid, message: `Int cannot represent non-integer value: ""`},
+	{name: "empty string for Float", typ: graphql.Float, value: "",
+		lenient: nil, kind: graphql.SerializationInvalid, message: `Float cannot represent non numeric value: ""`},
+	{name: "enum with invalid NullString", typ: statusEnum, value: sql.NullString{}, lenient: nil},
 	{name: "enum with valid NullString", typ: statusEnum, value: sql.NullString{String: "active", Valid: true},
-		lenient: nil, reported: true, message: `Enum "Status" cannot represent value: {active true}`},
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "ACTIVE",
+		message: `Enum "Status" value changes from null to "ACTIVE"`},
+	{name: "named int type", typ: graphql.Int, value: myInt(7),
+		lenient: nil, kind: graphql.SerializationCorrected, strict: 7, message: "Int value changes from null to 7"},
+	{name: "named bool type", typ: graphql.Boolean, value: flag(true),
+		lenient: false, kind: graphql.SerializationCorrected, strict: true,
+		message: "Boolean value changes from false to true"},
+	{name: "uintptr for Boolean", typ: graphql.Boolean, value: uintptr(1),
+		lenient: false, kind: graphql.SerializationCorrected, strict: true,
+		message: "Boolean value changes from false to true"},
+	{name: "pointer to int for String", typ: graphql.String, value: &pointedSeven,
+		anyLenient: true, kind: graphql.SerializationCorrected, strict: "7"},
+	{name: "pointer to int for ID", typ: graphql.ID, value: &pointedSeven,
+		anyLenient: true, kind: graphql.SerializationCorrected, strict: "7"},
+	{name: "large float for String", typ: graphql.String, value: 1e8,
+		lenient: "1e+08", kind: graphql.SerializationCorrected, strict: "100000000",
+		message: `String value changes from "1e+08" to "100000000"`},
+	{name: "tiny float for String", typ: graphql.String, value: 1.5e-7,
+		lenient: "1.5e-07", kind: graphql.SerializationCorrected, strict: "1.5e-7",
+		message: `String value changes from "1.5e-07" to "1.5e-7"`},
+	{name: "huge float for String", typ: graphql.String, value: 1e21, lenient: "1e+21"},
 }
 
-func TestSerializationUnwrapsValues(t *testing.T) {
-	for _, tc := range wrappedLeafValues {
+func TestSerializationDifferingValues(t *testing.T) {
+	modes := []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport, graphql.SerializationStrict}
+	for _, tc := range differingLeafValues {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, mode := range []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport, graphql.SerializationStrict} {
+			for _, mode := range modes {
 				rec := &recorder{}
 				schema := leafSchema(t, mode, rec, tc.typ, tc.value)
 				result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
 				got := result.Data.(map[string]interface{})["v"]
 
-				want, wantErrors, wantCallbacks := tc.lenient, 0, 0
-				switch {
-				case mode == graphql.SerializationReport && tc.reported:
+				want, checkWant, wantErrors, wantCallbacks := tc.lenient, !tc.anyLenient, 0, 0
+				if mode != graphql.SerializationLenient && tc.kind != 0 {
 					wantCallbacks = 1
-				case mode == graphql.SerializationStrict && tc.reported:
-					want, wantErrors, wantCallbacks = nil, 1, 1
-				case mode == graphql.SerializationStrict && tc.strictNull:
-					want = nil
 				}
-				if !reflect.DeepEqual(got, want) {
+				if mode == graphql.SerializationStrict {
+					switch tc.kind {
+					case graphql.SerializationInvalid:
+						want, checkWant, wantErrors = nil, true, 1
+					case graphql.SerializationCorrected:
+						want, checkWant = tc.strict, true
+					}
+				}
+				if checkWant && !reflect.DeepEqual(got, want) {
 					t.Errorf("mode %d: v = %#v, want %#v", mode, got, want)
 				}
 				if len(result.Errors) != wantErrors {
 					t.Errorf("mode %d: errors = %v, want %d", mode, result.Errors, wantErrors)
 				}
 				if len(rec.errors) != wantCallbacks {
-					t.Errorf("mode %d: callback errors = %+v, want %d", mode, rec.errors, wantCallbacks)
+					t.Fatalf("mode %d: callback errors = %+v, want %d", mode, rec.errors, wantCallbacks)
 				}
-				if wantCallbacks == 1 && rec.errors[0].Message != tc.message {
-					t.Errorf("mode %d: message = %q, want %q", mode, rec.errors[0].Message, tc.message)
+				if wantCallbacks == 0 {
+					continue
+				}
+				e := rec.errors[0]
+				if e.Kind != tc.kind || !reflect.DeepEqual(e.StrictResult, tc.strict) {
+					t.Errorf("mode %d: kind = %v, strict result = %#v; want %v, %#v", mode, e.Kind, e.StrictResult, tc.kind, tc.strict)
+				}
+				if !tc.anyLenient && (e.Message != tc.message || !reflect.DeepEqual(e.LenientResult, tc.lenient)) {
+					t.Errorf("mode %d: message = %q, lenient result = %#v; want %q, %#v", mode, e.Message, e.LenientResult, tc.message, tc.lenient)
 				}
 			}
 		})
+	}
+}
+
+func TestSerializationErrorKindString(t *testing.T) {
+	for kind, want := range map[graphql.SerializationErrorKind]string{
+		graphql.SerializationInvalid:   "invalid",
+		graphql.SerializationCorrected: "corrected",
+		0:                              "SerializationErrorKind(0)",
+	} {
+		if got := kind.String(); got != want {
+			t.Errorf("%d.String() = %q, want %q", kind, got, want)
+		}
 	}
 }
 
@@ -479,7 +539,7 @@ func TestSerializationUnwrapPrecedence(t *testing.T) {
 	schema = leafSchema(t, graphql.SerializationReport, rec, graphql.String, value)
 	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
 	// MarshalText gives RFC 3339, which differs from the lenient fmt result.
-	if len(rec.errors) != 1 || rec.errors[0].Message != "String cannot represent value: 2026-11-30 10:00:00 +0000 UTC" {
+	if len(rec.errors) != 1 || rec.errors[0].Kind != graphql.SerializationCorrected || rec.errors[0].StrictResult != "2026-11-30T10:00:00Z" {
 		t.Fatalf("Valuer of time: callback = %+v", rec.errors)
 	}
 }

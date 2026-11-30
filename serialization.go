@@ -9,41 +9,77 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
 
-// SerializationMode selects what happens when a value returned by a resolver
-// cannot be serialized to its built-in scalar or enum type.
+// SerializationMode selects how values returned by resolvers are serialized
+// to the built-in scalars (Int, Float, String, Boolean, ID) and to enums.
 type SerializationMode int
 
 const (
-	// SerializationLenient keeps the historical behaviour: an invalid value
-	// becomes null, or is converted as well as possible (for example "12.50"
-	// becomes 12 for Int). It is the default.
+	// SerializationLenient keeps the historical behaviour: a value that cannot
+	// be serialized becomes null or is converted as well as possible (for
+	// example "12.50" becomes 12 for Int). It is the default.
 	SerializationLenient SerializationMode = iota
 	// SerializationReport returns the same result as SerializationLenient and
-	// calls SerializationConfig.OnInvalidValue for every invalid value.
+	// calls SerializationConfig.OnInvalidValue for every value that
+	// SerializationStrict would handle differently.
 	SerializationReport
-	// SerializationStrict turns every invalid value into a field error, as the
-	// GraphQL specification requires, and calls
-	// SerializationConfig.OnInvalidValue.
+	// SerializationStrict serializes values as the GraphQL specification and
+	// graphql-js do: a value with a valid serialization returns it, and a value
+	// without one becomes a field error. Values are unwrapped first: a
+	// driver.Valuer becomes its value, and for String and ID an
+	// encoding.TextMarshaler or fmt.Stringer becomes its text.
+	//
+	// Enabling it can change responses that are accepted today: a time.Time
+	// becomes RFC 3339 instead of the fmt format, and values that lenient mode
+	// returns as null or wrong (such as a valid null wrapper) return their
+	// value. Run SerializationReport first and review the SerializationCorrected
+	// and SerializationInvalid events before switching.
 	SerializationStrict
 )
 
-// SerializationConfig configures how a schema handles values that cannot be
-// serialized to the built-in scalars (Int, Float, String, Boolean, ID) or to
-// enums. Custom scalars are not checked.
+// SerializationConfig configures how a schema serializes values to the
+// built-in scalars and to enums. Custom scalars are not checked.
 type SerializationConfig struct {
 	Mode SerializationMode
 
-	// OnInvalidValue, when set, is called for every invalid value in the
-	// report and strict modes. It may be called concurrently.
+	// OnInvalidValue, when set, is called in the report and strict modes for
+	// every value that strict mode handles differently from lenient mode. It
+	// may be called concurrently.
 	OnInvalidValue func(ctx context.Context, err SerializationError)
 }
 
-// SerializationError describes a value that cannot be serialized to its type.
+// SerializationErrorKind tells what strict mode does with a value that it
+// handles differently from lenient mode.
+type SerializationErrorKind int
+
+const (
+	// SerializationInvalid means the value has no valid serialization: strict
+	// mode returns a field error.
+	SerializationInvalid SerializationErrorKind = iota + 1
+	// SerializationCorrected means strict mode returns a valid serialization
+	// that differs from the lenient result.
+	SerializationCorrected
+)
+
+// String returns "invalid" or "corrected".
+func (k SerializationErrorKind) String() string {
+	switch k {
+	case SerializationInvalid:
+		return "invalid"
+	case SerializationCorrected:
+		return "corrected"
+	}
+	return "SerializationErrorKind(" + strconv.Itoa(int(k)) + ")"
+}
+
+// SerializationError describes a value that strict mode handles differently
+// from lenient mode.
 type SerializationError struct {
+	Kind SerializationErrorKind
 	// Path is the response path of the field, including list indexes.
 	Path       []interface{}
 	ParentType string
@@ -52,10 +88,14 @@ type SerializationError struct {
 	Type string
 	// Value is the value returned by the resolver.
 	Value interface{}
-	// Message follows the messages of graphql-js.
+	// Message follows graphql-js for invalid values and describes the change
+	// for corrected ones.
 	Message string
 	// LenientResult is the value that SerializationLenient returns.
 	LenientResult interface{}
+	// StrictResult is the value that SerializationStrict returns; nil for
+	// invalid values.
+	StrictResult interface{}
 }
 
 // Error returns the message.
@@ -68,40 +108,22 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 	if config == nil {
 		return completeLeafValue(returnType, result)
 	}
-	var completed interface{}
-	var recovered interface{}
+	var completed, recovered interface{}
 	if !isNullish(result) {
 		completed, recovered = completeCheckedLeaf(returnType, result)
 	}
-	var message string
-	valid := false
-	if recovered != nil {
-		message = cannotRepresent(returnType, result)
-	} else if !isCheckedLeaf(returnType) {
-		valid = true
-	} else {
-		unwrapped, null, ok := unwrapLeaf(returnType, result)
-		switch {
-		case !ok:
-			message = cannotRepresent(returnType, result)
-		case null:
-			// A wrapper whose value is null, such as an invalid sql.NullString:
-			// strict mode returns null; report mode keeps the lenient result.
-			if config.Mode == SerializationStrict {
-				return nil
-			}
-			return completed
-		default:
-			message, valid = checkSerialization(returnType, result, unwrapped, completed)
-		}
+	if !isCheckedLeaf(returnType) {
+		return completed
 	}
-	if valid {
+	kind, strictResult, message := evaluateLeaf(returnType, result, completed, recovered)
+	if kind == 0 {
 		return completed
 	}
 	if config.OnInvalidValue != nil {
 		// ExecutePlan, which every execution goes through, sets a background
 		// context when none is given.
 		config.OnInvalidValue(eCtx.Context, SerializationError{
+			Kind:          kind,
 			Path:          path.AsArray(),
 			ParentType:    info.ParentType.Name(),
 			FieldName:     info.FieldName,
@@ -109,11 +131,15 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 			Value:         result,
 			Message:       message,
 			LenientResult: completed,
+			StrictResult:  strictResult,
 		})
 	}
 	if config.Mode == SerializationStrict {
-		err := NewLocatedErrorWithPath(message, FieldASTsToNodeASTs(fp.fieldASTs), path.AsArray())
-		panic(gqlerrors.FormatError(err))
+		if kind == SerializationInvalid {
+			err := NewLocatedErrorWithPath(message, FieldASTsToNodeASTs(fp.fieldASTs), path.AsArray())
+			panic(gqlerrors.FormatError(err))
+		}
+		return strictResult
 	}
 	if recovered != nil {
 		// Report mode keeps the lenient response, which is the field error
@@ -121,6 +147,33 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 		panic(recovered)
 	}
 	return completed
+}
+
+// evaluateLeaf compares the strict serialization of a value with its lenient
+// result. kind is zero when both agree.
+func evaluateLeaf(t Leaf, value, lenient, recovered interface{}) (kind SerializationErrorKind, strictResult interface{}, message string) {
+	if recovered != nil {
+		return SerializationInvalid, nil, cannotRepresent(t, value)
+	}
+	unwrapped, null, ok := unwrapLeaf(t, value)
+	if !ok {
+		return SerializationInvalid, nil, cannotRepresent(t, value)
+	}
+	if null {
+		// A wrapper holding null, such as an invalid sql.NullString.
+		if isNullish(lenient) {
+			return 0, nil, ""
+		}
+		return SerializationCorrected, nil, changeMessage(t, lenient, nil)
+	}
+	strictResult, changed, problem := strictSerialize(t, value, unwrapped, lenient)
+	if problem != "" {
+		return SerializationInvalid, nil, problem
+	}
+	if !changed {
+		return 0, nil, ""
+	}
+	return SerializationCorrected, strictResult, changeMessage(t, lenient, strictResult)
 }
 
 // completeCheckedLeaf completes a leaf value and, for the built-in scalars and
@@ -146,10 +199,28 @@ func isCheckedLeaf(t Leaf) bool {
 }
 
 func cannotRepresent(t Leaf, value interface{}) string {
+	return fmt.Sprintf("%s cannot represent value: %s", typeLabel(t), inspect(value))
+}
+
+func changeMessage(t Leaf, lenient, strict interface{}) string {
+	return fmt.Sprintf("%s value changes from %s to %s", typeLabel(t), showResult(lenient), showResult(strict))
+}
+
+func typeLabel(t Leaf) string {
 	if enum, ok := t.(*Enum); ok {
-		return fmt.Sprintf("Enum %q cannot represent value: %s", enum.Name(), inspect(value))
+		return fmt.Sprintf("Enum %q", enum.Name())
 	}
-	return fmt.Sprintf("%s cannot represent value: %s", t.Name(), inspect(value))
+	return t.Name()
+}
+
+func showResult(value interface{}) string {
+	switch value := value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return strconv.Quote(value)
+	}
+	return fmt.Sprintf("%v", value)
 }
 
 // reportsNaN reports whether a NaN result must reach the leaf checks instead
@@ -172,44 +243,96 @@ func reportsNaN(eCtx *executionContext, returnType Type, result interface{}) boo
 	return false
 }
 
-// checkSerialization reports whether a value is valid for a built-in scalar or
-// an enum, following graphql-js: the unwrapped value must pass the rules of
-// the type, and the lenient result must be its correct serialization, so that
-// a value the lenient serializer turns into null or converts differently is
-// reported. Messages show the original value, except where graphql-js shows
-// the unwrapped one (Int, Float and Boolean).
-func checkSerialization(t Leaf, original, unwrapped, lenient interface{}) (string, bool) {
+// strictSerialize serializes an unwrapped value following graphql-js. problem
+// is set when the value has no valid serialization; otherwise changed tells
+// whether the result differs from the lenient one. Results equal to the
+// lenient one are returned as the lenient value, which avoids allocations.
+// Messages show the original value, except where graphql-js shows the
+// unwrapped one (Int, Float and Boolean).
+func strictSerialize(t Leaf, original, unwrapped, lenient interface{}) (result interface{}, changed bool, problem string) {
 	if enum, ok := t.(*Enum); ok {
-		expected := enum.Serialize(unwrapped)
-		if isNullish(expected) || isNullish(lenient) || lenient != expected {
-			return cannotRepresent(enum, original), false
+		name := enum.Serialize(unwrapped)
+		if isNullish(name) {
+			return nil, false, cannotRepresent(enum, original)
 		}
-		return "", true
+		if lenient == name {
+			return lenient, false, ""
+		}
+		return name, true, ""
 	}
-	var problem string
+	v := indirect(unwrapped)
 	switch t {
 	case Int:
-		problem = checkInt(unwrapped)
+		if problem := checkInt(unwrapped); problem != "" {
+			return nil, false, problem
+		}
+		n := int(numberOf(v))
+		if got, ok := lenient.(int); ok && got == n {
+			return lenient, false, ""
+		}
+		return n, true, ""
 	case Float:
-		problem = checkFloat(unwrapped)
-	case String:
-		if checkString(unwrapped) != "" {
-			problem = cannotRepresent(t, original)
+		if problem := checkFloat(unwrapped); problem != "" {
+			return nil, false, problem
 		}
+		f := numberOf(v)
+		if got, ok := lenient.(float64); ok && got == f {
+			return lenient, false, ""
+		}
+		return f, true, ""
 	case Boolean:
-		problem = checkBoolean(unwrapped)
-	case ID:
-		if checkID(unwrapped) != "" {
-			problem = cannotRepresent(t, original)
+		if problem := checkBoolean(unwrapped); problem != "" {
+			return nil, false, problem
 		}
+		b := numberOf(v) != 0
+		if got, ok := lenient.(bool); ok && got == b {
+			return lenient, false, ""
+		}
+		return b, true, ""
 	}
-	if problem != "" {
-		return problem, false
+	// String and ID.
+	check := checkString
+	if t == ID {
+		check = checkID
 	}
-	if isNullish(lenient) || !matchesExpected(t, unwrapped, lenient) {
-		return cannotRepresent(t, original), false
+	if check(unwrapped) != "" {
+		return nil, false, cannotRepresent(t, original)
 	}
-	return "", true
+	text := stringOf(v)
+	if got, ok := lenient.(string); ok && got == text {
+		return lenient, false, ""
+	}
+	return text, true, ""
+}
+
+// stringOf converts a value that passed the String or ID checks the way
+// graphql-js does.
+func stringOf(v reflect.Value) string {
+	switch v.Kind() {
+	case reflect.String:
+		return v.String()
+	case reflect.Bool:
+		return strconv.FormatBool(v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(v.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(v.Uint(), 10)
+	}
+	return jsNumberString(v.Float())
+}
+
+// jsNumberString formats a finite number like JavaScript's Number.toString:
+// plain decimal notation, and exponent notation without leading exponent
+// zeros below 1e-6 and from 1e21.
+func jsNumberString(f float64) string {
+	if f == 0 {
+		return "0"
+	}
+	if abs := math.Abs(f); abs >= 1e21 || abs < 1e-6 {
+		mantissa, exponent, _ := strings.Cut(strconv.FormatFloat(f, 'e', -1, 64), "e")
+		return mantissa + "e" + exponent[:1] + strings.TrimLeft(exponent[1:], "0")
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
 // unwrapLeaf is the counterpart of serializeObject in graphql-js. A
@@ -268,34 +391,6 @@ func isPrimitive(value interface{}) bool {
 		return true
 	}
 	return false
-}
-
-// matchesExpected reports whether the lenient result of a value that passed the
-// checks is its correct serialization, so that a lenient conversion that
-// differs (a pointer formatted as an address, a named boolean type serialized
-// as false) is reported. It compares typed values to avoid allocations.
-func matchesExpected(t Leaf, value, lenient interface{}) bool {
-	v := indirect(value)
-	switch t {
-	case Int:
-		got, ok := lenient.(int)
-		return ok && got == int(numberOf(v))
-	case Float:
-		got, ok := lenient.(float64)
-		return ok && got == numberOf(v)
-	case Boolean:
-		got, ok := lenient.(bool)
-		if v.Kind() == reflect.Bool {
-			return ok && got == v.Bool()
-		}
-		return ok && got == (numberOf(v) != 0)
-	default: // String and ID
-		got, ok := lenient.(string)
-		if v.Kind() == reflect.String {
-			return ok && got == v.String()
-		}
-		return ok && got == fmt.Sprintf("%v", v.Interface())
-	}
 }
 
 func numberOf(v reflect.Value) float64 {
