@@ -31,6 +31,11 @@ type Params struct {
 	// Context may be provided to pass application-specific per-request
 	// information to resolve functions.
 	Context context.Context
+
+	// ValidationOptions optionally configures validation behavior (e.g.
+	// disabling "Did you mean ...?" suggestions in validation errors). When nil,
+	// default validation behavior is used.
+	ValidationOptions *ValidationOptions
 }
 
 func Do(p Params) *Result {
@@ -84,7 +89,7 @@ func Do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, nil)
+	validationResult := ValidateDocumentWithOptions(&p.Schema, AST, nil, p.ValidationOptions)
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions

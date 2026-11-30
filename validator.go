@@ -26,7 +26,22 @@ type ValidationResult struct {
  * GraphQLErrors, or Arrays of GraphQLErrors when invalid.
  */
 
+// ValidationOptions configures optional validation behavior.
+type ValidationOptions struct {
+	// DisableSuggestions, when true, removes the "Did you mean ...?" hints from
+	// validation error messages. This is useful for servers that hide their
+	// schema (introspection disabled) and do not want validation errors to leak
+	// schema names. When false (the default) messages are unchanged.
+	DisableSuggestions bool
+}
+
 func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn) (vr ValidationResult) {
+	return ValidateDocumentWithOptions(schema, astDoc, rules, nil)
+}
+
+// ValidateDocumentWithOptions behaves like ValidateDocument but accepts
+// optional validation behavior configuration.
+func ValidateDocumentWithOptions(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn, opts *ValidationOptions) (vr ValidationResult) {
 	if len(rules) == 0 {
 		rules = SpecifiedRules
 	}
@@ -43,7 +58,7 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
 		Schema: schema,
 	})
-	vr.Errors = VisitUsingRules(schema, typeInfo, astDoc, rules)
+	vr.Errors = VisitUsingRulesWithOptions(schema, typeInfo, astDoc, rules, opts)
 	if len(vr.Errors) == 0 {
 		vr.IsValid = true
 	}
@@ -57,8 +72,17 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 // Had to expose it to unit test experimental customizable validation feature,
 // but not meant for public consumption
 func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn) []gqlerrors.FormattedError {
+	return VisitUsingRulesWithOptions(schema, typeInfo, astDoc, rules, nil)
+}
+
+// VisitUsingRulesWithOptions is like VisitUsingRules but threads validation
+// options (e.g. DisableSuggestions) into the ValidationContext.
+func VisitUsingRulesWithOptions(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, opts *ValidationOptions) []gqlerrors.FormattedError {
 
 	context := NewValidationContext(schema, astDoc, typeInfo)
+	if opts != nil {
+		context.DisableSuggestions = opts.DisableSuggestions
+	}
 	visitors := []*visitor.VisitorOptions{}
 
 	for _, rule := range rules {
@@ -95,6 +119,10 @@ type ValidationContext struct {
 	recursiveVariableUsages        map[*ast.OperationDefinition][]*VariableUsage
 	recursivelyReferencedFragments map[*ast.OperationDefinition][]*ast.FragmentDefinition
 	fragmentSpreads                map[*ast.SelectionSet][]*ast.FragmentSpread
+
+	// DisableSuggestions, when true, suppresses the "Did you mean ...?" hints
+	// appended to validation error messages by the suggestion-producing rules.
+	DisableSuggestions bool
 }
 
 func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeInfo) *ValidationContext {

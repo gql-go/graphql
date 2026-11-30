@@ -200,6 +200,12 @@ func UndefinedFieldMessage(fieldName string, ttypeName string, suggestedTypeName
 	return message
 }
 
+// undefinedFieldMessageNoSuggestions is the suggestion-free variant used when
+// DisableSuggestions is set: it omits the "Did you mean ...?" hints entirely.
+func undefinedFieldMessageNoSuggestions(fieldName string, ttypeName string) string {
+	return fmt.Sprintf(`Cannot query field "%v" on type "%v".`, fieldName, ttypeName)
+}
+
 // FieldsOnCorrectTypeRule Fields on correct type
 //
 // A GraphQL document is only valid if all fields selected are defined by the
@@ -238,7 +244,12 @@ func FieldsOnCorrectTypeRule(context *ValidationContext) *ValidationRuleInstance
 							}
 							reportError(
 								context,
-								UndefinedFieldMessage(nodeName, ttype.Name(), suggestedTypeNames, suggestedFieldNames),
+								func() string {
+									if context.DisableSuggestions {
+										return undefinedFieldMessageNoSuggestions(nodeName, ttype.Name())
+									}
+									return UndefinedFieldMessage(nodeName, ttype.Name(), suggestedTypeNames, suggestedFieldNames)
+								}(),
 								[]ast.Node{node},
 							)
 						}
@@ -480,7 +491,13 @@ func KnownArgumentNamesRule(context *ValidationContext) *ValidationRuleInstance 
 									unknownArgMessage(
 										node.Name.Value,
 										fieldDef.Name,
-										parentTypeName, suggestionList(node.Name.Value, argNames),
+										parentTypeName,
+										func() []string {
+											if context.DisableSuggestions {
+												return nil
+											}
+											return suggestionList(node.Name.Value, argNames)
+										}(),
 									),
 									[]ast.Node{node},
 								)
@@ -502,7 +519,12 @@ func KnownArgumentNamesRule(context *ValidationContext) *ValidationRuleInstance 
 									unknownDirectiveArgMessage(
 										node.Name.Value,
 										directive.Name,
-										suggestionList(node.Name.Value, argNames),
+										func() []string {
+											if context.DisableSuggestions {
+												return nil
+											}
+											return suggestionList(node.Name.Value, argNames)
+										}(),
 									),
 									[]ast.Node{node},
 								)
@@ -753,7 +775,12 @@ func KnownTypeNamesRule(context *ValidationContext) *ValidationRuleInstance {
 							}
 							reportError(
 								context,
-								unknownTypeMessage(typeNameValue, suggestionList(typeNameValue, suggestedTypes)),
+								unknownTypeMessage(typeNameValue, func() []string {
+									if context.DisableSuggestions {
+										return nil
+									}
+									return suggestionList(typeNameValue, suggestedTypes)
+								}()),
 								[]ast.Node{node},
 							)
 						}
