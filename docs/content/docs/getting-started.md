@@ -74,6 +74,9 @@ Replace the import prefix across your code:
 github.com/graphql-go/graphql  ->  github.com/gql-go/graphql
 ```
 
+[Migrating from graphql-go]({{< relref "migrating" >}}) has the full steps,
+including the handler and the Go version.
+
 ## Next steps
 
 - The [`examples/`](https://github.com/gql-go/graphql/tree/master/examples)

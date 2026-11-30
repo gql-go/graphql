@@ -14,14 +14,37 @@ It is the community-maintained continuation of
 against `graphql-go/graphql` `v0.8.1` keeps compiling and behaving the same way;
 new behaviour is enabled through configuration.
 
-These guides explain how to use the library. The reference for every type and
-function is on [pkg.go.dev](https://pkg.go.dev/github.com/gql-go/graphql).
+## Start here
 
 {{< cards >}}
-  {{< card link="getting-started" title="Getting started" >}}
+  {{< card link="getting-started" title="Getting started" icon="play" subtitle="Install the library, define a first schema and run a query against it." >}}
+  {{< card link="migrating" title="Migrating from graphql-go" icon="switch-horizontal" subtitle="Move from graphql-go/graphql: what changes, what stays the same and what is new." >}}
+{{< /cards >}}
+
+## Where to find what
+
+These guides explain how to use the library. The details of each type and
+function are in the API reference.
+
+{{< cards >}}
+  {{< card link="https://pkg.go.dev/github.com/gql-go/graphql" title="API reference" icon="book-open" subtitle="Every type and function, with runnable examples, on pkg.go.dev." >}}
+  {{< card link="https://github.com/gql-go/graphql/tree/master/examples" title="Examples" icon="code" subtitle="Complete programs: CRUD, context, concurrent resolvers, custom scalars, HTTP servers." >}}
+  {{< card link="https://github.com/gql-go/graphql#roadmap" title="Roadmap" icon="map" subtitle="What is planned next, with an issue for each item." >}}
+  {{< card link="https://github.com/gql-go/graphql/releases" title="Release notes" icon="tag" subtitle="The changes in each version and who made them." >}}
 {{< /cards >}}
 
 ## Versions
 
 The guides describe the latest release. A feature added after `v0.9.0` is
 marked with the version that introduced it.
+
+## Getting help
+
+- Questions and ideas: [GitHub Discussions](https://github.com/orgs/gql-go/discussions).
+- Bugs and differences from the specification:
+  [open an issue](https://github.com/gql-go/graphql/issues/new/choose).
+- Security problems: follow the
+  [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md)
+  instead of opening a public issue.
+- Something wrong or missing in these pages: use "Edit this page on GitHub" on
+  any page, or open an issue.

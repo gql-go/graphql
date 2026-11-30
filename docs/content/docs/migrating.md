@@ -1,0 +1,100 @@
+---
+title: Migrating from graphql-go
+linkTitle: Migrating from graphql-go
+weight: 2
+---
+
+`github.com/gql-go/graphql` continues
+[`github.com/graphql-go/graphql`](https://github.com/graphql-go/graphql) from its
+last release, `v0.8.1`. The package name and the API are the same: migrating is a
+change of module path, and code written for `v0.8.1` keeps compiling and behaving
+the same way.
+
+## Before you start
+
+- **Go version.** Releases from `v0.10.0` require Go 1.27 or newer. With the
+  default `GOTOOLCHAIN=auto`, the `go` command downloads it when needed. If you
+  cannot upgrade Go yet, use `v0.9.x`, which builds with Go 1.21 and receives
+  security fixes for the period stated in the
+  [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md).
+- **Move every import together.** `github.com/graphql-go/graphql` and
+  `github.com/gql-go/graphql` are different modules, so their types are
+  different types: a schema built with one cannot be passed to code that
+  imports the other. Migrate all packages in your module at once, and use
+  [`github.com/gql-go/handler`](https://github.com/gql-go/handler) in place of
+  `github.com/graphql-go/handler`. A third-party package that imports
+  `graphql-go/graphql` has to move too before it can work with your schema.
+
+## Steps
+
+1. Replace the import paths in your Go files. On Linux and macOS:
+
+   ```sh
+   perl -pi -e 's#github\.com/graphql-go/(graphql|handler)\b#github.com/gql-go/$1#g' \
+     $(grep -rl --include='*.go' 'github.com/graphql-go/' .)
+   ```
+
+   Or use your editor's search and replace:
+
+   ```text
+   github.com/graphql-go/graphql  ->  github.com/gql-go/graphql
+   github.com/graphql-go/handler  ->  github.com/gql-go/handler
+   ```
+
+2. Add the new modules and drop the old ones from `go.mod`:
+
+   ```sh
+   go get github.com/gql-go/graphql@latest
+   go get github.com/gql-go/handler@latest   # if you use the handler
+   go mod tidy
+   ```
+
+   `go get` raises the `go` directive of your module to 1.27 if it is lower.
+
+3. Build and run your tests:
+
+   ```sh
+   go build ./...
+   go test ./...
+   ```
+
+## What stays the same
+
+The API of `v0.8.1` is kept as it is: no exported symbol is removed or changed,
+and the inherited test suite runs unmodified in CI. This includes usage that is
+not formally documented but that production code depends on, such as
+`DefaultResolveFn` resolving struct fields by their `json` tag, `ResolveParams`
+and `ResolveInfo` built by hand, `Schema.AppendType` after `NewSchema`, and
+panics in resolvers turned into field errors.
+
+New behaviour is opt-in: it is enabled through configuration, and the default
+stays as it was.
+
+## What is new
+
+| Version   | Change |
+|-----------|--------|
+| `v0.9.0`  | Everything merged into `graphql-go/graphql` after `v0.8.1` and never released, including query plans and a plan cache (`PlanQuery`, `ExecutePlan`, `PlanCache`). |
+| `v0.10.0` | Go 1.27 is the minimum version. No API or behaviour change. |
+| `v0.11.0` | `SchemaConfig.Serialization`, an opt-in mode that reports or rejects values that cannot be serialized to the built-in scalars and enums. |
+
+The [release notes](https://github.com/gql-go/graphql/releases) list every change
+and credit their authors.
+
+## Fixes that change output
+
+Two fixes change output in cases that were broken before. They are not behind an
+option, because no valid result changes:
+
+- A document with cyclic fragment spreads (`fragment A on Dog { ...B }`,
+  `fragment B on Dog { ...A }`) no longer makes validation recurse until the
+  stack overflows; the cycle is reported as a validation error (`v0.9.0`).
+- The schema printer writes descriptions that contain `"""` or end in a quote or
+  backslash as valid SDL that parses back to the same text (`v0.11.0`).
+
+## Older versions
+
+The tags `v0.4.18` to `v0.8.1` in this repository are inherited from
+`graphql-go/graphql` and declare that module path. They are retracted: `go get`
+warns about them and `go list -m -versions` hides them. To use those versions,
+keep importing `github.com/graphql-go/graphql`.

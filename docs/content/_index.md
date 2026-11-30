@@ -33,7 +33,7 @@ params:
     title="Backward compatible"
     subtitle="Code written against graphql-go/graphql v0.8.1 keeps compiling and behaving the same way. Changes in behaviour are opt-in."
     style="background: radial-gradient(ellipse at 50% 80%,rgba(225,0,152,0.15),hsla(0,0%,100%,0));"
-    link="docs/getting-started#coming-from-graphql-gographql" >}}
+    link="docs/migrating" >}}
   {{< hextra/feature-card
     icon="badge-check"
     title="Specification first"
