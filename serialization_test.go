@@ -180,6 +180,7 @@ func TestSerializationStrictAcceptsValidValues(t *testing.T) {
 		{graphql.Float, 2, 2.0},
 		{graphql.Float, "1.5", 1.5},
 		{graphql.Float, true, 1.0},
+		{graphql.Float, float32(1.5), float32(1.5)},
 		{graphql.String, "a", "a"},
 		{graphql.String, 1, "1"},
 		{graphql.String, true, "true"},
@@ -451,6 +452,36 @@ var differingLeafValues = []struct {
 		lenient: "1.5e-07", kind: graphql.SerializationCorrected, strict: "1.5e-7",
 		message: `String value changes from "1.5e-07" to "1.5e-7"`},
 	{name: "huge float for String", typ: graphql.String, value: 1e21, lenient: "1e+21"},
+	{name: "Valuer of a time without text methods", typ: graphql.String,
+		value: timeValuer{at: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)},
+		// fmt prints the internals of the unexported time.Time field.
+		lenient: "{{0 63931629600 <nil>}}", kind: graphql.SerializationCorrected, strict: "2026-11-30T10:00:00Z",
+		message: `String value changes from "{{0 63931629600 <nil>}}" to "2026-11-30T10:00:00Z"`},
+}
+
+// timeValuer has only Value(), which returns a time.Time.
+type timeValuer struct{ at time.Time }
+
+func (v timeValuer) Value() (driver.Value, error) { return v.at, nil }
+
+// statusValue is a named enum value type that implements driver.Valuer.
+type statusValue string
+
+func (s statusValue) Value() (driver.Value, error) { return string(s), nil }
+
+func TestSerializationEnumKeepsIdentityMatches(t *testing.T) {
+	enum := graphql.NewEnum(graphql.EnumConfig{
+		Name:   "TypedStatus",
+		Values: graphql.EnumValueConfigMap{"ACTIVE": &graphql.EnumValueConfig{Value: statusValue("active")}},
+	})
+	for _, mode := range []graphql.SerializationMode{graphql.SerializationReport, graphql.SerializationStrict} {
+		rec := &recorder{}
+		schema := leafSchema(t, mode, rec, enum, statusValue("active"))
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ v }`})
+		if got := result.Data.(map[string]interface{})["v"]; got != "ACTIVE" || len(result.Errors) != 0 || len(rec.errors) != 0 {
+			t.Fatalf("mode %d: v = %#v, errors = %v, callback = %+v", mode, got, result.Errors, rec.errors)
+		}
+	}
 }
 
 func TestSerializationDifferingValues(t *testing.T) {

@@ -155,6 +155,11 @@ func evaluateLeaf(t Leaf, value, lenient, recovered interface{}) (kind Serializa
 	if recovered != nil {
 		return SerializationInvalid, nil, cannotRepresent(t, value)
 	}
+	if _, isEnum := t.(*Enum); isEnum && !isNullish(lenient) {
+		// The original value matches an enum value by identity, as in
+		// graphql-js; unwrapping it could change the lookup key.
+		return 0, nil, ""
+	}
 	unwrapped, null, ok := unwrapLeaf(t, value)
 	if !ok {
 		return SerializationInvalid, nil, cannotRepresent(t, value)
@@ -251,12 +256,11 @@ func reportsNaN(eCtx *executionContext, returnType Type, result interface{}) boo
 // unwrapped one (Int, Float and Boolean).
 func strictSerialize(t Leaf, original, unwrapped, lenient interface{}) (result interface{}, changed bool, problem string) {
 	if enum, ok := t.(*Enum); ok {
+		// The original value did not match (evaluateLeaf returns early when it
+		// does), so a match of the unwrapped value is a correction.
 		name := enum.Serialize(unwrapped)
 		if isNullish(name) {
 			return nil, false, cannotRepresent(enum, original)
-		}
-		if lenient == name {
-			return lenient, false, ""
 		}
 		return name, true, ""
 	}
@@ -276,8 +280,17 @@ func strictSerialize(t Leaf, original, unwrapped, lenient interface{}) (result i
 			return nil, false, problem
 		}
 		f := numberOf(v)
-		if got, ok := lenient.(float64); ok && got == f {
-			return lenient, false, ""
+		switch got := lenient.(type) {
+		case float64:
+			if got == f {
+				return lenient, false, ""
+			}
+		case float32:
+			// coerceFloat keeps float32 values, which JSON encodes with 32-bit
+			// precision; returning the lenient value preserves that.
+			if float64(got) == f {
+				return lenient, false, ""
+			}
 		}
 		return f, true, ""
 	case Boolean:
@@ -340,7 +353,8 @@ func jsNumberString(f float64) string {
 // valueOf); a null value reports null. For String and ID, a value that is
 // still not primitive is replaced by its encoding.TextMarshaler text (like
 // toJSON) or, failing that, by its fmt.Stringer text, which graphql-js has no
-// counterpart for. ok is false when a method fails or panics.
+// counterpart for; a non-primitive Value() result is tried last. ok is false
+// when a method fails or panics.
 func unwrapLeaf(t Leaf, value interface{}) (unwrapped interface{}, null, ok bool) {
 	switch value.(type) {
 	case bool, string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
@@ -352,6 +366,7 @@ func unwrapLeaf(t Leaf, value interface{}) (unwrapped interface{}, null, ok bool
 			unwrapped, null, ok = nil, false, false
 		}
 	}()
+	var inner interface{}
 	if valuer, isValuer := value.(driver.Valuer); isValuer {
 		v, err := valuer.Value()
 		if err != nil {
@@ -366,20 +381,35 @@ func unwrapLeaf(t Leaf, value interface{}) (unwrapped interface{}, null, ok bool
 		if isPrimitive(v) {
 			return v, false, true
 		}
+		inner = v
 	}
 	if (t == String || t == ID) && !isPrimitive(value) {
-		if marshaler, isMarshaler := value.(encoding.TextMarshaler); isMarshaler {
-			text, err := marshaler.MarshalText()
-			if err != nil {
-				return nil, false, false
+		// The original value's text methods come first, as graphql-js falls
+		// back from valueOf to toJSON of the original object; a non-primitive
+		// Value() result (such as a time.Time) is the last source.
+		for _, candidate := range []interface{}{value, inner} {
+			if text, found, ok := textOf(candidate); found {
+				return text, false, ok
 			}
-			return string(text), false, true
-		}
-		if stringer, isStringer := value.(fmt.Stringer); isStringer {
-			return stringer.String(), false, true
 		}
 	}
 	return value, false, true
+}
+
+// textOf returns the encoding.TextMarshaler text of a value or, failing that,
+// its fmt.Stringer text. found is false when the value has neither.
+func textOf(value interface{}) (text string, found, ok bool) {
+	if marshaler, isMarshaler := value.(encoding.TextMarshaler); isMarshaler {
+		b, err := marshaler.MarshalText()
+		if err != nil {
+			return "", true, false
+		}
+		return string(b), true, true
+	}
+	if stringer, isStringer := value.(fmt.Stringer); isStringer {
+		return stringer.String(), true, true
+	}
+	return "", false, true
 }
 
 func isPrimitive(value interface{}) bool {
