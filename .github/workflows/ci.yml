@@ -10,18 +10,24 @@ permissions:
 
 jobs:
   test:
-    name: Go ${{ matrix.go }}
+    # Named "minimum" rather than after a version, so the required checks do
+    # not change when go.mod raises the minimum.
+    name: Go ${{ matrix.name }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # The minimum version declared in go.mod, and the latest release.
-        go: ["1.21", "stable"]
+        include:
+          - name: minimum
+            go-version-file: go.mod
+          - name: stable
+            go-version: stable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: ${{ matrix.go }}
+          go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
       - run: go vet ./...
       - run: go test ./...
 

@@ -37,10 +37,19 @@ jobs:
       - name: Validate version
         run: |
           fail() { echo "::error::$1"; exit 1; }
-          [ "$GITHUB_REF" = refs/heads/master ] || fail "Run the release from master."
           [[ "$VERSION" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "Version must look like v0.MINOR.PATCH."
+          # Releases come from master; release-X.Y branches ship patches of an
+          # older line, compared with the latest tag of that line.
+          line="${VERSION%.*}"
+          case "$GITHUB_REF" in
+            refs/heads/master) pattern='v*' ;;
+            "refs/heads/release-${line#v}")
+              [ "${VERSION##*.}" != 0 ] || fail "A release branch only ships patch releases."
+              pattern="$line.*" ;;
+            *) fail "Run the release from master, or from release-X.Y for a patch of version X.Y." ;;
+          esac
           git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null && fail "Tag $VERSION already exists."
-          latest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          latest=$(git tag -l "$pattern" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)" = "$VERSION" ] ||
             fail "$VERSION is not greater than the latest tag $latest."
           echo "LATEST=$latest" >>"$GITHUB_ENV"
@@ -91,14 +100,34 @@ jobs:
             gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$VERSION"
           fi
 
+      - name: Remind to announce a minor release
+        if: endsWith(inputs.version, '.0')
+        run: |
+          title="$GITHUB_REPOSITORY $VERSION released"
+          body="Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$VERSION"
+          url="https://github.com/gql-go/.github/discussions/new?category=announcements&title=$(jq -rn --arg s "$title" '$s|@uri')&body=$(jq -rn --arg s "$body" '$s|@uri')"
+          {
+            echo "## Announce this release"
+            echo
+            echo "$VERSION is a minor release. [Open the announcement]($url), add a sentence on what matters most in this version, and publish it."
+          } >>"$GITHUB_STEP_SUMMARY"
+          echo "::notice::Minor release: announce it in Discussions. The link is in the run summary."
+
       - name: Warm the Go module proxy and checksum database
         run: |
           module="github.com/$GITHUB_REPOSITORY"
+          # The proxy caches fetch errors for about 30 minutes, and right after
+          # a tag it sometimes cannot reach GitHub; retry for up to an hour.
           for url in "https://proxy.golang.org/$module/@v/$VERSION.info" \
                      "https://sum.golang.org/lookup/$module@$VERSION"; do
-            for attempt in 1 2 3 4 5 6 7 8 9 10; do
-              if curl -fsS "$url"; then echo; break; fi
-              [ "$attempt" -eq 10 ] && { echo "::error::$url did not resolve."; exit 1; }
-              sleep 30
+            for attempt in $(seq 1 13); do
+              out=$(curl -sS -w '\nHTTP %{http_code}' "$url" 2>&1 || true)
+              if [[ "$out" == *"HTTP 200" ]]; then echo "$out"; break; fi
+              echo "Attempt $attempt/13: $out"
+              if [ "$attempt" -eq 13 ]; then
+                echo "::error::$url did not resolve within an hour. The release is published; re-run this job later to warm the proxy."
+                exit 1
+              fi
+              sleep 300
             done
           done
