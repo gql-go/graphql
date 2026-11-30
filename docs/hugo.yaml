@@ -60,9 +60,20 @@ params:
   footer:
     enable: true
     width: wide
-    # The copyright line in i18n/en.yaml credits the gopher's designer.
+    # The copyright line in i18n/en.yaml credits the gopher's designer;
+    # layouts/_partials/footer.html shows it with the links below.
     displayCopyright: true
     displayPoweredBy: true
+    links:
+      - title: GitHub
+        url: https://github.com/gql-go/graphql
+        icon: github
+      - title: Discussions
+        url: https://github.com/orgs/gql-go/discussions
+        icon: chat-alt-2
+      - title: API reference
+        url: https://pkg.go.dev/github.com/gql-go/graphql
+        icon: book-open
   displayUpdatedDate: true
   editURL:
     enable: true

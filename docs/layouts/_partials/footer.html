@@ -1,0 +1,18 @@
+{{- /* Overrides the theme footer (Hextra v0.13.0, layouts/_partials/footer.html) with a single compact row: credits on the left, links on the right. The theme toggle lives in the navbar, so the footer has no switches. */ -}}
+<footer class="hextra-footer hx:bg-gray-100 hx:pb-[env(safe-area-inset-bottom)] hx:dark:bg-neutral-900 hx:print:bg-transparent">
+  <div class="gql-footer hextra-max-footer-width hx:mx-auto hx:text-gray-600 hx:dark:text-gray-400">
+    <div class="gql-footer-credits">
+      {{- with (T "copyright") }}<span>{{ . | markdownify }}</span>{{ end -}}
+      {{- if (site.Params.footer.displayPoweredBy | default true) -}}
+        <span>Site built with <a href="https://github.com/imfing/hextra" target="_blank" rel="noopener noreferrer">Hextra</a>.</span>
+      {{- end -}}
+    </div>
+    <div class="gql-footer-links">
+      {{- range site.Params.footer.links -}}
+        <a title="{{ .title }}" aria-label="{{ .title }}" href="{{ .url }}" target="_blank" rel="noopener noreferrer">
+          {{- partial "utils/icon.html" (dict "name" .icon "attributes" "height=20") -}}
+        </a>
+      {{- end -}}
+    </div>
+  </div>
+</footer>
