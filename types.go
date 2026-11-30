@@ -28,7 +28,26 @@ func (r *Result) ErrorsJoined() error {
 	}
 	errs := make([]error, len(r.Errors))
 	for i, err := range r.Errors {
-		errs[i] = err
+		errs[i] = joinedFormattedError{err: err}
 	}
 	return errors.Join(errs...)
+}
+
+type joinedFormattedError struct {
+	err gqlerrors.FormattedError
+}
+
+func (e joinedFormattedError) Error() string {
+	return e.err.Error()
+}
+
+func (e joinedFormattedError) Unwrap() []error {
+	orig := e.err.OriginalError()
+	if orig == nil {
+		return []error{e.err}
+	}
+	if gqlErr, ok := orig.(*gqlerrors.Error); ok && gqlErr.OriginalError != nil {
+		return []error{e.err, orig, gqlErr.OriginalError}
+	}
+	return []error{e.err, orig}
 }

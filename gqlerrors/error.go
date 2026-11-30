@@ -25,11 +25,6 @@ func (g Error) Error() string {
 	return fmt.Sprintf("%v", g.Message)
 }
 
-// Unwrap returns the original error wrapped by g, or nil when there is none.
-func (g Error) Unwrap() error {
-	return g.OriginalError
-}
-
 func NewError(message string, nodes []ast.Node, stack string, source *source.Source, positions []int, origError error) *Error {
 	return newError(message, nodes, stack, source, positions, nil, origError)
 }
