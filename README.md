@@ -128,97 +128,99 @@ github.com/graphql-go/graphql  ->  github.com/gql-go/graphql
 ## Roadmap
 
 Everything below is planned as an additive, backward-compatible change. The order
-inside each group is the intended priority; it will change with feedback, so
-please open an issue if something here matters to you.
+inside each group is the intended priority; it will change with feedback. Each
+item links to its issue: comment there if it matters to you or before starting
+work on it. The [Roadmap project](https://github.com/orgs/gql-go/projects/1)
+shows what is free to pick up and what is in progress.
 
 ### 1. Correctness
 
-- [ ] Distinguish an explicit `null` argument from an omitted one.
+- [ ] Distinguish an explicit `null` argument from an omitted one. ([#6](https://github.com/gql-go/graphql/issues/6))
 - [ ] Strict serialization: an enum or scalar value that cannot be serialized
       (including an `Int` outside 32 bits) becomes a field error instead of a
-      silent `null`.
+      silent `null`. ([#7](https://github.com/gql-go/graphql/issues/7))
 - [ ] Scalars can report a serialization error, through a serialize function
-      that returns one.
+      that returns one. ([#8](https://github.com/gql-go/graphql/issues/8))
 - [ ] Strict default resolver: a field it cannot find on the source becomes an
-      error instead of a silent `null`.
+      error instead of a silent `null`. ([#9](https://github.com/gql-go/graphql/issues/9))
 - [ ] Coercion of variables and default values aligned with the current
       specification, including a single value passed to a list argument through
-      a variable.
+      a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
 
 ### 2. Building blocks
 
-- [ ] `extensions` metadata on types, fields and arguments, as in `graphql-js`.
-- [ ] Field middleware: a chain around every resolver, registered on the schema.
-- [ ] Executable custom directives, built on field middleware.
+- [ ] `extensions` metadata on types, fields and arguments, as in `graphql-js`. ([#11](https://github.com/gql-go/graphql/issues/11))
+- [ ] Field middleware: a chain around every resolver, registered on the schema. ([#12](https://github.com/gql-go/graphql/issues/12))
+- [ ] Executable custom directives, built on field middleware. ([#13](https://github.com/gql-go/graphql/issues/13))
 - [ ] Structured errors: first-class `extensions` and a hook to present or mask
-      errors.
+      errors. ([#14](https://github.com/gql-go/graphql/issues/14))
 - [ ] Selection look-ahead: a simple API for a resolver to see which fields were
-      requested below it, enough for an ORM to load only those.
-- [ ] Access to the parent field's arguments from a child resolver.
+      requested below it, enough for an ORM to load only those. ([#15](https://github.com/gql-go/graphql/issues/15))
+- [ ] Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
 - [ ] Custom validation rules in `Do`, so adding a rule no longer means
-      rewriting the parse-validate-execute pipeline.
+      rewriting the parse-validate-execute pipeline. ([#17](https://github.com/gql-go/graphql/issues/17))
 
 ### 3. Security
 
-- [ ] Parser limits: maximum tokens and nesting depth.
-- [ ] Validation limits: a cap on reported errors.
-- [ ] Ready-made rules: maximum depth, maximum aliases, disable introspection.
-- [ ] Query cost analysis, with a cost per field.
+- [ ] Parser limits: maximum tokens and nesting depth. ([#18](https://github.com/gql-go/graphql/issues/18))
+- [ ] Validation limits: a cap on reported errors. ([#19](https://github.com/gql-go/graphql/issues/19))
+- [ ] Ready-made rules: maximum depth, maximum aliases, disable introspection. ([#20](https://github.com/gql-go/graphql/issues/20))
+- [ ] Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
 - [ ] Persisted and trusted documents: execute only operations registered in
-      advance, identified by hash.
+      advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
 
 ### 4. Specification catch-up
 
 October 2021 edition:
 
-- [ ] Interfaces implementing interfaces.
-- [ ] Repeatable directives.
-- [ ] `@specifiedBy` on custom scalars.
-- [ ] Description on the schema definition.
+- [ ] Interfaces implementing interfaces. ([#23](https://github.com/gql-go/graphql/issues/23))
+- [ ] Repeatable directives. ([#24](https://github.com/gql-go/graphql/issues/24))
+- [ ] `@specifiedBy` on custom scalars. ([#25](https://github.com/gql-go/graphql/issues/25))
+- [ ] Description on the schema definition. ([#26](https://github.com/gql-go/graphql/issues/26))
 
 September 2025 edition:
 
-- [ ] `@oneOf` input objects.
-- [ ] `@deprecated` on arguments and input fields.
-- [ ] Schema coordinates.
-- [ ] Descriptions on executable documents.
-- [ ] Full Unicode support in the lexer.
+- [ ] `@oneOf` input objects. ([#27](https://github.com/gql-go/graphql/issues/27))
+- [ ] `@deprecated` on arguments and input fields. ([#28](https://github.com/gql-go/graphql/issues/28))
+- [ ] Schema coordinates. ([#29](https://github.com/gql-go/graphql/issues/29))
+- [ ] Descriptions on executable documents. ([#30](https://github.com/gql-go/graphql/issues/30))
+- [ ] Full Unicode support in the lexer. ([#31](https://github.com/gql-go/graphql/issues/31))
 
 Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
 `includeDeprecated` on arguments and input fields).
 
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
-      protect specification compliance.
+      protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
 
 ### 5. Performance
 
 - [ ] Document cache in `Do`: parse and validate a repeated operation once,
-      building on `PlanCache`.
-- [ ] Batching (DataLoader) dispatched by the executor.
-- [ ] Opt-in parallel execution of sibling fields.
+      building on `PlanCache`. ([#33](https://github.com/gql-go/graphql/issues/33))
+- [ ] Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
+- [ ] Opt-in parallel execution of sibling fields. ([#35](https://github.com/gql-go/graphql/issues/35))
 - [ ] Fewer allocations and less reflection in the default resolver and in list
-      completion.
+      completion. ([#36](https://github.com/gql-go/graphql/issues/36))
 
 ### 6. Go ergonomics
 
 - [ ] Generic helpers: arguments decoded into a typed struct, typed sources,
-      enums bound to a Go type.
+      enums bound to a Go type. ([#37](https://github.com/gql-go/graphql/issues/37))
 - [ ] Built-in `JSON` and `Int64` scalars, and a companion package with common
-      ones (`UUID`, `Decimal`, `Date`).
+      ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - [ ] Optional package to derive object and input types from Go structs and
-      their tags.
+      their tags. ([#39](https://github.com/gql-go/graphql/issues/39))
 
 ### 7. Ecosystem
 
 - [ ] Schema utilities: print a schema as SDL, build a schema from SDL, and
-      detect breaking changes between two schemas.
+      detect breaking changes between two schemas. ([#40](https://github.com/gql-go/graphql/issues/40))
 - [ ] HTTP transport, in [`gql-go/handler`](https://github.com/gql-go/handler):
       the GraphQL over HTTP specification (`application/graphql-response+json`
       and status codes), `graphql-transport-ws`, server-sent events and
-      persisted queries.
-- [ ] Apollo Federation v2 subgraph support.
-- [ ] OpenTelemetry instrumentation.
-- [ ] `@defer` and `@stream`, once the proposal is stable.
+      persisted queries. ([handler#4](https://github.com/gql-go/handler/issues/4))
+- [ ] Apollo Federation v2 subgraph support. ([#41](https://github.com/gql-go/graphql/issues/41))
+- [ ] OpenTelemetry instrumentation. ([#42](https://github.com/gql-go/graphql/issues/42))
+- [ ] `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
 
 ## Contributing
 
