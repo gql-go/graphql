@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"strconv"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -66,10 +67,17 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 		return completeLeafValue(returnType, result)
 	}
 	var completed interface{}
+	var recovered interface{}
 	if !isNullish(result) {
-		completed = completeLeafValue(returnType, result)
+		completed, recovered = completeCheckedLeaf(returnType, result)
 	}
-	message, valid := checkSerialization(returnType, result, completed)
+	var message string
+	valid := false
+	if recovered != nil {
+		message = cannotRepresent(returnType, result)
+	} else {
+		message, valid = checkSerialization(returnType, result, completed)
+	}
 	if valid {
 		return completed
 	}
@@ -92,7 +100,41 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 		err := NewLocatedErrorWithPath(message, FieldASTsToNodeASTs(fp.fieldASTs), path.AsArray())
 		panic(gqlerrors.FormatError(err))
 	}
+	if recovered != nil {
+		// Report mode keeps the lenient response, which is the field error
+		// produced by the panic.
+		panic(recovered)
+	}
 	return completed
+}
+
+// completeCheckedLeaf completes a leaf value and, for the built-in scalars and
+// enums, returns a panic of the serializer (an enum given an unhashable value)
+// instead of letting it unwind. Custom scalars are completed as usual.
+func completeCheckedLeaf(t Leaf, value interface{}) (completed, recovered interface{}) {
+	if !isCheckedLeaf(t) {
+		return completeLeafValue(t, value), nil
+	}
+	defer func() {
+		recovered = recover()
+	}()
+	return completeLeafValue(t, value), nil
+}
+
+func isCheckedLeaf(t Leaf) bool {
+	switch t {
+	case Int, Float, String, Boolean, ID:
+		return true
+	}
+	_, ok := t.(*Enum)
+	return ok
+}
+
+func cannotRepresent(t Leaf, value interface{}) string {
+	if enum, ok := t.(*Enum); ok {
+		return fmt.Sprintf("Enum %q cannot represent value: %s", enum.Name(), inspect(value))
+	}
+	return fmt.Sprintf("%s cannot represent value: %s", t.Name(), inspect(value))
 }
 
 // reportsNaN reports whether a NaN result must reach the leaf checks instead
@@ -137,18 +179,70 @@ func checkSerialization(t Leaf, value, lenient interface{}) (string, bool) {
 			return "", true
 		}
 		if isNullish(lenient) {
-			return fmt.Sprintf("Enum %q cannot represent value: %s", enum.Name(), inspect(value)), false
+			return cannotRepresent(enum, value), false
 		}
 		return "", true
 	}
 	if problem != "" {
 		return problem, false
 	}
-	if isNullish(lenient) {
-		return fmt.Sprintf("%s cannot represent value: %s", t.Name(), inspect(value)), false
+	if isNullish(lenient) || !matchesExpected(t, value, lenient) {
+		return cannotRepresent(t, value), false
 	}
 	return "", true
 }
+
+// matchesExpected reports whether the lenient result of a value that passed the
+// checks is its correct serialization, so that a lenient conversion that
+// differs (a pointer formatted as an address, a named boolean type serialized
+// as false) is reported. It compares typed values to avoid allocations.
+func matchesExpected(t Leaf, value, lenient interface{}) bool {
+	v := indirect(value)
+	switch t {
+	case Int:
+		got, ok := lenient.(int)
+		return ok && got == int(numberOf(v))
+	case Float:
+		got, ok := lenient.(float64)
+		return ok && got == numberOf(v)
+	case Boolean:
+		got, ok := lenient.(bool)
+		if v.Kind() == reflect.Bool {
+			return ok && got == v.Bool()
+		}
+		return ok && got == (numberOf(v) != 0)
+	default: // String and ID
+		got, ok := lenient.(string)
+		if v.Kind() == reflect.String {
+			return ok && got == v.String()
+		}
+		return ok && got == fmt.Sprintf("%v", v.Interface())
+	}
+}
+
+func numberOf(v reflect.Value) float64 {
+	switch v.Kind() {
+	case reflect.Bool:
+		if v.Bool() {
+			return 1
+		}
+		return 0
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return float64(v.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return float64(v.Uint())
+	case reflect.Float32, reflect.Float64:
+		return v.Float()
+	case reflect.String:
+		f, _ := strconv.ParseFloat(v.String(), 64)
+		return f
+	}
+	return 0
+}
+
+// numericString matches the decimal numbers that JavaScript's Number accepts,
+// which graphql-js uses; strconv.ParseFloat also accepts hexadecimal floats.
+var numericString = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 
 func checkInt(value interface{}) string {
 	v := indirect(value)
@@ -170,7 +264,7 @@ func checkInt(value interface{}) string {
 		f = v.Float()
 	case reflect.String:
 		parsed, err := strconv.ParseFloat(v.String(), 64)
-		if err != nil {
+		if err != nil || !numericString.MatchString(v.String()) {
 			return "Int cannot represent non-integer value: " + inspect(value)
 		}
 		f = parsed
@@ -199,7 +293,7 @@ func checkFloat(value interface{}) string {
 		f = v.Float()
 	case reflect.String:
 		parsed, err := strconv.ParseFloat(v.String(), 64)
-		if err != nil {
+		if err != nil || !numericString.MatchString(v.String()) {
 			return "Float cannot represent non numeric value: " + inspect(value)
 		}
 		f = parsed

@@ -20,6 +20,10 @@ var statusEnum = graphql.NewEnum(graphql.EnumConfig{
 
 type myInt int
 
+type flag bool
+
+var pointedSeven = 7
+
 type recorder struct {
 	mu     sync.Mutex
 	errors []graphql.SerializationError
@@ -83,6 +87,13 @@ var invalidLeafValues = []struct {
 	{"ID/fraction", graphql.ID, 1.5, `ID cannot represent value: 1.5`},
 	{"ID/boolean", graphql.ID, true, `ID cannot represent value: true`},
 	{"Enum/unknown value", statusEnum, "archived", `Enum "Status" cannot represent value: "archived"`},
+	{"Enum/unhashable value", statusEnum, []int{1}, `Enum "Status" cannot represent value: [1]`},
+	{"Int/hexadecimal float string", graphql.Int, "0x1p2", `Int cannot represent non-integer value: "0x1p2"`},
+	{"Float/hexadecimal float string", graphql.Float, "0x1p2", `Float cannot represent non numeric value: "0x1p2"`},
+	{"String/pointer to int", graphql.String, &pointedSeven, `String cannot represent value: 7`},
+	{"ID/pointer to int", graphql.ID, &pointedSeven, `ID cannot represent value: 7`},
+	{"Boolean/named type", graphql.Boolean, flag(true), `Boolean cannot represent value: true`},
+	{"Boolean/uintptr", graphql.Boolean, uintptr(1), `Boolean cannot represent value: 1`},
 }
 
 func TestSerializationStrictReportsFieldErrors(t *testing.T) {
