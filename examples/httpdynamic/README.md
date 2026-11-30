@@ -6,7 +6,7 @@ Basically, if we have `data.json` like this:
       { "id": "3", "name": "Nick" }
     ]
 
-... and `go run main.go`, we can query records:
+... and `go run .`, we can query records:
 
 	$ curl -g 'http://localhost:8080/graphql?query={user(name:"Dan"){id}}'
 	{"data":{"user":{"id":"1"}}}
@@ -19,7 +19,8 @@ Basically, if we have `data.json` like this:
       { "id": "3", "name": "Nick" }
     ]
 
-... and kick the server:
+... and kick the server (not available on Windows, which has no SIGUSR1; restart
+the server there instead):
 
     kill -SIGUSR1 52114
 
