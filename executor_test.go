@@ -2105,20 +2105,20 @@ func TestThunkErrorsAreHandledCorrectly(t *testing.T) {
 func assertJSON(t *testing.T, expected string, actual interface{}) {
 	var e interface{}
 	if err := json.Unmarshal([]byte(expected), &e); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 	aJSON, err := json.MarshalIndent(actual, "", "  ")
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 	var a interface{}
 	if err := json.Unmarshal(aJSON, &a); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(e, a) {
 		eNormalizedJSON, err := json.MarshalIndent(e, "", "  ")
 		if err != nil {
-			t.Fatalf(err.Error())
+			t.Fatal(err)
 		}
 		t.Fatalf("Expected JSON:\n\n%v\n\nActual JSON:\n\n%v", string(eNormalizedJSON), string(aJSON))
 	}
