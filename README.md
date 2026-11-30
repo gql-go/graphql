@@ -118,6 +118,35 @@ If you cannot upgrade Go yet, stay on `v0.9.x`: it builds with Go 1.21 and
 receives security fixes until Go 1.27 reaches end of support, expected in August
 2027.
 
+### Invalid values: report, then fail
+
+By default, a value that cannot be serialized to its type keeps the original
+behaviour: `"12.50"` returned for an `Int` field becomes `12`, and an unknown
+enum value or an `Int` outside 32 bits becomes `null`, with no error. The
+`Serialization` option of the schema changes that for the built-in scalars and
+enums:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query: queryType,
+	Serialization: graphql.SerializationConfig{
+		Mode: graphql.SerializationReport,
+		OnInvalidValue: func(ctx context.Context, e graphql.SerializationError) {
+			log.Printf("%s.%s at %v: %s", e.ParentType, e.FieldName, e.Path, e.Message)
+		},
+	},
+})
+```
+
+- `SerializationReport` returns the same result as today and calls
+  `OnInvalidValue` for every invalid value, so you can find them in production
+  without affecting clients.
+- `SerializationStrict` turns each invalid value into a field error, as the
+  GraphQL specification requires (for example
+  `Int cannot represent non-integer value: "12.50"`).
+
+Once the report is clean, switch to strict. Custom scalars are not checked.
+
 ## What is supported today
 
 - **Operations:** queries, mutations and subscriptions (`Do`, `Execute`,
@@ -152,7 +181,7 @@ shows what is free to pick up and what is in progress.
 ### 1. Correctness
 
 - [ ] Distinguish an explicit `null` argument from an omitted one. ([#6](https://github.com/gql-go/graphql/issues/6))
-- [ ] Strict serialization: an enum or scalar value that cannot be serialized
+- [x] Strict serialization: an enum or scalar value that cannot be serialized
       (including an `Int` outside 32 bits) becomes a field error instead of a
       silent `null`. ([#7](https://github.com/gql-go/graphql/issues/7))
 - [ ] Scalars can report a serialization error, through a serialize function
