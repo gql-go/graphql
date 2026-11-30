@@ -181,3 +181,44 @@ func TestResultErrorsJoinedFromDo(t *testing.T) {
 		t.Fatal("expected errors.As to match gqlerrors.FormattedError")
 	}
 }
+
+func TestResultErrorsJoinedNestedErrors(t *testing.T) {
+	leaf := &codedError{code: "E_LEAF", msg: "leaf"}
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"pointer", &gqlerrors.Error{Message: "outer", OriginalError: &gqlerrors.Error{Message: "inner", OriginalError: leaf}}},
+		{"value", &gqlerrors.Error{Message: "outer", OriginalError: gqlerrors.Error{Message: "inner", OriginalError: leaf}}},
+		{"formatted", &gqlerrors.Error{Message: "outer", OriginalError: gqlerrors.FormatError(&gqlerrors.Error{Message: "inner", OriginalError: leaf})}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := graphql.Result{Errors: gqlerrors.FormatErrors(tc.err)}
+			err := r.ErrorsJoined()
+			if !errors.Is(err, leaf) {
+				t.Fatalf("expected errors.Is to reach the nested error, got: %v", err)
+			}
+			var gotCoded *codedError
+			if !errors.As(err, &gotCoded) || gotCoded.code != "E_LEAF" {
+				t.Fatalf("expected errors.As to reach the nested *codedError, got: %+v", gotCoded)
+			}
+			var gotGQLErr *gqlerrors.Error
+			if !errors.As(err, &gotGQLErr) || gotGQLErr.Message != "outer" {
+				t.Fatalf("expected errors.As to match the outer *gqlerrors.Error, got: %+v", gotGQLErr)
+			}
+		})
+	}
+}
+
+func TestResultErrorsJoinedNilOriginalError(t *testing.T) {
+	var nilErr *gqlerrors.Error
+	r := graphql.Result{Errors: gqlerrors.FormatErrors(&gqlerrors.Error{Message: "outer", OriginalError: nilErr})}
+	err := r.ErrorsJoined()
+	if err == nil || err.Error() != "outer" {
+		t.Fatalf("unexpected joined error: %v", err)
+	}
+	if errors.Is(err, errors.New("outer")) {
+		t.Fatal("did not expect errors.Is to match an unrelated error")
+	}
+}
