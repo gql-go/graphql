@@ -18,3 +18,24 @@ jobs:
       - uses: golang/govulncheck-action@v1
         with:
           go-version-input: stable
+
+  supported-lines:
+    # Older lines that still receive security fixes (see the security policy).
+    # Remove a branch from the list when its support period ends.
+    name: govulncheck ${{ matrix.ref }}
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [release-0.9]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: golang/govulncheck-action@v1
+        with:
+          repo-checkout: false
+          # The stable toolchain: the old line's code and dependencies are what
+          # can be fixed here, not the standard library of an unsupported Go.
+          go-version-input: stable
