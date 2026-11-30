@@ -21,6 +21,12 @@ new behaviour is enabled through configuration.
   {{< card link="migrating" title="Migrating from graphql-go" icon="switch-horizontal" subtitle="Move from graphql-go/graphql: what changes, what stays the same and what is new." >}}
 {{< /cards >}}
 
+## Schema
+
+{{< cards >}}
+  {{< card link="schema/objects-and-fields" title="Objects and fields" icon="cube" subtitle="Object types, fields, arguments, lists and non-null, and types that refer to each other." >}}
+{{< /cards >}}
+
 ## Where to find what
 
 These guides explain how to use the library. The details of each type and

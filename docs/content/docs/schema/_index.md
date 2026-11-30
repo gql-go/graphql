@@ -1,0 +1,27 @@
+---
+title: Schema
+weight: 3
+---
+
+A schema describes what clients can ask for. In this library it is built in Go
+code: each GraphQL type is a value created with a constructor, and
+`graphql.NewSchema` checks them and ties them to the root operation types.
+
+| Kind         | Constructor             | Used for |
+|--------------|-------------------------|----------|
+| Object       | `graphql.NewObject`     | Named sets of fields, and the `Query`, `Mutation` and `Subscription` roots. |
+| Interface    | `graphql.NewInterface`  | Fields shared by several object types. |
+| Union        | `graphql.NewUnion`      | A value that is one of several object types. |
+| Enum         | `graphql.NewEnum`       | A fixed set of values. |
+| Input object | `graphql.NewInputObject`| Structured arguments. |
+| Scalar       | `graphql.NewScalar`     | Leaf values. `Int`, `Float`, `String`, `Boolean`, `ID` and `DateTime` are built in. |
+| List         | `graphql.NewList`       | A list of another type. |
+| Non-null     | `graphql.NewNonNull`    | A type that is never `null`. |
+
+The guides in this section explain each kind. Until a kind has its guide, the
+[API reference](https://pkg.go.dev/github.com/gql-go/graphql) documents its
+constructor and configuration.
+
+{{< cards >}}
+  {{< card link="objects-and-fields" title="Objects and fields" icon="cube" subtitle="Object types, fields, arguments, lists and non-null, types that refer to each other, and the schema." >}}
+{{< /cards >}}

@@ -45,7 +45,7 @@ params:
     title="Code-first schemas"
     subtitle="Objects, interfaces, unions, enums, input objects and custom scalars, defined in Go code."
     style="background: radial-gradient(ellipse at 50% 80%,rgba(142,53,254,0.15),hsla(0,0%,100%,0));"
-    link="docs/getting-started" >}}
+    link="docs/schema" >}}
   {{< hextra/feature-card
     icon="lightning-bolt"
     title="Queries, mutations and subscriptions"
