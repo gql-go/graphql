@@ -178,8 +178,9 @@ how to use the library and link there instead of repeating signatures.
   request. A feature added after `v0.9.0` is marked with the version that
   introduced it.
 - Preview with `hugo server` from `docs/` (Hugo extended, the version in
-  `.github/workflows/docs.yml`, and Go). The build fails on warnings and broken
-  internal links.
+  `.github/workflows/docs.yml`, and Go). The build fails on warnings and on
+  broken `ref` and `relref` links; plain Markdown links are not checked, so
+  link to other pages with `relref`.
 - Update the theme with `hugo mod get -u` from `docs/`, not `go mod tidy`:
   no Go code imports the theme, so tidy removes it.
 
