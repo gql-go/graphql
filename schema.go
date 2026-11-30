@@ -7,6 +7,10 @@ type SchemaConfig struct {
 	Types        []Type
 	Directives   []*Directive
 	Extensions   []Extension
+
+	// Serialization configures how values that cannot be serialized to the
+	// built-in scalars or to enums are handled. The default is lenient.
+	Serialization SerializationConfig
 }
 
 type TypeMap map[string]Type
@@ -41,6 +45,7 @@ type Schema struct {
 	implementations  map[string][]*Object
 	possibleTypeMap  map[string]map[string]bool
 	extensions       []Extension
+	serialization    *SerializationConfig
 }
 
 func NewSchema(config SchemaConfig) (Schema, error) {
@@ -138,6 +143,10 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	// Add extensions from config
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
+	}
+	if config.Serialization.Mode != SerializationLenient {
+		serialization := config.Serialization
+		schema.serialization = &serialization
 	}
 
 	return schema, nil

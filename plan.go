@@ -797,17 +797,17 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		}
 		return completed
 	}
-	if isNullish(result) {
+	if isNullish(result) && !reportsNaN(eCtx, returnType, result) {
 		return nil
 	}
 	if rt, ok := returnType.(*List); ok {
 		return completePlannedListValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Scalar); ok {
-		return completeLeafValue(rt, result)
+		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Enum); ok {
-		return completeLeafValue(rt, result)
+		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Union); ok {
 		return completePlannedAbstractValue(eCtx, rt, fp, info, path, result)
