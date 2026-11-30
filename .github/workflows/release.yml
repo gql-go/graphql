@@ -91,6 +91,19 @@ jobs:
             gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$VERSION"
           fi
 
+      - name: Remind to announce a minor release
+        if: endsWith(inputs.version, '.0')
+        run: |
+          title="$GITHUB_REPOSITORY $VERSION released"
+          body="Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$VERSION"
+          url="https://github.com/gql-go/.github/discussions/new?category=announcements&title=$(jq -rn --arg s "$title" '$s|@uri')&body=$(jq -rn --arg s "$body" '$s|@uri')"
+          {
+            echo "## Announce this release"
+            echo
+            echo "$VERSION is a minor release. [Open the announcement]($url), add a sentence on what matters most in this version, and publish it."
+          } >>"$GITHUB_STEP_SUMMARY"
+          echo "::notice::Minor release: announce it in Discussions. The link is in the run summary."
+
       - name: Warm the Go module proxy and checksum database
         run: |
           module="github.com/$GITHUB_REPOSITORY"
