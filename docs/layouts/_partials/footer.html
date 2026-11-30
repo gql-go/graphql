@@ -2,7 +2,9 @@
 <footer class="hextra-footer hx:bg-gray-100 hx:pb-[env(safe-area-inset-bottom)] hx:dark:bg-neutral-900 hx:print:bg-transparent">
   <div class="gql-footer hextra-max-footer-width hx:mx-auto hx:text-gray-600 hx:dark:text-gray-400">
     <div class="gql-footer-credits">
-      {{- with (T "copyright") }}<span>{{ . | markdownify }}</span>{{ end -}}
+      {{- if site.Params.footer.displayCopyright -}}
+        {{- with (T "copyright") }}<span>{{ . | markdownify }}</span>{{ end -}}
+      {{- end -}}
       {{- if (site.Params.footer.displayPoweredBy | default true) -}}
         <span>Site built with <a href="https://github.com/imfing/hextra" target="_blank" rel="noopener noreferrer">Hextra</a>.</span>
       {{- end -}}
