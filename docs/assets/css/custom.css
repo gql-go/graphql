@@ -1,0 +1,11 @@
+/* Primary colour taken from the GraphQL logo held by the gopher. */
+:root {
+  --primary-hue: 320deg;
+  --primary-saturation: 85%;
+  --primary-lightness: 50%;
+}
+
+/* Let feature card subtitles wrap instead of being cut at three lines. */
+.hx\:line-clamp-3.hextra-card-subtitle {
+  -webkit-line-clamp: 30;
+}
