@@ -112,23 +112,40 @@ Until there is a hook for it ([#14](https://github.com/gql-go/graphql/issues/14)
 execution and before writing the response:
 
 ```go
-// maskInternal keeps the messages of errors meant for clients and replaces
-// the others, which may reveal internal details, after logging them.
+// maskInternal rewrites the errors of a result before it is sent. A client
+// error keeps only its own message and code; an error in the client's
+// document is kept; every other error becomes "internal error", without
+// extensions, after being logged.
 func maskInternal(result *graphql.Result) {
 	for i, e := range result.Errors {
 		var coded *CodedError
-		if errors.As(cause(e), &coded) || e.Path == nil {
-			continue // a client error, or a syntax or validation error
+		switch {
+		case errors.As(cause(e), &coded):
+			// Drop the messages of any errors that wrap it.
+			result.Errors[i].Message = coded.Message
+			result.Errors[i].Extensions = coded.Extensions()
+		case e.Path == nil && len(e.Locations) > 0:
+			// A syntax, validation or variable error.
+		default:
+			log.Printf("internal error at %v: %v", e.Path, e.Message)
+			result.Errors[i].Message = "internal error"
+			result.Errors[i].Extensions = nil
 		}
-		log.Printf("internal error at %v: %v", e.Path, e.Message)
-		result.Errors[i].Message = "internal error"
 	}
 }
 ```
 
-Errors meant for clients keep their message and code; the others become
-`internal error`, and the real message goes to your logs. Syntax and validation
-errors have no path, and are kept, since they describe the client's document.
+The helper applies three rules:
+
+- **Client errors** keep only the `CodedError`'s own message and code. When a
+  resolver wraps one, for example `fmt.Errorf("query reviews on replica-3: %w",
+  err)`, the wrapper's message is dropped and the code, which wrapping would
+  otherwise lose, is restored.
+- **Errors in the client's document**, which have no path but a location in the
+  document (syntax, validation and variable errors), are kept.
+- **Everything else** becomes `internal error`, without extensions, and the real
+  message goes to your logs. That includes errors without a location, such as a
+  cancelled context or a panic in an extension's hook.
 
 ## Building errors
 
@@ -200,6 +217,13 @@ func newSchema() (graphql.Schema, error) {
 					return map[string]interface{}{"title": title}, nil
 				},
 			},
+			"reviews": &graphql.Field{
+				Type: graphql.NewList(graphql.String),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					err := &CodedError{Code: "UNAVAILABLE", Message: "reviews are unavailable"}
+					return nil, fmt.Errorf("query reviews on replica-3: %w", err)
+				},
+			},
 			"bestsellers": &graphql.Field{
 				Type: graphql.NewList(graphql.String),
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
@@ -220,16 +244,25 @@ func cause(e gqlerrors.FormattedError) error {
 	return e.OriginalError()
 }
 
-// maskInternal keeps the messages of errors meant for clients and replaces
-// the others, which may reveal internal details, after logging them.
+// maskInternal rewrites the errors of a result before it is sent. A client
+// error keeps only its own message and code; an error in the client's
+// document is kept; every other error becomes "internal error", without
+// extensions, after being logged.
 func maskInternal(result *graphql.Result) {
 	for i, e := range result.Errors {
 		var coded *CodedError
-		if errors.As(cause(e), &coded) || e.Path == nil {
-			continue // a client error, or a syntax or validation error
+		switch {
+		case errors.As(cause(e), &coded):
+			// Drop the messages of any errors that wrap it.
+			result.Errors[i].Message = coded.Message
+			result.Errors[i].Extensions = coded.Extensions()
+		case e.Path == nil && len(e.Locations) > 0:
+			// A syntax, validation or variable error.
+		default:
+			log.Printf("internal error at %v: %v", e.Path, e.Message)
+			result.Errors[i].Message = "internal error"
+			result.Errors[i].Extensions = nil
 		}
-		log.Printf("internal error at %v: %v", e.Path, e.Message)
-		result.Errors[i].Message = "internal error"
 	}
 }
 
@@ -242,6 +275,7 @@ func main() {
 	query := `{
   found: book(id: "1") { title sales }
   missing: book(id: "9") { title }
+  reviews
   bestsellers
 }`
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
@@ -274,7 +308,8 @@ database down: true
       "sales": null,
       "title": "A Wizard of Earthsea"
     },
-    "missing": null
+    "missing": null,
+    "reviews": null
   },
   "errors": [
     {
@@ -309,10 +344,25 @@ database down: true
       }
     },
     {
-      "message": "internal error",
+      "message": "reviews are unavailable",
       "locations": [
         {
           "line": 4,
+          "column": 3
+        }
+      ],
+      "path": [
+        "reviews"
+      ],
+      "extensions": {
+        "code": "UNAVAILABLE"
+      }
+    },
+    {
+      "message": "internal error",
+      "locations": [
+        {
+          "line": 5,
           "column": 3
         }
       ],
