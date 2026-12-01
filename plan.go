@@ -93,8 +93,8 @@ type argPlan struct {
 	// goal is for the common literal-args case to skip it.
 	hasVariables bool
 
-	// fieldDefArgs / argASTs are kept for the dynamic fallback path;
-	// nil when hasVariables is false.
+	// fieldDefArgs / argASTs are kept for the dynamic fallback path, for
+	// the report and spec coercion modes.
 	fieldDefArgs []*Argument
 	argASTs      []*ast.Argument
 }
@@ -424,9 +424,9 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 	// no variable refs.
 	static := getArgumentValues(argDefs, argASTs, nil)
 	if len(static) == 0 {
-		return argPlan{}
+		static = nil
 	}
-	return argPlan{static: static}
+	return argPlan{static: static, fieldDefArgs: argDefs, argASTs: argASTs}
 }
 
 // astHasVariables walks the argument AST tree looking for any
@@ -641,6 +641,7 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			VariableValues: variableValues,
 			Context:        ctx,
 			plan:           plan,
+			rawVariables:   p.Args,
 		}
 
 		data := executePlannedSelection(eCtx, plan.root, p.Root, plan.rootType, nil)
@@ -739,6 +740,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	default:
 		args = map[string]interface{}{}
 	}
+	args = resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
 
 	info := ResolveInfo{
 		FieldName:      fp.fieldName,
@@ -771,6 +773,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		Args:    args,
 		Info:    info,
 		Context: eCtx.Context,
+		exec:    eCtx,
 	})
 
 	if resolveFieldFinishFn != nil {

@@ -579,6 +579,10 @@ type ResolveParams struct {
 	// It is commonly
 	// used to represent an authenticated user, or request-specific caches.
 	Context context.Context
+
+	// exec lets ArgumentState read the variables as sent; it is nil on a
+	// ResolveParams built outside execution.
+	exec *executionContext
 }
 
 type FieldResolveFn func(p ResolveParams) (interface{}, error)
