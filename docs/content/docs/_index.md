@@ -54,6 +54,7 @@ new behaviour is enabled through configuration.
 
 {{< cards >}}
   {{< card link="subscriptions" title="Subscriptions" icon="rss" subtitle="Subscription fields, running them with Subscribe, producing events, and ending them cleanly." >}}
+  {{< card link="validation" title="Validation" icon="shield-check" subtitle="The specified rules, validating documents yourself, and writing and adding rules such as a depth limit." >}}
 {{< /cards >}}
 
 ## Where to find what
