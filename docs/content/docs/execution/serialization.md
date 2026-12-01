@@ -73,8 +73,10 @@ use.
 ## Moving to strict mode
 
 Strict mode can change responses that clients accept today, as the table above
-shows: dates change format, and values that came out as `null` or truncated
-come out right. To switch without surprises:
+shows: dates change format, some values that came out as `null` come out right
+(a valid `sql.NullInt64`), and values that lenient mode truncated or dropped
+(`"12.50"` or an out-of-range number for `Int`) become field errors. To switch
+without surprises:
 
 1. Run with `SerializationReport`. Responses do not change.
 2. Collect the events. `invalid` ones point at resolvers that return a value of
