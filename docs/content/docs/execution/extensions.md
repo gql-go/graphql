@@ -47,7 +47,10 @@ returned by `ExecutionDidStart` reaches the resolvers as `p.Context`
 [#142](https://github.com/gql-go/graphql/issues/142)). `graphql.Execute` runs a
 parsed document, so it calls only `ExecutionDidStart`, `ResolveFieldDidStart`
 and `GetResult`; that makes `ExecutionDidStart` the place to set up per-request
-state that should work with both:
+state that should work with both. `GetResult` receives the context returned by
+`ExecutionDidStart`, without what `ResolveFieldDidStart` added, so keep values
+that `GetResult` reads in a structure created at execution start, as the trace
+below is:
 
 ```go
 // ExecutionDidStart creates the request's trace, so the extension works with
@@ -106,7 +109,9 @@ func (Tracing) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveIn
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.fields = append(t.fields, FieldTiming{
-			Path:     pathString(info.Path),
+			Path: pathString(info.Path),
+			// Rounded so that the output of this example is the same on
+			// every run; keep the full precision in real code.
 			Duration: time.Since(start).Round(10 * time.Millisecond).String(),
 		})
 	}
@@ -124,6 +129,10 @@ that is the function the executor calls later, so the measured time covers
 starting the work, not waiting for it. Fields without a resolver are timed too,
 since the default resolver runs for them.
 
+When a resolver panics, the executor recovers the panic outside the call, and
+the finish function is not called: the field is missing from the trace. Do not
+rely on the finish function to release what `ResolveFieldDidStart` acquired.
+
 ## Hook failures
 
 A panic in a hook is recovered and reported as an error named after the
@@ -132,7 +141,7 @@ have no location or path.
 
 | Hook that panics | Effect |
 |------------------|--------|
-| `Init`, `ParseDidStart`, `ValidationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops: `data` is `null` and the error is the only one. |
+| `Init`, `ParseDidStart`, `ValidationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. |
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
 | `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
 
@@ -245,7 +254,9 @@ func (Tracing) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveIn
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		t.fields = append(t.fields, FieldTiming{
-			Path:     pathString(info.Path),
+			Path: pathString(info.Path),
+			// Rounded so that the output of this example is the same on
+			// every run; keep the full precision in real code.
 			Duration: time.Since(start).Round(10 * time.Millisecond).String(),
 		})
 	}
