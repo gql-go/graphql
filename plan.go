@@ -41,7 +41,7 @@ type Plan struct {
 	// otherwise each combination of their values gets its own variant,
 	// planned on first use, so the directives are constants inside it.
 	directiveVars []string
-	variantsMu    sync.Mutex
+	variantsMu    sync.RWMutex
 	variants      map[string]*selectionPlan
 
 	// abstractMu guards lazy population of fieldPlan.abstractAlternatives,
@@ -179,13 +179,24 @@ func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
 		return p.root
 	}
 	key := variantKey(p.directiveVars, vars)
-	p.variantsMu.Lock()
-	defer p.variantsMu.Unlock()
-	if root, ok := p.variants[key]; ok {
+	p.variantsMu.RLock()
+	root, ok := p.variants[key]
+	full := len(p.variants) >= maxPlanVariants
+	p.variantsMu.RUnlock()
+	if ok {
 		return root
 	}
-	root := p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars)
-	if len(p.variants) < maxPlanVariants {
+	// Plan outside the lock, so that requests for stored variants never
+	// wait for a new one. Concurrent first requests may plan the same
+	// variant twice; the plans are equivalent and the first one stored is
+	// kept.
+	root = p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars)
+	if full {
+		return root
+	}
+	p.variantsMu.Lock()
+	defer p.variantsMu.Unlock()
+	if _, stored := p.variants[key]; !stored && len(p.variants) < maxPlanVariants {
 		if p.variants == nil {
 			p.variants = map[string]*selectionPlan{}
 		}

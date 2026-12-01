@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -48,6 +49,12 @@ func skipMergeSchema(t *testing.T) graphql.Schema {
 				Type: graphql.Int,
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					return len(p.Info.FieldASTs), nil
+				},
+			},
+			"broken": &graphql.Field{
+				Type: graphql.String,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return nil, errors.New("broken")
 				},
 			},
 			"author": &graphql.Field{
@@ -504,4 +511,72 @@ func TestPlanQueryDirectivesWithoutValidation(t *testing.T) {
 			t.Errorf("got %v, want an error", r.Data)
 		}
 	})
+}
+
+// TestPlannedErrorLocationsFollowIncludedSelections checks that a field
+// error points at the selections the request includes.
+func TestPlannedErrorLocationsFollowIncludedSelections(t *testing.T) {
+	schema := skipMergeSchema(t)
+	query := `query ($show: Boolean!) { book { broken @include(if: $show) broken } }`
+	first := strings.Index(query, "broken") + 1
+	second := strings.LastIndex(query, "broken") + 1
+	for show, want := range map[bool][]int{true: {first, second}, false: {second}} {
+		r := graphql.Do(graphql.Params{
+			Schema:         schema,
+			RequestString:  query,
+			VariableValues: map[string]interface{}{"show": show},
+		})
+		if len(r.Errors) != 1 {
+			t.Fatalf("show=%v: got errors %v, want one", show, r.Errors)
+		}
+		var got []int
+		for _, loc := range r.Errors[0].Locations {
+			got = append(got, loc.Column)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("show=%v: got columns %v, want %v", show, got, want)
+		}
+	}
+}
+
+// TestPlanVariantsConcurrently plans and stores variants from many
+// goroutines at once, beyond the number a plan keeps; under -race it checks
+// the variant store.
+func TestPlanVariantsConcurrently(t *testing.T) {
+	schema := skipMergeSchema(t)
+	query := `query ($a: Boolean!, $b: Boolean!, $c: Boolean!, $d: Boolean!, $e: Boolean!, $f: Boolean!) {
+		book { title @include(if: $a) pages @include(if: $b) asts @include(if: $c) asts @include(if: $d) author @include(if: $e) { name } title @skip(if: $f) }
+	}`
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	pr := cache.Get(&schema, query, "")
+	if len(pr.Errors) > 0 {
+		t.Fatal(pr.Errors)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan string, 256)
+	for i := 0; i < 256; i++ {
+		mask := i % 64
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			on := func(bit int) bool { return mask&(1<<bit) != 0 }
+			r := graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{
+				Schema: schema,
+				Args: map[string]interface{}{
+					"a": on(0), "b": on(1), "c": on(2), "d": on(3), "e": on(4), "f": on(5),
+				},
+			})
+			book, _ := r.Data.(map[string]interface{})["book"].(map[string]interface{})
+			_, hasTitle := book["title"]
+			_, hasPages := book["pages"]
+			if len(r.Errors) > 0 || hasTitle != (on(0) || !on(5)) || hasPages != on(1) {
+				errs <- fmt.Sprintf("mask %06b: got %v %v", mask, r.Data, r.Errors)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
 }
