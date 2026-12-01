@@ -191,7 +191,10 @@ Everything below is planned as an additive, backward-compatible change. The orde
 inside each group is the intended priority; it will change with feedback. Each
 item links to its issue: comment there if it matters to you or before starting
 work on it. The [Roadmap project](https://github.com/orgs/gql-go/projects/1)
-shows what is free to pick up and what is in progress.
+shows what is free to pick up and what is in progress. Bugs are not listed here:
+they are issues with the
+[`bug` label](https://github.com/gql-go/graphql/issues?q=is%3Aissue+is%3Aopen+label%3Abug),
+fixed in patch releases.
 
 ### 1. Correctness
 
@@ -206,6 +209,10 @@ shows what is free to pick up and what is in progress.
 - [ ] Coercion of variables and default values aligned with the current
       specification, including a single value passed to a list argument through
       a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
+- [ ] Enum serialization that recognizes a value of another Go type with the
+      same underlying value, in report and strict modes. ([#88](https://github.com/gql-go/graphql/issues/88))
+- [ ] Mutation fields whose resolvers return a function run serially, in
+      document order, as the specification requires. ([#102](https://github.com/gql-go/graphql/issues/102))
 
 ### 2. Building blocks
 
@@ -219,6 +226,8 @@ shows what is free to pick up and what is in progress.
 - [ ] Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
 - [ ] Custom validation rules in `Do`, so adding a rule no longer means
       rewriting the parse-validate-execute pipeline. ([#17](https://github.com/gql-go/graphql/issues/17))
+- [ ] A hook to observe panics recovered in resolvers, for logging, metrics and
+      crash reporting. ([#67](https://github.com/gql-go/graphql/issues/67))
 
 ### 3. Security
 
@@ -228,6 +237,9 @@ shows what is free to pick up and what is in progress.
 - [ ] Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
 - [ ] Persisted and trusted documents: execute only operations registered in
       advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
+- [ ] An option to keep panic details out of the errors sent to clients. ([#73](https://github.com/gql-go/graphql/issues/73))
+- [ ] An option to disable field suggestions in validation errors. ([#74](https://github.com/gql-go/graphql/issues/74))
+- [ ] Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
 
 ### 4. Specification catch-up
 
@@ -249,6 +261,15 @@ September 2025 edition:
 Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
 `includeDeprecated` on arguments and input fields).
 
+Divergences from the specification:
+
+- [ ] Non-null arguments and input fields that have a default value are optional. ([#59](https://github.com/gql-go/graphql/issues/59))
+- [ ] Union definitions without members, and type definitions without a field
+      list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
+- [ ] `NewSchema` checks that arguments and input fields use input types and
+      that fields use output types. ([#101](https://github.com/gql-go/graphql/issues/101))
+- [ ] Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
+
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
       protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
 
@@ -260,15 +281,25 @@ Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
 - [ ] Opt-in parallel execution of sibling fields. ([#35](https://github.com/gql-go/graphql/issues/35))
 - [ ] Fewer allocations and less reflection in the default resolver and in list
       completion. ([#36](https://github.com/gql-go/graphql/issues/36))
+- [ ] `ResolveInfo` kept off the heap in the planned executor. ([#121](https://github.com/gql-go/graphql/issues/121))
+- [ ] Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
+- [ ] `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 
 ### 6. Go ergonomics
 
+- [x] `Result.ErrorsJoined`: the errors of a result as one `error`, for
+      `errors.Is` and `errors.As`. ([#71](https://github.com/gql-go/graphql/issues/71))
 - [ ] Generic helpers: arguments decoded into a typed struct, typed sources,
       enums bound to a Go type. ([#37](https://github.com/gql-go/graphql/issues/37))
 - [ ] Built-in `JSON` and `Int64` scalars, and a companion package with common
       ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - [ ] Optional package to derive object and input types from Go structs and
       their tags. ([#39](https://github.com/gql-go/graphql/issues/39))
+- [ ] An option for the default resolver to find fields promoted from embedded
+      structs. ([#68](https://github.com/gql-go/graphql/issues/68))
+- [ ] An option to serialize values that implement `encoding.TextMarshaler`
+      through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
+- [ ] Any value as the root in `Do`, not only a map. ([#70](https://github.com/gql-go/graphql/issues/70))
 
 ### 7. Ecosystem
 
@@ -287,8 +318,10 @@ Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
 - [ ] Guides on the [documentation site](https://gql-go.github.io/graphql/) for
       every part of the library. Getting started, migration from
       `graphql-go/graphql` and the schema are published; resolvers, execution,
-      subscriptions, validation, query plans and language tools follow.
-      ([#93](https://github.com/gql-go/graphql/issues/93))
+      subscriptions ([#76](https://github.com/gql-go/graphql/issues/76)), validation, query plans and language tools
+      follow. ([#93](https://github.com/gql-go/graphql/issues/93))
+- [ ] Doc comments for every exported symbol, and Go examples instead of the
+      JavaScript ones in `definition.go`. ([#46](https://github.com/gql-go/graphql/issues/46), [#45](https://github.com/gql-go/graphql/issues/45))
 
 ## Contributing
 
