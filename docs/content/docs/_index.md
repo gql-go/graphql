@@ -27,6 +27,7 @@ new behaviour is enabled through configuration.
   {{< card link="schema/objects-and-fields" title="Objects and fields" icon="cube" subtitle="Object types, fields, arguments, lists and non-null, and types that refer to each other." >}}
   {{< card link="schema/interfaces-and-unions" title="Interfaces and unions" icon="collection" subtitle="Abstract types, ResolveType and IsTypeOf, and querying them with fragments." >}}
   {{< card link="schema/enums" title="Enums" icon="view-list" subtitle="Named values mapped to Go values, in fields and arguments." >}}
+  {{< card link="schema/input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments for mutations, from literals and variables." >}}
 {{< /cards >}}
 
 ## Where to find what
