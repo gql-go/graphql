@@ -38,6 +38,7 @@ new behaviour is enabled through configuration.
   {{< card link="resolvers/resolve-functions" title="Resolve functions" icon="code" subtitle="ResolveParams and ResolveInfo, return values, errors and panics, and testing resolvers." >}}
   {{< card link="resolvers/default-resolver" title="Default resolver" icon="switch-vertical" subtitle="How fields without a resolver read structs, maps and FieldResolver values." >}}
   {{< card link="resolvers/context" title="Context" icon="link" subtitle="Request values, per-request caches, deadlines and cancellation." >}}
+  {{< card link="resolvers/concurrent-resolvers" title="Concurrent resolvers" icon="lightning-bolt" subtitle="Running slow work in parallel by returning a function." >}}
 {{< /cards >}}
 
 ## Where to find what
