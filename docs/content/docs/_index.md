@@ -50,6 +50,12 @@ new behaviour is enabled through configuration.
   {{< card link="execution/extensions" title="Extensions" icon="puzzle" subtitle="Tracing, metrics and logging with hooks on every request and field." >}}
 {{< /cards >}}
 
+## Other topics
+
+{{< cards >}}
+  {{< card link="subscriptions" title="Subscriptions" icon="rss" subtitle="Subscription fields, running them with Subscribe, producing events, and ending them cleanly." >}}
+{{< /cards >}}
+
 ## Where to find what
 
 These guides explain how to use the library. The details of each type and
