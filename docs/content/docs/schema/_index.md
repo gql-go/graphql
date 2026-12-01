@@ -18,9 +18,9 @@ code: each GraphQL type is a value created with a constructor, and
 | List         | `graphql.NewList`       | A list of another type. |
 | Non-null     | `graphql.NewNonNull`    | A type that is never `null`. |
 
-The guides in this section explain each kind. Until a kind has its guide, the
-[API reference](https://pkg.go.dev/github.com/gql-go/graphql) documents its
-constructor and configuration.
+The guides in this section explain each kind, and the
+[API reference](https://pkg.go.dev/github.com/gql-go/graphql) documents every
+constructor and configuration option.
 
 {{< cards >}}
   {{< card link="objects-and-fields" title="Objects and fields" icon="cube" subtitle="Object types, fields, arguments, lists and non-null, types that refer to each other, and the schema." >}}
@@ -28,4 +28,5 @@ constructor and configuration.
   {{< card link="enums" title="Enums" icon="view-list" subtitle="Named values mapped to Go values, enum fields and arguments, and deprecated values." >}}
   {{< card link="input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments, reading and decoding them, literals and variables, and mutations." >}}
   {{< card link="custom-scalars" title="Custom scalars" icon="hashtag" subtitle="The built-in scalars, and defining your own with Serialize, ParseValue and ParseLiteral." >}}
+  {{< card link="directives" title="Directives" icon="at-symbol" subtitle="@include, @skip and @deprecated, declaring custom directives, and acting on them in resolvers." >}}
 {{< /cards >}}

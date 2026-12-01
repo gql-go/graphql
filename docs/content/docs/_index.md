@@ -29,6 +29,7 @@ new behaviour is enabled through configuration.
   {{< card link="schema/enums" title="Enums" icon="view-list" subtitle="Named values mapped to Go values, in fields and arguments." >}}
   {{< card link="schema/input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments for mutations, from literals and variables." >}}
   {{< card link="schema/custom-scalars" title="Custom scalars" icon="hashtag" subtitle="Leaf types with your own conversion to and from Go." >}}
+  {{< card link="schema/directives" title="Directives" icon="at-symbol" subtitle="Built-in and custom directives in queries." >}}
 {{< /cards >}}
 
 ## Where to find what
