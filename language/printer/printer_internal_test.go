@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/visitor"
 )
 
@@ -956,6 +957,51 @@ func TestPrintDocASTReducer_UnionDefinition(t *testing.T) {
 	action2, val2 := fn(visitor.VisitFuncParams{Node: 42})
 	if action2 != visitor.ActionNoChange || val2 != nil {
 		t.Fatalf("unexpected: action=%v val=%v", action2, val2)
+	}
+}
+
+func TestPrint_UnionDefinitionWithoutMembers(t *testing.T) {
+	doc := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewUnionDefinition(&ast.UnionDefinition{
+				Name: ast.NewName(&ast.Name{Value: "U"}),
+			}),
+		},
+	})
+	if got := Print(doc); got != "union U\n" {
+		t.Fatalf("expected %q, got %q", "union U\n", got)
+	}
+
+	withDirective := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewUnionDefinition(&ast.UnionDefinition{
+				Name: ast.NewName(&ast.Name{Value: "U"}),
+				Directives: []*ast.Directive{
+					ast.NewDirective(&ast.Directive{Name: ast.NewName(&ast.Name{Value: "d"})}),
+				},
+			}),
+		},
+	})
+	if got := Print(withDirective); got != "union U @d\n" {
+		t.Fatalf("expected %q, got %q", "union U @d\n", got)
+	}
+
+	first, err := parser.Parse(parser.ParseParams{
+		Source:  "union U\ntype T { x: String }",
+		Options: parser.ParseOptions{NoLocation: true, NoSource: true},
+	})
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	second, err := parser.Parse(parser.ParseParams{
+		Source:  Print(first),
+		Options: parser.ParseOptions{NoLocation: true, NoSource: true},
+	})
+	if err != nil {
+		t.Fatalf("printed document does not parse: %v", err)
+	}
+	if len(second.Definitions) != 2 {
+		t.Fatalf("expected 2 definitions after round trip, got %d", len(second.Definitions))
 	}
 }
 

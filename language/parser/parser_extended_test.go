@@ -253,6 +253,39 @@ func TestParse_UnionDefinitionWithDirectives(t *testing.T) {
 	}
 }
 
+func TestParse_UnionDefinitionWithoutMembers(t *testing.T) {
+	doc, err := Parse(ParseParams{
+		Source:  `union U`,
+		Options: ParseOptions{NoLocation: true, NoSource: true},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(doc.Definitions) != 1 {
+		t.Fatalf("expected 1 definition, got %d", len(doc.Definitions))
+	}
+	union, ok := doc.Definitions[0].(*ast.UnionDefinition)
+	if !ok {
+		t.Fatalf("expected *ast.UnionDefinition, got %T", doc.Definitions[0])
+	}
+	if union.Name.Value != "U" {
+		t.Fatalf("expected union U, got %q", union.Name.Value)
+	}
+	if len(union.Types) != 0 {
+		t.Fatalf("expected no member types, got %d", len(union.Types))
+	}
+}
+
+func TestParse_UnionDefinitionWithEmptyMembersFails(t *testing.T) {
+	_, err := Parse(ParseParams{
+		Source:  `union U =`,
+		Options: ParseOptions{NoLocation: true, NoSource: true},
+	})
+	if err == nil {
+		t.Fatal("expected an error for union with an empty member list")
+	}
+}
+
 func TestParse_EnumDefinition(t *testing.T) {
 	sdl := `
 		enum Color {

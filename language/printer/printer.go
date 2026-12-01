@@ -750,8 +750,10 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				"union",
 				name,
 				join(directives, " "),
-				"= " + join(types, " | "),
 			}, " ")
+			if len(types) > 0 {
+				str += " = " + join(types, " | ")
+			}
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
 			}
@@ -767,8 +769,10 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				"union",
 				name,
 				join(directives, " "),
-				"= " + join(types, " | "),
 			}, " ")
+			if len(types) > 0 {
+				str += " = " + join(types, " | ")
+			}
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
 			}
