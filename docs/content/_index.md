@@ -43,9 +43,9 @@ params:
   {{< hextra/feature-card
     icon="code"
     title="Code-first schemas"
-    subtitle="Objects, interfaces, unions, enums, input objects and custom scalars, defined in Go code."
+    subtitle="Your schema is Go code: compose it with functions, build it at runtime, test it with go test. No generate step."
     style="background: radial-gradient(ellipse at 50% 80%,rgba(142,53,254,0.15),hsla(0,0%,100%,0));"
-    link="docs/schema" >}}
+    link="docs/why-code-first" >}}
   {{< hextra/feature-card
     icon="lightning-bolt"
     title="Queries, mutations and subscriptions"

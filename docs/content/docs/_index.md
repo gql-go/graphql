@@ -19,6 +19,7 @@ new behaviour is enabled through configuration.
 {{< cards >}}
   {{< card link="getting-started" title="Getting started" icon="play" subtitle="Install the library, define a first schema and run a query against it." >}}
   {{< card link="migrating" title="Migrating from graphql-go" icon="switch-horizontal" subtitle="Move from graphql-go/graphql: what changes, what stays the same and what is new." >}}
+  {{< card link="why-code-first" title="Why code-first" icon="light-bulb" subtitle="The schema as Go code: composed with functions, built at runtime, tested without a server, and no generate step." >}}
 {{< /cards >}}
 
 ## Schema
