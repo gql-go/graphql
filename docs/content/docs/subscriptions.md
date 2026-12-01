@@ -135,8 +135,9 @@ func (b *Broker) Publish(book *Book) {
 
 Events are executed one at a time, and the result channel is unbuffered: until
 the consumer reads a result, the next event is not read from the event channel.
-The executor also stops reading the event channel as soon as the context is
-done. A producer that sends with a plain `ch <- event` can therefore block on
+Once the context is done, the executor stops reading the event channel, though
+an event that was already waiting can still be executed before it notices the
+cancellation. A producer that sends with a plain `ch <- event` can therefore block on
 one slow or finished subscriber, and with it every other subscriber it serves.
 `Publish` never blocks: each subscriber has a buffer of 16 events, and a
 subscriber that falls further behind misses events. Other policies, such as
@@ -181,9 +182,9 @@ through one of them, chosen arbitrarily, and resolves both for every event
 The parse, validation and `Init` hooks of
 [extensions]({{< relref "execution/extensions" >}}) do not run for
 subscriptions, and no hook wraps the `Subscribe` call. Every event is executed
-like a query, so `ExecutionDidStart` and `GetResult` run once per event,
+like a query, so `ExecutionDidStart` runs once per event and
 `ResolveFieldDidStart` once per resolved field of each event, and each result
-carries the extensions' values.
+carries the value of every extension whose `HasResult` returns true.
 
 ## Serving subscriptions
 
