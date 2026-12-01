@@ -1,0 +1,314 @@
+---
+title: Default resolver
+weight: 2
+---
+
+A field without `Resolve` uses `graphql.DefaultResolveFn`, which reads the
+field's value from the parent value, `p.Source`. Most fields of a schema built
+on Go structs or maps need no resolver at all. This page shows where the
+default resolver looks and the cases where it does not find what you expect;
+the [complete program](#complete-program) is at the end.
+
+## Where it looks
+
+It tries the source in this order and stops at the first that applies:
+
+1. **A `graphql.FieldResolver`**: if the source has a method
+   `Resolve(p graphql.ResolveParams) (interface{}, error)`, that method resolves
+   every field of it.
+2. **A struct**, or a pointer to one: the first field, in declaration order,
+   that matches the GraphQL field (see [Structs](#structs)).
+3. **A `map[string]interface{}`**: the value under the field's name.
+4. **Any other map with `string` keys**, through reflection, such as
+   `map[string]string`.
+
+When nothing matches, the field is `null`, without an error. The name used is
+always the field's name in the schema, also when the query gives it an alias.
+A default resolver that reports a missing field as an error is on the roadmap
+([#9](https://github.com/gql-go/graphql/issues/9)).
+
+## Structs
+
+A struct field matches when its name equals the GraphQL field's name ignoring
+case, or when its `json` or `graphql` tag gives exactly that name (the part
+before the first comma, so `json:"publisher,omitempty"` gives `publisher`):
+
+```go
+type Book struct {
+	ID        string         `json:"id"` // matched by its json tag
+	Title     string         // matched by its name, ignoring case
+	PageCount int            `graphql:"pages"` // matched by its graphql tag
+	Subtitle  *string        `json:"subtitle"`
+	Edition   sql.NullString `json:"edition"`
+}
+```
+
+Struct fields are checked in declaration order, and the first match wins. A
+few consequences:
+
+- **A tag adds a name; it does not remove one.** `` Hidden string `json:"-"` ``
+  still matches a GraphQL field named `hidden`, by its Go name.
+- **Order decides between two matches.** With `` Title string `json:"name"` ``
+  declared before `Name string`, the GraphQL field `name` returns `Title`.
+- **Methods are not called.** A `Summary()` method does not resolve a `summary`
+  field; write a resolver, or implement `FieldResolver`.
+- **Fields promoted from an embedded struct are not found.** With `Base`
+  embedded in `Book` and `ID` declared in `Base`, `id` is `null`. Promoted
+  fields are tracked in [#68](https://github.com/gql-go/graphql/issues/68).
+- **An unexported field that matches is an error**, `reflect.Value.Interface:
+  cannot return value obtained from unexported field or method`, even when an
+  exported field further down would match by tag
+  ([#133](https://github.com/gql-go/graphql/issues/133)). Rename the field or
+  write a resolver.
+
+A source that is a pointer to a struct is dereferenced, and so is a pointer
+value when a built-in scalar serializes it: `Subtitle *string` gives the string,
+or `null` for a nil pointer.
+
+## Wrapper types
+
+Types such as `sql.NullString`, and `null.*` types built on them, are structs.
+The default resolver returns the struct, and what the response shows depends on
+the schema's serialization mode:
+
+| Mode | A valid `sql.NullString{String: "first", Valid: true}` |
+|------|--------------------------------------------------------|
+| Lenient (default) | `"{first true}"`, the struct printed by `fmt` |
+| Strict or report (`v0.11.0`) | strict returns `"first"`; report returns the lenient value and reports the difference |
+
+Strict serialization unwraps any `driver.Valuer`, and for `String` and `ID` any
+`encoding.TextMarshaler` or `fmt.Stringer`; an invalid wrapper becomes `null`.
+See [Custom scalars]({{< relref "../schema/custom-scalars#serializing" >}}) for
+serializers of your own, which receive the wrapper as it is.
+
+## Maps
+
+With a `map[string]interface{}` source, the value under the field's name is
+used. A value that is a function is treated specially:
+
+| Value                            | Result |
+|----------------------------------|--------|
+| `func() interface{}`             | called, and its result is the value |
+| `func() (interface{}, error)`    | run as a concurrent resolver |
+| any other function               | a field error: ``Error resolving func. Expected `func() (interface{}, error)` signature`` |
+
+Maps with other value types, such as `map[string]string`, are read through
+reflection. A map whose key is a named string type, such as
+`map[Key]string`, fails today
+([#58](https://github.com/gql-go/graphql/issues/58)).
+
+## FieldResolver
+
+A source type can resolve its own fields by implementing
+`graphql.FieldResolver`, which is useful for computed values:
+
+```go
+type Shelf struct {
+	Books []*Book
+}
+
+func (s Shelf) Resolve(p graphql.ResolveParams) (interface{}, error) {
+	switch p.Info.FieldName {
+	case "count":
+		return len(s.Books), nil
+	case "totalPages":
+		total := 0
+		for _, b := range s.Books {
+			total += b.PageCount
+		}
+		return total, nil
+	}
+	return nil, fmt.Errorf("unknown shelf field %q", p.Info.FieldName)
+}
+```
+
+The method is used for every field of the type that has no `Resolve` of its
+own, so it should handle each of them.
+
+## Calling it from a resolver
+
+`graphql.DefaultResolveFn` is exported, so a resolver can do some work and then
+fall back to it:
+
+```go
+Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+	if !allowed(p.Context) {
+		return nil, errors.New("not allowed")
+	}
+	return graphql.DefaultResolveFn(p)
+},
+```
+
+## Complete program
+
+{{% details title="main.go" closed="true" %}}
+
+```go
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+
+	"github.com/gql-go/graphql"
+)
+
+type Book struct {
+	ID        string         `json:"id"` // matched by its json tag
+	Title     string         // matched by its name, ignoring case
+	PageCount int            `graphql:"pages"` // matched by its graphql tag
+	Subtitle  *string        `json:"subtitle"`
+	Edition   sql.NullString `json:"edition"`
+}
+
+// Shelf computes its fields: the default resolver calls Resolve for every
+// field of a source that implements graphql.FieldResolver.
+type Shelf struct {
+	Books []*Book
+}
+
+func (s Shelf) Resolve(p graphql.ResolveParams) (interface{}, error) {
+	switch p.Info.FieldName {
+	case "count":
+		return len(s.Books), nil
+	case "totalPages":
+		total := 0
+		for _, b := range s.Books {
+			total += b.PageCount
+		}
+		return total, nil
+	}
+	return nil, fmt.Errorf("unknown shelf field %q", p.Info.FieldName)
+}
+
+func ptr(s string) *string { return &s }
+
+var books = []*Book{
+	{ID: "1", Title: "A Wizard of Earthsea", PageCount: 183, Edition: sql.NullString{String: "first", Valid: true}},
+	{ID: "2", Title: "The Tombs of Atuan", PageCount: 163, Subtitle: ptr("Earthsea, book two")},
+}
+
+func newSchema() (graphql.Schema, error) {
+	authorType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Author",
+		Fields: graphql.Fields{
+			"name":     &graphql.Field{Type: graphql.String},
+			"initials": &graphql.Field{Type: graphql.String},
+		},
+	})
+	bookType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book",
+		Fields: graphql.Fields{
+			"id":       &graphql.Field{Type: graphql.NewNonNull(graphql.ID)},
+			"title":    &graphql.Field{Type: graphql.NewNonNull(graphql.String)},
+			"pages":    &graphql.Field{Type: graphql.Int},
+			"subtitle": &graphql.Field{Type: graphql.String},
+			"edition":  &graphql.Field{Type: graphql.String},
+			"author": &graphql.Field{
+				Type: authorType,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					name := "Ursula K. Le Guin"
+					// A map source: keys are field names; a func() interface{}
+					// value is called.
+					return map[string]interface{}{
+						"name": name,
+						"initials": func() interface{} {
+							var initials []string
+							for _, part := range strings.Fields(name) {
+								initials = append(initials, part[:1])
+							}
+							return strings.Join(initials, "")
+						},
+					}, nil
+				},
+			},
+		},
+	})
+	shelfType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Shelf",
+		Fields: graphql.Fields{
+			"count":      &graphql.Field{Type: graphql.Int},
+			"totalPages": &graphql.Field{Type: graphql.Int},
+		},
+	})
+	queryType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"books": &graphql.Field{
+				Type: graphql.NewList(bookType),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return books, nil
+				},
+			},
+			"shelf": &graphql.Field{
+				Type: shelfType,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return Shelf{Books: books}, nil
+				},
+			},
+		},
+	})
+	return graphql.NewSchema(graphql.SchemaConfig{
+		Query: queryType,
+		// Strict serialization unwraps sql.NullString and other driver.Valuer
+		// values; see the Serialization option.
+		Serialization: graphql.SerializationConfig{Mode: graphql.SerializationStrict},
+	})
+}
+
+func main() {
+	schema, err := newSchema()
+	if err != nil {
+		log.Fatal(err)
+	}
+	query := `{
+  books { id title pages subtitle edition author { name initials } }
+  shelf { count totalPages }
+}`
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+	out, _ := json.MarshalIndent(result, "", "  ")
+	fmt.Println(string(out))
+}
+```
+
+{{% /details %}}
+
+Only `author` and the root fields have resolvers. Running the program prints:
+
+```json
+{
+  "data": {
+    "books": [
+      {
+        "author": {
+          "initials": "UKLG",
+          "name": "Ursula K. Le Guin"
+        },
+        "edition": "first",
+        "id": "1",
+        "pages": 183,
+        "subtitle": null,
+        "title": "A Wizard of Earthsea"
+      },
+      {
+        "author": {
+          "initials": "UKLG",
+          "name": "Ursula K. Le Guin"
+        },
+        "edition": null,
+        "id": "2",
+        "pages": 163,
+        "subtitle": "Earthsea, book two",
+        "title": "The Tombs of Atuan"
+      }
+    ],
+    "shelf": {
+      "count": 2,
+      "totalPages": 346
+    }
+  }
+}
+```
