@@ -711,3 +711,22 @@ func TestCoercion_NormalizeKeepsOmittedFields(t *testing.T) {
 		}
 	}
 }
+
+func TestCoercion_NullForNonNullList(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"ids": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.NewList(graphql.String))}},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ echo(ids: null) }`})
+	want := `Argument "ids" has invalid value null.` + "\n" + `Expected "[String]!", found null.`
+	if len(result.Errors) != 1 || result.Errors[0].Message != want {
+		t.Fatalf("errors = %v, want %q", result.Errors, want)
+	}
+}
