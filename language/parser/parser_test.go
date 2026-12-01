@@ -183,13 +183,12 @@ func TestParser_DoesNotAcceptFragmentsSpreadOfOn(t *testing.T) {
 	testErrorMessage(t, test)
 }
 
-func TestParser_DoesNotAllowNullAsValue(t *testing.T) {
-	test := errorMessageTest{
-		`{ fieldWithNullableStringInput(input: null) }'`,
-		`Syntax Error GraphQL (1:39) Unexpected Name "null"`,
-		false,
+func TestParser_AllowsNullAsValue(t *testing.T) {
+	doc := parse(t, `{ fieldWithNullableStringInput(input: null) }`)
+	field := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	if _, ok := field.Arguments[0].Value.(*ast.NullValue); !ok {
+		t.Fatalf("argument value = %#v, want *ast.NullValue", field.Arguments[0].Value)
 	}
-	testErrorMessage(t, test)
 }
 
 func TestParser_ParsesMultiByteCharacters_Unicode(t *testing.T) {

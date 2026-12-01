@@ -48,7 +48,11 @@ behaving the same way.
   stay as they are: never change or remove one to make a change pass.
   Extending an inherited table-driven test with new cases is fine as long as
   every existing case keeps its inputs and expected results; anything else
-  goes in a new test.
+  goes in a new test. The only exception is an inherited test that asserts
+  behaviour the specification has since changed, such as the `null` literal
+  being a syntax error: it may be updated to the current behaviour when
+  `graphql-js` made the same change, and the pull request names the test, the
+  specification change and the `graphql-js` reference.
 
 ### 2. Specification compliance
 
