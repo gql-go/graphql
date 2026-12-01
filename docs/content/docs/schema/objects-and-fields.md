@@ -82,6 +82,9 @@ other fields resolve normally.
 	},
 	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 		limit := p.Args["limit"].(int)
+		if limit < 0 {
+			return nil, fmt.Errorf("limit must not be negative, got %d", limit)
+		}
 		if limit < len(books) {
 			return books[:limit], nil
 		}
@@ -117,6 +120,11 @@ The values in `p.Args` have these Go types:
 | Enum                  | the enum value's `Value` |
 | List                  | `[]interface{}`; a single value passed to a list argument arrives as a list of one |
 | Input object          | `map[string]interface{}` |
+
+A `DefaultValue` is passed to the resolver as it is, without coercion, so give
+it the Go type from this table: `DefaultValue: 10` on a `Float` argument arrives
+as `int` when the query omits the argument, and `p.Args["rate"].(float64)`
+panics. Write `10.0` instead.
 
 An argument that the query omits and that has no `DefaultValue` is absent from
 `p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`. An
@@ -250,8 +258,7 @@ Names must match /^[_a-zA-Z][_a-zA-Z0-9]*$/ but "Bad-Name" does not.
 Empty fields must be an object with field names as keys or a function which return such an object.
 ```
 
-Build the schema once, at startup, and share it: a `graphql.Schema` is safe for
-concurrent use by many requests.
+Build the schema once, at startup, and reuse it for every request.
 
 ## Complete program
 
@@ -362,6 +369,9 @@ func newSchema() (graphql.Schema, error) {
 				},
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					limit := p.Args["limit"].(int)
+					if limit < 0 {
+						return nil, fmt.Errorf("limit must not be negative, got %d", limit)
+					}
 					if limit < len(books) {
 						return books[:limit], nil
 					}
