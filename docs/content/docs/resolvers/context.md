@@ -96,8 +96,9 @@ of the response (the DataLoader pattern) in the executor is on the roadmap
 ## Deadlines and cancellation
 
 When the context is done, because its deadline passed or it was cancelled,
-execution returns at once, normally with `data` set to `null` and the context's
-error:
+execution stops waiting for the result and returns, after running the
+execution-finished hooks of any [extensions](https://pkg.go.dev/github.com/gql-go/graphql#Extension),
+normally with `data` set to `null` and the context's error:
 
 ```json
 {"data":null,"errors":[{"message":"context deadline exceeded","locations":[]}]}
