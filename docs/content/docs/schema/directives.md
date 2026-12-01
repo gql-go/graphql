@@ -124,6 +124,12 @@ types need their own cases.
 This works for directives on fields. A directive on a fragment spread or inline
 fragment is not on the field's AST node, so a resolver does not see it.
 
+A field selected more than once keeps or drops each selection on its own, so
+`p.Info.FieldASTs` holds only the selections the request includes. Releases
+`v0.9.0` to `v0.12.0` applied only the first selection's `@include` or `@skip`,
+which could drop a field or pass excluded selections to the resolver; this is
+fixed in `v0.12.1` ([#107](https://github.com/gql-go/graphql/issues/107)).
+
 Running custom directives in the executor, through field middleware, is on the
 roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
 [#13](https://github.com/gql-go/graphql/issues/13)).
@@ -137,14 +143,6 @@ roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
   Until it is fixed, list such types in `SchemaConfig.Types`, for example
   `Types: []graphql.Type{graphql.Int}`. The example does not need this, because
   `Book.pages` already uses `Int`.
-- **A field selected twice.** When the same field appears more than once under
-  the same name, only the first selection's `@include` or `@skip` is applied,
-  and `p.Info.FieldASTs` holds every selection, including excluded ones
-  ([#107](https://github.com/gql-go/graphql/issues/107)). So
-  `title @include(if: false) title` leaves `title` out of the response, and in
-  `title title @include(if: $show) @truncate(length: 3)` the resolver sees the
-  `@truncate` even when `$show` is `false`. Give repeated selections distinct
-  aliases, which are handled separately.
 - **Repeated directives.** A directive can be used twice in the same place, and
   the resolver sees both, although the specification allows that only for
   directives declared repeatable
