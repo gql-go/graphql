@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -18,8 +20,8 @@ import (
 // every request: identify the operation, collect fragments, resolve
 // every selection's *FieldDefinition, walk the selection tree to
 // build per-level field lists, pre-coerce literal arguments, and
-// pre-compute @include/@skip predicates that don't reference
-// variables. ExecutePlan walks the plan and only does work that's
+// evaluate @include/@skip (once per combination of the variables they
+// use, when they use any). ExecutePlan walks the plan and only does work that's
 // inherently per-request: variable substitution, abstract type
 // runtime resolution, resolver invocation, and result materialization.
 //
@@ -33,6 +35,14 @@ type Plan struct {
 	rootType   *Object
 	root       *selectionPlan
 	isMutation bool
+
+	// directiveVars lists, sorted, the variables that @include or @skip
+	// depend on. When it is empty, root is the plan for every request;
+	// otherwise each combination of their values gets its own variant,
+	// planned on first use, so the directives are constants inside it.
+	directiveVars []string
+	variantsMu    sync.RWMutex
+	variants      map[string]*selectionPlan
 
 	// abstractMu guards lazy population of fieldPlan.abstractAlternatives,
 	// which happens at execute time (concurrently across fields) the
@@ -61,11 +71,6 @@ type fieldPlan struct {
 	fieldASTs   []*ast.Field // [0] is the canonical AST for arg lookup; full slice flows into ResolveInfo
 	args        argPlan
 	returnType  Output
-
-	// skipPredicate evaluates the field's combined @skip / @include
-	// directives against request variables. nil ⇒ always include
-	// (constant-true at plan time, the common case).
-	skipPredicate func(map[string]interface{}) bool
 
 	// sub is set when returnType (after unwrapping NonNull and List)
 	// resolves to a single concrete *Object; abstractAlternatives is
@@ -157,8 +162,123 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 		rootType:   rootType,
 		isMutation: operation.GetOperation() == ast.OperationTypeMutation,
 	}
-	plan.root = plan.planSelectionSet(rootType, operation.GetSelectionSet(), nil)
+	plan.directiveVars = directiveVariables(operation, fragments)
+	if len(plan.directiveVars) == 0 {
+		plan.root = plan.planSelectionSet(rootType, operation.GetSelectionSet(), nil, nil)
+	}
 	return plan, nil
+}
+
+// maxPlanVariants bounds the variants a plan keeps. Requests with other
+// combinations of directive variables are planned without being stored.
+const maxPlanVariants = 32
+
+// rootFor returns the root selection plan for a request's variables.
+func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
+	if len(p.directiveVars) == 0 {
+		return p.root
+	}
+	key := variantKey(p.directiveVars, vars)
+	p.variantsMu.RLock()
+	root, ok := p.variants[key]
+	full := len(p.variants) >= maxPlanVariants
+	p.variantsMu.RUnlock()
+	if ok {
+		return root
+	}
+	// Plan outside the lock, so that requests for stored variants never
+	// wait for a new one. Concurrent first requests may plan the same
+	// variant twice; the plans are equivalent and the first one stored is
+	// kept.
+	root = p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars)
+	if full {
+		return root
+	}
+	p.variantsMu.Lock()
+	defer p.variantsMu.Unlock()
+	if _, stored := p.variants[key]; !stored && len(p.variants) < maxPlanVariants {
+		if p.variants == nil {
+			p.variants = map[string]*selectionPlan{}
+		}
+		p.variants[key] = root
+	}
+	return root
+}
+
+// variantKey identifies the values of the directive variables. Requests
+// with the same key include exactly the same selections.
+func variantKey(names []string, vars map[string]interface{}) string {
+	var b strings.Builder
+	for _, name := range names {
+		switch v := vars[name]; v {
+		case true:
+			b.WriteByte('t')
+		case false:
+			b.WriteByte('f')
+		default:
+			// Only documents that skipped validation get here; keep
+			// every other value apart.
+			fmt.Fprintf(&b, "(%T %v)", v, v)
+		}
+		b.WriteByte(',')
+	}
+	return b.String()
+}
+
+// directiveVariables returns, sorted, the variables used by @include and
+// @skip anywhere in the operation or its fragments.
+func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.Definition) []string {
+	seen := map[string]bool{}
+	collect := func(directives []*ast.Directive) {
+		for _, d := range directives {
+			if d == nil || d.Name == nil {
+				continue
+			}
+			if d.Name.Value != SkipDirective.Name && d.Name.Value != IncludeDirective.Name {
+				continue
+			}
+			// The if argument is a Boolean, so only a variable given to
+			// it directly can change whether a selection is included.
+			for _, arg := range d.Arguments {
+				if arg == nil {
+					continue
+				}
+				if v, ok := arg.Value.(*ast.Variable); ok && v.Name != nil {
+					seen[v.Name.Value] = true
+				}
+			}
+		}
+	}
+	var walk func(*ast.SelectionSet)
+	walk = func(selectionSet *ast.SelectionSet) {
+		if selectionSet == nil {
+			return
+		}
+		for _, selection := range selectionSet.Selections {
+			switch sel := selection.(type) {
+			case *ast.Field:
+				collect(sel.Directives)
+				walk(sel.SelectionSet)
+			case *ast.InlineFragment:
+				collect(sel.Directives)
+				walk(sel.SelectionSet)
+			case *ast.FragmentSpread:
+				collect(sel.Directives)
+			}
+		}
+	}
+	walk(op.GetSelectionSet())
+	for _, def := range fragments {
+		if fragDef, ok := def.(*ast.FragmentDefinition); ok {
+			walk(fragDef.GetSelectionSet())
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // planSelectionSet pre-collects the fields under one selection-set
@@ -175,7 +295,7 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 // visitedFragmentNames is threaded along to avoid infinite recursion
 // in mutually-referencing fragments — same shape as the runtime
 // collectFields uses.
-func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool) *selectionPlan {
+func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, vars map[string]interface{}) *selectionPlan {
 	if selectionSet == nil {
 		return nil
 	}
@@ -184,7 +304,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 	}
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, nil)
+	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, vars)
 	if len(sp.fields) == 0 {
 		return nil
 	}
@@ -193,7 +313,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp)
+		p.planMergedFieldChildren(fp, vars)
 	}
 	return sp
 }
@@ -203,11 +323,11 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 // abstract alternatives). Mirrors completeObjectValue's loop over
 // fieldASTs, but at plan time so the executor can use the result
 // directly.
-func (p *Plan) planMergedFieldChildren(fp *fieldPlan) {
+func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{}) {
 	// Object returns resolve to a single concrete type, so plan their
 	// sub-selection eagerly.
 	if obj, ok := unwrapNamedType(fp.returnType).(*Object); ok {
-		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs)
+		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, vars)
 		return
 	}
 	// Abstract returns (Interface / Union) are planned lazily, per
@@ -224,8 +344,10 @@ func (p *Plan) planMergedFieldChildren(fp *fieldPlan) {
 // abstractAlternative returns the planned sub-selection for an abstract
 // field's runtime concrete type, planning (and caching) it on first use.
 // Concurrency-safe: ExecutePlan resolves fields concurrently, so several
-// goroutines may reach the same abstract field at once.
-func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object) *selectionPlan {
+// goroutines may reach the same abstract field at once. vars are the
+// request's variables; they include the same selections for every request
+// that reaches fp, since fp belongs to one variant.
+func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[string]interface{}) *selectionPlan {
 	p.abstractMu.Lock()
 	defer p.abstractMu.Unlock()
 	if fp.abstractAlternatives == nil {
@@ -234,7 +356,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object) *selectio
 	if sub, ok := fp.abstractAlternatives[runtimeType]; ok {
 		return sub
 	}
-	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs)
+	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, vars)
 	fp.abstractAlternatives[runtimeType] = sub
 	return sub
 }
@@ -243,7 +365,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object) *selectio
 // SelectionSet under one concrete parent type, returning a
 // selectionPlan that mirrors what completeObjectValue's runtime
 // collectFields loop would produce.
-func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field) *selectionPlan {
+func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, vars map[string]interface{}) *selectionPlan {
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
 	visited := map[string]bool{}
@@ -251,7 +373,7 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if f == nil || f.SelectionSet == nil {
 			continue
 		}
-		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, nil)
+		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, vars)
 	}
 	if len(sp.fields) == 0 {
 		return nil
@@ -260,42 +382,28 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp)
+		p.planMergedFieldChildren(fp, vars)
 	}
 	return sp
 }
 
-// collectInto mirrors executor.collectFields: walks selections,
-// follows fragment spreads + inline fragments, evaluates @include /
-// @skip directives at plan time when constant. Per-field
-// skipPredicates carry the dynamic part forward to ExecutePlan.
-//
-// parentPred carries variable-driven @skip / @include from any
-// enclosing inline fragment or fragment spread. It is AND-composed
-// with each field's own predicate when a new fieldPlan is created so
-// that fragment-level gates are honored at execute time.
-//
-// keyed maps responseKey → index in sp.fields so repeat selections
-// of the same response key merge their fieldASTs (matches
-// collectFields's `fields[name] = append(fields[name], selection)`).
-func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, parentPred func(map[string]interface{}) bool) {
+// collectInto mirrors executor.collectFields: walks selections and
+// follows fragment spreads and inline fragments, evaluating @include and
+// @skip with the variant's variables, so each selection is kept or
+// dropped on its own. keyed maps responseKey to its index in sp.fields
+// so repeated selections of a response key merge their fieldASTs.
+func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, vars map[string]interface{}) {
+	eCtx := &executionContext{VariableValues: vars}
 	for _, iSelection := range selectionSet.Selections {
 		switch sel := iSelection.(type) {
 		case *ast.Field:
-			pred, alwaysSkip := planDirectives(sel.Directives)
-			if alwaysSkip {
+			if !shouldIncludeNode(eCtx, sel.Directives) {
 				continue
 			}
 			responseKey := getFieldEntryKey(sel)
 			if idx, ok := keyed[responseKey]; ok {
-				// Merge with an earlier same-key field (sub-selection
-				// merging happens at execute time via collectFields on
-				// the sub-selection — for now we just keep all ASTs and
-				// let the runtime path stitch sub-selections; the
-				// plan-time precompute conservatively re-plans the
-				// first AST's sub-selection, which is correct because
-				// validation rules guarantee mergeable selections refer
-				// to the same field).
+				// Validation guarantees the same field and arguments, so
+				// the first AST stays canonical for arguments.
 				sp.fields[idx].fieldASTs = append(sp.fields[idx].fieldASTs, sel)
 				continue
 			}
@@ -304,17 +412,13 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				fieldName = sel.Name.Value
 			}
 			fieldDef := getFieldDef(*p.schema, parentType, fieldName)
-			if fieldDef == nil {
-				// Unknown field: keep it in the plan with a nil
-				// fieldDef so ExecutePlan can mirror the
-				// hasNoFieldDefs branch (skip the response key).
-			}
+			// An unknown field stays in the plan with a nil fieldDef so
+			// ExecutePlan can skip its response key, as executeFields does.
 			fp := &fieldPlan{
-				responseKey:   responseKey,
-				fieldName:     fieldName,
-				fieldDef:      fieldDef,
-				fieldASTs:     []*ast.Field{sel},
-				skipPredicate: andPredicates(parentPred, pred),
+				responseKey: responseKey,
+				fieldName:   fieldName,
+				fieldDef:    fieldDef,
+				fieldASTs:   []*ast.Field{sel},
 			}
 			if fieldDef != nil {
 				fp.returnType = fieldDef.Type
@@ -324,29 +428,25 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			sp.fields = append(sp.fields, fp)
 
 		case *ast.InlineFragment:
-			pred, alwaysSkip := planDirectives(sel.Directives)
-			if alwaysSkip {
+			if !shouldIncludeNode(eCtx, sel.Directives) {
 				continue
 			}
 			if !planFragmentMatches(*p.schema, sel.TypeCondition, parentType) {
 				continue
 			}
 			if sel.SelectionSet != nil {
-				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, andPredicates(parentPred, pred))
+				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, vars)
 			}
 
 		case *ast.FragmentSpread:
-			pred, alwaysSkip := planDirectives(sel.Directives)
-			if alwaysSkip {
-				continue
-			}
 			fragName := ""
 			if sel.Name != nil {
 				fragName = sel.Name.Value
 			}
-			if visitedFragmentNames[fragName] {
+			if visitedFragmentNames[fragName] || !shouldIncludeNode(eCtx, sel.Directives) {
 				continue
 			}
+			visitedFragmentNames[fragName] = true
 			frag, ok := p.fragments[fragName]
 			if !ok {
 				continue
@@ -355,33 +455,13 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if !ok {
 				continue
 			}
-			visitedFragmentNames[fragName] = true
 			if !planFragmentMatches(*p.schema, fragDef.TypeCondition, parentType) {
 				continue
 			}
 			if fragDef.GetSelectionSet() != nil {
-				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, andPredicates(parentPred, pred))
+				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, vars)
 			}
 		}
-	}
-}
-
-// andPredicates returns a predicate that is true only when both inputs
-// are true. nil is treated as the constant-true predicate, so the
-// common "no enclosing gate" / "no field-level directive" cases avoid
-// allocating a closure.
-func andPredicates(a, b func(map[string]interface{}) bool) func(map[string]interface{}) bool {
-	if a == nil {
-		return b
-	}
-	if b == nil {
-		return a
-	}
-	return func(vars map[string]interface{}) bool {
-		if !a(vars) {
-			return false
-		}
-		return b(vars)
 	}
 }
 
@@ -526,69 +606,6 @@ func valueHasVariables(v ast.Value) bool {
 	return false
 }
 
-// planDirectives evaluates @include and @skip directives at plan
-// time when their `if` argument is a literal; returns a
-// skipPredicate (nil if always-include) and an alwaysSkip flag (true
-// if literal evaluation produced a definitive skip).
-func planDirectives(directives []*ast.Directive) (pred func(map[string]interface{}) bool, alwaysSkip bool) {
-	var skipDir, includeDir *ast.Directive
-	for _, d := range directives {
-		if d == nil || d.Name == nil {
-			continue
-		}
-		switch d.Name.Value {
-		case SkipDirective.Name:
-			skipDir = d
-		case IncludeDirective.Name:
-			includeDir = d
-		}
-	}
-	if skipDir == nil && includeDir == nil {
-		return nil, false
-	}
-	// Evaluate constants where possible; surface a runtime predicate
-	// for the variable-driven cases.
-	var skipDyn, includeDyn *ast.Directive
-	if skipDir != nil {
-		if astHasVariables(skipDir.Arguments) {
-			skipDyn = skipDir
-		} else {
-			vals := getArgumentValues(SkipDirective.Args, skipDir.Arguments, nil)
-			if v, ok := vals["if"].(bool); ok && v {
-				return nil, true
-			}
-		}
-	}
-	if includeDir != nil {
-		if astHasVariables(includeDir.Arguments) {
-			includeDyn = includeDir
-		} else {
-			vals := getArgumentValues(IncludeDirective.Args, includeDir.Arguments, nil)
-			if v, ok := vals["if"].(bool); ok && !v {
-				return nil, true
-			}
-		}
-	}
-	if skipDyn == nil && includeDyn == nil {
-		return nil, false
-	}
-	return func(vars map[string]interface{}) bool {
-		if skipDyn != nil {
-			vals := getArgumentValues(SkipDirective.Args, skipDyn.Arguments, vars)
-			if v, ok := vals["if"].(bool); ok && v {
-				return false // excluded
-			}
-		}
-		if includeDyn != nil {
-			vals := getArgumentValues(IncludeDirective.Args, includeDyn.Arguments, vars)
-			if v, ok := vals["if"].(bool); ok && !v {
-				return false // excluded
-			}
-		}
-		return true
-	}, false
-}
-
 // planFragmentMatches mirrors doesFragmentConditionMatch: a missing
 // type condition matches anything; otherwise the condition resolves
 // against the schema and must equal — or, for abstract types,
@@ -684,7 +701,7 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			rawVariables:   p.Args,
 		}
 
-		data := executePlannedSelection(eCtx, plan.root, p.Root, plan.rootType, nil)
+		data := executePlannedSelection(eCtx, plan.rootFor(variableValues), p.Root, plan.rootType, nil)
 		// Mutations run serially with each field's result
 		// dethunked depth-first; queries run all then dethunk
 		// breadth-first. The traversal here just runs the appropriate
@@ -724,9 +741,6 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 	}
 	finalResults := make(map[string]interface{}, len(sp.fields))
 	for _, fp := range sp.fields {
-		if fp.skipPredicate != nil && !fp.skipPredicate(eCtx.VariableValues) {
-			continue
-		}
 		if fp.fieldDef == nil {
 			// Mirrors executeSubFields' hasNoFieldDefs branch: silently
 			// skip unknown fields. Validation should have rejected
@@ -986,7 +1000,7 @@ func completePlannedAbstractValue(eCtx *executionContext, returnType Abstract, f
 	// request actually resolves are ever planned — see
 	// planMergedFieldChildren.
 	if eCtx.plan != nil {
-		if sub := eCtx.plan.abstractAlternative(fp, runtimeType); sub != nil {
+		if sub := eCtx.plan.abstractAlternative(fp, runtimeType, eCtx.VariableValues); sub != nil {
 			return executePlannedSelection(eCtx, sub, result, runtimeType, path)
 		}
 	}
