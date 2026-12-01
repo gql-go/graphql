@@ -1650,6 +1650,9 @@ func effectiveType(varType Type, varDef *ast.VariableDefinition) Type {
 	if varDef.DefaultValue == nil {
 		return varType
 	}
+	if _, isNull := varDef.DefaultValue.(*ast.NullValue); isNull {
+		return varType
+	}
 	if _, ok := varType.(*NonNull); ok {
 		return varType
 	}
@@ -1725,6 +1728,13 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 // Note that this only validates literal values, variables are assumed to
 // provide values of the correct type.
 func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
+	if _, isNull := valueAST.(*ast.NullValue); isNull {
+		// The null literal is valid wherever the type is nullable.
+		if nonNull, ok := ttype.(*NonNull); ok {
+			return false, []string{fmt.Sprintf(`Expected "%v", found null.`, nonNull)}
+		}
+		return true, nil
+	}
 	if _, ok := ttype.(*NonNull); !ok {
 		if valueAST == nil {
 			return true, nil

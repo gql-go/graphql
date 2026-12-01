@@ -16,6 +16,7 @@ var _ Value = (*IntValue)(nil)
 var _ Value = (*FloatValue)(nil)
 var _ Value = (*StringValue)(nil)
 var _ Value = (*BooleanValue)(nil)
+var _ Value = (*NullValue)(nil)
 var _ Value = (*EnumValue)(nil)
 var _ Value = (*ListValue)(nil)
 var _ Value = (*ObjectValue)(nil)
@@ -170,6 +171,38 @@ func (v *BooleanValue) GetLoc() *Location {
 
 func (v *BooleanValue) GetValue() interface{} {
 	return v.Value
+}
+
+// NullValue implements Node, Value. It represents the null literal.
+type NullValue struct {
+	Kind string
+	Loc  *Location
+}
+
+// NewNullValue returns a NullValue with its kind set.
+func NewNullValue(v *NullValue) *NullValue {
+	if v == nil {
+		v = &NullValue{}
+	}
+	return &NullValue{
+		Kind: kinds.NullValue,
+		Loc:  v.Loc,
+	}
+}
+
+// GetKind returns kinds.NullValue.
+func (v *NullValue) GetKind() string {
+	return v.Kind
+}
+
+// GetLoc returns the location of the literal.
+func (v *NullValue) GetLoc() *Location {
+	return v.Loc
+}
+
+// GetValue returns nil.
+func (v *NullValue) GetValue() interface{} {
+	return nil
 }
 
 // EnumValue implements Node, Value

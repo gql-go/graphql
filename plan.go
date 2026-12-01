@@ -93,8 +93,8 @@ type argPlan struct {
 	// goal is for the common literal-args case to skip it.
 	hasVariables bool
 
-	// fieldDefArgs / argASTs are kept for the dynamic fallback path;
-	// nil when hasVariables is false.
+	// fieldDefArgs / argASTs are kept for the dynamic fallback path, for
+	// the report and spec coercion modes.
 	fieldDefArgs []*Argument
 	argASTs      []*ast.Argument
 }
@@ -424,9 +424,9 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 	// no variable refs.
 	static := getArgumentValues(argDefs, argASTs, nil)
 	if len(static) == 0 {
-		return argPlan{}
+		static = nil
 	}
-	return argPlan{static: static}
+	return argPlan{static: static, fieldDefArgs: argDefs, argASTs: argASTs}
 }
 
 // astHasVariables walks the argument AST tree looking for any
@@ -438,6 +438,67 @@ func astHasVariables(argASTs []*ast.Argument) bool {
 		}
 		if valueHasVariables(a.Value) {
 			return true
+		}
+	}
+	return false
+}
+
+// valueOmitsDefault reports whether an input object literal inside a value
+// omits a field that has a default value.
+func valueOmitsDefault(v ast.Value, t Input) bool {
+	switch t := t.(type) {
+	case *NonNull:
+		return valueOmitsDefault(v, t.OfType)
+	case *List:
+		if list, ok := v.(*ast.ListValue); ok {
+			for _, item := range list.Values {
+				if valueOmitsDefault(item, t.OfType) {
+					return true
+				}
+			}
+			return false
+		}
+		return valueOmitsDefault(v, t.OfType)
+	case *InputObject:
+		object, ok := v.(*ast.ObjectValue)
+		if !ok {
+			return false
+		}
+		given := make(map[string]ast.Value, len(object.Fields))
+		for _, f := range object.Fields {
+			if f != nil && f.Name != nil {
+				given[f.Name.Value] = f.Value
+			}
+		}
+		for name, field := range t.Fields() {
+			value, ok := given[name]
+			if !ok && field.DefaultValue != nil {
+				return true
+			}
+			if ok && valueOmitsDefault(value, field.Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// valueHasNull reports whether a value AST contains a null literal.
+func valueHasNull(v ast.Value) bool {
+	switch n := v.(type) {
+	case *ast.NullValue:
+		return true
+	case *ast.ListValue:
+		for _, item := range n.Values {
+			if valueHasNull(item) {
+				return true
+			}
+		}
+	case *ast.ObjectValue:
+		for _, f := range n.Fields {
+			if f != nil && valueHasNull(f.Value) {
+				return true
+			}
 		}
 	}
 	return false
@@ -620,6 +681,7 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			VariableValues: variableValues,
 			Context:        ctx,
 			plan:           plan,
+			rawVariables:   p.Args,
 		}
 
 		data := executePlannedSelection(eCtx, plan.root, p.Root, plan.rootType, nil)
@@ -718,6 +780,10 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	default:
 		args = map[string]interface{}{}
 	}
+	args, argsErr := resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
+	if argsErr != nil {
+		panic(argsErr)
+	}
 
 	info := ResolveInfo{
 		FieldName:      fp.fieldName,
@@ -750,6 +816,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		Args:    args,
 		Info:    info,
 		Context: eCtx.Context,
+		exec:    eCtx,
 	})
 
 	if resolveFieldFinishFn != nil {

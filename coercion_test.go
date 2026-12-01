@@ -1,0 +1,732 @@
+package graphql_test
+
+import (
+	"context"
+	"reflect"
+	"sync"
+	"testing"
+
+	"github.com/gql-go/graphql"
+)
+
+var coercionInput = graphql.NewInputObject(graphql.InputObjectConfig{
+	Name: "CoercionInput",
+	Fields: graphql.InputObjectConfigFieldMap{
+		"a": &graphql.InputObjectFieldConfig{Type: graphql.String, DefaultValue: "da"},
+		"b": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"c": &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.String)},
+	},
+})
+
+var coercionColor = graphql.NewEnum(graphql.EnumConfig{
+	Name: "CoercionColor",
+	Values: graphql.EnumValueConfigMap{
+		"RED": &graphql.EnumValueConfig{Value: 1},
+	},
+})
+
+var coercionArgs = graphql.FieldConfigArgument{
+	"color": &graphql.ArgumentConfig{Type: coercionColor, DefaultValue: 1},
+	"arg":   &graphql.ArgumentConfig{Type: graphql.String, DefaultValue: "def"},
+	"plain": &graphql.ArgumentConfig{Type: graphql.String},
+	"input": &graphql.ArgumentConfig{Type: coercionInput},
+	"list":  &graphql.ArgumentConfig{Type: graphql.NewList(graphql.String)},
+	"items": &graphql.ArgumentConfig{Type: graphql.NewList(graphql.NewNonNull(graphql.String))},
+}
+
+// coercionRecorder captures what the echo resolver receives.
+type coercionRecorder struct {
+	mu          sync.Mutex
+	args        map[string]interface{}
+	params      graphql.ResolveParams
+	differences []graphql.CoercionDifference
+	contexts    []context.Context
+}
+
+func (r *coercionRecorder) resolve(p graphql.ResolveParams) (interface{}, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.args = p.Args
+	r.params = p
+	return "ok", nil
+}
+
+func (r *coercionRecorder) onDifference(ctx context.Context, d graphql.CoercionDifference) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.differences = append(r.differences, d)
+	r.contexts = append(r.contexts, ctx)
+}
+
+func coercionSchema(t *testing.T, mode graphql.CoercionMode, r *coercionRecorder) graphql.Schema {
+	t.Helper()
+	nested := graphql.NewObject(graphql.ObjectConfig{Name: "Nested", Fields: graphql.Fields{
+		"echo": &graphql.Field{Type: graphql.String, Args: coercionArgs, Resolve: r.resolve},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": &graphql.Field{Type: graphql.String, Args: coercionArgs, Resolve: r.resolve},
+			"nested": &graphql.Field{Type: graphql.NewList(nested), Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return []interface{}{struct{}{}}, nil
+			}},
+			"noArgs": &graphql.Field{Type: graphql.String, Resolve: r.resolve},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: mode, OnDifference: r.onDifference},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+type coercionCase struct {
+	name      string
+	query     string
+	variables map[string]interface{}
+	legacy    map[string]interface{}
+	spec      map[string]interface{}
+	diffs     []graphql.CoercionDifference
+}
+
+var coercionCases = []coercionCase{
+	{
+		name:   "omitted",
+		query:  `{ echo }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def"},
+		spec:   map[string]interface{}{"color": 1, "arg": "def"},
+	},
+	{
+		name:   "null literal with default",
+		query:  `{ echo(arg: null) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def"},
+		spec:   map[string]interface{}{"color": 1, "arg": nil},
+		diffs:  []graphql.CoercionDifference{{Kind: graphql.CoercionNullDefaulted, Argument: []interface{}{"arg"}, LegacyValue: "def"}},
+	},
+	{
+		name:   "null literal without default",
+		query:  `{ echo(plain: null) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def"},
+		spec:   map[string]interface{}{"color": 1, "arg": "def", "plain": nil},
+		diffs:  []graphql.CoercionDifference{{Kind: graphql.CoercionNullDropped, Argument: []interface{}{"plain"}}},
+	},
+	{
+		name:   "null literals in an input object",
+		query:  `{ echo(input: {a: null, b: null, c: ["x", null]}) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"c": []interface{}{"x", nil}}},
+		spec:   map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": nil, "b": nil, "c": []interface{}{"x", nil}}},
+		diffs: []graphql.CoercionDifference{
+			{Kind: graphql.CoercionNullDropped, Argument: []interface{}{"input", "a"}},
+			{Kind: graphql.CoercionNullDropped, Argument: []interface{}{"input", "b"}},
+		},
+	},
+	{
+		name:   "omitted input fields",
+		query:  `{ echo(input: {}) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da"}},
+		spec:   map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da"}},
+	},
+	{
+		name:   "values",
+		query:  `{ echo(arg: "x", plain: "y", list: ["l"]) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "x", "plain": "y", "list": []interface{}{"l"}},
+		spec:   map[string]interface{}{"color": 1, "arg": "x", "plain": "y", "list": []interface{}{"l"}},
+	},
+	{
+		name:      "enum variable",
+		query:     `query($c: CoercionColor) { echo(color: RED) nested { echo(color: $c) } }`,
+		variables: map[string]interface{}{"c": "RED"},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def"},
+		spec:      map[string]interface{}{"color": 1, "arg": "def"},
+	},
+	{
+		name:   "enum null",
+		query:  `{ echo(color: null) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def"},
+		spec:   map[string]interface{}{"color": nil, "arg": "def"},
+		diffs:  []graphql.CoercionDifference{{Kind: graphql.CoercionNullDefaulted, Argument: []interface{}{"color"}, LegacyValue: 1}},
+	},
+	{
+		name:   "enum literal",
+		query:  `{ echo(color: RED) }`,
+		legacy: map[string]interface{}{"color": 1, "arg": "def"},
+		spec:   map[string]interface{}{"color": 1, "arg": "def"},
+	},
+	{
+		name:      "list variable inside an input object",
+		query:     `query($v: CoercionInput) { echo(input: $v) }`,
+		variables: map[string]interface{}{"v": map[string]interface{}{"c": []interface{}{"x", nil}, "b": nil}},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da", "c": []interface{}{"x", nil}}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da", "b": nil, "c": []interface{}{"x", nil}}},
+		diffs:     []graphql.CoercionDifference{{Kind: graphql.CoercionNullDropped, Argument: []interface{}{"input", "b"}}},
+	},
+	{
+		name:      "non-null list items",
+		query:     `query($v: [String!]) { echo(items: ["a"]) nested { echo(items: $v) } }`,
+		variables: map[string]interface{}{"v": []interface{}{"b"}},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "items": []interface{}{"b"}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "items": []interface{}{"b"}},
+	},
+	{
+		name:      "variable not sent inside an input object literal",
+		query:     `query($v: String) { echo(input: {a: $v}) }`,
+		variables: map[string]interface{}{},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da"}},
+		diffs:     []graphql.CoercionDifference{{Kind: graphql.CoercionDefaultApplied, Argument: []interface{}{"input", "a"}, SpecValue: "da"}},
+	},
+	{
+		name:      "variable sent as null inside a list",
+		query:     `query($v: String = "d") { echo(list: [$v, "x"]) }`,
+		variables: map[string]interface{}{"v": nil},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "list": []interface{}{"d", "x"}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "list": []interface{}{nil, "x"}},
+		diffs:     []graphql.CoercionDifference{{Kind: graphql.CoercionNullDefaulted, Argument: []interface{}{"list", 0}, LegacyValue: "d"}},
+	},
+	{
+		name:      "variable not sent",
+		query:     `query($v: String) { echo(arg: $v, plain: $v) }`,
+		variables: map[string]interface{}{},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def"},
+		spec:      map[string]interface{}{"color": 1, "arg": "def"},
+	},
+	{
+		name:      "variable sent as null",
+		query:     `query($v: String) { echo(arg: $v, plain: $v) }`,
+		variables: map[string]interface{}{"v": nil},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def"},
+		spec:      map[string]interface{}{"color": 1, "arg": nil, "plain": nil},
+		diffs: []graphql.CoercionDifference{
+			{Kind: graphql.CoercionNullDefaulted, Argument: []interface{}{"arg"}, LegacyValue: "def"},
+			{Kind: graphql.CoercionNullDropped, Argument: []interface{}{"plain"}},
+		},
+	},
+	{
+		name:      "variable default",
+		query:     `query($v: String = "vd") { echo(arg: $v) }`,
+		variables: map[string]interface{}{},
+		legacy:    map[string]interface{}{"color": 1, "arg": "vd"},
+		spec:      map[string]interface{}{"color": 1, "arg": "vd"},
+	},
+	{
+		name:      "input object variable with null field",
+		query:     `query($v: CoercionInput) { echo(input: $v) }`,
+		variables: map[string]interface{}{"v": map[string]interface{}{"a": nil, "b": "y"}},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da", "b": "y"}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": nil, "b": "y"}},
+		diffs:     []graphql.CoercionDifference{{Kind: graphql.CoercionNullDefaulted, Argument: []interface{}{"input", "a"}, LegacyValue: "da"}},
+	},
+	{
+		name:      "input object variable with omitted fields",
+		query:     `query($v: CoercionInput) { echo(input: $v) }`,
+		variables: map[string]interface{}{"v": map[string]interface{}{"c": []interface{}{"x"}}},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da", "c": []interface{}{"x"}}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": "da", "c": []interface{}{"x"}}},
+	},
+	{
+		name:      "variable inside an input object literal",
+		query:     `query($v: String) { echo(input: {a: $v}) }`,
+		variables: map[string]interface{}{"v": nil},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "input": map[string]interface{}{"a": nil}},
+		diffs:     []graphql.CoercionDifference{{Kind: graphql.CoercionNullDropped, Argument: []interface{}{"input", "a"}}},
+	},
+	{
+		name:      "list items",
+		query:     `query($v: String, $w: [String]) { echo(list: ["x", $v], plain: "p") nested { echo(list: $w) } }`,
+		variables: map[string]interface{}{"w": []interface{}{nil, "y"}},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "list": []interface{}{nil, "y"}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "list": []interface{}{nil, "y"}},
+	},
+	{
+		name:      "single value for a list",
+		query:     `query($w: [String]) { echo(list: "x") nested { echo(list: $w) } }`,
+		variables: map[string]interface{}{"w": "y"},
+		legacy:    map[string]interface{}{"color": 1, "arg": "def", "list": []interface{}{"y"}},
+		spec:      map[string]interface{}{"color": 1, "arg": "def", "list": []interface{}{"y"}},
+	},
+}
+
+func TestCoercion_Args(t *testing.T) {
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
+		for _, c := range coercionCases {
+			t.Run(c.name, func(t *testing.T) {
+				r := &coercionRecorder{}
+				schema := coercionSchema(t, mode, r)
+				result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, VariableValues: c.variables})
+				if len(result.Errors) > 0 {
+					t.Fatalf("mode %d: unexpected errors: %v", mode, result.Errors)
+				}
+				want := c.legacy
+				if mode == graphql.CoercionSpec {
+					want = c.spec
+				}
+				if !reflect.DeepEqual(r.args, want) {
+					t.Errorf("mode %d: Args = %#v, want %#v", mode, r.args, want)
+				}
+				var wantDiffs []graphql.CoercionDifference
+				if mode != graphql.CoercionLegacy {
+					for _, d := range c.diffs {
+						d.Path = []interface{}{"echo"}
+						d.ParentType = "Query"
+						d.FieldName = "echo"
+						wantDiffs = append(wantDiffs, d)
+					}
+				}
+				if !reflect.DeepEqual(r.differences, wantDiffs) {
+					t.Errorf("mode %d: differences = %#v, want %#v", mode, r.differences, wantDiffs)
+				}
+			})
+		}
+	}
+}
+
+func TestCoercion_DifferencePathAndContext(t *testing.T) {
+	r := &coercionRecorder{}
+	schema := coercionSchema(t, graphql.CoercionReport, r)
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "request")
+	result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ nested { echo(plain: null) } }`})
+	if len(result.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := []graphql.CoercionDifference{{
+		Kind:       graphql.CoercionNullDropped,
+		Path:       []interface{}{"nested", 0, "echo"},
+		ParentType: "Nested",
+		FieldName:  "echo",
+		Argument:   []interface{}{"plain"},
+	}}
+	if !reflect.DeepEqual(r.differences, want) {
+		t.Fatalf("differences = %#v, want %#v", r.differences, want)
+	}
+	if r.contexts[0].Value(key{}) != "request" {
+		t.Errorf("OnDifference did not receive the request context")
+	}
+}
+
+func TestCoercion_SpecWithoutOnDifference(t *testing.T) {
+	var args map[string]interface{}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": &graphql.Field{Type: graphql.String, Args: coercionArgs, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				args = p.Args
+				return "ok", nil
+			}},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ echo(arg: null) }`})
+	want := map[string]interface{}{"color": 1, "arg": nil}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("Args = %#v, want %#v", args, want)
+	}
+}
+
+func TestCoercion_FieldWithoutArguments(t *testing.T) {
+	r := &coercionRecorder{}
+	schema := coercionSchema(t, graphql.CoercionSpec, r)
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ noArgs }`})
+	if len(r.args) != 0 || len(r.differences) != 0 {
+		t.Fatalf("Args = %#v, differences = %#v", r.args, r.differences)
+	}
+}
+
+func TestCoercion_NullForNonNullIsInvalid(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"req": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
+			},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ echo(req: null) }`})
+	if len(result.Errors) != 1 || result.Errors[0].Message != `Argument "req" has invalid value null.`+"\n"+`Expected "String!", found null.` {
+		t.Fatalf("errors = %v", result.Errors)
+	}
+}
+
+func TestCoercion_PlanCache(t *testing.T) {
+	for _, normalize := range []bool{false, true} {
+		r := &coercionRecorder{}
+		schema := coercionSchema(t, graphql.CoercionSpec, r)
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		for i := 0; i < 2; i++ {
+			pr := cache.Get(&schema, `{ echo(arg: null, plain: "p", input: {a: null, b: "x"}, list: ["l", null]) }`, "")
+			if len(pr.Errors) > 0 {
+				t.Fatalf("normalize %v: errors: %v", normalize, pr.Errors)
+			}
+			result := graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: schema, Args: pr.SynthArgs})
+			if len(result.Errors) > 0 {
+				t.Fatalf("normalize %v: errors: %v", normalize, result.Errors)
+			}
+			want := map[string]interface{}{"color": 1, "arg": nil, "plain": "p", "input": map[string]interface{}{"a": nil, "b": "x"}, "list": []interface{}{"l", nil}}
+			if !reflect.DeepEqual(r.args, want) {
+				t.Fatalf("normalize %v, run %d: Args = %#v, want %#v", normalize, i, r.args, want)
+			}
+			if got := r.params.ArgumentState("input", "a"); got != graphql.ArgumentNull {
+				t.Fatalf("normalize %v: ArgumentState = %v", normalize, got)
+			}
+		}
+	}
+}
+
+func TestCoercion_StaticArgsAreNotShared(t *testing.T) {
+	var calls int
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": &graphql.Field{Type: graphql.String, Args: coercionArgs, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				calls++
+				if _, ok := p.Args["mutated"]; ok {
+					t.Errorf("Args carry a mutation from an earlier request")
+				}
+				p.Args["mutated"] = true
+				return "ok", nil
+			}},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for i := 0; i < 2; i++ {
+		pr := cache.Get(&schema, `{ echo(arg: "x") }`, "")
+		graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: schema})
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d", calls)
+	}
+}
+
+func TestCoercion_Subscription(t *testing.T) {
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		var args map[string]interface{}
+		var state graphql.ArgumentState
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"ok": &graphql.Field{Type: graphql.String},
+			}}),
+			Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+				"events": &graphql.Field{
+					Type: graphql.String,
+					Args: coercionArgs,
+					Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+						args = p.Args
+						state = p.ArgumentState("arg")
+						c := make(chan interface{})
+						close(c)
+						return c, nil
+					},
+				},
+			}}),
+			Coercion: graphql.CoercionConfig{Mode: mode},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription($v: String) { events(arg: $v) }`, VariableValues: map[string]interface{}{"v": nil}}) {
+		}
+		want := map[string]interface{}{"color": 1, "arg": "def"}
+		if mode == graphql.CoercionSpec {
+			want = map[string]interface{}{"color": 1, "arg": nil}
+		}
+		if !reflect.DeepEqual(args, want) {
+			t.Errorf("mode %d: Args = %#v, want %#v", mode, args, want)
+		}
+		if state != graphql.ArgumentNull {
+			t.Errorf("mode %d: ArgumentState = %v", mode, state)
+		}
+	}
+}
+
+func TestResolveParams_ArgumentState(t *testing.T) {
+	cases := []struct {
+		query     string
+		variables map[string]interface{}
+		path      []interface{}
+		want      graphql.ArgumentState
+	}{
+		{`{ echo }`, nil, []interface{}{"arg"}, graphql.ArgumentOmitted},
+		{`{ echo(arg: null) }`, nil, []interface{}{"arg"}, graphql.ArgumentNull},
+		{`{ echo(arg: "x") }`, nil, []interface{}{"arg"}, graphql.ArgumentSet},
+		{`{ echo(arg: "x") }`, nil, []interface{}{"arg", "deeper"}, graphql.ArgumentOmitted},
+		{`{ echo(arg: null) }`, nil, []interface{}{"arg", "deeper"}, graphql.ArgumentOmitted},
+		{`{ echo(input: {a: null}) }`, nil, []interface{}{"input"}, graphql.ArgumentSet},
+		{`{ echo(input: {a: null}) }`, nil, []interface{}{"input", "a"}, graphql.ArgumentNull},
+		{`{ echo(input: {a: null}) }`, nil, []interface{}{"input", "b"}, graphql.ArgumentOmitted},
+		{`{ echo(input: {a: null}) }`, nil, []interface{}{"input", 0}, graphql.ArgumentOmitted},
+		{`{ echo(input: {c: ["x", null]}) }`, nil, []interface{}{"input", "c", 1}, graphql.ArgumentNull},
+		{`{ echo(list: ["x", null]) }`, nil, []interface{}{"list"}, graphql.ArgumentSet},
+		{`{ echo(list: ["x", null]) }`, nil, []interface{}{"list", 0}, graphql.ArgumentSet},
+		{`{ echo(list: ["x", null]) }`, nil, []interface{}{"list", 1}, graphql.ArgumentNull},
+		{`{ echo(list: ["x", null]) }`, nil, []interface{}{"list", 2}, graphql.ArgumentOmitted},
+		{`{ echo(list: ["x", null]) }`, nil, []interface{}{"list", "a"}, graphql.ArgumentOmitted},
+		{`query($v: String) { echo(arg: $v) }`, map[string]interface{}{}, []interface{}{"arg"}, graphql.ArgumentOmitted},
+		{`query($v: String) { echo(arg: $v) }`, map[string]interface{}{"v": nil}, []interface{}{"arg"}, graphql.ArgumentNull},
+		{`query($v: String) { echo(arg: $v) }`, map[string]interface{}{"v": "x"}, []interface{}{"arg"}, graphql.ArgumentSet},
+		{`query($v: String = "vd") { echo(arg: $v) }`, map[string]interface{}{}, []interface{}{"arg"}, graphql.ArgumentSet},
+		{`query($v: String = null) { echo(arg: $v) }`, map[string]interface{}{}, []interface{}{"arg"}, graphql.ArgumentNull},
+		{`query($v: CoercionInput) { echo(input: $v) }`, map[string]interface{}{"v": map[string]interface{}{"a": nil}}, []interface{}{"input", "a"}, graphql.ArgumentNull},
+		{`query($v: CoercionInput) { echo(input: $v) }`, map[string]interface{}{"v": map[string]interface{}{"a": nil}}, []interface{}{"input", "b"}, graphql.ArgumentOmitted},
+		{`query($v: CoercionInput = {b: "x"}) { echo(input: $v) }`, map[string]interface{}{}, []interface{}{"input", "a"}, graphql.ArgumentOmitted},
+		{`query($v: CoercionInput = {b: "x"}) { echo(input: $v) }`, map[string]interface{}{}, []interface{}{"input", "b"}, graphql.ArgumentSet},
+		{`query($v: [String]) { echo(list: $v) }`, map[string]interface{}{"v": []string{"x"}}, []interface{}{"list", 0}, graphql.ArgumentSet},
+		{`query($v: [String]) { echo(list: $v) }`, map[string]interface{}{"v": []interface{}{"x", nil}}, []interface{}{"list", 1}, graphql.ArgumentNull},
+		{`query($v: String) { echo(list: ["x", $v]) }`, map[string]interface{}{}, []interface{}{"list", 1}, graphql.ArgumentNull},
+		{`query($v: String) { echo(list: ["x", $v]) }`, map[string]interface{}{}, []interface{}{"list", 1, "a"}, graphql.ArgumentOmitted},
+		{`query($v: String = "vd") { echo(list: ["x", $v]) }`, map[string]interface{}{}, []interface{}{"list", 1}, graphql.ArgumentSet},
+		{`query($v: String) { echo(list: ["x", $v]) }`, map[string]interface{}{"v": "y"}, []interface{}{"list", 1}, graphql.ArgumentSet},
+		{`{ echo(arg: "x") }`, nil, nil, graphql.ArgumentOmitted},
+		{`{ echo(arg: "x") }`, nil, []interface{}{0}, graphql.ArgumentOmitted},
+		{`{ echo(arg: "x") }`, nil, []interface{}{"unknown"}, graphql.ArgumentOmitted},
+	}
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		for _, c := range cases {
+			r := &coercionRecorder{}
+			schema := coercionSchema(t, mode, r)
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, VariableValues: c.variables})
+			if len(result.Errors) > 0 {
+				t.Fatalf("%s: unexpected errors: %v", c.query, result.Errors)
+			}
+			if got := r.params.ArgumentState(c.path...); got != c.want {
+				t.Errorf("mode %d, %s %v, ArgumentState(%v) = %v, want %v", mode, c.query, c.variables, c.path, got, c.want)
+			}
+		}
+	}
+}
+
+func TestResolveParams_ArgumentStateOutsideExecution(t *testing.T) {
+	p := graphql.ResolveParams{Args: map[string]interface{}{
+		"null":  nil,
+		"set":   "x",
+		"input": map[string]interface{}{"a": nil, "list": []interface{}{"y", nil}},
+	}}
+	cases := []struct {
+		path []interface{}
+		want graphql.ArgumentState
+	}{
+		{[]interface{}{"null"}, graphql.ArgumentNull},
+		{[]interface{}{"set"}, graphql.ArgumentSet},
+		{[]interface{}{"missing"}, graphql.ArgumentOmitted},
+		{[]interface{}{"input", "a"}, graphql.ArgumentNull},
+		{[]interface{}{"input", "list", 0}, graphql.ArgumentSet},
+		{[]interface{}{"input", "list", 1}, graphql.ArgumentNull},
+		{[]interface{}{"input", "list", 2}, graphql.ArgumentOmitted},
+		{[]interface{}{"input", "list", "x"}, graphql.ArgumentOmitted},
+		{[]interface{}{"set", "x"}, graphql.ArgumentOmitted},
+		{[]interface{}{"set", 0}, graphql.ArgumentOmitted},
+		{[]interface{}{"input", 1.5}, graphql.ArgumentOmitted},
+	}
+	for _, c := range cases {
+		if got := p.ArgumentState(c.path...); got != c.want {
+			t.Errorf("ArgumentState(%v) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
+func TestCoercion_Strings(t *testing.T) {
+	cases := map[string]string{
+		graphql.CoercionNullDropped.String():       "null dropped",
+		graphql.CoercionNullDefaulted.String():     "null defaulted",
+		graphql.CoercionDefaultApplied.String():    "default applied",
+		graphql.CoercionNullRejected.String():      "null rejected",
+		graphql.CoercionDifferenceKind(0).String(): "CoercionDifferenceKind(0)",
+		graphql.ArgumentOmitted.String():           "omitted",
+		graphql.ArgumentNull.String():              "null",
+		graphql.ArgumentSet.String():               "set",
+		graphql.ArgumentState(9).String():          "ArgumentState(9)",
+	}
+	for got, want := range cases {
+		if got != want {
+			t.Errorf("String() = %q, want %q", got, want)
+		}
+	}
+}
+
+var strictInput = graphql.NewInputObject(graphql.InputObjectConfig{
+	Name: "StrictInput",
+	Fields: graphql.InputObjectConfigFieldMap{
+		"n": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+	},
+})
+
+func strictSchema(t *testing.T, mode graphql.CoercionMode, r *coercionRecorder) graphql.Schema {
+	t.Helper()
+	args := graphql.FieldConfigArgument{
+		"req":   &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)},
+		"input": &graphql.ArgumentConfig{Type: strictInput},
+		"items": &graphql.ArgumentConfig{Type: graphql.NewList(graphql.NewNonNull(graphql.String))},
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"strict": &graphql.Field{Type: graphql.String, Args: args, Resolve: r.resolve},
+		}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+			"strict": &graphql.Field{Type: graphql.String, Args: args, Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{})
+				close(c)
+				return c, nil
+			}},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: mode, OnDifference: r.onDifference},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func TestCoercion_NullInNonNullPosition(t *testing.T) {
+	cases := []struct {
+		name     string
+		query    string
+		argument string
+		legacy   interface{}
+		message  string
+	}{
+		{
+			name:     "argument",
+			query:    `query($v: String = "d") { strict(req: $v) }`,
+			argument: "req",
+			legacy:   "d",
+			message:  `Argument "req" of non-null type "String!" must not be null.`,
+		},
+		{
+			name:     "input field",
+			query:    `query($v: String = "d") { strict(req: "x", input: {n: $v}) }`,
+			argument: "input",
+			legacy:   map[string]interface{}{"n": "d"},
+			message:  `Argument "input" has invalid value {n: $v}.`,
+		},
+		{
+			name:     "list item",
+			query:    `query($v: String = "d") { strict(req: "x", items: ["a", $v]) }`,
+			argument: "items",
+			legacy:   []interface{}{"a", "d"},
+			message:  `Argument "items" has invalid value ["a", $v].`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			null := map[string]interface{}{"v": nil}
+			for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport} {
+				r := &coercionRecorder{}
+				result := graphql.Do(graphql.Params{Schema: strictSchema(t, mode, r), RequestString: c.query, VariableValues: null})
+				if len(result.Errors) > 0 {
+					t.Fatalf("mode %d: unexpected errors: %v", mode, result.Errors)
+				}
+				if got := r.args[c.argument]; !reflect.DeepEqual(got, c.legacy) {
+					t.Errorf("mode %d: Args[%q] = %#v, want %#v", mode, c.argument, got, c.legacy)
+				}
+				var want []graphql.CoercionDifference
+				if mode == graphql.CoercionReport {
+					want = []graphql.CoercionDifference{{
+						Kind:        graphql.CoercionNullRejected,
+						Path:        []interface{}{"strict"},
+						ParentType:  "Query",
+						FieldName:   "strict",
+						Argument:    []interface{}{c.argument},
+						LegacyValue: c.legacy,
+					}}
+				}
+				if !reflect.DeepEqual(r.differences, want) {
+					t.Errorf("mode %d: differences = %#v, want %#v", mode, r.differences, want)
+				}
+			}
+
+			r := &coercionRecorder{}
+			schema := strictSchema(t, graphql.CoercionSpec, r)
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, VariableValues: null})
+			if r.args != nil {
+				t.Errorf("spec mode ran the resolver with %#v", r.args)
+			}
+			if len(result.Errors) != 1 || result.Errors[0].Message != c.message {
+				t.Fatalf("spec mode errors = %v, want %q", result.Errors, c.message)
+			}
+			if !reflect.DeepEqual(result.Errors[0].Path, []interface{}{"strict"}) {
+				t.Errorf("error path = %v", result.Errors[0].Path)
+			}
+			if !reflect.DeepEqual(result.Data, map[string]interface{}{"strict": nil}) {
+				t.Errorf("data = %#v", result.Data)
+			}
+
+			result = graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, VariableValues: map[string]interface{}{"v": "y"}})
+			if len(result.Errors) > 0 {
+				t.Fatalf("spec mode with a value: unexpected errors: %v", result.Errors)
+			}
+
+			subscription := "subscription" + c.query[len("query"):]
+			var errs []string
+			for res := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: subscription, VariableValues: null}) {
+				for _, e := range res.Errors {
+					errs = append(errs, e.Message)
+				}
+			}
+			if !reflect.DeepEqual(errs, []string{c.message}) {
+				t.Errorf("subscription errors = %v, want %q", errs, c.message)
+			}
+		})
+	}
+}
+
+func TestCoercion_NullVariableDefaultInNonNullPosition(t *testing.T) {
+	r := &coercionRecorder{}
+	schema := strictSchema(t, graphql.CoercionLegacy, r)
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query($v: String = null) { strict(req: $v) }`})
+	want := `Variable "$v" of type "String" used in position expecting type "String!".`
+	if len(result.Errors) != 1 || result.Errors[0].Message != want {
+		t.Fatalf("errors = %v, want %q", result.Errors, want)
+	}
+	if r.args != nil {
+		t.Errorf("the resolver ran with %#v", r.args)
+	}
+}
+
+func TestCoercion_NormalizeKeepsOmittedFields(t *testing.T) {
+	r := &coercionRecorder{}
+	schema := coercionSchema(t, graphql.CoercionSpec, r)
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, query := range []string{`{ echo(input: {}) }`, `{ echo(input: {b: "x", c: ["y"]}) }`} {
+		pr := cache.Get(&schema, query, "")
+		if len(pr.Errors) > 0 {
+			t.Fatalf("%s: errors: %v", query, pr.Errors)
+		}
+		result := graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: schema, Args: pr.SynthArgs})
+		if len(result.Errors) > 0 {
+			t.Fatalf("%s: errors: %v", query, result.Errors)
+		}
+		if got := r.params.ArgumentState("input", "a"); got != graphql.ArgumentOmitted {
+			t.Errorf("%s: ArgumentState(input, a) = %v, want omitted", query, got)
+		}
+		if got := r.args["input"].(map[string]interface{})["a"]; got != "da" {
+			t.Errorf("%s: input.a = %#v, want the default", query, got)
+		}
+	}
+}
+
+func TestCoercion_NullForNonNullList(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"ids": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.NewList(graphql.String))}},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ echo(ids: null) }`})
+	want := `Argument "ids" has invalid value null.` + "\n" + `Expected "[String]!", found null.`
+	if len(result.Errors) != 1 || result.Errors[0].Message != want {
+		t.Fatalf("errors = %v, want %q", result.Errors, want)
+	}
+}

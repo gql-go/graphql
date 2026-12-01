@@ -72,11 +72,13 @@ Give defaults to nullable fields. A non-null field is currently required even
 when it has a default, in literals and in variables
 ([#59](https://github.com/gql-go/graphql/issues/59)).
 
-An explicit `null` for a field is not kept either: a variable holding
-`{"format": null}` gets the field's default, and `format: $f` inside a literal,
-with `$f` set to `null`, leaves the field out of the map. The specification keeps
-both as `null`; telling an explicit `null` from an omitted value is
-[#6](https://github.com/gql-go/graphql/issues/6).
+By default, an explicit `null` for a field is not kept either: a variable
+holding `{"format": null}` gets the field's default, and `format: null` or
+`format: $f` inside a literal, with `$f` set to `null`, leaves the field out of
+the map. The specification keeps both as `null`. `p.ArgumentState("input",
+"format")` tells an explicit `null` from an omitted field, and the `Coercion`
+option keeps the `null` in the map (`v0.12.0`); see
+[Null and omitted arguments]({{< relref "objects-and-fields.md#null-and-omitted-arguments" >}}).
 
 Reading many fields from the map is tedious. A small helper can copy the map
 into a struct through JSON, which works as long as the struct's field types

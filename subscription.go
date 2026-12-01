@@ -166,7 +166,15 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Key: responseName,
 		}
 
+		rootArgs := &argPlan{fieldDefArgs: fieldDef.Args, argASTs: fieldNode.Arguments}
 		args := getArgumentValues(fieldDef.Args, fieldNode.Arguments, exeContext.VariableValues)
+		args, err = resolveArguments(exeContext, args, rootArgs, fieldPath, operationType.Name(), fieldName)
+		if err != nil {
+			resultChannel <- &Result{
+				Errors: gqlerrors.FormatErrors(err),
+			}
+			return
+		}
 		info := ResolveInfo{
 			FieldName:      fieldName,
 			FieldASTs:      fieldNodes,
@@ -185,6 +193,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Args:    args,
 			Info:    info,
 			Context: p.Context,
+			exec:    exeContext,
 		})
 		if err != nil {
 			resultChannel <- &Result{

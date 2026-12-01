@@ -127,9 +127,85 @@ as `int` when the query omits the argument, and `p.Args["rate"].(float64)`
 panics. Write `10.0` instead.
 
 An argument that the query omits and that has no `DefaultValue` is absent from
-`p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`. An
-explicit `null` literal is not supported yet
-([#6](https://github.com/gql-go/graphql/issues/6)).
+`p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`.
+
+### Null and omitted arguments
+
+The specification treats `books`, `books(limit: null)` and `books(limit: 5)` as
+three different requests: omitted, where the default applies; an explicit
+`null`, which the resolver receives as `null`; and a value. By default, as in
+the original library, an explicit `null` is treated like an omitted argument:
+`p.Args["limit"]` is `10` in the first two requests. Inside an input object,
+the default is not consistent: a field written as `null` in the query is
+dropped even when it has a default, while a field sent as `null` in a variable
+gets its default.
+
+`p.ArgumentState` tells the three cases apart in every mode (`v0.12.0`). It
+takes the argument name, followed by input field names and list indexes for a
+value inside it:
+
+```go
+switch p.ArgumentState("limit") {
+case graphql.ArgumentOmitted: // not in the query, or a variable that was not sent
+case graphql.ArgumentNull:    // limit: null, or a variable sent as null
+case graphql.ArgumentSet:     // any other value
+}
+```
+
+This is what an update needs to tell "clear the description", `{description:
+null}`, from "leave it as it is", no `description`:
+`p.ArgumentState("input", "description")`.
+
+The `Coercion` option of the schema (`v0.12.0`) makes `p.Args` itself follow
+the specification:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query: queryType,
+	Coercion: graphql.CoercionConfig{
+		Mode: graphql.CoercionReport,
+		OnDifference: func(ctx context.Context, d graphql.CoercionDifference) {
+			log.Printf("%s %s.%s %v at %v", d.Kind, d.ParentType, d.FieldName, d.Argument, d.Path)
+		},
+	},
+})
+```
+
+- `CoercionSpec` keeps an explicit `null` in `p.Args`, as the specification and
+  `graphql-js` do: `p.Args["limit"]` is `nil` for `books(limit: null)`, even
+  though `limit` has a `DefaultValue`, and an input object keeps a field sent
+  as `null` as a key with a `nil` value. A `DefaultValue` applies only when the
+  value is omitted.
+- `CoercionReport` keeps the default `p.Args` and calls `OnDifference` wherever
+  spec mode would behave differently, with a `Kind`:
+  - `null dropped`: the key is absent by default;
+  - `null defaulted`: the default replaces the `null`, in `LegacyValue`;
+  - `default applied`: an input field whose variable is not sent gets its
+    default in spec mode, in `SpecValue`, and is absent by default;
+  - `null rejected`: a variable with a default, such as `$v: String = "a"`,
+    is sent as `null` for a non-null argument or field. By default the
+    default is used; spec mode returns a field error, such as `Argument "id"
+    of non-null type "ID!" must not be null.`, and the resolver does not run.
+
+Spec mode changes `p.Args` for every resolver of the schema, and a resolver
+written for the default can fail: in spec mode, `books(limit: null)` makes
+`p.Args["limit"].(int)` panic, which the executor reports as a field error.
+Any single-value type assertion on `p.Args`, such as `p.Args["x"].(T)`, fails
+this way when the client sends `null`, also for an argument with a
+`DefaultValue`.
+
+If your resolvers use that pattern widely, stay in the default mode and call
+`p.ArgumentState` in the resolvers that need to tell `null` from omitted. To
+switch to spec mode instead, run report mode first, fix the resolvers it points
+to, and only then switch. A resolver that works in both modes reads the value
+with the two-value form:
+
+```go
+limit, ok := p.Args["limit"].(int)
+if !ok {
+	limit = len(books) // limit: null returns every book
+}
+```
 
 ## Lists and non-null
 

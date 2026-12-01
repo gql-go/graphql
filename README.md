@@ -176,6 +176,10 @@ only then switch to strict. Custom scalars are not checked.
 - **Resolvers:** `context.Context` propagation, a default resolver for structs
   and maps, lazily defined fields for circular types, and resolvers that return
   a function to run concurrently.
+- **Null arguments:** the `null` literal, `ResolveParams.ArgumentState` to tell
+  an explicit `null` from an omitted argument, and the opt-in `Coercion` option
+  to receive explicit `null` values in `Args` as the specification does (see
+  [Null and omitted arguments](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#null-and-omitted-arguments)).
 - **Extensions:** hooks around parsing, validation, execution and field
   resolution.
 - **Query plans:** `PlanQuery`, `ExecutePlan` and `PlanCache`, to reuse the
@@ -191,7 +195,7 @@ shows what is free to pick up and what is in progress.
 
 ### 1. Correctness
 
-- [ ] Distinguish an explicit `null` argument from an omitted one. ([#6](https://github.com/gql-go/graphql/issues/6))
+- [x] Distinguish an explicit `null` argument from an omitted one. ([#6](https://github.com/gql-go/graphql/issues/6))
 - [x] Strict serialization: an enum or scalar value that cannot be serialized
       (including an `Int` outside 32 bits) becomes a field error instead of a
       silent `null`. ([#7](https://github.com/gql-go/graphql/issues/7))

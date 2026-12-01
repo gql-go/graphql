@@ -291,6 +291,8 @@ func (w *fingerprintWriter) writeValue(v ast.Value) {
 		} else {
 			w.writeByte('0')
 		}
+	case *ast.NullValue:
+		w.writeByte('N')
 	case *ast.EnumValue:
 		w.writeByte('e')
 		w.writeString(n.Value)
@@ -414,7 +416,18 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 	if valueHasVariables(value) {
 		return value, false
 	}
+	if valueHasNull(value) {
+		// Extraction coerces with the legacy rules, which drop explicit
+		// nulls; keeping the literal preserves them for spec mode and
+		// ArgumentState.
+		return value, false
+	}
 	if expected == nil {
+		return value, false
+	}
+	if valueOmitsDefault(value, expected) {
+		// Extraction would store the default as if the field were sent,
+		// and ArgumentState would read it as set.
 		return value, false
 	}
 	// Coerce literal once at extract time. We pass nil variableValues

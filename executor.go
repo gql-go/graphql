@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
@@ -59,6 +60,26 @@ type executionContext struct {
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
+
+	// rawVariables are the variables as sent, which tell a variable that was
+	// not sent from one sent as null; specVarsValue is coerced from them on
+	// first use by specVariables.
+	rawVariables  map[string]interface{}
+	specVarsOnce  sync.Once
+	specVarsValue map[string]interface{}
+}
+
+// specVariables returns the variables coerced as in the specification: absent
+// when not sent, null when sent as null.
+func (eCtx *executionContext) specVariables() map[string]interface{} {
+	eCtx.specVarsOnce.Do(func() {
+		var defs []*ast.VariableDefinition
+		if eCtx.Operation != nil {
+			defs = eCtx.Operation.GetVariableDefinitions()
+		}
+		eCtx.specVarsValue = specVariableValues(eCtx.Schema, defs, eCtx.rawVariables)
+	})
+	return eCtx.specVarsValue
 }
 
 func buildExecutionContext(p buildExecutionCtxParams) (*executionContext, error) {
@@ -103,6 +124,7 @@ func buildExecutionContext(p buildExecutionCtxParams) (*executionContext, error)
 	eCtx.Root = p.Root
 	eCtx.Operation = operation
 	eCtx.VariableValues = variableValues
+	eCtx.rawVariables = p.Args
 	eCtx.Context = p.Context
 	return eCtx, nil
 }
