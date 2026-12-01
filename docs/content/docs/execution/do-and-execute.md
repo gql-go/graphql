@@ -32,8 +32,10 @@ result := graphql.Do(graphql.Params{
 [specified rules](https://pkg.go.dev/github.com/gql-go/graphql#SpecifiedRules),
 and executes the operation. A failure in parsing, in validation or in the
 variables stops the request before any resolver runs: `data` is `null` and
-`errors` explains why. A failure inside a resolver only affects its field, and
-the rest of `data` is returned with it.
+`errors` explains why. A failure inside a resolver makes its field `null`, and
+the rest of `data` is returned with it; when the field is non-null, the `null`
+moves up to the nearest nullable parent, which is `data` itself for a root
+field.
 
 ## Operations
 
@@ -73,7 +75,10 @@ graphql.Do(graphql.Params{
 })
 ```
 
-Without `RootObject`, root resolvers receive an empty `map[string]interface{}`.
+Without `RootObject`, root resolvers receive a nil `map[string]interface{}`
+from `Do`: reading from it works, but assigning a key panics. Pass an
+initialized map when resolvers write to it. (`Execute` without `Root` passes an
+empty map.)
 For values that depend on the request, such as the signed-in user, the
 [context]({{< relref "../resolvers/context" >}}) is usually a better place.
 
@@ -134,8 +139,9 @@ results that depend on the error: a field that does not exist is left out of
 resolver as `nil`, so `p.Args["id"].(string)` panics and the field fails with
 `interface conversion: interface {} is nil, not string`.
 
-`ValidateDocument(&schema, doc, nil)` uses the specified rules; pass your own
-list of rules to add checks or replace them.
+`ValidateDocument(&schema, doc, nil)` uses the specified rules. A non-empty list
+replaces them rather than adding to them: to add a check, pass
+`append(graphql.SpecifiedRules, myRule)`.
 
 ## Complete program
 
