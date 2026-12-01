@@ -128,9 +128,9 @@ the result can be `nil` too. This helper adds `__typename` where it is missing:
 
 ```go
 // withTypename adds __typename to every selection set that does not
-// select it, so that clients can tell the type of each object, as client
-// caches do. Visit edits doc in place (#161), so pass a document that
-// nothing else uses.
+// already use that response key, so that clients can tell the type of each
+// object, as client caches do. Visit edits doc in place (#161), so pass a
+// document that nothing else uses.
 func withTypename(doc *ast.Document) *ast.Document {
 	edited := visitor.Visit(doc, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
@@ -138,7 +138,17 @@ func withTypename(doc *ast.Document) *ast.Document {
 				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
 					set := p.Node.(*ast.SelectionSet)
 					for _, sel := range set.Selections {
-						if f, ok := sel.(*ast.Field); ok && f.Name.Value == "__typename" && f.Alias == nil {
+						f, ok := sel.(*ast.Field)
+						if !ok {
+							continue
+						}
+						// Skip sets that already use the response key,
+						// even as an alias of another field.
+						key := f.Name.Value
+						if f.Alias != nil {
+							key = f.Alias.Value
+						}
+						if key == "__typename" {
 							return visitor.ActionNoChange, nil
 						}
 					}
@@ -160,7 +170,10 @@ func withTypename(doc *ast.Document) *ast.Document {
 A rewrite can turn a valid document into an invalid one: removing fields can
 leave an empty selection set, which does not parse, or a variable that is no
 longer used, which validation rejects. Validate the result against the schema
-before sending or executing it.
+before sending or executing it. Even adding a field can conflict: the helper
+skips a selection set that already uses the `__typename` response key, but an
+alias of that name inside a fragment still clashes with the field it adds
+around the fragment.
 
 `Visit` applies the updates to the tree it is given as well, not only to the one
 it returns ([#161](https://github.com/gql-go/graphql/issues/161)). Rewrite a
@@ -251,9 +264,9 @@ func fieldTypes(schema *graphql.Schema, doc *ast.Document) []string {
 }
 
 // withTypename adds __typename to every selection set that does not
-// select it, so that clients can tell the type of each object, as client
-// caches do. Visit edits doc in place (#161), so pass a document that
-// nothing else uses.
+// already use that response key, so that clients can tell the type of each
+// object, as client caches do. Visit edits doc in place (#161), so pass a
+// document that nothing else uses.
 func withTypename(doc *ast.Document) *ast.Document {
 	edited := visitor.Visit(doc, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
@@ -261,7 +274,17 @@ func withTypename(doc *ast.Document) *ast.Document {
 				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
 					set := p.Node.(*ast.SelectionSet)
 					for _, sel := range set.Selections {
-						if f, ok := sel.(*ast.Field); ok && f.Name.Value == "__typename" && f.Alias == nil {
+						f, ok := sel.(*ast.Field)
+						if !ok {
+							continue
+						}
+						// Skip sets that already use the response key,
+						// even as an alias of another field.
+						key := f.Name.Value
+						if f.Alias != nil {
+							key = f.Alias.Value
+						}
+						if key == "__typename" {
 							return visitor.ActionNoChange, nil
 						}
 					}
