@@ -137,6 +137,14 @@ roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
   Until it is fixed, list such types in `SchemaConfig.Types`, for example
   `Types: []graphql.Type{graphql.Int}`. The example does not need this, because
   `Book.pages` already uses `Int`.
+- **A field selected twice.** When the same field appears more than once under
+  the same name, only the first selection's `@include` or `@skip` is applied,
+  and `p.Info.FieldASTs` holds every selection, including excluded ones
+  ([#107](https://github.com/gql-go/graphql/issues/107)). So
+  `title @include(if: false) title` leaves `title` out of the response, and in
+  `title title @include(if: $show) @truncate(length: 3)` the resolver sees the
+  `@truncate` even when `$show` is `false`. Give repeated selections distinct
+  aliases, which are handled separately.
 - **Repeated directives.** A directive can be used twice in the same place, and
   the resolver sees both, although the specification allows that only for
   directives declared repeatable
