@@ -48,7 +48,10 @@ Without a name, the message says `GraphQL`; `graphql.Do` names its source
 `GraphQL request`.
 
 Each node records where it is in the text in `Loc`, as byte offsets (`Start`,
-`End`) and a pointer to the source. `ParseOptions{NoLocation: true}` leaves `Loc`
+`End`) and a pointer to the source. A comment that contains a multibyte
+character, such as `# café`, shifts the offsets of everything after it
+([#164](https://github.com/gql-go/graphql/issues/164)), so check the text before
+slicing the source with them. `ParseOptions{NoLocation: true}` leaves `Loc`
 out, and `NoSource: true` keeps the offsets without the source; both save memory
 when the positions are not needed.
 
@@ -104,7 +107,10 @@ cannot handle makes `Print` return `nil`, which panics the type assertion above
 `visitor.Visit` walks a tree depth first and calls your functions for the nodes
 it enters and leaves. `KindFuncMap` maps a kind to its functions: `Kind` or
 `Enter` when the walk enters a node of that kind, `Leave` when it leaves it.
-`Enter` and `Leave` on `VisitorOptions` itself are called for every node.
+`Enter` and `Leave` on `VisitorOptions` itself are called for the other nodes:
+for a kind listed in `KindFuncMap`, its own functions replace the generic ones,
+even the one it leaves out, so an entry with only `Leave` means that nodes of
+that kind get no `Enter` call at all.
 
 Each function returns an action:
 
@@ -115,12 +121,14 @@ Each function returns an action:
 | `visitor.ActionBreak` | Stop the walk. |
 | `visitor.ActionUpdate` | Replace the node with the returned value; `nil` removes it. |
 
-`Visit` returns the tree with the updates applied:
+`Visit` returns the tree with the updates applied, or `nil` when no function
+returned `ActionUpdate` ([#165](https://github.com/gql-go/graphql/issues/165)):
 
 ```go
 // withoutClientFields removes the fields marked @client, which a client
-// resolves locally and the server does not know. Visit edits doc in place
-// (#161), so pass a document that nothing else uses.
+// resolves locally and the server does not know, and the fields left with
+// no selections after that. Visit edits doc in place (#161), so pass a
+// document that nothing else uses.
 func withoutClientFields(doc *ast.Document) *ast.Document {
 	edited := visitor.Visit(doc, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
@@ -134,12 +142,29 @@ func withoutClientFields(doc *ast.Document) *ast.Document {
 					}
 					return visitor.ActionNoChange, nil
 				},
+				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					// An empty selection set does not parse, so a field
+					// whose selections were all removed goes too.
+					if set := p.Node.(*ast.Field).SelectionSet; set != nil && len(set.Selections) == 0 {
+						return visitor.ActionUpdate, nil
+					}
+					return visitor.ActionNoChange, nil
+				},
 			},
 		},
 	}, nil)
+	// Visit returns nil when nothing changed (#165).
+	if edited == nil {
+		return doc
+	}
 	return edited.(*ast.Document)
 }
 ```
+
+A selection set cannot be empty, so the helper also removes, on leave, the
+fields whose selections were all removed. An operation whose fields are all
+removed still prints as `{}`, which does not parse; such a request has nothing
+to send to the server.
 
 `Visit` applies the updates to the tree it is given as well, not only to the one
 it returns ([#161](https://github.com/gql-go/graphql/issues/161)). Rewrite a
@@ -230,8 +255,9 @@ func fieldTypes(schema *graphql.Schema, doc *ast.Document) []string {
 }
 
 // withoutClientFields removes the fields marked @client, which a client
-// resolves locally and the server does not know. Visit edits doc in place
-// (#161), so pass a document that nothing else uses.
+// resolves locally and the server does not know, and the fields left with
+// no selections after that. Visit edits doc in place (#161), so pass a
+// document that nothing else uses.
 func withoutClientFields(doc *ast.Document) *ast.Document {
 	edited := visitor.Visit(doc, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
@@ -245,9 +271,21 @@ func withoutClientFields(doc *ast.Document) *ast.Document {
 					}
 					return visitor.ActionNoChange, nil
 				},
+				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					// An empty selection set does not parse, so a field
+					// whose selections were all removed goes too.
+					if set := p.Node.(*ast.Field).SelectionSet; set != nil && len(set.Selections) == 0 {
+						return visitor.ActionUpdate, nil
+					}
+					return visitor.ActionNoChange, nil
+				},
 			},
 		},
 	}, nil)
+	// Visit returns nil when nothing changed (#165).
+	if edited == nil {
+		return doc
+	}
 	return edited.(*ast.Document)
 }
 
@@ -291,6 +329,13 @@ func main() {
 	fmt.Print(printer.Print(withoutClientFields(doc)))
 	fmt.Println()
 
+	local, err := parse("local.graphql", `{ books { title } settings { theme @client } }`)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(printer.Print(withoutClientFields(local)))
+	fmt.Println()
+
 	_, err = parse("broken.graphql", `{ books { title }`)
 	fmt.Println(err)
 }
@@ -299,8 +344,8 @@ func main() {
 {{% /details %}}
 
 The program lists the fields of a document with their types, prints the
-document without its `@client` field, and shows a syntax error from a named
-source:
+document without its `@client` field, prints a second document whose `settings`
+field had only a `@client` field, and shows a syntax error from a named source:
 
 ```text
 Query.books: [Book]
@@ -318,6 +363,12 @@ fragment BookFields on Book {
   title
   author {
     name
+  }
+}
+
+{
+  books {
+    title
   }
 }
 
