@@ -32,6 +32,12 @@ new behaviour is enabled through configuration.
   {{< card link="schema/directives" title="Directives" icon="at-symbol" subtitle="Built-in and custom directives in queries." >}}
 {{< /cards >}}
 
+## Resolvers
+
+{{< cards >}}
+  {{< card link="resolvers/resolve-functions" title="Resolve functions" icon="code" subtitle="ResolveParams and ResolveInfo, return values, errors and panics, and testing resolvers." >}}
+{{< /cards >}}
+
 ## Where to find what
 
 These guides explain how to use the library. The details of each type and

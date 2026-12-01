@@ -1,0 +1,310 @@
+---
+title: Resolve functions
+weight: 1
+---
+
+A resolve function has the type `graphql.FieldResolveFn`:
+
+```go
+type FieldResolveFn func(p graphql.ResolveParams) (interface{}, error)
+```
+
+It receives everything about the field being resolved in `p`, and returns the
+field's value and an error. This page adds resolvers to a small catalogue; the
+[complete program](#complete-program) is at the end.
+
+## ResolveParams
+
+| Field     | Content |
+|-----------|---------|
+| `Source`  | The value returned for the parent object. On a root field, the `RootObject` given to `graphql.Do`, or an empty `map[string]interface{}` when none is given. |
+| `Args`    | The field's arguments, coerced to Go values. See [Arguments]({{< relref "../schema/objects-and-fields#arguments" >}}). |
+| `Info`    | A `graphql.ResolveInfo` describing where the field is in the request. |
+| `Context` | The `context.Context` given to `graphql.Do`, for cancellation and request-scoped values. |
+
+`p.ArgumentState(name, ...)` tells whether the request gave an argument, gave it
+as `null` or left it out; see
+[Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
+
+A resolver usually starts by asserting the parent's Go type:
+
+```go
+func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
+	return authorNames[p.Source.(*Book).AuthorID], nil
+}
+```
+
+## ResolveInfo
+
+`p.Info` describes the field within the request:
+
+| Field            | Use |
+|------------------|-----|
+| `FieldName`      | The name of the field in the schema, also when the query gives it an alias. |
+| `Path`           | Where the value goes in the response. `Path.AsArray()` returns it as a slice of response keys (aliases included) and list indexes, such as `[books 0 title]`. |
+| `ParentType`     | The object type the field belongs to. |
+| `ReturnType`     | The field's type, with its list and non-null wrappers. |
+| `FieldASTs`      | The selections of the field in the query, for reading sub-selections or directives; see [Directives]({{< relref "../schema/directives" >}}). |
+| `Fragments`      | The fragment definitions of the document, by name. |
+| `Operation`      | The operation being executed, an `*ast.OperationDefinition`. |
+| `VariableValues` | The request's variables, after coercion. |
+| `RootValue`      | The root value of the request. |
+| `Schema`         | The schema. |
+
+These make it possible to write code that works for any field, such as logging,
+metrics or authorization, by wrapping resolvers:
+
+```go
+func logged(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+	return func(p graphql.ResolveParams) (interface{}, error) {
+		value, err := next(p)
+		fmt.Printf("%v (%s.%s): err=%v\n", p.Info.Path.AsArray(), p.Info.ParentType, p.Info.FieldName, err)
+		return value, err
+	}
+}
+```
+
+Wrap each field's resolver with it: `Resolve: logged(resolveBook)`. A built-in
+way to run a chain of functions around every resolver is on the roadmap
+([#12](https://github.com/gql-go/graphql/issues/12)).
+
+## Return values
+
+The value a resolver returns is completed according to the field's type: a
+scalar or enum value is serialized, an object value becomes the `Source` of its
+fields' resolvers, and a list is completed item by item. A `nil` value is
+`null`.
+
+A non-nil error becomes a field error. The error's message is listed in the
+response's `errors`, with the field's location and path:
+
+```go
+func resolveBook(p graphql.ResolveParams) (interface{}, error) {
+	id := p.Args["id"].(string)
+	book, ok := books[id]
+	if !ok {
+		return nil, fmt.Errorf("no book with ID %s", id)
+	}
+	return book, nil
+}
+```
+
+The field is `null`, the `null` propagates as usual if the field is non-null,
+and the other fields resolve normally.
+
+Return either a value or an error. When a resolver returns both, the value
+stays in the response next to the error, a behaviour inherited from
+`graphql-go/graphql` that the specification does not have
+([#125](https://github.com/gql-go/graphql/issues/125)).
+
+A resolver that panics produces a field error too, so a bug in one resolver does
+not take down the request:
+
+| Panic value   | Error message |
+|---------------|---------------|
+| an `error`    | its `Error()` |
+| a `string`    | the string |
+| anything else | `An unknown error occurred.` |
+
+A runtime error, such as an assignment to a nil map, is an `error` value, so its
+message reaches the client. Options to report panics to your code and to keep
+their details out of responses are on the roadmap
+([#67](https://github.com/gql-go/graphql/issues/67),
+[#73](https://github.com/gql-go/graphql/issues/73)).
+
+When a non-null field fails, the fields of the same parent that come after it
+are not resolved, and their errors are not reported
+([#126](https://github.com/gql-go/graphql/issues/126)).
+
+## Testing resolvers
+
+Resolve functions are plain Go functions, and `ResolveParams` and `ResolveInfo`
+are plain structs, so a test can call a resolver directly with only the fields
+it uses:
+
+```go
+func TestResolveBook(t *testing.T) {
+	got, err := resolveBook(graphql.ResolveParams{
+		Args: map[string]interface{}{"id": "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title := got.(*Book).Title; title != "A Wizard of Earthsea" {
+		t.Errorf("got %q", title)
+	}
+}
+```
+
+Outside execution, `p.ArgumentState` answers from `Args`: a key holding `nil`
+is `ArgumentNull`, a missing key is `ArgumentOmitted`.
+
+## Complete program
+
+{{% details title="main.go" closed="true" %}}
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+
+	"github.com/gql-go/graphql"
+)
+
+type Book struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	AuthorID string `json:"-"`
+}
+
+var books = map[string]*Book{
+	"1": {ID: "1", Title: "A Wizard of Earthsea", AuthorID: "le-guin"},
+}
+
+var authorNames = map[string]string{"le-guin": "Ursula K. Le Guin"}
+
+// resolveBook returns the book with the id argument, or an error.
+func resolveBook(p graphql.ResolveParams) (interface{}, error) {
+	id := p.Args["id"].(string)
+	book, ok := books[id]
+	if !ok {
+		return nil, fmt.Errorf("no book with ID %s", id)
+	}
+	return book, nil
+}
+
+// resolveAuthor returns the name of the author of the source book.
+func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
+	return authorNames[p.Source.(*Book).AuthorID], nil
+}
+
+// logged wraps a resolver and prints where in the response it ran.
+func logged(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+	return func(p graphql.ResolveParams) (interface{}, error) {
+		value, err := next(p)
+		fmt.Printf("%v (%s.%s): err=%v\n", p.Info.Path.AsArray(), p.Info.ParentType, p.Info.FieldName, err)
+		return value, err
+	}
+}
+
+func newSchema() (graphql.Schema, error) {
+	bookType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book",
+		Fields: graphql.Fields{
+			"id":     &graphql.Field{Type: graphql.NewNonNull(graphql.ID)},
+			"title":  &graphql.Field{Type: graphql.NewNonNull(graphql.String)},
+			"author": &graphql.Field{Type: graphql.String, Resolve: logged(resolveAuthor)},
+		},
+	})
+	queryType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"book": &graphql.Field{
+				Type: bookType,
+				Args: graphql.FieldConfigArgument{
+					"id": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
+				},
+				Resolve: logged(resolveBook),
+			},
+		},
+	})
+	return graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
+}
+
+func main() {
+	schema, err := newSchema()
+	if err != nil {
+		log.Fatal(err)
+	}
+	query := `{
+  found: book(id: "1") { title author }
+  missing: book(id: "9") { title }
+}`
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+	out, _ := json.MarshalIndent(result, "", "  ")
+	fmt.Println(string(out))
+}
+```
+
+{{% /details %}}
+
+{{% details title="main_test.go" closed="true" %}}
+
+```go
+package main
+
+import (
+	"testing"
+
+	"github.com/gql-go/graphql"
+)
+
+func TestResolveBook(t *testing.T) {
+	got, err := resolveBook(graphql.ResolveParams{
+		Args: map[string]interface{}{"id": "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title := got.(*Book).Title; title != "A Wizard of Earthsea" {
+		t.Errorf("got %q", title)
+	}
+
+	if _, err := resolveBook(graphql.ResolveParams{
+		Args: map[string]interface{}{"id": "9"},
+	}); err == nil {
+		t.Error("want an error for an unknown ID")
+	}
+}
+
+func TestResolveAuthor(t *testing.T) {
+	got, err := resolveAuthor(graphql.ResolveParams{
+		Source: &Book{AuthorID: "le-guin"},
+	})
+	if err != nil || got != "Ursula K. Le Guin" {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+```
+
+{{% /details %}}
+
+`found` and `missing` are aliases of `book`. Running the program logs each
+wrapped resolver, with the alias in the path:
+
+```text
+[found] (Query.book): err=<nil>
+[found author] (Book.author): err=<nil>
+[missing] (Query.book): err=no book with ID 9
+```
+
+and prints:
+
+```json
+{
+  "data": {
+    "found": {
+      "author": "Ursula K. Le Guin",
+      "title": "A Wizard of Earthsea"
+    },
+    "missing": null
+  },
+  "errors": [
+    {
+      "message": "no book with ID 9",
+      "locations": [
+        {
+          "line": 3,
+          "column": 3
+        }
+      ],
+      "path": [
+        "missing"
+      ]
+    }
+  ]
+}
+```
