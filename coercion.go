@@ -2,11 +2,13 @@ package graphql
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sort"
 	"strconv"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/printer"
 )
 
 // CoercionMode selects whether input values are coerced with the legacy rules
@@ -53,15 +55,28 @@ const (
 	// CoercionNullDefaulted means an explicit null that legacy mode replaces
 	// with the default value.
 	CoercionNullDefaulted
+	// CoercionDefaultApplied means a default value that spec mode applies to
+	// an omitted value, such as an input field whose variable is not sent,
+	// where legacy mode omits the key.
+	CoercionDefaultApplied
+	// CoercionNullRejected means a null in a non-null position, through a
+	// variable with a default, that spec mode rejects with a field error
+	// before the resolver runs, where legacy mode uses the default.
+	CoercionNullRejected
 )
 
-// String returns "null dropped" or "null defaulted".
+// String returns "null dropped", "null defaulted", "default applied" or
+// "null rejected".
 func (k CoercionDifferenceKind) String() string {
 	switch k {
 	case CoercionNullDropped:
 		return "null dropped"
 	case CoercionNullDefaulted:
 		return "null defaulted"
+	case CoercionDefaultApplied:
+		return "default applied"
+	case CoercionNullRejected:
+		return "null rejected"
 	}
 	return "CoercionDifferenceKind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -80,7 +95,8 @@ type CoercionDifference struct {
 	Argument []interface{}
 	// LegacyValue is the value in legacy mode, nil when it omits the key.
 	LegacyValue interface{}
-	// SpecValue is the value in spec mode.
+	// SpecValue is the value in spec mode, nil for an explicit null and for a
+	// rejected one.
 	SpecValue interface{}
 }
 
@@ -256,16 +272,22 @@ func stateOfData(data interface{}, path []interface{}) ArgumentState {
 }
 
 // resolveArguments returns the Args for a field in the schema's mode, given
-// its legacy Args, and reports the differences between the two modes.
-func resolveArguments(eCtx *executionContext, legacy map[string]interface{}, plan *argPlan, path *ResponsePath, parentType, fieldName string) map[string]interface{} {
+// its legacy Args, and reports the differences between the two modes. In spec
+// mode it returns an error, to be reported as a field error, when an argument
+// value is a null in a non-null position.
+func resolveArguments(eCtx *executionContext, legacy map[string]interface{}, plan *argPlan, path *ResponsePath, parentType, fieldName string) (map[string]interface{}, error) {
 	config := eCtx.Schema.coercion
 	if config == nil || len(plan.fieldDefArgs) == 0 {
-		return legacy
+		return legacy, nil
 	}
-	spec := specArgumentValues(plan.fieldDefArgs, plan.argASTs, eCtx.specVariables())
+	spec, rejected, err := specArgumentValues(plan.fieldDefArgs, plan.argASTs, eCtx.specVariables())
 	if config.OnDifference != nil {
 		var differences []coercionDifference
-		collectDifferences(legacy, spec, nil, &differences)
+		if err != nil {
+			differences = append(differences, coercionDifference{kind: CoercionNullRejected, path: []interface{}{rejected}, legacy: legacy[rejected]})
+		} else {
+			collectDifferences(legacy, spec, nil, &differences)
+		}
 		for _, d := range differences {
 			config.OnDifference(eCtx.Context, CoercionDifference{
 				Kind:        d.kind,
@@ -274,23 +296,25 @@ func resolveArguments(eCtx *executionContext, legacy map[string]interface{}, pla
 				FieldName:   fieldName,
 				Argument:    d.path,
 				LegacyValue: d.legacy,
+				SpecValue:   d.spec,
 			})
 		}
 	}
 	if config.Mode == CoercionSpec {
-		return spec
+		return spec, err
 	}
-	return legacy
+	return legacy, nil
 }
 
 type coercionDifference struct {
 	kind   CoercionDifferenceKind
 	path   []interface{}
 	legacy interface{}
+	spec   interface{}
 }
 
-// collectDifferences walks the spec values and records every explicit null
-// that the legacy values drop or replace with a default.
+// collectDifferences records every value of spec that legacy lacks or holds
+// differently.
 func collectDifferences(legacy, spec map[string]interface{}, path []interface{}, out *[]coercionDifference) {
 	keys := make([]string, 0, len(spec))
 	for key := range spec {
@@ -298,21 +322,25 @@ func collectDifferences(legacy, spec map[string]interface{}, path []interface{},
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		specValue := spec[key]
 		legacyValue, inLegacy := legacy[key]
-		keyPath := appendPath(path, key)
-		switch {
-		case specValue == nil && !inLegacy:
-			*out = append(*out, coercionDifference{kind: CoercionNullDropped, path: keyPath})
-		case specValue == nil && legacyValue != nil:
-			*out = append(*out, coercionDifference{kind: CoercionNullDefaulted, path: keyPath, legacy: legacyValue})
-		default:
-			collectValueDifferences(legacyValue, specValue, keyPath, out)
-		}
+		collectValueDifferences(legacyValue, inLegacy, spec[key], appendPath(path, key), out)
 	}
 }
 
-func collectValueDifferences(legacy, spec interface{}, path []interface{}, out *[]coercionDifference) {
+func collectValueDifferences(legacy interface{}, inLegacy bool, spec interface{}, path []interface{}, out *[]coercionDifference) {
+	switch {
+	case spec == nil && !inLegacy:
+		*out = append(*out, coercionDifference{kind: CoercionNullDropped, path: path})
+		return
+	case spec == nil && legacy != nil:
+		*out = append(*out, coercionDifference{kind: CoercionNullDefaulted, path: path, legacy: legacy})
+		return
+	case spec == nil:
+		return
+	case legacy == nil:
+		*out = append(*out, coercionDifference{kind: CoercionDefaultApplied, path: path, spec: spec})
+		return
+	}
 	switch s := spec.(type) {
 	case map[string]interface{}:
 		l, _ := legacy.(map[string]interface{})
@@ -324,7 +352,7 @@ func collectValueDifferences(legacy, spec interface{}, path []interface{}, out *
 			if i < len(l) {
 				legacyItem = l[i]
 			}
-			collectValueDifferences(legacyItem, item, appendPath(path, i), out)
+			collectValueDifferences(legacyItem, i < len(l), item, appendPath(path, i), out)
 		}
 	}
 }
@@ -338,8 +366,10 @@ func appendPath(path []interface{}, key interface{}) []interface{} {
 
 // specArgumentValues coerces arguments as graphql-js getArgumentValues does:
 // an explicit null is kept, and a default value applies only when the
-// argument is omitted or its variable is not sent.
-func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables map[string]interface{}) map[string]interface{} {
+// argument is omitted or its variable is not sent. A null in a non-null
+// position returns an error naming the argument, which is also returned as
+// rejected.
+func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables map[string]interface{}) (values map[string]interface{}, rejected string, err error) {
 	byName := make(map[string]*ast.Argument, len(argASTs))
 	for _, arg := range argASTs {
 		if arg != nil && arg.Name != nil {
@@ -349,9 +379,16 @@ func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables 
 	results := map[string]interface{}{}
 	for _, def := range argDefs {
 		var value interface{}
-		given := false
-		if arg, ok := byName[def.PrivateName]; ok {
-			value, given = specValueFromAST(arg.Value, def.Type, variables)
+		given, valid := false, true
+		arg, ok := byName[def.PrivateName]
+		if ok {
+			value, given, valid = specValueFromAST(arg.Value, def.Type, variables)
+		}
+		if !valid {
+			if _, isVariable := arg.Value.(*ast.Variable); isVariable {
+				return nil, def.PrivateName, coercionError(fmt.Sprintf(`Argument "%s" of non-null type "%v" must not be null.`, def.PrivateName, def.Type))
+			}
+			return nil, def.PrivateName, coercionError(fmt.Sprintf(`Argument "%s" has invalid value %v.`, def.PrivateName, printer.Print(arg.Value)))
 		}
 		if !given {
 			if def.DefaultValue != nil {
@@ -361,43 +398,61 @@ func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables 
 		}
 		results[def.PrivateName] = value
 	}
-	return results
+	return results, "", nil
+}
+
+// coercionError is an argument coercion error. Its message follows graphql-js,
+// which ends it with a period.
+type coercionError string
+
+func (e coercionError) Error() string {
+	return string(e)
 }
 
 // specValueFromAST coerces a value AST, keeping explicit nulls. given is false
-// when the value is a variable that was not sent.
-func specValueFromAST(value ast.Value, t Input, variables map[string]interface{}) (result interface{}, given bool) {
+// when the value is a variable that was not sent; valid is false when a null
+// reaches a non-null position through a variable, which validation allows when
+// the variable has a default.
+func specValueFromAST(value ast.Value, t Input, variables map[string]interface{}) (result interface{}, given, valid bool) {
+	_, nonNull := t.(*NonNull)
 	switch v := value.(type) {
 	case nil:
-		return nil, false
+		return nil, false, true
 	case *ast.Variable:
 		if v.Name == nil {
-			return nil, false
+			return nil, false, true
 		}
 		result, given = variables[v.Name.Value]
-		return result, given
+		return result, given, !nonNull || !given || result != nil
 	case *ast.NullValue:
-		return nil, true
+		return nil, true, !nonNull
 	}
 	switch t := t.(type) {
 	case *NonNull:
 		return specValueFromAST(value, t.OfType, variables)
 	case *List:
 		items := []interface{}{}
+		_, itemNonNull := t.OfType.(*NonNull)
 		if list, ok := value.(*ast.ListValue); ok {
 			for _, itemAST := range list.Values {
 				// A list item whose variable is not sent is null.
-				item, _ := specValueFromAST(itemAST, t.OfType, variables)
+				item, itemGiven, itemValid := specValueFromAST(itemAST, t.OfType, variables)
+				if !itemValid || (itemNonNull && !itemGiven) {
+					return nil, true, false
+				}
 				items = append(items, item)
 			}
-			return items, true
+			return items, true, true
 		}
-		item, _ := specValueFromAST(value, t.OfType, variables)
-		return append(items, item), true
+		item, _, itemValid := specValueFromAST(value, t.OfType, variables)
+		if !itemValid {
+			return nil, true, false
+		}
+		return append(items, item), true, true
 	case *InputObject:
 		object, ok := value.(*ast.ObjectValue)
 		if !ok {
-			return nil, true
+			return nil, true, true
 		}
 		fieldASTs := make(map[string]*ast.ObjectField, len(object.Fields))
 		for _, field := range object.Fields {
@@ -408,25 +463,30 @@ func specValueFromAST(value ast.Value, t Input, variables map[string]interface{}
 		fields := map[string]interface{}{}
 		for name, field := range t.Fields() {
 			var fieldValue interface{}
-			fieldGiven := false
+			fieldGiven, fieldValid := false, true
 			if fieldAST, ok := fieldASTs[name]; ok {
-				fieldValue, fieldGiven = specValueFromAST(fieldAST.Value, field.Type, variables)
+				fieldValue, fieldGiven, fieldValid = specValueFromAST(fieldAST.Value, field.Type, variables)
+			}
+			if !fieldValid {
+				return nil, true, false
 			}
 			if !fieldGiven {
 				if field.DefaultValue != nil {
 					fields[name] = field.DefaultValue
+				} else if _, required := field.Type.(*NonNull); required {
+					return nil, true, false
 				}
 				continue
 			}
 			fields[name] = fieldValue
 		}
-		return fields, true
+		return fields, true, true
 	case *Scalar:
-		return t.ParseLiteral(value), true
+		return t.ParseLiteral(value), true, true
 	case *Enum:
-		return t.ParseLiteral(value), true
+		return t.ParseLiteral(value), true, true
 	}
-	return nil, true
+	return nil, true, true
 }
 
 // specVariableValues coerces variables as graphql-js coerceVariableValues
@@ -448,7 +508,7 @@ func specVariableValues(schema Schema, defs []*ast.VariableDefinition, inputs ma
 		input, sent := inputs[name]
 		if !sent {
 			if def.DefaultValue != nil {
-				values[name], _ = specValueFromAST(def.DefaultValue, inputType, nil)
+				values[name], _, _ = specValueFromAST(def.DefaultValue, inputType, nil)
 			}
 			continue
 		}

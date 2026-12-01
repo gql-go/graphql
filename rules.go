@@ -1650,6 +1650,9 @@ func effectiveType(varType Type, varDef *ast.VariableDefinition) Type {
 	if varDef.DefaultValue == nil {
 		return varType
 	}
+	if _, isNull := varDef.DefaultValue.(*ast.NullValue); isNull {
+		return varType
+	}
 	if _, ok := varType.(*NonNull); ok {
 		return varType
 	}

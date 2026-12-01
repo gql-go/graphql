@@ -135,8 +135,10 @@ The specification treats `books`, `books(limit: null)` and `books(limit: 5)` as
 three different requests: omitted, where the default applies; an explicit
 `null`, which the resolver receives as `null`; and a value. By default, as in
 the original library, an explicit `null` is treated like an omitted argument:
-`p.Args["limit"]` is `10` in the first two requests. The same happens to the
-fields of an input object.
+`p.Args["limit"]` is `10` in the first two requests. Inside an input object,
+the default is not consistent: a field written as `null` in the query is
+dropped even when it has a default, while a field sent as `null` in a variable
+gets its default.
 
 `p.ArgumentState` tells the three cases apart in every mode (`v0.12.0`). It
 takes the argument name, followed by input field names and list indexes for a
@@ -174,9 +176,15 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
   input object keeps a field sent as `null` as a key with a `nil` value. A
   `DefaultValue` applies only when the value is omitted.
 - `CoercionReport` keeps the default `p.Args` and calls `OnDifference` wherever
-  spec mode would pass a different value, with a `Kind`: `null dropped` (the
-  key is absent by default) or `null defaulted` (the default replaces the
-  `null`, in `LegacyValue`).
+  spec mode would behave differently, with a `Kind`:
+  - `null dropped`: the key is absent by default;
+  - `null defaulted`: the default replaces the `null`, in `LegacyValue`;
+  - `default applied`: an input field whose variable is not sent gets its
+    default in spec mode, in `SpecValue`, and is absent by default;
+  - `null rejected`: a variable with a default, such as `$v: String = "a"`,
+    is sent as `null` for a non-null argument or field. By default the
+    default is used; spec mode returns a field error, such as `Argument "id"
+    of non-null type "ID!" must not be null.`, and the resolver does not run.
 
 Spec mode changes `p.Args` for every resolver of the schema, and a resolver
 written for the default can fail: in spec mode, `books(limit: null)` makes

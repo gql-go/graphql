@@ -425,6 +425,11 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 	if expected == nil {
 		return value, false
 	}
+	if valueOmitsDefault(value, expected) {
+		// Extraction would store the default as if the field were sent,
+		// and ArgumentState would read it as set.
+		return value, false
+	}
 	// Coerce literal once at extract time. We pass nil variableValues
 	// because we already know the value tree contains no variables.
 	coerced := valueFromAST(value, expected, nil)

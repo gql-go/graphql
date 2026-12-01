@@ -443,6 +443,46 @@ func astHasVariables(argASTs []*ast.Argument) bool {
 	return false
 }
 
+// valueOmitsDefault reports whether an input object literal inside a value
+// omits a field that has a default value.
+func valueOmitsDefault(v ast.Value, t Input) bool {
+	switch t := t.(type) {
+	case *NonNull:
+		return valueOmitsDefault(v, t.OfType)
+	case *List:
+		if list, ok := v.(*ast.ListValue); ok {
+			for _, item := range list.Values {
+				if valueOmitsDefault(item, t.OfType) {
+					return true
+				}
+			}
+			return false
+		}
+		return valueOmitsDefault(v, t.OfType)
+	case *InputObject:
+		object, ok := v.(*ast.ObjectValue)
+		if !ok {
+			return false
+		}
+		given := make(map[string]ast.Value, len(object.Fields))
+		for _, f := range object.Fields {
+			if f != nil && f.Name != nil {
+				given[f.Name.Value] = f.Value
+			}
+		}
+		for name, field := range t.Fields() {
+			value, ok := given[name]
+			if !ok && field.DefaultValue != nil {
+				return true
+			}
+			if ok && valueOmitsDefault(value, field.Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // valueHasNull reports whether a value AST contains a null literal.
 func valueHasNull(v ast.Value) bool {
 	switch n := v.(type) {
@@ -740,7 +780,10 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	default:
 		args = map[string]interface{}{}
 	}
-	args = resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
+	args, argsErr := resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
+	if argsErr != nil {
+		panic(argsErr)
+	}
 
 	info := ResolveInfo{
 		FieldName:      fp.fieldName,
