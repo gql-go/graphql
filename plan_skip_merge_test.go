@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 type skipMergeBook struct {
@@ -193,6 +195,12 @@ func TestPlannedSkipMergesSelections(t *testing.T) {
 			want:  `{"book":{"asts":1}}`,
 		},
 		{
+			name:  "fragment under a conditional inline fragment, then spread again",
+			query: `query ($show: Boolean!) { book { ... @include(if: $show) { ...F } ...F } } fragment F on Book { pages }`,
+			vars:  map[string]interface{}{"show": false},
+			want:  `{"book":{"pages":183}}`,
+		},
+		{
 			name:  "conditional inline fragment",
 			query: `query ($show: Boolean!) { book { ... @include(if: $show) { title } title } }`,
 			vars:  map[string]interface{}{"show": false},
@@ -261,5 +269,61 @@ func TestPlannedSkipMergesSelectionsConcurrently(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Error(e)
+	}
+}
+
+// TestPlannedConditionalFragmentChainIsLinear plans a chain of fragments
+// where each one spreads the next twice under a condition. Expanding every
+// conditional spread would take 2^n steps; each fragment must be expanded
+// once.
+func TestPlannedConditionalFragmentChainIsLinear(t *testing.T) {
+	schema := skipMergeSchema(t)
+	const n = 40
+	query := `query ($a: Boolean!) { book { ...F0 } }`
+	for i := 0; i < n; i++ {
+		query += fmt.Sprintf(" fragment F%d on Book { ...F%d @include(if: $a) ...F%d @include(if: $a) }", i, i+1, i+1)
+	}
+	query += fmt.Sprintf(" fragment F%d on Book { pages }", n)
+
+	done := make(chan string, 1)
+	go func() {
+		r := graphql.Do(graphql.Params{
+			Schema:         schema,
+			RequestString:  query,
+			VariableValues: map[string]interface{}{"a": true},
+		})
+		out, _ := json.Marshal(r)
+		done <- string(out)
+	}()
+	select {
+	case got := <-done:
+		if want := `{"data":{"book":{"pages":183}}}`; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("planning did not finish in 10s")
+	}
+}
+
+// TestPlanQueryFragmentCycleTerminates plans a document with a fragment
+// cycle, which validation rejects, directly with PlanQuery.
+func TestPlanQueryFragmentCycleTerminates(t *testing.T) {
+	schema := skipMergeSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: `query ($a: Boolean!) { book { ...A } }
+		fragment A on Book { pages ...B @include(if: $a) }
+		fragment B on Book { title ...A @include(if: $a) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := graphql.PlanQuery(&schema, doc, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := skipMergeJSON(t, graphql.ExecutePlan(plan, graphql.ExecuteParams{
+		Schema: schema,
+		Args:   map[string]interface{}{"a": true},
+	}))
+	if want := `{"book":{"pages":183,"title":"Earthsea"}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

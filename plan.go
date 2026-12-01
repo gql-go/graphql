@@ -183,16 +183,16 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 // visitedFragmentNames is threaded along to avoid infinite recursion
 // in mutually-referencing fragments — same shape as the runtime
 // collectFields uses.
-func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool) *selectionPlan {
+func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]*fragmentGate) *selectionPlan {
 	if selectionSet == nil {
 		return nil
 	}
 	if visitedFragmentNames == nil {
-		visitedFragmentNames = map[string]bool{}
+		visitedFragmentNames = map[string]*fragmentGate{}
 	}
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	p.collectInto(parentType, selectionSet, visitedFragmentNames, map[string]bool{}, sp, keyed, nil)
+	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, nil)
 	if len(sp.fields) == 0 {
 		return nil
 	}
@@ -257,12 +257,12 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object) *selectio
 func (p *Plan) planMergedSelectionsForType(parentType *Object, fp *fieldPlan) *selectionPlan {
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	visited := map[string]bool{}
+	visited := map[string]*fragmentGate{}
 	for i, f := range fp.fieldASTs {
 		if f == nil || f.SelectionSet == nil {
 			continue
 		}
-		p.collectInto(parentType, f.SelectionSet, visited, map[string]bool{}, sp, keyed, fp.selectionPredicate(i))
+		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, fp.selectionPredicate(i))
 	}
 	if len(sp.fields) == 0 {
 		return nil
@@ -289,15 +289,9 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fp *fieldPlan) *s
 // keyed maps responseKey → index in sp.fields so repeat selections
 // of the same response key merge their fieldASTs (matches
 // collectFields's `fields[name] = append(fields[name], selection)`).
-// Each merged selection keeps its own condition, so a field is
-// included when any of its selections is, as in CollectFields.
-//
-// visitedFragmentNames records fragments already collected without a
-// condition; a fragment reached under a condition may be collected
-// again from another spread, since the first spread can be excluded
-// at execute time. inProgress holds the fragments being expanded, to
-// stop on cycles in documents that skipped validation.
-func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames, inProgress map[string]bool, sp *selectionPlan, keyed map[string]int, parentPred func(map[string]interface{}) bool) {
+// Each selection keeps its own condition, and each fragment is expanded
+// once per selection set, gated by the conditions of all its spreads.
+func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]*fragmentGate, sp *selectionPlan, keyed map[string]int, parentPred func(map[string]interface{}) bool) {
 	for _, iSelection := range selectionSet.Selections {
 		switch sel := iSelection.(type) {
 		case *ast.Field:
@@ -308,10 +302,8 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			selPred := andPredicates(parentPred, pred)
 			responseKey := getFieldEntryKey(sel)
 			if idx, ok := keyed[responseKey]; ok {
-				// Validation guarantees that selections sharing a response
-				// key refer to the same field with the same arguments, so
-				// the first AST stays canonical for arguments and the
-				// sub-selections of all of them are merged in phase 2.
+				// Validation guarantees the same field and arguments, so
+				// the first AST stays canonical for arguments.
 				sp.fields[idx].addSelection(sel, selPred)
 				continue
 			}
@@ -348,7 +340,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				continue
 			}
 			if sel.SelectionSet != nil {
-				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, inProgress, sp, keyed, andPredicates(parentPred, pred))
+				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, andPredicates(parentPred, pred))
 			}
 
 		case *ast.FragmentSpread:
@@ -360,7 +352,13 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if sel.Name != nil {
 				fragName = sel.Name.Value
 			}
-			if visitedFragmentNames[fragName] || inProgress[fragName] {
+			spreadPred := andPredicates(parentPred, pred)
+			if gate, ok := visitedFragmentNames[fragName]; ok {
+				// Already expanded in this selection set, possibly under a
+				// condition that excludes it: widen its gate instead of
+				// expanding it again, which keeps planning linear and stops
+				// cycles.
+				gate.add(spreadPred)
 				continue
 			}
 			frag, ok := p.fragments[fragName]
@@ -371,49 +369,36 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if !ok {
 				continue
 			}
-			spreadPred := andPredicates(parentPred, pred)
-			if spreadPred == nil {
-				visitedFragmentNames[fragName] = true
-			}
+			gate := &fragmentGate{}
+			gate.add(spreadPred)
+			visitedFragmentNames[fragName] = gate
 			if !planFragmentMatches(*p.schema, fragDef.TypeCondition, parentType) {
 				continue
 			}
 			if fragDef.GetSelectionSet() != nil {
-				inProgress[fragName] = true
-				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, inProgress, sp, keyed, spreadPred)
-				delete(inProgress, fragName)
+				var fragPred func(map[string]interface{}) bool
+				if !gate.always {
+					fragPred = gate.eval
+				}
+				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, fragPred)
 			}
 		}
 	}
 }
 
-// addSelection merges another selection of the field's response key.
-// The same AST reached twice, through two spreads of one fragment, is
-// kept once with the disjunction of both conditions.
+// addSelection merges another selection of the field's response key,
+// keeping the condition under which it was reached.
 func (fp *fieldPlan) addSelection(sel *ast.Field, pred func(map[string]interface{}) bool) {
 	if fp.astPredicates == nil {
 		fp.astPredicates = []func(map[string]interface{}) bool{fp.skipPredicate}
 	}
 	fp.skipPredicate = orPredicates(fp.skipPredicate, pred)
-	merged := false
-	for i, f := range fp.fieldASTs {
-		if f == sel {
-			fp.astPredicates[i] = orPredicates(fp.astPredicates[i], pred)
-			merged = true
+	fp.fieldASTs = append(fp.fieldASTs, sel)
+	fp.astPredicates = append(fp.astPredicates, pred)
+	for _, astPred := range fp.astPredicates {
+		if astPred != nil {
+			fp.conditionalASTs = true
 			break
-		}
-	}
-	if !merged {
-		fp.fieldASTs = append(fp.fieldASTs, sel)
-		fp.astPredicates = append(fp.astPredicates, pred)
-	}
-	fp.conditionalASTs = false
-	if len(fp.fieldASTs) > 1 {
-		for _, astPred := range fp.astPredicates {
-			if astPred != nil {
-				fp.conditionalASTs = true
-				break
-			}
 		}
 	}
 }
@@ -472,6 +457,37 @@ func orPredicates(a, b func(map[string]interface{}) bool) func(map[string]interf
 	return func(vars map[string]interface{}) bool {
 		return a(vars) || b(vars)
 	}
+}
+
+// fragmentGate is the condition under which the fields of a fragment are
+// selected in one selection set: the disjunction of the conditions of its
+// spreads. Spreads only widen it during planning; execution reads it.
+type fragmentGate struct {
+	always bool
+	preds  []func(map[string]interface{}) bool
+}
+
+func (g *fragmentGate) add(pred func(map[string]interface{}) bool) {
+	if pred == nil {
+		g.always = true
+		g.preds = nil
+		return
+	}
+	if !g.always {
+		g.preds = append(g.preds, pred)
+	}
+}
+
+func (g *fragmentGate) eval(vars map[string]interface{}) bool {
+	if g.always {
+		return true
+	}
+	for _, pred := range g.preds {
+		if pred(vars) {
+			return true
+		}
+	}
+	return false
 }
 
 // unwrapNamedType peels NonNull and List wrappers to expose the
