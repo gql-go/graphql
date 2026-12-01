@@ -92,15 +92,14 @@ call `Subscribe`.
 
 Events usually come from somewhere else in the program, such as a mutation, a
 message queue or a database listener. The complete program uses a small broker:
-`Subscribe` registers a channel for the subscriber and closes it when the
-subscription's context is done,
+`Subscribe` registers a buffered channel for the subscriber and unregisters it
+when the subscription's context is done,
 
 ```go
 // Subscribe returns a channel that receives the published books of genre,
-// or of every genre if genre is empty, until ctx is done; the channel is
-// closed then.
+// or of every genre if genre is empty, until ctx is done.
 func (b *Broker) Subscribe(ctx context.Context, genre string) chan interface{} {
-	s := &subscriber{ch: make(chan interface{}), done: ctx.Done(), genre: genre}
+	s := &subscriber{ch: make(chan interface{}, subscriberBuffer), genre: genre}
 	b.mu.Lock()
 	b.subs[s] = struct{}{}
 	b.mu.Unlock()
@@ -108,7 +107,6 @@ func (b *Broker) Subscribe(ctx context.Context, genre string) chan interface{} {
 		<-ctx.Done()
 		b.mu.Lock()
 		delete(b.subs, s)
-		close(s.ch)
 		b.mu.Unlock()
 	}()
 	return s.ch
@@ -118,9 +116,9 @@ func (b *Broker) Subscribe(ctx context.Context, genre string) chan interface{} {
 and the `addBook` mutation publishes the book it created:
 
 ```go
-// Publish sends book to the matching subscribers. It skips subscribers whose
-// request has ended, and stops when ctx is done.
-func (b *Broker) Publish(ctx context.Context, book *Book) {
+// Publish sends book to the matching subscribers without blocking: a
+// subscriber whose buffer is full misses the book.
+func (b *Broker) Publish(book *Book) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for s := range b.subs {
@@ -129,23 +127,20 @@ func (b *Broker) Publish(ctx context.Context, book *Book) {
 		}
 		select {
 		case s.ch <- book:
-		case <-s.done:
-		case <-ctx.Done():
-			return
+		default:
 		}
 	}
 }
 ```
 
-Whatever produces the events must watch the context when it sends, as
-`Publish` does with each subscriber's `done` channel. The executor stops reading
-the event channel as soon as the context is done, so a plain `ch <- event`
-blocks forever after that, along with everything waiting on it.
-
 Events are executed one at a time, and the result channel is unbuffered: until
 the consumer reads a result, the next event is not read from the event channel.
-A slow client therefore slows its own producer; buffer the event channel, or
-drop events in the producer, if that matters.
+The executor also stops reading the event channel as soon as the context is
+done. A producer that sends with a plain `ch <- event` can therefore block on
+one slow or finished subscriber, and with it every other subscriber it serves.
+`Publish` never blocks: each subscriber has a buffer of 16 events, and a
+subscriber that falls further behind misses events. Other policies, such as
+ending the subscription of a client that falls behind, fit the same place.
 
 ## Ending a subscription
 
@@ -162,7 +157,8 @@ The executor sends each result without watching the context. If nothing reads
 the channel after the context is done, the goroutine that executes the
 subscription can block forever on a result it already computed
 ([#57](https://github.com/gql-go/graphql/issues/57)). Reading until the channel
-is closed avoids it, and costs at most one result.
+is closed avoids it; the results it reads, computed from events that were
+already waiting, are discarded.
 
 ## Errors
 
@@ -185,8 +181,9 @@ through one of them, chosen arbitrarily, and resolves both for every event
 The parse, validation and `Init` hooks of
 [extensions]({{< relref "execution/extensions" >}}) do not run for
 subscriptions, and no hook wraps the `Subscribe` call. Every event is executed
-like a query, so `ExecutionDidStart`, `ResolveFieldDidStart` and `GetResult`
-run once per event, and each result carries the extensions' values.
+like a query, so `ExecutionDidStart` and `GetResult` run once per event,
+`ResolveFieldDidStart` once per resolved field of each event, and each result
+carries the extensions' values.
 
 ## Serving subscriptions
 
@@ -224,9 +221,12 @@ type Book struct {
 	Genre string `json:"genre"`
 }
 
+// subscriberBuffer is how many events a subscriber can fall behind before
+// the broker drops events for it.
+const subscriberBuffer = 16
+
 type subscriber struct {
 	ch    chan interface{}
-	done  <-chan struct{}
 	genre string
 }
 
@@ -242,10 +242,9 @@ func NewBroker() *Broker {
 }
 
 // Subscribe returns a channel that receives the published books of genre,
-// or of every genre if genre is empty, until ctx is done; the channel is
-// closed then.
+// or of every genre if genre is empty, until ctx is done.
 func (b *Broker) Subscribe(ctx context.Context, genre string) chan interface{} {
-	s := &subscriber{ch: make(chan interface{}), done: ctx.Done(), genre: genre}
+	s := &subscriber{ch: make(chan interface{}, subscriberBuffer), genre: genre}
 	b.mu.Lock()
 	b.subs[s] = struct{}{}
 	b.mu.Unlock()
@@ -253,15 +252,14 @@ func (b *Broker) Subscribe(ctx context.Context, genre string) chan interface{} {
 		<-ctx.Done()
 		b.mu.Lock()
 		delete(b.subs, s)
-		close(s.ch)
 		b.mu.Unlock()
 	}()
 	return s.ch
 }
 
-// Publish sends book to the matching subscribers. It skips subscribers whose
-// request has ended, and stops when ctx is done.
-func (b *Broker) Publish(ctx context.Context, book *Book) {
+// Publish sends book to the matching subscribers without blocking: a
+// subscriber whose buffer is full misses the book.
+func (b *Broker) Publish(book *Book) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for s := range b.subs {
@@ -270,9 +268,7 @@ func (b *Broker) Publish(ctx context.Context, book *Book) {
 		}
 		select {
 		case s.ch <- book:
-		case <-s.done:
-		case <-ctx.Done():
-			return
+		default:
 		}
 	}
 }
@@ -317,7 +313,7 @@ func main() {
 						Title: p.Args["title"].(string),
 						Genre: p.Args["genre"].(string),
 					}
-					broker.Publish(p.Context, book)
+					broker.Publish(book)
 					return book, nil
 				},
 			},
