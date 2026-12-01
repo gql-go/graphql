@@ -213,6 +213,9 @@ fixed in patch releases.
       same underlying value, in report and strict modes. ([#88](https://github.com/gql-go/graphql/issues/88))
 - [ ] Mutation fields whose resolvers return a function run serially, in
       document order, as the specification requires. ([#102](https://github.com/gql-go/graphql/issues/102))
+- [ ] A resolver that returns a value and an error yields `null` for the field,
+      as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
+- [ ] A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))
 
 ### 2. Building blocks
 
@@ -269,6 +272,9 @@ Divergences from the specification:
 - [ ] `NewSchema` checks that arguments and input fields use input types and
       that fields use output types. ([#101](https://github.com/gql-go/graphql/issues/101))
 - [ ] Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
+- [ ] Errors from a subscription's `Subscribe` function carry the field's
+      location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
+- [ ] Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
       protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
@@ -300,6 +306,7 @@ Divergences from the specification:
 - [ ] An option to serialize values that implement `encoding.TextMarshaler`
       through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
 - [ ] Any value as the root in `Do`, not only a map. ([#70](https://github.com/gql-go/graphql/issues/70))
+- [ ] Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 
 ### 7. Ecosystem
 
@@ -312,6 +319,8 @@ Divergences from the specification:
 - [ ] Apollo Federation v2 subgraph support. ([#41](https://github.com/gql-go/graphql/issues/41))
 - [ ] OpenTelemetry instrumentation. ([#42](https://github.com/gql-go/graphql/issues/42))
 - [ ] `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
+- [ ] A current GraphiQL with a request header editor, in `gql-go/handler`. ([handler#13](https://github.com/gql-go/handler/issues/13))
+- [ ] File uploads with multipart requests, in `gql-go/handler`. ([handler#15](https://github.com/gql-go/handler/issues/15))
 
 ### 8. Documentation
 
