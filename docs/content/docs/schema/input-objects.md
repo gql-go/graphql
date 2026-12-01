@@ -50,6 +50,9 @@ A nullable field or a list must break the chain: an input object that
 references itself through non-null fields only, as `next: NodeInput!` in
 `NodeInput`, could never be filled, and `NewSchema` rejects it (`v0.15.0`).
 `next: NodeInput` and `next: [NodeInput!]!` are valid.
+To use `AddFieldConfig` with an input-field thunk, set
+`AllowThunkFieldAdditions: true` in `InputObjectConfig` before building the schema.
+The thunk stays lazy and its returned map is not modified.
 
 Use input types only where the specification allows them: scalars, enums and
 input objects (and lists and non-null of those) for arguments and input fields,
