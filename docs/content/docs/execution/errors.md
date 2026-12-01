@@ -175,7 +175,11 @@ The helper applies three rules:
 
 - **Everything else** becomes `internal error`, without extensions, and the real
   message goes to your logs. That includes errors such as a cancelled context or
-  a panic in an extension's hook.
+  a panic in an extension's hook, and also the operation selection errors
+  (`Unknown operation named "C".`), which the library returns as plain errors
+  that cannot be told apart from internal ones. To give clients those messages,
+  check `OperationName` against the document's operations before calling
+  `graphql.Do`.
 
 ## Building errors
 
