@@ -45,6 +45,7 @@ new behaviour is enabled through configuration.
 
 {{< cards >}}
   {{< card link="execution/do-and-execute" title="Do and Execute" icon="play" subtitle="Running requests, operations, variables, the result, and prepared documents." >}}
+  {{< card link="execution/errors" title="Errors" icon="exclamation-circle" subtitle="Field errors, error codes, and masking internal errors." >}}
 {{< /cards >}}
 
 ## Where to find what

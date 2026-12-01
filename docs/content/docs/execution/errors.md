@@ -1,0 +1,325 @@
+---
+title: Errors
+weight: 2
+---
+
+A response can carry errors next to its data. This page shows which errors
+reach the response and how, how to give clients a machine-readable error code,
+how to reach the error a resolver returned, and how to keep internal details
+out of responses; the [complete program](#complete-program) is at the end.
+
+## Request errors and field errors
+
+| Error | When | `data` | `path` |
+|-------|------|--------|--------|
+| Syntax | The document does not parse. | `null` | none |
+| Validation | The document does not fit the schema. | `null` | none |
+| Variables | A variable is missing or invalid. | `null` | none |
+| Field | A resolver returned an error or panicked, or a value could not be completed. | the rest of the data | the field's path |
+
+A request error stops the request before any resolver runs. A field error makes
+its field `null` and leaves the other fields alone; when the field is non-null,
+the `null` moves up to the nearest nullable parent, as described in
+[Lists and non-null]({{< relref "../schema/objects-and-fields#lists-and-non-null" >}}).
+When that happens, the fields of the same parent that come after the failing
+one are not resolved, and their errors are not reported
+([#126](https://github.com/gql-go/graphql/issues/126)).
+
+## FormattedError
+
+`result.Errors` is a slice of `gqlerrors.FormattedError`, which encodes to the
+error format of the specification:
+
+| Field        | JSON         | Content |
+|--------------|--------------|---------|
+| `Message`    | `message`    | The error's message. |
+| `Locations`  | `locations`  | Where in the document the error is, as line and column. An empty list for errors without a location, such as an unknown operation name. |
+| `Path`       | `path`       | For a field error, the response keys and list indexes that lead to the field. Omitted otherwise. |
+| `Extensions` | `extensions` | Extra data for clients, such as an error code. Omitted when empty. |
+
+`Message` and `Locations` can be changed before the result is sent, which is how
+[masking](#masking-internal-errors) works.
+
+## Error codes with extensions
+
+An error that implements `gqlerrors.ExtendedError`, by having an
+`Extensions() map[string]interface{}` method, adds those values to the error's
+`extensions` in the response. Clients can then act on a code instead of parsing
+messages:
+
+```go
+// CodedError is an error meant for clients. Its code appears in the
+// response's extensions, because it implements gqlerrors.ExtendedError.
+type CodedError struct {
+	Code    string
+	Message string
+}
+
+func (e *CodedError) Error() string { return e.Message }
+
+func (e *CodedError) Extensions() map[string]interface{} {
+	return map[string]interface{}{"code": e.Code}
+}
+```
+
+```json
+{
+  "message": "no such book",
+  "locations": [{ "line": 3, "column": 3 }],
+  "path": ["missing"],
+  "extensions": { "code": "NOT_FOUND" }
+}
+```
+
+This works for an error returned by a resolver and for one a resolver panics
+with. The extensions are lost when the error is wrapped, for example with
+`fmt.Errorf("loading: %w", err)`, and on a few other paths
+([#62](https://github.com/gql-go/graphql/issues/62)): return the
+`ExtendedError` itself. A hook to present every error in one place is on the
+roadmap ([#14](https://github.com/gql-go/graphql/issues/14)).
+
+## Reaching the original error
+
+`result.ErrorsJoined()` (`v0.12.0`) joins the errors into one `error` whose
+chain reaches the errors the resolvers returned, so `errors.Is` and `errors.As`
+work across the whole response:
+
+```go
+fmt.Println("database down:", errors.Is(result.ErrorsJoined(), errDatabase))
+```
+
+For a single error, `OriginalError()` returns the located error that wraps the
+resolver's error, a `*gqlerrors.Error`; its `OriginalError` field holds the error
+the resolver returned:
+
+```go
+// cause returns the error a resolver returned for a field error, or the
+// error itself for other errors.
+func cause(e gqlerrors.FormattedError) error {
+	if located, ok := e.OriginalError().(*gqlerrors.Error); ok && located.OriginalError != nil {
+		return located.OriginalError
+	}
+	return e.OriginalError()
+}
+```
+
+## Masking internal errors
+
+The message of an error a resolver returns, or of a runtime panic such as a nil
+map assignment, goes to the client as it is, and can reveal internal details.
+Until there is a hook for it ([#14](https://github.com/gql-go/graphql/issues/14),
+[#73](https://github.com/gql-go/graphql/issues/73)), rewrite the errors after
+execution and before writing the response:
+
+```go
+// maskInternal keeps the messages of errors meant for clients and replaces
+// the others, which may reveal internal details, after logging them.
+func maskInternal(result *graphql.Result) {
+	for i, e := range result.Errors {
+		var coded *CodedError
+		if errors.As(cause(e), &coded) || e.Path == nil {
+			continue // a client error, or a syntax or validation error
+		}
+		log.Printf("internal error at %v: %v", e.Path, e.Message)
+		result.Errors[i].Message = "internal error"
+	}
+}
+```
+
+Errors meant for clients keep their message and code; the others become
+`internal error`, and the real message goes to your logs. Syntax and validation
+errors have no path, and are kept, since they describe the client's document.
+
+## Building errors
+
+`gqlerrors.NewFormattedError(message)` makes a `FormattedError` from a message,
+and `gqlerrors.FormatError(err)` and `gqlerrors.FormatErrors(errs...)` convert Go
+errors, which is useful when your own code, such as an HTTP handler, needs to
+answer with errors in the same format.
+
+## Complete program
+
+{{% details title="main.go" closed="true" %}}
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
+)
+
+// CodedError is an error meant for clients. Its code appears in the
+// response's extensions, because it implements gqlerrors.ExtendedError.
+type CodedError struct {
+	Code    string
+	Message string
+}
+
+func (e *CodedError) Error() string { return e.Message }
+
+func (e *CodedError) Extensions() map[string]interface{} {
+	return map[string]interface{}{"code": e.Code}
+}
+
+var errDatabase = errors.New("connection refused: db:5432")
+
+var books = map[string]string{"1": "A Wizard of Earthsea"}
+
+func newSchema() (graphql.Schema, error) {
+	bookType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book",
+		Fields: graphql.Fields{
+			"title": &graphql.Field{Type: graphql.String},
+			"sales": &graphql.Field{
+				Type: graphql.Int,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return nil, &CodedError{Code: "FORBIDDEN", Message: "sales are private"}
+				},
+			},
+		},
+	})
+	queryType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"book": &graphql.Field{
+				Type: bookType,
+				Args: graphql.FieldConfigArgument{
+					"id": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					title, ok := books[p.Args["id"].(string)]
+					if !ok {
+						return nil, &CodedError{Code: "NOT_FOUND", Message: "no such book"}
+					}
+					return map[string]interface{}{"title": title}, nil
+				},
+			},
+			"bestsellers": &graphql.Field{
+				Type: graphql.NewList(graphql.String),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return nil, fmt.Errorf("loading bestsellers: %w", errDatabase)
+				},
+			},
+		},
+	})
+	return graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
+}
+
+// cause returns the error a resolver returned for a field error, or the
+// error itself for other errors.
+func cause(e gqlerrors.FormattedError) error {
+	if located, ok := e.OriginalError().(*gqlerrors.Error); ok && located.OriginalError != nil {
+		return located.OriginalError
+	}
+	return e.OriginalError()
+}
+
+// maskInternal keeps the messages of errors meant for clients and replaces
+// the others, which may reveal internal details, after logging them.
+func maskInternal(result *graphql.Result) {
+	for i, e := range result.Errors {
+		var coded *CodedError
+		if errors.As(cause(e), &coded) || e.Path == nil {
+			continue // a client error, or a syntax or validation error
+		}
+		log.Printf("internal error at %v: %v", e.Path, e.Message)
+		result.Errors[i].Message = "internal error"
+	}
+}
+
+func main() {
+	log.SetFlags(0)
+	schema, err := newSchema()
+	if err != nil {
+		log.Fatal(err)
+	}
+	query := `{
+  found: book(id: "1") { title sales }
+  missing: book(id: "9") { title }
+  bestsellers
+}`
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+
+	// ErrorsJoined reaches the errors the resolvers returned.
+	fmt.Println("database down:", errors.Is(result.ErrorsJoined(), errDatabase))
+
+	maskInternal(result)
+	out, _ := json.MarshalIndent(result, "", "  ")
+	fmt.Println(string(out))
+}
+```
+
+{{% /details %}}
+
+Running it logs the masked error:
+
+```text
+internal error at [bestsellers]: loading bestsellers: connection refused: db:5432
+```
+
+and prints:
+
+```text
+database down: true
+{
+  "data": {
+    "bestsellers": null,
+    "found": {
+      "sales": null,
+      "title": "A Wizard of Earthsea"
+    },
+    "missing": null
+  },
+  "errors": [
+    {
+      "message": "sales are private",
+      "locations": [
+        {
+          "line": 2,
+          "column": 32
+        }
+      ],
+      "path": [
+        "found",
+        "sales"
+      ],
+      "extensions": {
+        "code": "FORBIDDEN"
+      }
+    },
+    {
+      "message": "no such book",
+      "locations": [
+        {
+          "line": 3,
+          "column": 3
+        }
+      ],
+      "path": [
+        "missing"
+      ],
+      "extensions": {
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "message": "internal error",
+      "locations": [
+        {
+          "line": 4,
+          "column": 3
+        }
+      ],
+      "path": [
+        "bestsellers"
+      ]
+    }
+  ]
+}
+```
