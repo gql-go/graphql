@@ -443,6 +443,27 @@ func astHasVariables(argASTs []*ast.Argument) bool {
 	return false
 }
 
+// valueHasNull reports whether a value AST contains a null literal.
+func valueHasNull(v ast.Value) bool {
+	switch n := v.(type) {
+	case *ast.NullValue:
+		return true
+	case *ast.ListValue:
+		for _, item := range n.Values {
+			if valueHasNull(item) {
+				return true
+			}
+		}
+	case *ast.ObjectValue:
+		for _, f := range n.Fields {
+			if f != nil && valueHasNull(f.Value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func valueHasVariables(v ast.Value) bool {
 	switch n := v.(type) {
 	case nil:

@@ -1725,6 +1725,16 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 // Note that this only validates literal values, variables are assumed to
 // provide values of the correct type.
 func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
+	if _, isNull := valueAST.(*ast.NullValue); isNull {
+		// The null literal is valid wherever the type is nullable.
+		if nonNull, ok := ttype.(*NonNull); ok {
+			if nonNull.OfType.Name() != "" {
+				return false, []string{fmt.Sprintf(`Expected "%v!", found null.`, nonNull.OfType.Name())}
+			}
+			return false, []string{"Expected non-null value, found null."}
+		}
+		return true, nil
+	}
 	if _, ok := ttype.(*NonNull); !ok {
 		if valueAST == nil {
 			return true, nil
