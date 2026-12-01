@@ -5,9 +5,8 @@ weight: 2
 
 In this library the schema is not a file that something else turns into Go: it
 is Go. Every type, field and resolver is a value built by your program, with the
-whole language available to build it. This page explains what that gives you,
-and what it costs; the [complete program](#complete-program) at the end shows the
-ideas together.
+whole language available to build it. This page explains what that gives you;
+the [complete program](#complete-program) at the end shows the ideas together.
 
 ## The schema is a Go value
 
@@ -58,27 +57,6 @@ schema, run a query and compare the result, with no HTTP server and no mocks.
 Resolvers are plain functions as well, and can be called directly with a
 `graphql.ResolveParams` that the test fills in; see
 [Resolve functions]({{< relref "resolvers/resolve-functions" >}}).
-
-## What you give up
-
-Code-first trades compile-time checks for flexibility. The Go compiler does not
-know that a field declared as `Int` has a resolver returning an `int`, or that
-an argument named `id` exists: resolvers receive their arguments as
-`map[string]interface{}` and return `interface{}`. `graphql.NewSchema` checks
-the types and fields when the program starts, but not what resolvers return.
-By default, a value that does not fit its field is converted or becomes `null`
-without an error. For built-in scalars and enums, the
-[serialization modes]({{< relref "execution/serialization" >}}) (`v0.11.0`)
-make it a field error (strict) or pass it to an `OnInvalidValue` callback
-(report); custom scalars are not checked. Tests catch it when they run the
-resolver and check its result.
-
-The roadmap narrows that gap without adding a generate step: typed arguments
-and sources through generics
-([#37](https://github.com/gql-go/graphql/issues/37)), types derived from Go
-structs ([#39](https://github.com/gql-go/graphql/issues/39)), and building a
-schema from SDL with resolvers attached in Go, for teams that design the schema
-first ([#40](https://github.com/gql-go/graphql/issues/40)).
 
 ## Complete program
 
