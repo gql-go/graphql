@@ -27,4 +27,5 @@ constructor and configuration.
   {{< card link="interfaces-and-unions" title="Interfaces and unions" icon="collection" subtitle="Abstract types, choosing the object type of a value, listing implementations, and querying with fragments." >}}
   {{< card link="enums" title="Enums" icon="view-list" subtitle="Named values mapped to Go values, enum fields and arguments, and deprecated values." >}}
   {{< card link="input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments, reading and decoding them, literals and variables, and mutations." >}}
+  {{< card link="custom-scalars" title="Custom scalars" icon="hashtag" subtitle="The built-in scalars, and defining your own with Serialize, ParseValue and ParseLiteral." >}}
 {{< /cards >}}
