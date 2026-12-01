@@ -3,6 +3,7 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 
@@ -342,6 +343,7 @@ type Object struct {
 	typeConfig            ObjectConfig
 	initialisedFields     bool
 	fields                FieldDefinitionMap
+	pendingFields         Fields
 	initialisedInterfaces bool
 	interfaces            []*Interface
 	// Interim alternative to throwing an error during schema definition at run-time
@@ -373,6 +375,9 @@ type ObjectConfig struct {
 	Fields      interface{} `json:"fields"`
 	IsTypeOf    IsTypeOfFn  `json:"isTypeOf"`
 	Description string      `json:"description"`
+	// AllowThunkFieldAdditions lets AddFieldConfig change FieldsThunk fields
+	// during schema construction. The thunk still runs lazily.
+	AllowThunkFieldAdditions bool `json:"-"`
 }
 
 type FieldsThunk func() Fields
@@ -409,10 +414,21 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
-	if fields, ok := gt.typeConfig.Fields.(Fields); ok {
+	switch fields := gt.typeConfig.Fields.(type) {
+	case Fields:
 		fields[fieldName] = fieldConfig
-		gt.initialisedFields = false
+	case FieldsThunk:
+		if !gt.typeConfig.AllowThunkFieldAdditions {
+			return
+		}
+		if gt.pendingFields == nil {
+			gt.pendingFields = make(Fields)
+		}
+		gt.pendingFields[fieldName] = fieldConfig
+	default:
+		return
 	}
+	gt.initialisedFields = false
 }
 func (gt *Object) Name() string {
 	return gt.PrivateName
@@ -434,11 +450,26 @@ func (gt *Object) Fields() FieldDefinitionMap {
 		configureFields = fields
 	case FieldsThunk:
 		configureFields = fields()
+		if gt.typeConfig.AllowThunkFieldAdditions {
+			configureFields = mergeThunkFields(configureFields, gt.pendingFields)
+		}
 	}
 
 	gt.fields, gt.err = defineFieldMap(gt, configureFields)
+	if _, deferred := gt.typeConfig.Fields.(FieldsThunk); deferred && gt.typeConfig.AllowThunkFieldAdditions && gt.err == nil {
+		gt.typeConfig.Fields = configureFields
+		gt.pendingFields = nil
+	}
 	gt.initialisedFields = true
 	return gt.fields
+}
+
+// A thunk may return shared configuration. Additions belong to this type only.
+func mergeThunkFields[M ~map[string]V, V any](base, additional M) M {
+	merged := make(M, len(base)+len(additional))
+	maps.Copy(merged, base)
+	maps.Copy(merged, additional)
+	return merged
 }
 
 func (gt *Object) Interfaces() []*Interface {
@@ -1099,10 +1130,11 @@ type InputObject struct {
 	PrivateName        string `json:"name"`
 	PrivateDescription string `json:"description"`
 
-	typeConfig InputObjectConfig
-	fields     InputObjectFieldMap
-	init       bool
-	err        error
+	typeConfig    InputObjectConfig
+	fields        InputObjectFieldMap
+	pendingFields InputObjectConfigFieldMap
+	init          bool
+	err           error
 }
 type InputObjectFieldConfig struct {
 	Type         Input       `json:"type"`
@@ -1136,6 +1168,9 @@ type InputObjectConfig struct {
 	Name        string      `json:"name"`
 	Fields      interface{} `json:"fields"`
 	Description string      `json:"description"`
+	// AllowThunkFieldAdditions lets AddFieldConfig change deferred fields
+	// during schema construction. The thunk still runs lazily.
+	AllowThunkFieldAdditions bool `json:"-"`
 }
 
 func NewInputObject(config InputObjectConfig) *InputObject {
@@ -1160,6 +1195,9 @@ func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
 		fieldMap = fields
 	case InputObjectConfigFieldMapThunk:
 		fieldMap = fields()
+		if gt.typeConfig.AllowThunkFieldAdditions {
+			fieldMap = mergeThunkFields(fieldMap, gt.pendingFields)
+		}
 	}
 	resultFieldMap := InputObjectFieldMap{}
 
@@ -1190,6 +1228,10 @@ func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
 		field.DefaultValue = fieldConfig.DefaultValue
 		resultFieldMap[fieldName] = field
 	}
+	if _, deferred := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); deferred && gt.typeConfig.AllowThunkFieldAdditions {
+		gt.typeConfig.Fields = fieldMap
+		gt.pendingFields = nil
+	}
 	gt.init = true
 	return resultFieldMap
 }
@@ -1198,12 +1240,22 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
-	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
-	if gt.err = invariant(ok, "Cannot add field to a thunk"); gt.err != nil {
-		return
+	switch fieldMap := gt.typeConfig.Fields.(type) {
+	case InputObjectConfigFieldMap:
+		fieldMap[fieldName] = fieldConfig
+		gt.fields = gt.defineFieldMap()
+	case InputObjectConfigFieldMapThunk:
+		if !gt.typeConfig.AllowThunkFieldAdditions {
+			gt.err = invariant(false, "Cannot add field to a thunk")
+			return
+		}
+		if gt.pendingFields == nil {
+			gt.pendingFields = make(InputObjectConfigFieldMap)
+		}
+		gt.pendingFields[fieldName] = fieldConfig
+	default:
+		gt.err = invariant(false, "Cannot add field to a thunk")
 	}
-	fieldMap[fieldName] = fieldConfig
-	gt.fields = gt.defineFieldMap()
 }
 
 func (gt *InputObject) Fields() InputObjectFieldMap {

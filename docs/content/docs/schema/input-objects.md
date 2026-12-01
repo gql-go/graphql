@@ -43,6 +43,9 @@ It is used as the type of an argument, usually non-null:
 
 Input objects that refer to each other take their fields as a
 `graphql.InputObjectConfigFieldMapThunk`, as objects do with `FieldsThunk`.
+To use `AddFieldConfig` with an input-field thunk, set
+`AllowThunkFieldAdditions: true` in `InputObjectConfig` before building the schema.
+The thunk stays lazy and its returned map is not modified.
 
 Use input types only where the specification allows them: scalars, enums and
 input objects (and lists and non-null of those) for arguments and input fields,
