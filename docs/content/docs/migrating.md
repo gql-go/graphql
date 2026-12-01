@@ -85,6 +85,15 @@ panics in resolvers turned into field errors.
 New behaviour is opt-in: it is enabled through configuration, and the default
 stays as it was.
 
+Before enabling a report mode in production, consider how much it will log.
+With `Coercion` in report mode, every explicit `null` sent for an argument or
+input field that has a `DefaultValue` is reported as `null defaulted`. In a
+schema that gives most arguments a default, that can be nearly every mutation.
+Filter by `Kind`, by field, or sample the calls in `OnDifference`. If all you
+need is to tell `null` from omitted in a few resolvers, `ResolveParams.ArgumentState`
+does that in the default mode, with nothing to log. See
+[Null and omitted arguments]({{< relref "schema/objects-and-fields.md#null-and-omitted-arguments" >}}).
+
 ## What is new
 
 | Version   | Change |

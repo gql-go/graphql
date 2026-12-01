@@ -172,9 +172,10 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 ```
 
 - `CoercionSpec` keeps an explicit `null` in `p.Args`, as the specification and
-  `graphql-js` do: `p.Args["limit"]` is `nil` for `books(limit: null)`, and an
-  input object keeps a field sent as `null` as a key with a `nil` value. A
-  `DefaultValue` applies only when the value is omitted.
+  `graphql-js` do: `p.Args["limit"]` is `nil` for `books(limit: null)`, even
+  though `limit` has a `DefaultValue`, and an input object keeps a field sent
+  as `null` as a key with a `nil` value. A `DefaultValue` applies only when the
+  value is omitted.
 - `CoercionReport` keeps the default `p.Args` and calls `OnDifference` wherever
   spec mode would behave differently, with a `Kind`:
   - `null dropped`: the key is absent by default;
@@ -189,8 +190,15 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 Spec mode changes `p.Args` for every resolver of the schema, and a resolver
 written for the default can fail: in spec mode, `books(limit: null)` makes
 `p.Args["limit"].(int)` panic, which the executor reports as a field error.
-Run report mode first, fix the resolvers it points to, and only then switch to
-spec. A resolver that works in both reads the value with the two-value form:
+Any single-value type assertion on `p.Args`, such as `p.Args["x"].(T)`, fails
+this way when the client sends `null`, also for an argument with a
+`DefaultValue`.
+
+If your resolvers use that pattern widely, stay in the default mode and call
+`p.ArgumentState` in the resolvers that need to tell `null` from omitted. To
+switch to spec mode instead, run report mode first, fix the resolvers it points
+to, and only then switch. A resolver that works in both modes reads the value
+with the two-value form:
 
 ```go
 limit, ok := p.Args["limit"].(int)
