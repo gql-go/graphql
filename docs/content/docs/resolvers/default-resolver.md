@@ -22,7 +22,9 @@ It tries the source in this order and stops at the first that applies:
 4. **Any other map with `string` keys**, through reflection, such as
    `map[string]string`.
 
-When nothing matches, the field is `null`, without an error. The name used is
+When nothing matches, the value is `nil`: a nullable field is `null` without an
+error, and a non-null field reports `Cannot return null for non-nullable field`
+and the `null` propagates to its parent. The name used is
 always the field's name in the schema, also when the query gives it an alias.
 A default resolver that reports a missing field as an error is on the roadmap
 ([#9](https://github.com/gql-go/graphql/issues/9)).
@@ -61,9 +63,13 @@ few consequences:
   ([#133](https://github.com/gql-go/graphql/issues/133)). Rename the field or
   write a resolver.
 
-A source that is a pointer to a struct is dereferenced, and so is a pointer
-value when a built-in scalar serializes it: `Subtitle *string` gives the string,
-or `null` for a nil pointer.
+A source that is a pointer to a struct is dereferenced. A pointer value is
+dereferenced when the built-in scalar expects that Go type: `*string` for
+`String` and `ID`, `*int` for `Int`, `*float64` for `Float` and `Int`, `*bool`
+for `Boolean`. So `Subtitle *string` gives the string, or `null` for a nil
+pointer. Other combinations are not converted: in the default lenient mode a
+`String` field given an `*int` returns the pointer's address, such as
+`"0x154fe0a3e580"`.
 
 ## Wrapper types
 
