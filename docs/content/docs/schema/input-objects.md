@@ -116,7 +116,8 @@ mutation {
 ```
 
 or, as HTTP clients usually do, send it as a variable, which arrives as JSON and
-is coerced the same way, apart from the cases with `null` above:
+is coerced the same way, apart from explicit `null` values (above) and
+non-integer numbers for `Int` (below):
 
 ```go
 graphql.Do(graphql.Params{
