@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -428,4 +429,79 @@ func TestPlanQueryFragmentCycleTerminates(t *testing.T) {
 	if want := `{"book":{"pages":183,"title":"Earthsea"}}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
+}
+
+// TestPlanQueryDirectivesWithoutValidation plans documents that validation
+// would reject, and checks that @include and @skip behave as in
+// collectFields: a missing variable or any other directive leaves a
+// selection included.
+func TestPlanQueryDirectivesWithoutValidation(t *testing.T) {
+	schema := skipMergeSchema(t)
+	run := func(doc *ast.Document, vars map[string]interface{}) string {
+		t.Helper()
+		plan, err := graphql.PlanQuery(&schema, doc, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return skipMergeJSON(t, graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema, Args: vars}))
+	}
+	parse := func(query string) *ast.Document {
+		t.Helper()
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+
+	t.Run("missing variable", func(t *testing.T) {
+		doc := parse(`query ($show: Boolean) { book { pages @include(if: $show) title } }`)
+		for _, vars := range []map[string]interface{}{nil, {"show": false}, nil} {
+			want := `{"book":{"pages":183,"title":"Earthsea"}}`
+			if vars != nil {
+				want = `{"book":{"title":"Earthsea"}}`
+			}
+			if got := run(doc, vars); got != want {
+				t.Errorf("vars %v: got %s, want %s", vars, got, want)
+			}
+		}
+	})
+
+	t.Run("other directive with a variable", func(t *testing.T) {
+		doc := parse(`query ($n: Int) { book { title @truncate(length: $n) pages } }`)
+		if got, want := run(doc, map[string]interface{}{"n": 3}), `{"book":{"pages":183,"title":"Earthsea"}}`; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("incomplete directive nodes", func(t *testing.T) {
+		doc := parse(`query ($show: Boolean!) { book { pages @include(if: $show) title } }`)
+		pages := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).
+			SelectionSet.Selections[0].(*ast.Field)
+		pages.Directives = append([]*ast.Directive{nil, {}}, pages.Directives...)
+		for show, want := range map[bool]string{
+			true:  `{"book":{"pages":183,"title":"Earthsea"}}`,
+			false: `{"book":{"title":"Earthsea"}}`,
+		} {
+			if got := run(doc, map[string]interface{}{"show": show}); got != want {
+				t.Errorf("show=%v: got %s, want %s", show, got, want)
+			}
+		}
+	})
+	t.Run("nil directive argument", func(t *testing.T) {
+		// getArgumentValues does not accept nil arguments; planning must
+		// not panic, and execution reports the failure as an error.
+		doc := parse(`query ($show: Boolean!) { book { pages @include(if: $show) } }`)
+		include := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).
+			SelectionSet.Selections[0].(*ast.Field).Directives[0]
+		include.Arguments = append([]*ast.Argument{nil}, include.Arguments...)
+		plan, err := graphql.PlanQuery(&schema, doc, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema, Args: map[string]interface{}{"show": true}})
+		if len(r.Errors) == 0 {
+			t.Errorf("got %v, want an error", r.Data)
+		}
+	})
 }

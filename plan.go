@@ -226,9 +226,14 @@ func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.De
 			if d.Name.Value != SkipDirective.Name && d.Name.Value != IncludeDirective.Name {
 				continue
 			}
+			// The if argument is a Boolean, so only a variable given to
+			// it directly can change whether a selection is included.
 			for _, arg := range d.Arguments {
-				if arg != nil {
-					collectVariableNames(arg.Value, seen)
+				if arg == nil {
+					continue
+				}
+				if v, ok := arg.Value.(*ast.Variable); ok && v.Name != nil {
+					seen[v.Name.Value] = true
 				}
 			}
 		}
@@ -263,25 +268,6 @@ func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.De
 	}
 	sort.Strings(names)
 	return names
-}
-
-func collectVariableNames(v ast.Value, seen map[string]bool) {
-	switch n := v.(type) {
-	case *ast.Variable:
-		if n.Name != nil {
-			seen[n.Name.Value] = true
-		}
-	case *ast.ListValue:
-		for _, item := range n.Values {
-			collectVariableNames(item, seen)
-		}
-	case *ast.ObjectValue:
-		for _, f := range n.Fields {
-			if f != nil {
-				collectVariableNames(f.Value, seen)
-			}
-		}
-	}
 }
 
 // planSelectionSet pre-collects the fields under one selection-set
