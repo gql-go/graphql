@@ -41,6 +41,12 @@ new behaviour is enabled through configuration.
   {{< card link="resolvers/concurrent-resolvers" title="Concurrent resolvers" icon="lightning-bolt" subtitle="Running slow work in parallel by returning a function." >}}
 {{< /cards >}}
 
+## Execution
+
+{{< cards >}}
+  {{< card link="execution/do-and-execute" title="Do and Execute" icon="play" subtitle="Running requests, operations, variables, the result, and prepared documents." >}}
+{{< /cards >}}
+
 ## Where to find what
 
 These guides explain how to use the library. The details of each type and

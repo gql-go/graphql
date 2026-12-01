@@ -1,0 +1,13 @@
+---
+title: Execution
+weight: 5
+---
+
+Executing a request takes three steps: parse the document, validate it against
+the schema, and execute the chosen operation. `graphql.Do` runs all three;
+`graphql.Execute` runs only the last, for a document you have already parsed and
+validated.
+
+{{< cards >}}
+  {{< card link="do-and-execute" title="Do and Execute" icon="play" subtitle="Running requests, operations and variables, the root value, the result, and executing prepared documents." >}}
+{{< /cards >}}
