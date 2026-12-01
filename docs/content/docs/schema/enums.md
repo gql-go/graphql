@@ -42,6 +42,11 @@ written in upper case by convention. An enum needs at least one value;
 `NewSchema` reports `Format values must be an object with value names as keys.`
 otherwise.
 
+A `Value` must be comparable and not a pointer: use constants, strings or
+numbers. The executor looks values up in a map, so a slice or map value fails
+with `runtime error: hash of unhashable type []int`, and it dereferences the
+resolver's result first, so a pointer `Value` never matches.
+
 When `Value` is omitted, the value is the name itself, as a `string`:
 
 ```go
@@ -63,8 +68,11 @@ response contains `"HARDCOVER"`. A pointer to a value works too.
 The lookup compares Go values exactly, including their type. With
 `Value: Hardcover`, a resolver that returns `Format(1)` or `&book.Format`
 matches, but one that returns the plain `int` `1` or an `int64` does not: these
-are different values in Go. A value that matches no enum value becomes `null`,
-without an error. Return the same type you used in `Value`.
+are different values in Go. In a nullable field, a value that matches no enum
+value becomes `null` without an error; in a non-null field such as
+`Book.format`, the `null` is reported as
+`Cannot return null for non-nullable field Book.format.` and moves up to the
+parent. Return the same type you used in `Value`.
 
 With [strict serialization](https://github.com/gql-go/graphql#serialization-report-then-strict)
 (`v0.11.0`), a value that matches no enum value is a field error instead:
