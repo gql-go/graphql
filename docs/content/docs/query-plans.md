@@ -16,8 +16,13 @@ so repeated queries skip that work. This page shows both; the
 |------|--------|-----------|-------|----------|
 | `graphql.Do` | every call | every call | every call | yes |
 | `graphql.Execute` | no, takes a parsed document | no | every call | yes |
-| `PlanCache.Get` + `graphql.ExecutePlan` | first time a query is seen | first time | first time | yes |
-| `graphql.ExecutePlan` with a plan you keep | no | no | no | yes |
+| `PlanCache.Get` + `graphql.ExecutePlan` | first time a query is seen; every call with `Normalize` | first time | first time | yes |
+| `graphql.ExecutePlan` with a plan you keep | no | no | no, except as below | yes |
+
+A plan whose `@include` or `@skip` directives depend on variables is completed
+once for each combination of those variables' values, the first time it is
+executed with it; up to 32 combinations are kept, and others are planned again
+on every execution.
 
 For a query with one variable and three fields, measured on `master`:
 
@@ -115,13 +120,18 @@ Without them, the arguments are missing: a nullable argument reaches the
 resolver as missing, without an error, and a non-null one fails the request with
 `Variable "$__pcv0" of required type "ID!" was not provided.`
 
-Normalization has a known bug: documents that differ only in a directive, such
-as `@skip(if: true)` and `@skip(if: false)`, share a plan, so the second one
-returns the first one's fields
-([#108](https://github.com/gql-go/graphql/issues/108)). Until it is fixed, keep
-`Normalize` off if clients send directives with literal arguments. Clients that
-send variables instead of literals, as most do, get one plan per query without
-it.
+Normalizing also costs a parse on every call, hits included, since the query
+has to be parsed to be normalized.
+
+Normalization has known bugs: queries that differ only in their directives,
+such as `@skip(if: true)` and `@skip(if: false)`, or `@skip(if: $s)` and
+`@include(if: $s)`, share a plan, so the second one returns the first one's
+fields ([#108](https://github.com/gql-go/graphql/issues/108)), and so do queries
+that differ only in a variable's default value
+([#160](https://github.com/gql-go/graphql/issues/160)). Until they are fixed,
+keep `Normalize` off if clients send directives or variable defaults. Clients
+that send variables instead of literals, as most do, get one plan per query
+without it.
 
 ## Plans you keep
 
