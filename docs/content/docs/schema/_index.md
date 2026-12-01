@@ -24,4 +24,5 @@ constructor and configuration.
 
 {{< cards >}}
   {{< card link="objects-and-fields" title="Objects and fields" icon="cube" subtitle="Object types, fields, arguments, lists and non-null, types that refer to each other, and the schema." >}}
+  {{< card link="interfaces-and-unions" title="Interfaces and unions" icon="collection" subtitle="Abstract types, choosing the object type of a value, listing implementations, and querying with fragments." >}}
 {{< /cards >}}

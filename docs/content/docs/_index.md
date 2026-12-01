@@ -25,6 +25,7 @@ new behaviour is enabled through configuration.
 
 {{< cards >}}
   {{< card link="schema/objects-and-fields" title="Objects and fields" icon="cube" subtitle="Object types, fields, arguments, lists and non-null, and types that refer to each other." >}}
+  {{< card link="schema/interfaces-and-unions" title="Interfaces and unions" icon="collection" subtitle="Abstract types, ResolveType and IsTypeOf, and querying them with fragments." >}}
 {{< /cards >}}
 
 ## Where to find what
