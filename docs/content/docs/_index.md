@@ -56,6 +56,7 @@ new behaviour is enabled through configuration.
   {{< card link="subscriptions" title="Subscriptions" icon="rss" subtitle="Subscription fields, running them with Subscribe, producing events, and ending them cleanly." >}}
   {{< card link="validation" title="Validation" icon="shield-check" subtitle="The specified rules, validating documents yourself, and writing and adding rules such as a depth limit." >}}
   {{< card link="query-plans" title="Query plans and caching" icon="chip" subtitle="Skipping parsing and validation for repeated queries with PlanCache, normalization, and plans you keep." >}}
+  {{< card link="language-tools" title="Language tools" icon="code" subtitle="Parsing documents, the syntax tree, printing, and walking and rewriting it with the visitor." >}}
 {{< /cards >}}
 
 ## Where to find what
