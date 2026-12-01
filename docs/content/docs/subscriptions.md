@@ -135,10 +135,12 @@ func (b *Broker) Publish(book *Book) {
 
 Events are executed one at a time, and the result channel is unbuffered: until
 the consumer reads a result, the next event is not read from the event channel.
-Once the context is done, the executor stops reading the event channel, though
-an event that was already waiting can still be executed before it notices the
-cancellation. A producer that sends with a plain `ch <- event` can therefore block on
-one slow or finished subscriber, and with it every other subscriber it serves.
+Cancellation is one more case in the executor's `select` on the event channel,
+competing with incoming events: events that are waiting, or that arrive around
+the cancellation, can still be executed, and once the executor picks the
+cancellation it stops reading the event channel for good. A producer that sends
+with a plain `ch <- event` can therefore block on one slow or finished
+subscriber, and with it every other subscriber it serves.
 `Publish` never blocks: each subscriber has a buffer of 16 events, and a
 subscriber that falls further behind misses events. Other policies, such as
 ending the subscription of a client that falls behind, fit the same place.
