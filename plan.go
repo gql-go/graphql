@@ -655,6 +655,12 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
+	// Resolvers get the context returned by the extensions; the wait below
+	// watches the caller's context.
+	execCtx := p.Context
+	if execCtx == nil {
+		execCtx = ctx
+	}
 	defer func() {
 		extErrs := executionFinishFn(result)
 		if len(extErrs) != 0 {
@@ -696,7 +702,7 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			Root:           p.Root,
 			Operation:      plan.operation,
 			VariableValues: variableValues,
-			Context:        ctx,
+			Context:        execCtx,
 			plan:           plan,
 			rawVariables:   p.Args,
 		}

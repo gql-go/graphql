@@ -469,3 +469,70 @@ func (t *testExt) ExecutionDidStart(ctx context.Context) (context.Context, graph
 func (t *testExt) ResolveFieldDidStart(ctx context.Context, i *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
 	return t.resolveFieldDidStartFn(ctx, i)
 }
+
+func TestExtensionExecutionDidStartContextReachesResolvers(t *testing.T) {
+	type ctxKey struct{}
+	var seen []string
+	record := func(where string, ctx context.Context) {
+		v, _ := ctx.Value(ctxKey{}).(string)
+		seen = append(seen, where+"="+v)
+	}
+	ext := newtestExt("ctxExt")
+	ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+		return context.WithValue(ctx, ctxKey{}, "exec"), func(*graphql.Result) {}
+	}
+	ext.resolveFieldDidStartFn = func(ctx context.Context, i *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+		record("ResolveFieldDidStart", ctx)
+		return ctx, func(interface{}, error) {}
+	}
+	pet := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Pet",
+		Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	dog := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Dog",
+		Interfaces: []*graphql.Interface{pet},
+		Fields:     graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+			record("IsTypeOf", p.Context)
+			return true
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"pet": &graphql.Field{
+					Type: pet,
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						record("Resolve", p.Context)
+						return map[string]interface{}{"name": "Rex"}, nil
+					},
+				},
+			},
+		}),
+		Types:      []graphql.Type{dog},
+		Extensions: []graphql.Extension{ext},
+	})
+	if err != nil {
+		t.Fatalf("Error in schema %v", err.Error())
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ pet { name } }`,
+		Context:       context.Background(),
+	})
+	if result.HasErrors() {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	expected := []string{
+		"ResolveFieldDidStart=exec",
+		"Resolve=exec",
+		"IsTypeOf=exec",
+		"ResolveFieldDidStart=exec",
+	}
+	if !reflect.DeepEqual(seen, expected) {
+		t.Fatalf("context values: got %v, want %v", seen, expected)
+	}
+}
