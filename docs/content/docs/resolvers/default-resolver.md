@@ -75,7 +75,7 @@ pointer. Other combinations are not converted: in the default lenient mode a
 
 Types such as `sql.NullString`, and `null.*` types built on them, are structs.
 The default resolver returns the struct, and what the response shows depends on
-the schema's serialization mode:
+the schema's [serialization mode]({{< relref "../execution/serialization" >}}):
 
 | Mode | A valid `sql.NullString{String: "first", Valid: true}` |
 |------|--------------------------------------------------------|

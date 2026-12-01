@@ -74,7 +74,7 @@ value becomes `null` without an error; in a non-null field such as
 `Cannot return null for non-nullable field Book.format.` and moves up to the
 parent. Return the same type you used in `Value`.
 
-With [strict serialization](https://github.com/gql-go/graphql#serialization-report-then-strict)
+With [strict serialization]({{< relref "../execution/serialization" >}})
 (`v0.11.0`), a value that matches no enum value is a field error instead:
 
 ```text

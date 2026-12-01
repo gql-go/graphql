@@ -103,7 +103,7 @@ replace a missing value.
 When `Serialize` returns `nil` for a nullable field, the field is `null`, without
 an error. For a non-null field such as `Book.published`, the `null` is reported as
 `Cannot return null for non-nullable field Book.published.` and moves up to the
-parent. The `Serialization` option of the schema (`v0.11.0`) does not check custom
+parent. The [`Serialization` option]({{< relref "../execution/serialization" >}}) of the schema (`v0.11.0`) does not check custom
 scalars, so this holds in strict mode too. A `Serialize` that panics produces a field error with the
 panic's message, which is the only way to report one today; serialize functions
 that return an error are on the roadmap
