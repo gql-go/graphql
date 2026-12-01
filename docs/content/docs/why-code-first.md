@@ -44,7 +44,9 @@ when a request arrives:
   feature flag.
 - One schema per tenant or per API version, each built by the same function
   with different input, and chosen per request.
-- Types added after the schema exists, with `Schema.AppendType`.
+- Types added after the schema exists, with `Schema.AppendType`, before the
+  schema serves requests: it is not safe to call while queries run. To change
+  a schema in use, build a new one and switch to it.
 
 `graphql.NewSchema` checks the result the same way in every case, so a
 schema built from data gets the same validation as one written by hand.
@@ -62,10 +64,13 @@ Resolvers are plain functions as well, and can be called directly with a
 Code-first trades compile-time checks for flexibility. The Go compiler does not
 know that a field declared as `Int` has a resolver returning an `int`, or that
 an argument named `id` exists: resolvers receive their arguments as
-`map[string]interface{}` and return `interface{}`. Those mistakes are found by
-`graphql.NewSchema` when the program starts, by the
-[serialization modes]({{< relref "execution/serialization" >}}) while it runs,
-and by your tests.
+`map[string]interface{}` and return `interface{}`. `graphql.NewSchema` checks
+the types and fields when the program starts, but not what resolvers return.
+By default, a value that does not fit its field is converted or becomes `null`
+without an error; the strict and report
+[serialization modes]({{< relref "execution/serialization" >}}) (`v0.11.0`)
+turn it into a field error or a report. Tests catch it when they run the
+resolver and check its result.
 
 The roadmap narrows that gap without adding a generate step: typed arguments
 and sources through generics
