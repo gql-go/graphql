@@ -1,0 +1,387 @@
+---
+title: Extensions
+weight: 4
+---
+
+An extension is notified as a request goes through parsing, validation,
+execution and each field's resolver, and can add values to the `extensions` of
+the response. Extensions suit cross-cutting work such as tracing, metrics and
+logging. This page builds an extension that times every resolver; the
+[complete program](#complete-program) is at the end.
+
+## Registering an extension
+
+An extension implements the
+[`graphql.Extension`](https://pkg.go.dev/github.com/gql-go/graphql#Extension)
+interface and is registered on the schema:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:      queryType,
+	Extensions: []graphql.Extension{Tracing{}},
+})
+```
+
+`schema.AddExtensions` adds extensions to a schema that already exists.
+
+One extension value serves every request of the schema, concurrently. Keep
+per-request state in the context, as the example does, not in the extension's
+fields.
+
+## Hooks
+
+A request through `graphql.Do` calls the hooks in this order:
+
+| Hook | When | Returns |
+|------|------|---------|
+| `Init(ctx, *Params)` | Before parsing. | The context for the next hooks. |
+| `ParseDidStart(ctx)` | Before parsing. | A context, and a `ParseFinishFunc` called with the syntax error or nil. |
+| `ValidationDidStart(ctx)` | Before validation. | A context, and a `ValidationFinishFunc` called with the validation errors. |
+| `ExecutionDidStart(ctx)` | Before execution. | A context, and an `ExecutionFinishFunc` called with the result. |
+| `ResolveFieldDidStart(ctx, *ResolveInfo)` | Before each field's resolver. | A context, and a `ResolveFieldFinishFunc` called with the value and the error the resolver returned. |
+| `HasResult()`, `GetResult(ctx)` | After execution. | Whether to add a value to the response, and the value. |
+
+Each hook receives the context returned by the hook before it, and the context
+returned by `ExecutionDidStart` reaches the resolvers as `p.Context`
+(since `v0.12.2`; `v0.9.0` to `v0.12.1` lost it,
+[#142](https://github.com/gql-go/graphql/issues/142)). `graphql.Execute` runs a
+parsed document, so it calls only `ExecutionDidStart`, `ResolveFieldDidStart`
+and `GetResult`; that makes `ExecutionDidStart` the place to set up per-request
+state that should work with both:
+
+```go
+// ExecutionDidStart creates the request's trace, so the extension works with
+// graphql.Execute as well as graphql.Do.
+func (Tracing) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	t := &trace{start: time.Now()}
+	return context.WithValue(ctx, traceKey{}, t), func(*graphql.Result) {}
+}
+```
+
+When a request stops early, the later hooks are not called: after a syntax
+error, `ParseFinishFunc` is the last one, and after validation errors,
+`ValidationFinishFunc`.
+
+Return a finish function from every hook, even one that does nothing: a nil
+function panics when it is called, with the effects described in
+[Hook failures](#hook-failures).
+
+`GetResult` puts its value in `result.Extensions` under the extension's
+`Name()`:
+
+```go
+func (Tracing) GetResult(ctx context.Context) interface{} {
+	t, _ := ctx.Value(traceKey{}).(*trace)
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return map[string]interface{}{
+		"duration": time.Since(t.start).Round(10 * time.Millisecond).String(),
+		"fields":   append([]FieldTiming(nil), t.fields...),
+	}
+}
+```
+
+Give every extension a distinct name. The finish functions and results are kept
+by name, so of two extensions with the same name, only one has its finish
+functions called and its result returned. The finish functions of different
+extensions run in no particular order.
+
+## Timing fields
+
+`ResolveFieldDidStart` runs right before the resolver, and the function it
+returns right after, which makes a resolver's duration the time between the
+two:
+
+```go
+func (Tracing) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	t, _ := ctx.Value(traceKey{}).(*trace)
+	if t == nil {
+		return ctx, func(interface{}, error) {}
+	}
+	start := time.Now()
+	return ctx, func(interface{}, error) {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.fields = append(t.fields, FieldTiming{
+			Path:     pathString(info.Path),
+			Duration: time.Since(start).Round(10 * time.Millisecond).String(),
+		})
+	}
+}
+```
+
+The trace is guarded by a mutex: when a request is cancelled, `graphql.Do`
+returns, and `GetResult` runs, while resolvers that already started keep
+calling the field hooks
+([#135](https://github.com/gql-go/graphql/issues/135)).
+
+The finish function sees what the resolver returned, before the value is
+completed. For a [concurrent resolver]({{< relref "../resolvers/concurrent-resolvers" >}}),
+that is the function the executor calls later, so the measured time covers
+starting the work, not waiting for it. Fields without a resolver are timed too,
+since the default resolver runs for them.
+
+## Hook failures
+
+A panic in a hook is recovered and reported as an error named after the
+extension and the hook, such as `tracing.ExecutionDidStart: ...`. These errors
+have no location or path.
+
+| Hook that panics | Effect |
+|------------------|--------|
+| `Init`, `ParseDidStart`, `ValidationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops: `data` is `null` and the error is the only one. |
+| `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
+| `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
+
+Two cases still escape this handling:
+
+- **Panics with a value that is not an `error`**, such as `panic("...")` or a
+  runtime error of the form `cannot create context from nil parent`, panic again
+  while they are reported. In the hooks that `graphql.Do` calls before
+  execution, the panic leaves `graphql.Do` and stops the program
+  ([#143](https://github.com/gql-go/graphql/issues/143)). Panic with `error`
+  values, or better, do not panic in hooks.
+- **No context.** When `Params.Context` is not set, the hooks receive a nil
+  context, so `context.WithValue(ctx, ...)` panics, with the effect above
+  ([#144](https://github.com/gql-go/graphql/issues/144)). Always pass a context,
+  as the example does.
+
+## Cost
+
+Without extensions, the field hooks are skipped. With one extension, every
+resolved field allocates and calls the hooks. For a query of 1,001 fields
+measured on `master`, an extension whose hooks do nothing took:
+
+| Extensions | Time | Allocations |
+|------------|------|-------------|
+| none | 0.51 ms | 7,048 |
+| one, doing nothing | 0.73 ms | 10,054 |
+
+That is about three allocations per field before the extension does any work,
+so keep the field hooks cheap, or leave them out of schemas that serve large
+responses.
+
+## Limits
+
+The context returned by `ResolveFieldDidStart` is not scoped to its field: the
+fields resolved after it start from that context, siblings included
+([#145](https://github.com/gql-go/graphql/issues/145)). Do not put per-field
+values, such as a span or a deadline, in it.
+
+Extensions observe a request; they do not change it. A hook cannot replace a
+field's value, skip its resolver or retry it. Field middleware, which wraps
+resolvers and can do all three, is on the roadmap
+([#12](https://github.com/gql-go/graphql/issues/12)).
+
+## Complete program
+
+{{% details title="main.go" closed="true" %}}
+
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
+)
+
+// FieldTiming is the time one field's resolver took.
+type FieldTiming struct {
+	Path     string `json:"path"`
+	Duration string `json:"duration"`
+}
+
+// trace collects the timings of one request.
+type trace struct {
+	mu     sync.Mutex
+	start  time.Time
+	fields []FieldTiming
+}
+
+type traceKey struct{}
+
+// Tracing is an extension that reports how long each resolver took, under
+// "tracing" in the response's extensions.
+type Tracing struct{}
+
+func (Tracing) Name() string { return "tracing" }
+
+func (Tracing) Init(ctx context.Context, p *graphql.Params) context.Context { return ctx }
+
+func (Tracing) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+
+func (Tracing) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) {}
+}
+
+// ExecutionDidStart creates the request's trace, so the extension works with
+// graphql.Execute as well as graphql.Do.
+func (Tracing) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	t := &trace{start: time.Now()}
+	return context.WithValue(ctx, traceKey{}, t), func(*graphql.Result) {}
+}
+
+func (Tracing) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	t, _ := ctx.Value(traceKey{}).(*trace)
+	if t == nil {
+		return ctx, func(interface{}, error) {}
+	}
+	start := time.Now()
+	return ctx, func(interface{}, error) {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.fields = append(t.fields, FieldTiming{
+			Path:     pathString(info.Path),
+			Duration: time.Since(start).Round(10 * time.Millisecond).String(),
+		})
+	}
+}
+
+func (Tracing) HasResult() bool { return true }
+
+func (Tracing) GetResult(ctx context.Context) interface{} {
+	t, _ := ctx.Value(traceKey{}).(*trace)
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return map[string]interface{}{
+		"duration": time.Since(t.start).Round(10 * time.Millisecond).String(),
+		"fields":   append([]FieldTiming(nil), t.fields...),
+	}
+}
+
+// pathString formats a response path as "books.0.title".
+func pathString(p *graphql.ResponsePath) string {
+	var parts []string
+	for _, k := range p.AsArray() {
+		parts = append(parts, fmt.Sprint(k))
+	}
+	return strings.Join(parts, ".")
+}
+
+// Book is a book in the catalogue.
+type Book struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+var books = []*Book{
+	{ID: "1", Title: "A Wizard of Earthsea"},
+	{ID: "2", Title: "The Left Hand of Darkness"},
+}
+
+// slow stands for a call to another service.
+func slow(d time.Duration, v interface{}) (interface{}, error) {
+	time.Sleep(d)
+	return v, nil
+}
+
+func main() {
+	bookType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book",
+		Fields: graphql.Fields{
+			"title": &graphql.Field{Type: graphql.String},
+			"rating": &graphql.Field{
+				Type: graphql.Float,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return slow(30*time.Millisecond, 4.5)
+				},
+			},
+		},
+	})
+	queryType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"books": &graphql.Field{
+				Type: graphql.NewList(bookType),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return slow(20*time.Millisecond, books)
+				},
+			},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:      queryType,
+		Extensions: []graphql.Extension{Tracing{}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ books { title rating } }`,
+		Context:       context.Background(),
+	})
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(result); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+{{% /details %}}
+
+Running it prints the data and, under `extensions`, the time each resolver
+took. `books` and each `rating` sleep; each `title` uses the default resolver:
+
+```json
+{
+  "data": {
+    "books": [
+      {
+        "rating": 4.5,
+        "title": "A Wizard of Earthsea"
+      },
+      {
+        "rating": 4.5,
+        "title": "The Left Hand of Darkness"
+      }
+    ]
+  },
+  "extensions": {
+    "tracing": {
+      "duration": "80ms",
+      "fields": [
+        {
+          "path": "books",
+          "duration": "20ms"
+        },
+        {
+          "path": "books.0.title",
+          "duration": "0s"
+        },
+        {
+          "path": "books.0.rating",
+          "duration": "30ms"
+        },
+        {
+          "path": "books.1.title",
+          "duration": "0s"
+        },
+        {
+          "path": "books.1.rating",
+          "duration": "30ms"
+        }
+      ]
+    }
+  }
+}
+```
