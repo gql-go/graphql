@@ -46,9 +46,6 @@ var dateType = graphql.NewScalar(graphql.ScalarConfig{
 		case time.Time:
 			return v.Format(dateLayout)
 		case *time.Time:
-			if v == nil {
-				return nil
-			}
 			return v.Format(dateLayout)
 		}
 		return nil
@@ -97,11 +94,15 @@ scalar and return `nil` for the others.
 `Serialize` receives exactly what the resolver returned, with no unwrapping: the
 library does not follow pointers or call `driver.Valuer` for custom scalars. Handle
 every Go type your resolvers can return; the example accepts both `time.Time` and
-`*time.Time`.
+`*time.Time`. A `nil` result, including a `nil` pointer, never reaches
+`Serialize`: the field is `null` before it is called, so `Serialize` cannot
+replace a missing value.
 
-When `Serialize` returns `nil`, the field is `null`, without an error. The
-`Serialization` option of the schema does not check custom scalars, so this holds
-in strict mode too. A `Serialize` that panics produces a field error with the
+When `Serialize` returns `nil` for a nullable field, the field is `null`, without
+an error. For a non-null field such as `Book.published`, the `null` is reported as
+`Cannot return null for non-nullable field Book.published.` and moves up to the
+parent. The `Serialization` option of the schema (`v0.11.0`) does not check custom
+scalars, so this holds in strict mode too. A `Serialize` that panics produces a field error with the
 panic's message, which is the only way to report one today; serialize functions
 that return an error are on the roadmap
 ([#8](https://github.com/gql-go/graphql/issues/8)).
@@ -158,9 +159,6 @@ var dateType = graphql.NewScalar(graphql.ScalarConfig{
 		case time.Time:
 			return v.Format(dateLayout)
 		case *time.Time:
-			if v == nil {
-				return nil
-			}
 			return v.Format(dateLayout)
 		}
 		return nil
