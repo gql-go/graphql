@@ -93,13 +93,26 @@ resolver's error, a `*gqlerrors.Error`; its `OriginalError` field holds the erro
 the resolver returned:
 
 ```go
-// cause returns the error a resolver returned for a field error, or the
-// error itself for other errors.
+// cause returns the error a resolver returned for a field error, unwrapping
+// the layers the executor adds around it, or the error itself for others.
 func cause(e gqlerrors.FormattedError) error {
-	if located, ok := e.OriginalError().(*gqlerrors.Error); ok && located.OriginalError != nil {
-		return located.OriginalError
+	err := e.OriginalError()
+	for {
+		switch layer := err.(type) {
+		case *gqlerrors.Error:
+			if layer.OriginalError == nil {
+				return err
+			}
+			err = layer.OriginalError
+		case gqlerrors.FormattedError:
+			if layer.OriginalError() == nil {
+				return err
+			}
+			err = layer.OriginalError()
+		default:
+			return err
+		}
 	}
-	return e.OriginalError()
 }
 ```
 
@@ -124,8 +137,8 @@ func maskInternal(result *graphql.Result) {
 			// Drop the messages of any errors that wrap it.
 			result.Errors[i].Message = coded.Message
 			result.Errors[i].Extensions = coded.Extensions()
-		case e.Path == nil && len(e.Locations) > 0:
-			// A syntax, validation or variable error.
+		case isDocumentError(e):
+			// Kept: it describes the client's document.
 		default:
 			log.Printf("internal error at %v: %v", e.Path, e.Message)
 			result.Errors[i].Message = "internal error"
@@ -141,11 +154,28 @@ The helper applies three rules:
   resolver wraps one, for example `fmt.Errorf("query reviews on replica-3: %w",
   err)`, the wrapper's message is dropped and the code, which wrapping would
   otherwise lose, is restored.
-- **Errors in the client's document**, which have no path but a location in the
-  document (syntax, validation and variable errors), are kept.
+- **Errors in the client's document** (syntax, validation and variable errors)
+  are kept. The library raises them without wrapping another error, while an
+  error from a resolver wraps the error it returned, even one built with
+  `graphql.NewLocatedError`; that tells them apart more reliably than a missing
+  path. The exception is a resolver that builds a `gqlerrors.Error` without an
+  original error itself, which this check keeps, so do not build internal
+  errors that way:
+
+  ```go
+  // isDocumentError reports whether the library raised e for the client's
+  // document: a syntax, validation or variable error, which wraps no other
+  // error. Errors from resolvers wrap the error they returned, unless a resolver
+  // builds a gqlerrors.Error without one itself.
+  func isDocumentError(e gqlerrors.FormattedError) bool {
+  	located, ok := e.OriginalError().(*gqlerrors.Error)
+  	return ok && located.OriginalError == nil
+  }
+  ```
+
 - **Everything else** becomes `internal error`, without extensions, and the real
-  message goes to your logs. That includes errors without a location, such as a
-  cancelled context or a panic in an extension's hook.
+  message goes to your logs. That includes errors such as a cancelled context or
+  a panic in an extension's hook.
 
 ## Building errors
 
@@ -224,6 +254,16 @@ func newSchema() (graphql.Schema, error) {
 					return nil, fmt.Errorf("query reviews on replica-3: %w", err)
 				},
 			},
+			"stock": &graphql.Field{
+				Type: graphql.Int,
+				// A concurrent resolver: the error comes from the returned
+				// function.
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) {
+						return nil, &CodedError{Code: "UNAVAILABLE", Message: "stock is unavailable"}
+					}, nil
+				},
+			},
 			"bestsellers": &graphql.Field{
 				Type: graphql.NewList(graphql.String),
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
@@ -235,13 +275,35 @@ func newSchema() (graphql.Schema, error) {
 	return graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
 }
 
-// cause returns the error a resolver returned for a field error, or the
-// error itself for other errors.
+// cause returns the error a resolver returned for a field error, unwrapping
+// the layers the executor adds around it, or the error itself for others.
 func cause(e gqlerrors.FormattedError) error {
-	if located, ok := e.OriginalError().(*gqlerrors.Error); ok && located.OriginalError != nil {
-		return located.OriginalError
+	err := e.OriginalError()
+	for {
+		switch layer := err.(type) {
+		case *gqlerrors.Error:
+			if layer.OriginalError == nil {
+				return err
+			}
+			err = layer.OriginalError
+		case gqlerrors.FormattedError:
+			if layer.OriginalError() == nil {
+				return err
+			}
+			err = layer.OriginalError()
+		default:
+			return err
+		}
 	}
-	return e.OriginalError()
+}
+
+// isDocumentError reports whether the library raised e for the client's
+// document: a syntax, validation or variable error, which wraps no other
+// error. Errors from resolvers wrap the error they returned, unless a resolver
+// builds a gqlerrors.Error without one itself.
+func isDocumentError(e gqlerrors.FormattedError) bool {
+	located, ok := e.OriginalError().(*gqlerrors.Error)
+	return ok && located.OriginalError == nil
 }
 
 // maskInternal rewrites the errors of a result before it is sent. A client
@@ -256,8 +318,8 @@ func maskInternal(result *graphql.Result) {
 			// Drop the messages of any errors that wrap it.
 			result.Errors[i].Message = coded.Message
 			result.Errors[i].Extensions = coded.Extensions()
-		case e.Path == nil && len(e.Locations) > 0:
-			// A syntax, validation or variable error.
+		case isDocumentError(e):
+			// Kept: it describes the client's document.
 		default:
 			log.Printf("internal error at %v: %v", e.Path, e.Message)
 			result.Errors[i].Message = "internal error"
@@ -276,6 +338,7 @@ func main() {
   found: book(id: "1") { title sales }
   missing: book(id: "9") { title }
   reviews
+  stock
   bestsellers
 }`
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
@@ -309,7 +372,8 @@ database down: true
       "title": "A Wizard of Earthsea"
     },
     "missing": null,
-    "reviews": null
+    "reviews": null,
+    "stock": null
   },
   "errors": [
     {
@@ -362,13 +426,28 @@ database down: true
       "message": "internal error",
       "locations": [
         {
-          "line": 5,
+          "line": 6,
           "column": 3
         }
       ],
       "path": [
         "bestsellers"
       ]
+    },
+    {
+      "message": "stock is unavailable",
+      "locations": [
+        {
+          "line": 5,
+          "column": 3
+        }
+      ],
+      "path": [
+        "stock"
+      ],
+      "extensions": {
+        "code": "UNAVAILABLE"
+      }
     }
   ]
 }
