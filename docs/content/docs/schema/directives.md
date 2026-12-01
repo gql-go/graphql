@@ -221,8 +221,10 @@ func newSchema() (graphql.Schema, error) {
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					title := p.Source.(*Book).Title
 					if args, ok := directiveArgs(p, "truncate"); ok {
-						if n, ok := args["length"].(int); ok && n >= 0 && n < len(title) {
-							title = title[:n]
+						if n, ok := args["length"].(int); ok && n >= 0 {
+							if runes := []rune(title); n < len(runes) {
+								title = string(runes[:n])
+							}
 						}
 					}
 					return title, nil
