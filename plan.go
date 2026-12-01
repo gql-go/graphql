@@ -58,7 +58,7 @@ type fieldPlan struct {
 	responseKey string
 	fieldName   string
 	fieldDef    *FieldDefinition
-	fieldASTs   []*ast.Field // [0] is the canonical AST for arg lookup; full slice flows into ResolveInfo
+	fieldASTs   []*ast.Field // [0] is the canonical AST for arg lookup; the selections a request includes flow into ResolveInfo
 	args        argPlan
 	returnType  Output
 
@@ -66,6 +66,14 @@ type fieldPlan struct {
 	// directives against request variables. nil ⇒ always include
 	// (constant-true at plan time, the common case).
 	skipPredicate func(map[string]interface{}) bool
+
+	// astPredicates holds, for each entry of fieldASTs, the condition under
+	// which that selection is included (nil when always included).
+	// skipPredicate is their disjunction. conditionalASTs is set when some
+	// selections may be excluded while others are not, so the executor has
+	// to filter fieldASTs per request.
+	astPredicates   []func(map[string]interface{}) bool
+	conditionalASTs bool
 
 	// sub is set when returnType (after unwrapping NonNull and List)
 	// resolves to a single concrete *Object; abstractAlternatives is
@@ -184,7 +192,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 	}
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, nil)
+	p.collectInto(parentType, selectionSet, visitedFragmentNames, map[string]bool{}, sp, keyed, nil)
 	if len(sp.fields) == 0 {
 		return nil
 	}
@@ -207,7 +215,7 @@ func (p *Plan) planMergedFieldChildren(fp *fieldPlan) {
 	// Object returns resolve to a single concrete type, so plan their
 	// sub-selection eagerly.
 	if obj, ok := unwrapNamedType(fp.returnType).(*Object); ok {
-		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs)
+		fp.sub = p.planMergedSelectionsForType(obj, fp)
 		return
 	}
 	// Abstract returns (Interface / Union) are planned lazily, per
@@ -234,7 +242,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object) *selectio
 	if sub, ok := fp.abstractAlternatives[runtimeType]; ok {
 		return sub
 	}
-	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs)
+	sub := p.planMergedSelectionsForType(runtimeType, fp)
 	fp.abstractAlternatives[runtimeType] = sub
 	return sub
 }
@@ -242,16 +250,19 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object) *selectio
 // planMergedSelectionsForType collects the union of every AST's
 // SelectionSet under one concrete parent type, returning a
 // selectionPlan that mirrors what completeObjectValue's runtime
-// collectFields loop would produce.
-func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field) *selectionPlan {
+// collectFields loop would produce. The fields collected from an AST
+// inherit its condition when the field's selections can be excluded
+// independently, so the sub-fields of an excluded selection are
+// excluded too.
+func (p *Plan) planMergedSelectionsForType(parentType *Object, fp *fieldPlan) *selectionPlan {
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
 	visited := map[string]bool{}
-	for _, f := range fieldASTs {
+	for i, f := range fp.fieldASTs {
 		if f == nil || f.SelectionSet == nil {
 			continue
 		}
-		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, nil)
+		p.collectInto(parentType, f.SelectionSet, visited, map[string]bool{}, sp, keyed, fp.selectionPredicate(i))
 	}
 	if len(sp.fields) == 0 {
 		return nil
@@ -278,7 +289,15 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 // keyed maps responseKey → index in sp.fields so repeat selections
 // of the same response key merge their fieldASTs (matches
 // collectFields's `fields[name] = append(fields[name], selection)`).
-func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, parentPred func(map[string]interface{}) bool) {
+// Each merged selection keeps its own condition, so a field is
+// included when any of its selections is, as in CollectFields.
+//
+// visitedFragmentNames records fragments already collected without a
+// condition; a fragment reached under a condition may be collected
+// again from another spread, since the first spread can be excluded
+// at execute time. inProgress holds the fragments being expanded, to
+// stop on cycles in documents that skipped validation.
+func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames, inProgress map[string]bool, sp *selectionPlan, keyed map[string]int, parentPred func(map[string]interface{}) bool) {
 	for _, iSelection := range selectionSet.Selections {
 		switch sel := iSelection.(type) {
 		case *ast.Field:
@@ -286,17 +305,14 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if alwaysSkip {
 				continue
 			}
+			selPred := andPredicates(parentPred, pred)
 			responseKey := getFieldEntryKey(sel)
 			if idx, ok := keyed[responseKey]; ok {
-				// Merge with an earlier same-key field (sub-selection
-				// merging happens at execute time via collectFields on
-				// the sub-selection — for now we just keep all ASTs and
-				// let the runtime path stitch sub-selections; the
-				// plan-time precompute conservatively re-plans the
-				// first AST's sub-selection, which is correct because
-				// validation rules guarantee mergeable selections refer
-				// to the same field).
-				sp.fields[idx].fieldASTs = append(sp.fields[idx].fieldASTs, sel)
+				// Validation guarantees that selections sharing a response
+				// key refer to the same field with the same arguments, so
+				// the first AST stays canonical for arguments and the
+				// sub-selections of all of them are merged in phase 2.
+				sp.fields[idx].addSelection(sel, selPred)
 				continue
 			}
 			fieldName := ""
@@ -314,7 +330,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				fieldName:     fieldName,
 				fieldDef:      fieldDef,
 				fieldASTs:     []*ast.Field{sel},
-				skipPredicate: andPredicates(parentPred, pred),
+				skipPredicate: selPred,
 			}
 			if fieldDef != nil {
 				fp.returnType = fieldDef.Type
@@ -332,7 +348,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				continue
 			}
 			if sel.SelectionSet != nil {
-				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, andPredicates(parentPred, pred))
+				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, inProgress, sp, keyed, andPredicates(parentPred, pred))
 			}
 
 		case *ast.FragmentSpread:
@@ -344,7 +360,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if sel.Name != nil {
 				fragName = sel.Name.Value
 			}
-			if visitedFragmentNames[fragName] {
+			if visitedFragmentNames[fragName] || inProgress[fragName] {
 				continue
 			}
 			frag, ok := p.fragments[fragName]
@@ -355,15 +371,76 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if !ok {
 				continue
 			}
-			visitedFragmentNames[fragName] = true
+			spreadPred := andPredicates(parentPred, pred)
+			if spreadPred == nil {
+				visitedFragmentNames[fragName] = true
+			}
 			if !planFragmentMatches(*p.schema, fragDef.TypeCondition, parentType) {
 				continue
 			}
 			if fragDef.GetSelectionSet() != nil {
-				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, andPredicates(parentPred, pred))
+				inProgress[fragName] = true
+				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, inProgress, sp, keyed, spreadPred)
+				delete(inProgress, fragName)
 			}
 		}
 	}
+}
+
+// addSelection merges another selection of the field's response key.
+// The same AST reached twice, through two spreads of one fragment, is
+// kept once with the disjunction of both conditions.
+func (fp *fieldPlan) addSelection(sel *ast.Field, pred func(map[string]interface{}) bool) {
+	if fp.astPredicates == nil {
+		fp.astPredicates = []func(map[string]interface{}) bool{fp.skipPredicate}
+	}
+	fp.skipPredicate = orPredicates(fp.skipPredicate, pred)
+	merged := false
+	for i, f := range fp.fieldASTs {
+		if f == sel {
+			fp.astPredicates[i] = orPredicates(fp.astPredicates[i], pred)
+			merged = true
+			break
+		}
+	}
+	if !merged {
+		fp.fieldASTs = append(fp.fieldASTs, sel)
+		fp.astPredicates = append(fp.astPredicates, pred)
+	}
+	fp.conditionalASTs = false
+	if len(fp.fieldASTs) > 1 {
+		for _, astPred := range fp.astPredicates {
+			if astPred != nil {
+				fp.conditionalASTs = true
+				break
+			}
+		}
+	}
+}
+
+// selectionPredicate returns the condition of fp.fieldASTs[i] that its
+// sub-fields inherit, or nil when the field's own condition is enough:
+// that is the case unless its selections can be excluded independently.
+func (fp *fieldPlan) selectionPredicate(i int) func(map[string]interface{}) bool {
+	if !fp.conditionalASTs || i >= len(fp.astPredicates) {
+		return nil
+	}
+	return fp.astPredicates[i]
+}
+
+// includedASTs returns the selections of fp that the request includes,
+// in document order.
+func (fp *fieldPlan) includedASTs(vars map[string]interface{}) []*ast.Field {
+	if !fp.conditionalASTs {
+		return fp.fieldASTs
+	}
+	included := make([]*ast.Field, 0, len(fp.fieldASTs))
+	for i, f := range fp.fieldASTs {
+		if pred := fp.astPredicates[i]; pred == nil || pred(vars) {
+			included = append(included, f)
+		}
+	}
+	return included
 }
 
 // andPredicates returns a predicate that is true only when both inputs
@@ -382,6 +459,18 @@ func andPredicates(a, b func(map[string]interface{}) bool) func(map[string]inter
 			return false
 		}
 		return b(vars)
+	}
+}
+
+// orPredicates returns a predicate that is true when either input is
+// true. nil is the constant-true predicate, so the result is nil when
+// either input is.
+func orPredicates(a, b func(map[string]interface{}) bool) func(map[string]interface{}) bool {
+	if a == nil || b == nil {
+		return nil
+	}
+	return func(vars map[string]interface{}) bool {
+		return a(vars) || b(vars)
 	}
 }
 
@@ -750,9 +839,10 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 // coercion.
 func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath) (result interface{}, ok bool) {
 	var returnType Output
+	fieldASTs := fp.includedASTs(eCtx.VariableValues)
 	defer func() {
 		if r := recover(); r != nil {
-			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
+			handleFieldError(r, FieldASTsToNodeASTs(fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
 	}()
@@ -787,7 +877,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 
 	info := ResolveInfo{
 		FieldName:      fp.fieldName,
-		FieldASTs:      fp.fieldASTs,
+		FieldASTs:      fieldASTs,
 		Path:           path,
 		ReturnType:     returnType,
 		ParentType:     parentType,
@@ -836,7 +926,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
 	defer func() {
 		if r := recover(); r != nil {
-			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
+			handleFieldError(r, FieldASTsToNodeASTs(info.FieldASTs), path, returnType, eCtx)
 		}
 	}()
 	if rt, ok := returnType.(*NonNull); ok {
@@ -857,7 +947,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		if completed == nil {
 			err := NewLocatedErrorWithPath(
 				fmt.Sprintf("Cannot return null for non-nullable field %v.%v.", info.ParentType, info.FieldName),
-				FieldASTsToNodeASTs(fp.fieldASTs),
+				FieldASTsToNodeASTs(info.FieldASTs),
 				path.AsArray(),
 			)
 			panic(gqlerrors.FormatError(err))
@@ -895,7 +985,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
 	defer func() {
 		if r := recover(); r != nil {
-			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
+			handleFieldError(r, FieldASTsToNodeASTs(info.FieldASTs), path, returnType, eCtx)
 		}
 	}()
 	propertyFn, ok := result.(func() (interface{}, error))
