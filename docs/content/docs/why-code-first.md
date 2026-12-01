@@ -67,9 +67,10 @@ an argument named `id` exists: resolvers receive their arguments as
 `map[string]interface{}` and return `interface{}`. `graphql.NewSchema` checks
 the types and fields when the program starts, but not what resolvers return.
 By default, a value that does not fit its field is converted or becomes `null`
-without an error; the strict and report
+without an error. For built-in scalars and enums, the
 [serialization modes]({{< relref "execution/serialization" >}}) (`v0.11.0`)
-turn it into a field error or a report. Tests catch it when they run the
+make it a field error (strict) or pass it to an `OnInvalidValue` callback
+(report); custom scalars are not checked. Tests catch it when they run the
 resolver and check its result.
 
 The roadmap narrows that gap without adding a generate step: typed arguments
