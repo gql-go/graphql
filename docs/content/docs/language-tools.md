@@ -122,33 +122,29 @@ Each function returns an action:
 | `visitor.ActionUpdate` | Replace the node with the returned value; `nil` removes it. |
 
 `Visit` returns the tree with the updates applied, or `nil` when no function
-returned `ActionUpdate` ([#165](https://github.com/gql-go/graphql/issues/165)):
+returned `ActionUpdate` ([#165](https://github.com/gql-go/graphql/issues/165)).
+After `ActionBreak`, updates still pending at that point are not applied, and
+the result can be `nil` too. This helper adds `__typename` where it is missing:
 
 ```go
-// withoutClientFields removes the fields marked @client, which a client
-// resolves locally and the server does not know, and the fields left with
-// no selections after that. Visit edits doc in place (#161), so pass a
-// document that nothing else uses.
-func withoutClientFields(doc *ast.Document) *ast.Document {
+// withTypename adds __typename to every selection set that does not
+// select it, so that clients can tell the type of each object, as client
+// caches do. Visit edits doc in place (#161), so pass a document that
+// nothing else uses.
+func withTypename(doc *ast.Document) *ast.Document {
 	edited := visitor.Visit(doc, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Field: {
-				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-					for _, d := range p.Node.(*ast.Field).Directives {
-						if d.Name.Value == "client" {
-							// Updating to nil removes the node.
-							return visitor.ActionUpdate, nil
+			kinds.SelectionSet: {
+				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					set := p.Node.(*ast.SelectionSet)
+					for _, sel := range set.Selections {
+						if f, ok := sel.(*ast.Field); ok && f.Name.Value == "__typename" && f.Alias == nil {
+							return visitor.ActionNoChange, nil
 						}
 					}
-					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					// An empty selection set does not parse, so a field
-					// whose selections were all removed goes too.
-					if set := p.Node.(*ast.Field).SelectionSet; set != nil && len(set.Selections) == 0 {
-						return visitor.ActionUpdate, nil
-					}
-					return visitor.ActionNoChange, nil
+					selections := append(append([]ast.Selection{}, set.Selections...),
+						ast.NewField(&ast.Field{Name: ast.NewName(&ast.Name{Value: "__typename"})}))
+					return visitor.ActionUpdate, ast.NewSelectionSet(&ast.SelectionSet{Selections: selections})
 				},
 			},
 		},
@@ -161,10 +157,10 @@ func withoutClientFields(doc *ast.Document) *ast.Document {
 }
 ```
 
-A selection set cannot be empty, so the helper also removes, on leave, the
-fields whose selections were all removed. An operation whose fields are all
-removed still prints as `{}`, which does not parse; such a request has nothing
-to send to the server.
+A rewrite can turn a valid document into an invalid one: removing fields can
+leave an empty selection set, which does not parse, or a variable that is no
+longer used, which validation rejects. Validate the result against the schema
+before sending or executing it.
 
 `Visit` applies the updates to the tree it is given as well, not only to the one
 it returns ([#161](https://github.com/gql-go/graphql/issues/161)). Rewrite a
@@ -202,8 +198,8 @@ func fieldTypes(schema *graphql.Schema, doc *ast.Document) []string {
 }
 ```
 
-Fields that the schema does not have, like `isFavorite` in the program, have no
-definition; validation reports them.
+A field that the schema does not have has no definition, so `FieldDef` returns
+`nil`; validation reports it.
 
 ## Complete program
 
@@ -254,30 +250,24 @@ func fieldTypes(schema *graphql.Schema, doc *ast.Document) []string {
 	return out
 }
 
-// withoutClientFields removes the fields marked @client, which a client
-// resolves locally and the server does not know, and the fields left with
-// no selections after that. Visit edits doc in place (#161), so pass a
-// document that nothing else uses.
-func withoutClientFields(doc *ast.Document) *ast.Document {
+// withTypename adds __typename to every selection set that does not
+// select it, so that clients can tell the type of each object, as client
+// caches do. Visit edits doc in place (#161), so pass a document that
+// nothing else uses.
+func withTypename(doc *ast.Document) *ast.Document {
 	edited := visitor.Visit(doc, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Field: {
-				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-					for _, d := range p.Node.(*ast.Field).Directives {
-						if d.Name.Value == "client" {
-							// Updating to nil removes the node.
-							return visitor.ActionUpdate, nil
+			kinds.SelectionSet: {
+				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					set := p.Node.(*ast.SelectionSet)
+					for _, sel := range set.Selections {
+						if f, ok := sel.(*ast.Field); ok && f.Name.Value == "__typename" && f.Alias == nil {
+							return visitor.ActionNoChange, nil
 						}
 					}
-					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					// An empty selection set does not parse, so a field
-					// whose selections were all removed goes too.
-					if set := p.Node.(*ast.Field).SelectionSet; set != nil && len(set.Selections) == 0 {
-						return visitor.ActionUpdate, nil
-					}
-					return visitor.ActionNoChange, nil
+					selections := append(append([]ast.Selection{}, set.Selections...),
+						ast.NewField(&ast.Field{Name: ast.NewName(&ast.Name{Value: "__typename"})}))
+					return visitor.ActionUpdate, ast.NewSelectionSet(&ast.SelectionSet{Selections: selections})
 				},
 			},
 		},
@@ -316,7 +306,7 @@ func main() {
 	}
 
 	doc, err := parse("books.graphql", `
-		query Books { books { ...BookFields isFavorite @client } }
+		query Books { books { ...BookFields } }
 		fragment BookFields on Book { title author { name } }`)
 	if err != nil {
 		log.Fatal(err)
@@ -326,14 +316,7 @@ func main() {
 		fmt.Println(line)
 	}
 	fmt.Println()
-	fmt.Print(printer.Print(withoutClientFields(doc)))
-	fmt.Println()
-
-	local, err := parse("local.graphql", `{ books { title } settings { theme @client } }`)
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Print(printer.Print(withoutClientFields(local)))
+	fmt.Print(printer.Print(withTypename(doc)))
 	fmt.Println()
 
 	_, err = parse("broken.graphql", `{ books { title }`)
@@ -344,8 +327,7 @@ func main() {
 {{% /details %}}
 
 The program lists the fields of a document with their types, prints the
-document without its `@client` field, prints a second document whose `settings`
-field had only a `@client` field, and shows a syntax error from a named source:
+document with `__typename` added, and shows a syntax error from a named source:
 
 ```text
 Query.books: [Book]
@@ -356,20 +338,18 @@ Author.name: String
 query Books {
   books {
     ...BookFields
+    __typename
   }
+  __typename
 }
 
 fragment BookFields on Book {
   title
   author {
     name
+    __typename
   }
-}
-
-{
-  books {
-    title
-  }
+  __typename
 }
 
 Syntax Error broken.graphql (1:18) Expected Name, found EOF
