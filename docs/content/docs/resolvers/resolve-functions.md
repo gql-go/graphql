@@ -26,6 +26,11 @@ field's value and an error. This page adds resolvers to a small catalogue; the
 as `null` or left it out; see
 [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
 
+A field without `Resolve` uses the default resolver, which reads the value from
+`Source`; its lookup rules are in
+[Resolving a field]({{< relref "../schema/objects-and-fields#resolving-a-field" >}}).
+In the example, `id` and `title` of `Book` come from the struct that way.
+
 A resolver usually starts by asserting the parent's Go type:
 
 ```go
@@ -89,8 +94,9 @@ func resolveBook(p graphql.ResolveParams) (interface{}, error) {
 }
 ```
 
-The field is `null`, the `null` propagates as usual if the field is non-null,
-and the other fields resolve normally.
+The field is `null`. If the field is nullable, the other fields resolve
+normally; if it is non-null, the `null` propagates to the parent, with the
+limitation described below.
 
 Return either a value or an error. When a resolver returns both, the value
 stays in the response next to the error, a behaviour inherited from
