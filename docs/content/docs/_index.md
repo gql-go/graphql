@@ -37,6 +37,7 @@ new behaviour is enabled through configuration.
 {{< cards >}}
   {{< card link="resolvers/resolve-functions" title="Resolve functions" icon="code" subtitle="ResolveParams and ResolveInfo, return values, errors and panics, and testing resolvers." >}}
   {{< card link="resolvers/default-resolver" title="Default resolver" icon="switch-vertical" subtitle="How fields without a resolver read structs, maps and FieldResolver values." >}}
+  {{< card link="resolvers/context" title="Context" icon="link" subtitle="Request values, per-request caches, deadlines and cancellation." >}}
 {{< /cards >}}
 
 ## Where to find what
