@@ -68,6 +68,16 @@ A field that the client omits is absent from the map, unless it has a
 coercion: give it the Go value (`Paperback`, not `"PAPERBACK"`), and the right Go
 type (`10.0` for a `Float` field).
 
+Give defaults to nullable fields. A non-null field is currently required even
+when it has a default, in literals and in variables
+([#59](https://github.com/gql-go/graphql/issues/59)).
+
+An explicit `null` for a field is not kept either: a variable holding
+`{"format": null}` gets the field's default, and `format: $f` inside a literal,
+with `$f` set to `null`, leaves the field out of the map. The specification keeps
+both as `null`; telling an explicit `null` from an omitted value is
+[#6](https://github.com/gql-go/graphql/issues/6).
+
 Reading many fields from the map is tedious. A small helper can copy the map
 into a struct through JSON, which works as long as the struct's field types
 match the coerced values:
@@ -106,7 +116,7 @@ mutation {
 ```
 
 or, as HTTP clients usually do, send it as a variable, which arrives as JSON and
-is coerced the same way:
+is coerced the same way, apart from the cases with `null` above:
 
 ```go
 graphql.Do(graphql.Params{
