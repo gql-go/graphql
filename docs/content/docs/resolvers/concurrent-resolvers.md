@@ -66,13 +66,19 @@ func async(ctx context.Context, fetch func(context.Context) (interface{}, error)
 		value, err := fetch(ctx)
 		ch <- result{value, err}
 	}()
+	// The function can be called more than once, for example when a map
+	// value is selected under two aliases, so it keeps the first result.
+	var once sync.Once
+	var r result
 	return func() (interface{}, error) {
-		select {
-		case r := <-ch:
-			return r.value, r.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		once.Do(func() {
+			select {
+			case r = <-ch:
+			case <-ctx.Done():
+				r = result{err: ctx.Err()}
+			}
+		})
+		return r.value, r.err
 	}, nil
 }
 ```
@@ -84,6 +90,9 @@ func async(ctx context.Context, fetch func(context.Context) (interface{}, error)
 - **The request context.** The work receives `p.Context` and the waiting stops
   when the context is done, so an abandoned request does not keep a resolver
   waiting; see [Context]({{< relref "context#deadlines-and-cancellation" >}}).
+- **Repeated calls.** The executor can call the same function more than once,
+  when a map value is selected under two aliases, so the function keeps its
+  first result instead of waiting on the channel again.
 
 A resolver then reads:
 
@@ -139,6 +148,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/gql-go/graphql"
@@ -163,13 +173,19 @@ func async(ctx context.Context, fetch func(context.Context) (interface{}, error)
 		value, err := fetch(ctx)
 		ch <- result{value, err}
 	}()
+	// The function can be called more than once, for example when a map
+	// value is selected under two aliases, so it keeps the first result.
+	var once sync.Once
+	var r result
 	return func() (interface{}, error) {
-		select {
-		case r := <-ch:
-			return r.value, r.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		once.Do(func() {
+			select {
+			case r = <-ch:
+			case <-ctx.Done():
+				r = result{err: ctx.Err()}
+			}
+		})
+		return r.value, r.err
 	}, nil
 }
 
