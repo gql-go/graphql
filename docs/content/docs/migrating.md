@@ -92,13 +92,14 @@ stays as it was.
 | `v0.9.0`  | Everything merged into `graphql-go/graphql` after `v0.8.1` and never released, including query plans and a plan cache (`PlanQuery`, `ExecutePlan`, `PlanCache`). |
 | `v0.10.0` | Go 1.27 is the minimum version. No API or behaviour change. |
 | `v0.11.0` | `SchemaConfig.Serialization`, an opt-in mode that reports or rejects values that cannot be serialized to the built-in scalars and enums. |
+| `v0.12.0` | The `null` literal, `ResolveParams.ArgumentState` to tell an explicit `null` from an omitted argument, and `SchemaConfig.Coercion`, an opt-in mode that reports or keeps explicit `null` values in `ResolveParams.Args`. |
 
 The [release notes](https://github.com/gql-go/graphql/releases) list every change
 and credit their authors.
 
 ## Fixes that change output
 
-Two fixes change output in cases that were broken before. They are not behind an
+These fixes change output in cases that were broken before. They are not behind an
 option, because no valid result changes:
 
 - A document with cyclic fragment spreads (`fragment A on Dog { ...B }`,
@@ -106,6 +107,9 @@ option, because no valid result changes:
   stack overflows; the cycle is reported as a validation error (`v0.9.0`).
 - The schema printer writes descriptions that contain `"""` or end in a quote or
   backslash as valid SDL that parses back to the same text (`v0.11.0`).
+- The `null` literal is accepted, as in the specification, instead of being a
+  syntax error. Unless `Coercion` is enabled, an explicit `null` reaches the
+  resolver as an omitted value does (`v0.12.0`).
 
 ## Older versions
 
