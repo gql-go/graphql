@@ -87,7 +87,9 @@ Date must provide both "parseValue" and "parseLiteral" functions.
 
 `ParseLiteral` receives the node as written: `*ast.StringValue` for `"1968-11-01"`,
 `*ast.IntValue` for `1968`, and so on. Accept the kinds that make sense for the
-scalar and return `nil` for the others.
+scalar and return `nil` for the others. A `null`, written in the query or sent in
+a variable, never reaches `ParseLiteral` or `ParseValue`: the library handles it
+before calling them.
 
 ## Serializing
 
@@ -121,14 +123,20 @@ Expected type "Date", found "yesterday".
 ```
 
 The value they return is what the resolver finds in `p.Args`, so a resolver can
-assert the type directly:
+assert the type directly when the argument is non-null, as `date: Date!` is in
+the complete program below:
 
 ```go
 after := p.Args["date"].(time.Time)
 ```
 
-A scalar without parse functions accepts no literals, but a variable of that type
-reaches the resolver unchanged, as decoded from JSON. Give a scalar both parse
+For a nullable argument, use the two-value form, `after, ok :=
+p.Args["date"].(time.Time)`: with the `Coercion` option in spec mode, an explicit
+`null` arrives as `nil` (see
+[Null and omitted arguments]({{< relref "objects-and-fields.md#null-and-omitted-arguments" >}})).
+
+A scalar without parse functions accepts no literals other than `null`, but a
+variable of that type reaches the resolver unchanged, as decoded from JSON. Give a scalar both parse
 functions if it can appear in arguments.
 
 ## Complete program
