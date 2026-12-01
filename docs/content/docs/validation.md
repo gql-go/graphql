@@ -95,9 +95,15 @@ func NoIntrospectionRule(ctx *graphql.ValidationContext) *graphql.ValidationRule
 
 All rules walk the document together, so a rule cannot rely on another one
 having passed. The depth rule in the complete program follows fragment spreads
-through `ctx.Fragment`, and has to stop at a fragment it is already inside,
-because a document with a fragment cycle reaches it too; `NoFragmentCyclesRule`
-reports the cycle.
+through `ctx.Fragment`, and guards against two kinds of documents that reach it
+like any other:
+
+- **Fragment cycles.** It stops at a fragment it is already inside;
+  `NoFragmentCyclesRule` reports the cycle.
+- **Fragments spread many times.** A document where each fragment spreads the
+  next one twice has as many paths as 2 to the power of its fragments. The rule
+  computes each fragment's depth once and reuses it, so its work grows with the
+  size of the document, not with the number of paths.
 
 ## Adding rules
 
@@ -134,9 +140,10 @@ func do(schema graphql.Schema, request string) *graphql.Result {
 ```
 
 This keeps the same responses as `graphql.Do` for parse and validation errors.
-It does not call the parse and validation hooks of
-[extensions]({{< relref "execution/extensions" >}}); `graphql.Execute` calls
-the execution hooks as usual.
+It does not call the `Init`, parse and validation hooks of
+[extensions]({{< relref "execution/extensions" >}}), so execution hooks do not
+get the context that `Init` would have returned; `graphql.Execute` calls the
+execution hooks as usual.
 
 Ready-made rules for depth, aliases and introspection
 ([#20](https://github.com/gql-go/graphql/issues/20)) and query cost analysis
@@ -175,8 +182,28 @@ import (
 // selections are nested more than max fields deep, fragments included.
 func MaxDepthRule(max int) graphql.ValidationRuleFn {
 	return func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
-		var depth func(set *ast.SelectionSet, visited map[string]bool) int
-		depth = func(set *ast.SelectionSet, visited map[string]bool) int {
+		// Fragment depths are computed once per document, so that fragments
+		// spread many times do not multiply the work.
+		fragmentDepths := map[string]int{}
+		inProgress := map[string]bool{}
+		var depth func(set *ast.SelectionSet) int
+		fragmentDepth := func(name string) int {
+			if d, ok := fragmentDepths[name]; ok {
+				return d
+			}
+			frag := ctx.Fragment(name)
+			// NoFragmentCyclesRule reports cycles; stop here so that this
+			// rule does not loop on them.
+			if frag == nil || inProgress[name] {
+				return 0
+			}
+			inProgress[name] = true
+			d := depth(frag.SelectionSet)
+			delete(inProgress, name)
+			fragmentDepths[name] = d
+			return d
+		}
+		depth = func(set *ast.SelectionSet) int {
 			if set == nil {
 				return 0
 			}
@@ -186,19 +213,12 @@ func MaxDepthRule(max int) graphql.ValidationRuleFn {
 				switch sel := sel.(type) {
 				case *ast.Field:
 					if sel.SelectionSet != nil {
-						d = 1 + depth(sel.SelectionSet, visited)
+						d = 1 + depth(sel.SelectionSet)
 					}
 				case *ast.InlineFragment:
-					d = depth(sel.SelectionSet, visited)
+					d = depth(sel.SelectionSet)
 				case *ast.FragmentSpread:
-					name := sel.Name.Value
-					// NoFragmentCyclesRule reports cycles; stop here so
-					// that this rule does not loop on them.
-					if frag := ctx.Fragment(name); frag != nil && !visited[name] {
-						visited[name] = true
-						d = depth(frag.SelectionSet, visited)
-						delete(visited, name)
-					}
+					d = fragmentDepth(sel.Name.Value)
 				}
 				if d > deepest {
 					deepest = d
@@ -212,7 +232,7 @@ func MaxDepthRule(max int) graphql.ValidationRuleFn {
 					kinds.OperationDefinition: {
 						Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 							op := p.Node.(*ast.OperationDefinition)
-							if d := depth(op.SelectionSet, map[string]bool{}); d > max {
+							if d := depth(op.SelectionSet); d > max {
 								ctx.ReportError(graphql.NewLocatedError(
 									fmt.Sprintf("Operation is %d levels deep; the maximum is %d.", d, max),
 									[]ast.Node{op},
