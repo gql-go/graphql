@@ -282,6 +282,14 @@ Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
 - [ ] OpenTelemetry instrumentation. ([#42](https://github.com/gql-go/graphql/issues/42))
 - [ ] `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
 
+### 8. Documentation
+
+- [ ] Guides on the [documentation site](https://gql-go.github.io/graphql/) for
+      every part of the library. Getting started, migration from
+      `graphql-go/graphql` and the schema are published; resolvers, execution,
+      subscriptions, validation, query plans and language tools follow.
+      ([#93](https://github.com/gql-go/graphql/issues/93))
+
 ## Contributing
 
 This project only works as a community effort, and help is welcome at every

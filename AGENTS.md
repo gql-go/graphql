@@ -12,9 +12,9 @@ design in an issue before starting a large change.
 
 Labels: a type (`bug`, `spec-divergence`, `feature`, `docs`, `chore`), a
 roadmap area (`area/correctness`, `area/building-blocks`, `area/security`,
-`area/spec`, `area/performance`, `area/ergonomics`, `area/ecosystem`) and, while
-open, a status (`needs-triage`, `needs-design`, `blocked`). Release notes are
-grouped by type label.
+`area/spec`, `area/performance`, `area/ergonomics`, `area/ecosystem`,
+`area/docs`) and, while open, a status (`needs-triage`, `needs-design`,
+`blocked`). Release notes are grouped by type label.
 
 ## Project
 
