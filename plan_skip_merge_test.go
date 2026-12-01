@@ -3,6 +3,7 @@ package graphql_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -234,8 +235,8 @@ func TestPlannedSkipMergesSelections(t *testing.T) {
 }
 
 // TestPlannedSkipMergesSelectionsConcurrently runs one plan with different
-// variables at the same time; under -race it checks that the per-selection
-// conditions are read without shared writes.
+// variables at the same time; under -race it checks that variants are
+// planned and stored without data races.
 func TestPlannedSkipMergesSelectionsConcurrently(t *testing.T) {
 	schema := skipMergeSchema(t)
 	query := `query ($show: Boolean!) { book { asts @include(if: $show) asts } book @include(if: $show) { pages } }`
@@ -272,10 +273,9 @@ func TestPlannedSkipMergesSelectionsConcurrently(t *testing.T) {
 	}
 }
 
-// TestPlannedConditionalFragmentChainIsLinear plans a chain of fragments
-// where each one spreads the next twice under a condition. Expanding every
-// conditional spread would take 2^n steps; each fragment must be expanded
-// once.
+// TestPlannedConditionalFragmentChainIsLinear executes a chain of fragments
+// where each one spreads the next twice under a condition. Expanding or
+// evaluating every conditional spread would take 2^n steps.
 func TestPlannedConditionalFragmentChainIsLinear(t *testing.T) {
 	schema := skipMergeSchema(t)
 	const n = 40
@@ -285,24 +285,126 @@ func TestPlannedConditionalFragmentChainIsLinear(t *testing.T) {
 	}
 	query += fmt.Sprintf(" fragment F%d on Book { pages }", n)
 
-	done := make(chan string, 1)
-	go func() {
+	for a, want := range map[bool]string{
+		true:  `{"data":{"book":{"pages":183}}}`,
+		false: `{"data":{"book":{}}}`,
+	} {
+		done := make(chan string, 1)
+		go func() {
+			r := graphql.Do(graphql.Params{
+				Schema:         schema,
+				RequestString:  query,
+				VariableValues: map[string]interface{}{"a": a},
+			})
+			out, _ := json.Marshal(r)
+			done <- string(out)
+		}()
+		select {
+		case got := <-done:
+			if got != want {
+				t.Errorf("a=%v: got %s, want %s", a, got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("a=%v: execution did not finish in 10s", a)
+		}
+	}
+}
+
+// TestPlannedMutationOrderFollowsIncludedSelections checks that a mutation
+// field runs at the position of its first included selection.
+func TestPlannedMutationOrderFollowsIncludedSelections(t *testing.T) {
+	var calls []string
+	field := func(name string) *graphql.Field {
+		return &graphql.Field{
+			Type: graphql.String,
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				calls = append(calls, name)
+				return name, nil
+			},
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.String}},
+		}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Mutation",
+			Fields: graphql.Fields{"set": field("set"), "reset": field("reset")},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := `mutation ($a: Boolean!) { set @include(if: $a) reset set }`
+	for a, want := range map[bool]string{true: "set,reset", false: "reset,set"} {
+		calls = nil
 		r := graphql.Do(graphql.Params{
 			Schema:         schema,
 			RequestString:  query,
-			VariableValues: map[string]interface{}{"a": true},
+			VariableValues: map[string]interface{}{"a": a},
 		})
-		out, _ := json.Marshal(r)
-		done <- string(out)
-	}()
-	select {
-	case got := <-done:
-		if want := `{"data":{"book":{"pages":183}}}`; got != want {
-			t.Errorf("got %s, want %s", got, want)
+		if len(r.Errors) > 0 {
+			t.Fatalf("a=%v: %v", a, r.Errors)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("planning did not finish in 10s")
+		if got := strings.Join(calls, ","); got != want {
+			t.Errorf("a=%v: resolvers ran in order %s, want %s", a, got, want)
+		}
 	}
+}
+
+// TestPlanVariantsBeyondTheLimit runs more combinations of directive
+// variables than a plan keeps, so later ones are planned per request.
+func TestPlanVariantsBeyondTheLimit(t *testing.T) {
+	schema := skipMergeSchema(t)
+	query := `query ($a: Boolean!, $b: Boolean!, $c: Boolean!, $d: Boolean!, $e: Boolean!, $f: Boolean!) {
+		book {
+			title @include(if: $a)
+			pages @include(if: $b)
+			author @include(if: $c) { name }
+			asts @include(if: $d)
+			asts @include(if: $e)
+			title @include(if: $f)
+		}
+	}`
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	pr := cache.Get(&schema, query, "")
+	if len(pr.Errors) > 0 {
+		t.Fatal(pr.Errors)
+	}
+	for round := 0; round < 2; round++ {
+		for mask := 0; mask < 64; mask++ {
+			on := func(bit int) bool { return mask&(1<<bit) != 0 }
+			vars := map[string]interface{}{
+				"a": on(0), "b": on(1), "c": on(2), "d": on(3), "e": on(4), "f": on(5),
+			}
+			want := map[string]interface{}{}
+			if on(0) || on(5) {
+				want["title"] = "Earthsea"
+			}
+			if on(1) {
+				want["pages"] = 183
+			}
+			if on(2) {
+				want["author"] = map[string]interface{}{"name": "Le Guin"}
+			}
+			if n := btoi(on(3)) + btoi(on(4)); n > 0 {
+				want["asts"] = n
+			}
+			wantJSON, _ := json.Marshal(map[string]interface{}{"book": want})
+			got := skipMergeJSON(t, graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: schema, Args: vars}))
+			if got != string(wantJSON) {
+				t.Errorf("round %d, mask %06b: got %s, want %s", round, mask, got, wantJSON)
+			}
+		}
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // TestPlanQueryFragmentCycleTerminates plans a document with a fragment
