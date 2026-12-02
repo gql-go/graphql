@@ -31,39 +31,56 @@ func printCharCode(code rune) string {
 	// Otherwise print the escaped form. e.g. `"\\u0007"`
 	return fmt.Sprintf(`\u%04X`, code)
 }
-func printLine(str string) string {
-	strSlice := []string{}
+
+// lineBreak matches a line terminator.
+var lineBreak = regexp.MustCompile("\r\n|[\n\r]")
+
+// writeLine writes str with control characters escaped. It builds the output
+// in one buffer, since a line can be as long as the whole document.
+func writeLine(b *strings.Builder, str string) {
 	for _, runeValue := range str {
-		strSlice = append(strSlice, printCharCode(runeValue))
+		if runeValue >= 0x0020 {
+			b.WriteRune(runeValue)
+		} else {
+			b.WriteString(printCharCode(runeValue))
+		}
 	}
-	return fmt.Sprintf(`%s`, strings.Join(strSlice, ""))
 }
+
+// highlightSourceAtLocation builds the excerpt in one strings.Builder:
+// appending one space per column to a string made formatting quadratic in
+// the column of the error.
 func highlightSourceAtLocation(s *source.Source, l location.SourceLocation) string {
 	line := l.Line
 	prevLineNum := fmt.Sprintf("%d", (line - 1))
 	lineNum := fmt.Sprintf("%d", line)
 	nextLineNum := fmt.Sprintf("%d", (line + 1))
 	padLen := len(nextLineNum)
-	lines := regexp.MustCompile("\r\n|[\n\r]").Split(string(s.Body), -1)
-	var highlight string
+	lines := lineBreak.Split(string(s.Body), -1)
+	var b strings.Builder
+	writeNumbered := func(num, text string) {
+		b.WriteString(lpad(padLen, num))
+		b.WriteString(": ")
+		writeLine(&b, text)
+		b.WriteString("\n")
+	}
 	if line >= 2 {
-		highlight += fmt.Sprintf("%s: %s\n", lpad(padLen, prevLineNum), printLine(lines[line-2]))
+		writeNumbered(prevLineNum, lines[line-2])
 	}
-	highlight += fmt.Sprintf("%s: %s\n", lpad(padLen, lineNum), printLine(lines[line-1]))
-	for i := 1; i < (2 + padLen + l.Column); i++ {
-		highlight += " "
+	writeNumbered(lineNum, lines[line-1])
+	if spaces := 1 + padLen + l.Column; spaces > 0 {
+		b.WriteString(strings.Repeat(" ", spaces))
 	}
-	highlight += "^\n"
+	b.WriteString("^\n")
 	if line < len(lines) {
-		highlight += fmt.Sprintf("%s: %s\n", lpad(padLen, nextLineNum), printLine(lines[line]))
+		writeNumbered(nextLineNum, lines[line])
 	}
-	return highlight
+	return b.String()
 }
 
 func lpad(l int, s string) string {
-	var r string
-	for i := 1; i < (l - len(s) + 1); i++ {
-		r += " "
+	if n := l - len(s); n > 0 {
+		return strings.Repeat(" ", n) + s
 	}
-	return r + s
+	return s
 }

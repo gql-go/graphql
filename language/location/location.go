@@ -6,6 +6,9 @@ import (
 	"github.com/gql-go/graphql/language/source"
 )
 
+// lineBreak matches a line terminator.
+var lineBreak = regexp.MustCompile("\r\n|[\n\r]")
+
 type SourceLocation struct {
 	Line   int `json:"line"`
 	Column int `json:"column"`
@@ -18,8 +21,7 @@ func GetLocation(s *source.Source, position int) SourceLocation {
 	}
 	line := 1
 	column := position + 1
-	lineRegexp := regexp.MustCompile("\r\n|[\n\r]")
-	matches := lineRegexp.FindAllIndex(body, -1)
+	matches := lineBreak.FindAllIndex(body, -1)
 	for _, match := range matches {
 		matchIndex := match[0]
 		if matchIndex < position {
