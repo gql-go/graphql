@@ -179,7 +179,7 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. It cannot read the body ([gql-go/handler#17](https://github.com/gql-go/handler/issues/17)). |
 | `FormatErrorFn` | Replaces each error with the one it returns. It receives an `error`: for errors in the document and in resolvers, a `*gqlerrors.Error` with `Locations`, `Path` and, for resolvers, `OriginalError`; other errors, such as an empty request, are plain errors, so use `errors.As` rather than a type assertion. The location and path reach the client only if the function copies them. |
-| `ResultCallbackFn` | Called after the response is written, with the result and the bytes sent. |
+| `ResultCallbackFn` | Called after the response is written, with the request's params, the result and the bytes sent. For a rejected mutation, `params.RootObject` is nil, since `RootObjectFn` does not run (`v0.4.2`, `v0.3.3`). |
 
 `handler.NewConfig()` returns a configuration with `Pretty` and `GraphiQL` on;
 a `Config` literal starts with both off. Turn GraphiQL off where the schema
