@@ -93,13 +93,27 @@ type Lexer func(resetPosition int) (Token, error)
 
 func Lex(s *source.Source) Lexer {
 	var prevPosition int
+	// A name token after a byte order mark reports offsets that count the
+	// mark as one position, so its End is not the byte offset where lexing
+	// resumes. byteEnds maps such an End to that byte offset.
+	var byteEnds map[int]int
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
 			resetPosition = prevPosition
 		}
-		token, err := readToken(s, resetPosition)
+		if end, ok := byteEnds[resetPosition]; ok {
+			resetPosition = end
+		}
+		position, runePosition := positionAfterWhitespace(s.Body, resetPosition)
+		token, err := readToken(s, position, runePosition)
 		if err != nil {
 			return token, err
+		}
+		if end := position + len(token.Value); token.Kind == NAME && token.End != end {
+			if byteEnds == nil {
+				byteEnds = map[int]int{}
+			}
+			byteEnds[token.End] = end
 		}
 		prevPosition = token.End
 		return token, nil
@@ -479,10 +493,9 @@ func printCharCode(code rune) string {
 	return fmt.Sprintf(`"\\u%04X"`, code)
 }
 
-func readToken(s *source.Source, fromPosition int) (Token, error) {
+func readToken(s *source.Source, position, runePosition int) (Token, error) {
 	body := s.Body
 	bodyLength := len(body)
-	position, runePosition := positionAfterWhitespace(body, fromPosition)
 	if position >= bodyLength {
 		return makeToken(EOF, position, position, ""), nil
 	}

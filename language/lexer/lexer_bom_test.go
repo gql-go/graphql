@@ -1,0 +1,79 @@
+package lexer
+
+import (
+	"testing"
+
+	"github.com/gql-go/graphql/language/source"
+)
+
+var bom = string(rune(0xFEFF))
+
+func lexAll(t *testing.T, body string) []Token {
+	t.Helper()
+	lex := Lex(&source.Source{Body: []byte(body)})
+	var tokens []Token
+	for {
+		token, err := lex(0)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if token.Kind == EOF {
+			return tokens
+		}
+		tokens = append(tokens, token)
+		if len(tokens) > 20 {
+			t.Fatalf("too many tokens: %+v", tokens)
+		}
+	}
+}
+
+func TestLexer_ResumesAfterNameFollowingBOM(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"leading", bom + " query { a b }", []string{"query", "{", "a", "b", "}"}},
+		{"before a selection", "{ a " + bom + "bc d }", []string{"{", "a", "bc", "d", "}"}},
+		{"two marks", bom + bom + "query { a }", []string{"query", "{", "a", "}"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tokens := lexAll(t, test.body)
+			var got []string
+			for _, token := range tokens {
+				if token.Kind == NAME {
+					got = append(got, token.Value)
+				} else {
+					got = append(got, token.Kind.String())
+				}
+			}
+			if len(got) != len(test.want) {
+				t.Fatalf("tokens = %q, want %q", got, test.want)
+			}
+			for i := range got {
+				if got[i] != test.want[i] {
+					t.Fatalf("tokens = %q, want %q", got, test.want)
+				}
+			}
+		})
+	}
+}
+
+func TestLexer_NameAfterBOMKeepsItsOffsets(t *testing.T) {
+	lex := Lex(&source.Source{Body: []byte(bom + " foo bar")})
+	foo, err := lex(0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := (Token{Kind: NAME, Start: 2, End: 5, Value: "foo"}); foo != want {
+		t.Fatalf("foo = %+v, want %+v", foo, want)
+	}
+	// Resuming explicitly from the reported End, as the parser does.
+	bar, err := lex(foo.End)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := (Token{Kind: NAME, Start: 8, End: 11, Value: "bar"}); bar != want {
+		t.Fatalf("bar = %+v, want %+v", bar, want)
+	}
+}
