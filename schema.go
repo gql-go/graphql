@@ -16,6 +16,10 @@ type SchemaConfig struct {
 	// coerced with the legacy rules or with the rules of the specification.
 	// The default is the legacy rules.
 	Coercion CoercionConfig
+
+	// Metadata holds values for the application; it is not exposed in
+	// introspection.
+	Metadata Metadata
 }
 
 type TypeMap map[string]Type
@@ -50,8 +54,37 @@ type Schema struct {
 	implementations  map[string][]*Object
 	possibleTypeMap  map[string]map[string]bool
 	extensions       []Extension
-	serialization    *SerializationConfig
-	coercion         *CoercionConfig
+	// options holds the opt-in settings behind one pointer, so that Schema,
+	// which ResolveInfo embeds by value, stays small.
+	options *schemaOptions
+}
+
+type schemaOptions struct {
+	serialization *SerializationConfig
+	coercion      *CoercionConfig
+	metadata      Metadata
+}
+
+func (gq *Schema) serializationConfig() *SerializationConfig {
+	if gq.options == nil {
+		return nil
+	}
+	return gq.options.serialization
+}
+
+func (gq *Schema) coercionConfig() *CoercionConfig {
+	if gq.options == nil {
+		return nil
+	}
+	return gq.options.coercion
+}
+
+// Metadata returns the metadata given in SchemaConfig.
+func (gq *Schema) Metadata() Metadata {
+	if gq.options == nil {
+		return Metadata{}
+	}
+	return gq.options.metadata
 }
 
 func NewSchema(config SchemaConfig) (Schema, error) {
@@ -150,13 +183,17 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
+	options := schemaOptions{metadata: config.Metadata}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
-		schema.coercion = &coercion
+		options.coercion = &coercion
 	}
 	if config.Serialization.Mode != SerializationLenient {
 		serialization := config.Serialization
-		schema.serialization = &serialization
+		options.serialization = &serialization
+	}
+	if options != (schemaOptions{}) {
+		schema.options = &options
 	}
 
 	return schema, nil

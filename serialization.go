@@ -104,7 +104,7 @@ func (e SerializationError) Error() string {
 }
 
 func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
-	config := eCtx.Schema.serialization
+	config := eCtx.Schema.serializationConfig()
 	if config == nil {
 		return completeLeafValue(returnType, result)
 	}
@@ -232,7 +232,7 @@ func showResult(value interface{}) string {
 // of becoming null: lenient execution treats NaN as null, while graphql-js
 // rejects it during serialization.
 func reportsNaN(eCtx *executionContext, returnType Type, result interface{}) bool {
-	if eCtx.Schema.serialization == nil {
+	if eCtx.Schema.serializationConfig() == nil {
 		return false
 	}
 	switch returnType.(type) {

@@ -276,7 +276,7 @@ func stateOfData(data interface{}, path []interface{}) ArgumentState {
 // mode it returns an error, to be reported as a field error, when an argument
 // value is a null in a non-null position.
 func resolveArguments(eCtx *executionContext, legacy map[string]interface{}, plan *argPlan, path *ResponsePath, parentType, fieldName string) (map[string]interface{}, error) {
-	config := eCtx.Schema.coercion
+	config := eCtx.Schema.coercionConfig()
 	if config == nil || len(plan.fieldDefArgs) == 0 {
 		return legacy, nil
 	}

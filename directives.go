@@ -42,6 +42,9 @@ type Directive struct {
 	Locations   []string    `json:"locations"`
 	Args        []*Argument `json:"args"`
 
+	// Metadata is the metadata of the directive's DirectiveConfig.
+	Metadata Metadata `json:"-"`
+
 	err error
 }
 
@@ -51,6 +54,10 @@ type DirectiveConfig struct {
 	Description string              `json:"description"`
 	Locations   []string            `json:"locations"`
 	Args        FieldConfigArgument `json:"args"`
+
+	// Metadata holds values for the application; it is not exposed in
+	// introspection.
+	Metadata Metadata `json:"-"`
 }
 
 func NewDirective(config DirectiveConfig) *Directive {
@@ -82,6 +89,7 @@ func NewDirective(config DirectiveConfig) *Directive {
 			PrivateDescription: argConfig.Description,
 			Type:               argConfig.Type,
 			DefaultValue:       argConfig.DefaultValue,
+			Metadata:           argConfig.Metadata,
 		})
 	}
 
@@ -89,6 +97,7 @@ func NewDirective(config DirectiveConfig) *Directive {
 	dir.Description = config.Description
 	dir.Locations = config.Locations
 	dir.Args = args
+	dir.Metadata = config.Metadata
 	return dir
 }
 
