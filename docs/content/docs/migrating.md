@@ -83,7 +83,8 @@ and `ResolveInfo` built by hand, `Schema.AppendType` after `NewSchema`, and
 panics in resolvers turned into field errors.
 
 New behaviour is opt-in: it is enabled through configuration, and the default
-stays as it was.
+stays as it was. The exception is a security fix that cannot be made safe as an
+option; see [Security fixes that change behaviour](#security-fixes-that-change-behaviour).
 
 Before enabling a report mode in production, consider how much it will log.
 With `Coercion` in report mode, every explicit `null` sent for an argument or
@@ -120,6 +121,16 @@ option, because no valid result changes:
 - The `null` literal is accepted, as in the specification, instead of being a
   syntax error. Unless `Coercion` is enabled, an explicit `null` reaches the
   resolver as an omitted value does (`v0.12.0`).
+
+## Security fixes that change behaviour
+
+- **`gql-go/handler` `v0.4.1` and `v0.3.2`**: mutations run only from a `POST`
+  with an `application/json` or `application/graphql` body. `graphql-go/handler`
+  ran them from `GET` requests and form bodies too, which allowed cross-site
+  request forgery with cookie authentication
+  ([GHSA-4gfj-j6mf-x2mh](https://github.com/gql-go/handler/security/advisories/GHSA-4gfj-j6mf-x2mh)).
+  Clients that send mutations that way must send them as `POST` with JSON; see
+  [Serving over HTTP]({{< relref "http/serving-over-http#gql-gohandler" >}}).
 
 ## Older versions
 

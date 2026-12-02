@@ -25,10 +25,20 @@ func GraphQLHandler(schema graphql.Schema) http.Handler {
 			writeErrors(w, http.StatusMethodNotAllowed, "GraphQL requests must use POST.")
 			return
 		}
+		// Browsers send a JSON body to another site only after a CORS
+		// preflight, so requiring it also keeps out forms from other sites.
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+			writeErrors(w, http.StatusUnsupportedMediaType, "GraphQL requests must be application/json.")
+			return
+		}
 		var req request
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 		if err := dec.Decode(&req); err != nil {
 			writeErrors(w, http.StatusBadRequest, "The request body is not valid JSON: "+err.Error())
+			return
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			writeErrors(w, http.StatusBadRequest, "The request body must hold a single JSON object.")
 			return
 		}
 		result := graphql.Do(graphql.Params{
@@ -51,8 +61,15 @@ Choices this handler makes, which you can change to suit your API:
   specification allows `GET` too, for queries only. Accepting `POST` alone is
   the simplest choice that follows it; other methods get `405` with an `Allow`
   header.
-- **A bounded body.** `http.MaxBytesReader` stops reading after 1 MiB, so a
-  client cannot make the server read without limit.
+- **Only `application/json`.** Browsers send a JSON body to another site only
+  after a CORS preflight, which the server can refuse. A form or plain text body
+  needs no preflight, so with cookie authentication another site could make a
+  signed-in user's browser send one; requiring JSON keeps those out, and other
+  types get `415`. Applications that authenticate with cookies still need a
+  CSRF defense for anything else they accept, and a strict CORS policy.
+- **A bounded body, holding one JSON object.** `http.MaxBytesReader` stops
+  reading after 1 MiB, so a client cannot make the server read without limit,
+  and anything after the first JSON value is rejected.
 - **Status codes.** A body that cannot be read gets `400`. A request that
   reaches `graphql.Do` gets `200`, even when the result has errors, which is what
   clients of the `application/json` media type expect; `data` and `errors` tell
@@ -126,7 +143,18 @@ h := handler.New(&handler.Config{
 mux.Handle("/graphql", h)
 ```
 
-It reads the request in any of these forms:
+{{< callout type="warning" >}}
+Since `v0.4.1` and `v0.3.2`, mutations run only from a `POST` with an
+`application/json` or `application/graphql` body; other requests that select a
+mutation get `405` (`GET`) or `415` without executing it. Earlier versions ran
+them from any request form, which allowed cross-site request forgery with
+cookie authentication
+([GHSA-4gfj-j6mf-x2mh](https://github.com/gql-go/handler/security/advisories/GHSA-4gfj-j6mf-x2mh)).
+Upgrade, and send mutations as `POST` with JSON.
+{{< /callout >}}
+
+It reads the request in any of these forms, with the operation in the URL taking
+precedence over the body:
 
 | Request | Read from |
 |---------|-----------|
@@ -135,7 +163,9 @@ It reads the request in any of these forms:
 | `POST`, `application/graphql` | the body, as the query |
 | `POST`, `application/x-www-form-urlencoded` | the form fields, like `GET` |
 
-and answers with `200` and the result as JSON. A body that cannot be read
+Queries run from any of them; mutations only from the two `POST` forms that
+need a CORS preflight. The handler answers with `200` and the result as JSON,
+except for those rejected mutations. A body that cannot be read
 reaches `graphql.Do` as an empty request, so the response says
 `Must provide an operation.` instead of describing the problem. Responses with
 the status codes and media type of the GraphQL over HTTP specification are
@@ -147,14 +177,15 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 | `GraphiQL` | Serves GraphiQL to browsers, which send `Accept: text/html`; its scripts load from a CDN. |
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. It cannot read the body ([gql-go/handler#17](https://github.com/gql-go/handler/issues/17)). |
-| `FormatErrorFn` | Replaces each error. It receives the located error, a `*gqlerrors.Error`, whose `OriginalError` field holds the resolver's error; the location and path are kept only if the function copies them. |
+| `FormatErrorFn` | Replaces each error with the one it returns. It receives an `error`: for errors in the document and in resolvers, a `*gqlerrors.Error` with `Locations`, `Path` and, for resolvers, `OriginalError`; other errors, such as an empty request, are plain errors, so use `errors.As` rather than a type assertion. The location and path reach the client only if the function copies them. |
 | `ResultCallbackFn` | Called after the response is written, with the result and the bytes sent. |
 
 `handler.NewConfig()` returns a configuration with `Pretty` and `GraphiQL` on;
 a `Config` literal starts with both off. Turn GraphiQL off where the schema
 should not be browsable, such as in production, and bound the body size by
 wrapping the handler, for example with `http.MaxBytesHandler(h, 1<<20)`; a body
-over the limit gets an error response.
+over the limit gets an error response. The limit applies to the body only: a
+request with the operation in its URL is read from there, whatever its body.
 
 `ServeHTTP` passes `r.Context()` to `graphql.Do`; `ContextHandler(ctx, w, r)`
 takes the context from you instead.
@@ -162,7 +193,10 @@ takes the context from you instead.
 To keep your own handler and use only the request reading,
 `handler.NewRequestOptions(r)` returns the query, variables and operation name
 from any of the forms above. It does not report errors: a request it cannot read
-gives empty options.
+gives empty options. It does not check the method or content type either, so a
+server that executes the options itself must apply the same rule as the
+handler: run mutations only from a `POST` with an `application/json` or
+`application/graphql` body.
 
 ## Not covered yet
 
@@ -187,6 +221,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -214,10 +249,20 @@ func GraphQLHandler(schema graphql.Schema) http.Handler {
 			writeErrors(w, http.StatusMethodNotAllowed, "GraphQL requests must use POST.")
 			return
 		}
+		// Browsers send a JSON body to another site only after a CORS
+		// preflight, so requiring it also keeps out forms from other sites.
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+			writeErrors(w, http.StatusUnsupportedMediaType, "GraphQL requests must be application/json.")
+			return
+		}
 		var req request
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 		if err := dec.Decode(&req); err != nil {
 			writeErrors(w, http.StatusBadRequest, "The request body is not valid JSON: "+err.Error())
+			return
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			writeErrors(w, http.StatusBadRequest, "The request body must hold a single JSON object.")
 			return
 		}
 		result := graphql.Do(graphql.Params{
@@ -289,9 +334,9 @@ func main() {
 	mux.Handle("/graphql", WithUser(GraphQLHandler(schema)))
 	// A real server would call http.ListenAndServe(":8080", mux).
 
-	send := func(method, body, user string) {
+	send := func(method, contentType, body, user string) {
 		r := httptest.NewRequest(method, "/graphql", strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Content-Type", contentType)
 		if user != "" {
 			r.Header.Set("X-User", user)
 		}
@@ -300,22 +345,25 @@ func main() {
 		out, _ := io.ReadAll(w.Body)
 		fmt.Printf("%s %d %s", method, w.Code, out)
 	}
-	send("POST", `{"query":"{ me }"}`, "ged")
-	send("POST", `{"query":"{ me }"}`, "")
-	send("POST", `{"query":`, "ged")
-	send("GET", ``, "ged")
+	const typeJSON = "application/json"
+	send("POST", typeJSON, `{"query":"{ me }"}`, "ged")
+	send("POST", typeJSON, `{"query":"{ me }"}`, "")
+	send("POST", typeJSON, `{"query":`, "ged")
+	send("POST", "text/plain", `{"query":"{ me }"}`, "ged")
+	send("GET", "", ``, "ged")
 }
 ```
 
 {{% /details %}}
 
 The program serves the schema with `GraphQLHandler` behind `WithUser`, and sends
-four requests through it with `httptest`: a signed-in query, an anonymous one,
-a body that is not valid JSON, and a `GET`:
+five requests through it with `httptest`: a signed-in query, an anonymous one,
+a body that is not valid JSON, a plain text body, and a `GET`:
 
 ```text
 POST 200 {"data":{"me":"ged"}}
 POST 200 {"data":{"me":null},"errors":[{"message":"not signed in","locations":[{"line":1,"column":3}],"path":["me"]}]}
 POST 400 {"data":null,"errors":[{"message":"The request body is not valid JSON: unexpected EOF","locations":[]}]}
+POST 415 {"data":null,"errors":[{"message":"GraphQL requests must be application/json.","locations":[]}]}
 GET 405 {"data":null,"errors":[{"message":"GraphQL requests must use POST.","locations":[]}]}
 ```
