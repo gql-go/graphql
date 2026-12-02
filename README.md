@@ -194,7 +194,7 @@ work on it. The [Roadmap project](https://github.com/orgs/gql-go/projects/1)
 shows what is free to pick up and what is in progress. Bugs are not listed here:
 they are issues with the
 [`bug` label](https://github.com/gql-go/graphql/issues?q=is%3Aissue+is%3Aopen+label%3Abug),
-fixed in patch releases.
+fixed in the next release.
 
 ### 1. Correctness
 
