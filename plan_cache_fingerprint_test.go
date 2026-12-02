@@ -94,3 +94,49 @@ func TestPlanCache_NormalizeStillSharesLiterals(t *testing.T) {
 		t.Errorf("hits, misses = %d, %d; want 1, 1", hits, misses)
 	}
 }
+
+// cachedResult returns the data of query through cache, or its first error.
+func cachedResult(t *testing.T, schema *graphql.Schema, cache *graphql.PlanCache, query, operationName string) string {
+	t.Helper()
+	pr := cache.Get(schema, query, operationName)
+	if len(pr.Errors) > 0 {
+		return "error: " + pr.Errors[0].Message
+	}
+	r := graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: *schema, Args: pr.SynthArgs, OperationName: operationName})
+	if len(r.Errors) > 0 {
+		return "error: " + r.Errors[0].Message
+	}
+	b, err := json.Marshal(r.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Validation checks the whole document, so documents that differ only in
+// definitions the operation does not use must not share a cached result.
+func TestPlanCache_NormalizeKeysTheWholeDocument(t *testing.T) {
+	schema := fingerprintSchema(t)
+	cases := []struct {
+		operationName string
+		first, second string
+	}{
+		{"", `{ g(v: 1) } fragment Unused on Query { f }`, `{ g(v: 2) }`},
+		{"", `{ g(v: 1) }`, `{ g(v: 2) } fragment Unused on Query { nope }`},
+		{"", `{ g(v: 1) } fragment A on Query { f }`, `{ g(v: 2) } fragment B on Query { f }`},
+		{"A", `query A { g(v: 1) } query B { nope }`, `query A { g(v: 2) }`},
+		{"A", `query A { g(v: 1) }`, `query A { g(v: 2) } query B { nope }`},
+		{"", `{ g(v: 1) } type Extra { a: Int }`, `{ g(v: 2) }`},
+	}
+	for _, c := range cases {
+		for _, order := range [][2]string{{c.first, c.second}, {c.second, c.first}} {
+			cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+			cachedResult(t, &schema, cache, order[0], c.operationName)
+			got := cachedResult(t, &schema, cache, order[1], c.operationName)
+			want := cachedResult(t, &schema, graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true}), order[1], c.operationName)
+			if got != want {
+				t.Errorf("after %s\n  %s = %s\n  want %s", order[0], order[1], got, want)
+			}
+		}
+	}
+}

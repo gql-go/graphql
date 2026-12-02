@@ -38,6 +38,15 @@ func TestFingerprintDocument_Distinguishes(t *testing.T) {
 		{`{ f(a: "1,b=s2") }`, `{ f(a: "1", b: "2") }`},
 		{`{ f(a: "x") }`, `{ f(a: "x,") }`},
 		{`{ f(a: ["1,", "2"]) }`, `{ f(a: ["1", ",2"]) }`},
+		{`{ f }`, `{ f } fragment Unused on Q { f }`},
+		{`{ f } fragment A on Q { f }`, `{ f } fragment B on Q { f }`},
+		{`{ f } fragment A on Q { f }`, `{ f } fragment A on Q { g }`},
+		{`{ f } fragment A on Q { f }`, `{ f } fragment A on Q { f } fragment A on Q { f }`},
+		{`query A { f }`, `query A { f } query B { f }`},
+		{`query A { f } query B { f }`, `query A { f } query B { g }`},
+		{`query A { f } query B { f }`, `query A { f } query C { f }`},
+		{`{ f }`, `{ f } type Extra { a: Int }`},
+		{`{ f } type Extra { a: Int }`, `{ f } type Extra { b: Int }`},
 	}
 	for _, p := range pairs {
 		if fingerprintOf(t, p[0]) == fingerprintOf(t, p[1]) {

@@ -123,11 +123,12 @@ resolver as missing, without an error, and a non-null one fails the request with
 Normalizing also costs a parse on every call, hits included, since the query
 has to be parsed to be normalized.
 
-Only literal arguments are shared. Queries that differ in anything else that
-shapes the plan, such as their directives (`@skip(if: true)` and
-`@skip(if: false)`) or a variable's default value, get separate plans
-(`v0.13.1`; before, they shared one and the second query ran with the first
-one's plan). Clients that send variables instead of literals, as most do, get
+Only literal arguments are shared. Queries that differ in anything else, such
+as their directives (`@skip(if: true)` and `@skip(if: false)`), a variable's
+default value, or fragments and operations the executed operation does not use,
+get separate plans and are validated separately (`v0.13.1`; before, they could
+share one, and the second query ran with the first one's plan or validation
+result). Clients that send variables instead of literals, as most do, get
 one plan per query without `Normalize`.
 
 ## Plans you keep

@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/printer"
 )
 
 // normalizeDocument walks the given operation in `doc`, replacing
@@ -123,9 +124,10 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 // The fingerprint captures: operation type, operation name, variable
 // definitions with their default values, directives wherever they
 // appear, and the selection tree (field names, arg names, sub-
-// selections, fragment spreads). Literal values that survived
-// normalization are encoded by kind and content, strings with their
-// length, so that no two different documents write the same bytes.
+// selections, fragment spreads), followed by every other definition
+// of the document. Literal values that survived normalization are
+// encoded by kind and content, strings with their length, so that no
+// two different documents write the same bytes.
 func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operationName string) string {
 	h := fnv.New64a()
 	w := fingerprintWriter{h: h, fragments: collectFragmentDefs(doc)}
@@ -137,6 +139,24 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 	w.writeVariableDefs(op.VariableDefinitions)
 	w.writeDirectives(op.Directives)
 	w.writeSelectionSet(op.SelectionSet)
+	// Validation, which runs only on a miss, checks the whole document, so
+	// the key covers the definitions the operation does not use as well.
+	for _, def := range doc.Definitions {
+		switch d := def.(type) {
+		case *ast.OperationDefinition:
+			if d != op {
+				w.writeOperation(d)
+			}
+		case *ast.FragmentDefinition:
+			w.writeFragmentDefinition(d)
+		default:
+			w.writeByte('X')
+			w.writeString(def.GetKind())
+			w.writeByte(0)
+			w.writeString(fmt.Sprint(printer.Print(def)))
+			w.writeByte(0)
+		}
+	}
 	return strconv.FormatUint(h.Sum64(), 16)
 }
 
@@ -252,6 +272,35 @@ func (w *fingerprintWriter) writeFragmentBody(name string) {
 		return
 	}
 	w.writeByte('F')
+	if frag.TypeCondition != nil && frag.TypeCondition.Name != nil {
+		w.writeString(frag.TypeCondition.Name.Value)
+	}
+	w.writeDirectives(frag.Directives)
+	w.writeSelectionSet(frag.SelectionSet)
+}
+
+// writeOperation writes an operation other than the one being executed.
+func (w *fingerprintWriter) writeOperation(op *ast.OperationDefinition) {
+	w.writeByte('O')
+	w.writeString(string(op.Operation))
+	w.writeByte(0)
+	if op.Name != nil {
+		w.writeString(op.Name.Value)
+	}
+	w.writeByte(0)
+	w.writeVariableDefs(op.VariableDefinitions)
+	w.writeDirectives(op.Directives)
+	w.writeSelectionSet(op.SelectionSet)
+}
+
+// writeFragmentDefinition writes a fragment definition in full, whether the
+// operation uses it or not.
+func (w *fingerprintWriter) writeFragmentDefinition(frag *ast.FragmentDefinition) {
+	w.writeByte('G')
+	if frag.Name != nil {
+		w.writeString(frag.Name.Value)
+	}
+	w.writeByte(0)
 	if frag.TypeCondition != nil && frag.TypeCondition.Name != nil {
 		w.writeString(frag.TypeCondition.Name.Value)
 	}

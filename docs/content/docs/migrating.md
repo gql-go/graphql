@@ -133,10 +133,11 @@ option, because no valid result changes:
   with the same name could get another type's answer, depending on the order
   of the calls (`v0.13.1`).
 - With `PlanCacheOptions.Normalize`, queries that differ in a directive, in a
-  variable's default value, or in a literal string inside a fragment get
-  separate plans. Before, they could share one, and the second query ran with
-  the first one's plan, returning its fields, its default or its arguments
-  (`v0.13.1`).
+  variable's default value, in a literal string inside a fragment, or in
+  fragments and operations the executed operation does not use get separate
+  plans. Before, they could share one, and the second query ran with the first
+  one's plan or validation result, returning its fields, its default, its
+  arguments or its validation errors (`v0.13.1`).
 
 ## Security fixes that change behaviour
 
