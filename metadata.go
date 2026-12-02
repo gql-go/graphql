@@ -6,8 +6,9 @@ import "sort"
 // for tooling, middleware or generic resolvers; it is the equivalent of
 // extensions in graphql-js. The library does not interpret it, expose it in
 // introspection or print it in SDL. Metadata is immutable and safe for
-// concurrent use, and its zero value is empty. Two Metadata values are equal
-// only when they come from the same call to NewMetadata.
+// concurrent use, and its zero value is empty. Empty Metadata values are all
+// equal; non-empty ones are equal only when they come from the same call to
+// NewMetadata.
 type Metadata struct {
 	values *metadataValues
 }

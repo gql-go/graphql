@@ -81,8 +81,10 @@ element type, and refuses fields marked as internal.
   does not change the metadata, and a schema can be shared by concurrent
   requests. The copy is shallow: the values themselves are shared, so do not
   store a value that resolvers modify.
-- **Compared by identity.** Two `Metadata` values are equal only when they come
-  from the same `NewMetadata` call, even if their contents match.
+- **Compared by identity.** Two non-empty `Metadata` values are equal only when
+  they come from the same `NewMetadata` call, even if their contents match.
+  Empty values, from `NewMetadata` with a nil or empty map or the zero value,
+  are all equal.
 - **Server side only.** Clients cannot read metadata. If a client needs a value,
   expose it as a field or an argument.
 
