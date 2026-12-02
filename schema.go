@@ -224,14 +224,13 @@ func (gq *Schema) AddImplementation() error {
 	return nil
 }
 
-// replaceImplementations replaces the contents of the implementations map in
-// place, since every copy of the schema shares it.
+// replaceImplementations writes impls into the implementations map in place,
+// since every copy of the schema shares it. Entries are overwritten, never
+// cleared first, so no interface is missing in between; none needs deleting,
+// as the type map only grows.
 func (gq *Schema) replaceImplementations(impls map[string][]*Object) {
 	if gq.implementations == nil {
 		gq.implementations = map[string][]*Object{}
-	}
-	for name := range gq.implementations {
-		delete(gq.implementations, name)
 	}
 	for name, objects := range impls {
 		gq.implementations[name] = objects
