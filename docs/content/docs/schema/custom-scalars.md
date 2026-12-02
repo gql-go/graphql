@@ -122,6 +122,13 @@ Variable "$d" got invalid value "yesterday".
 Expected type "Date", found "yesterday".
 ```
 
+A `ParseLiteral` that panics makes the value invalid in the same way, with the
+panic's message after the expected type: `Expected type "Date", found
+"1969-13-01"; month out of range` (`v0.14.0`). When the document skips
+validation, as with `Execute`, the argument's field fails with the panic's
+message. A `ParseValue` that panics fails the request with the panic's message
+and no data.
+
 The value they return is what the resolver finds in `p.Args`, so a resolver can
 assert the type directly when the argument is non-null, as `date: Date!` is in
 the complete program below:
