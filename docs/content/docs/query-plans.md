@@ -123,15 +123,12 @@ resolver as missing, without an error, and a non-null one fails the request with
 Normalizing also costs a parse on every call, hits included, since the query
 has to be parsed to be normalized.
 
-Normalization has known bugs: queries that differ only in their directives,
-such as `@skip(if: true)` and `@skip(if: false)`, or `@skip(if: $s)` and
-`@include(if: $s)`, share a plan, so the second one returns the first one's
-fields ([#108](https://github.com/gql-go/graphql/issues/108)), and so do queries
-that differ only in a variable's default value
-([#160](https://github.com/gql-go/graphql/issues/160)). Until they are fixed,
-keep `Normalize` off if clients send directives or variable defaults. Clients
-that send variables instead of literals, as most do, get one plan per query
-without it.
+Only literal arguments are shared. Queries that differ in anything else that
+shapes the plan, such as their directives (`@skip(if: true)` and
+`@skip(if: false)`) or a variable's default value, get separate plans
+(`v0.13.1`; before, they shared one and the second query ran with the first
+one's plan). Clients that send variables instead of literals, as most do, get
+one plan per query without `Normalize`.
 
 ## Plans you keep
 

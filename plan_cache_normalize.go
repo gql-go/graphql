@@ -121,11 +121,11 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 // cache catches any cross-schema accident.
 //
 // The fingerprint captures: operation type, operation name, variable
-// definitions, and the selection tree (field names, arg names, sub-
-// selections, fragment spreads). It deliberately ignores literal
-// values that survived normalization — those are encoded by their
-// AST kind only — so two normalize-equivalent queries hash the
-// same.
+// definitions with their default values, directives wherever they
+// appear, and the selection tree (field names, arg names, sub-
+// selections, fragment spreads). Literal values that survived
+// normalization are encoded by kind and content, strings with their
+// length, so that no two different documents write the same bytes.
 func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operationName string) string {
 	h := fnv.New64a()
 	w := fingerprintWriter{h: h, fragments: collectFragmentDefs(doc)}
@@ -135,6 +135,7 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 	w.writeString(operationName)
 	w.writeByte(0)
 	w.writeVariableDefs(op.VariableDefinitions)
+	w.writeDirectives(op.Directives)
 	w.writeSelectionSet(op.SelectionSet)
 	return strconv.FormatUint(h.Sum64(), 16)
 }
@@ -172,6 +173,11 @@ func (w *fingerprintWriter) writeVariableDefs(defs []*ast.VariableDefinition) {
 		w.writeString(d.Variable.Name.Value)
 		w.writeByte(':')
 		w.writeType(d.Type)
+		if d.DefaultValue != nil {
+			// The plan reads defaults from the document it was built from.
+			w.writeByte('=')
+			w.writeValue(d.DefaultValue)
+		}
 		w.writeByte(',')
 	}
 	w.writeByte(')')
@@ -208,19 +214,8 @@ func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
 			if s.Name != nil {
 				w.writeString(s.Name.Value)
 			}
-			if len(s.Arguments) > 0 {
-				w.writeByte('(')
-				for _, a := range s.Arguments {
-					if a == nil || a.Name == nil {
-						continue
-					}
-					w.writeString(a.Name.Value)
-					w.writeByte('=')
-					w.writeValue(a.Value)
-					w.writeByte(',')
-				}
-				w.writeByte(')')
-			}
+			w.writeArguments(s.Arguments)
+			w.writeDirectives(s.Directives)
 			w.writeSelectionSet(s.SelectionSet)
 			w.writeByte(';')
 		case *ast.InlineFragment:
@@ -228,12 +223,14 @@ func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
 			if s.TypeCondition != nil && s.TypeCondition.Name != nil {
 				w.writeString(s.TypeCondition.Name.Value)
 			}
+			w.writeDirectives(s.Directives)
 			w.writeSelectionSet(s.SelectionSet)
 			w.writeByte(';')
 		case *ast.FragmentSpread:
 			w.writeString("...")
 			if s.Name != nil {
 				w.writeString(s.Name.Value)
+				w.writeDirectives(s.Directives)
 				w.writeByte(';')
 				w.writeFragmentBody(s.Name.Value)
 			}
@@ -258,7 +255,39 @@ func (w *fingerprintWriter) writeFragmentBody(name string) {
 	if frag.TypeCondition != nil && frag.TypeCondition.Name != nil {
 		w.writeString(frag.TypeCondition.Name.Value)
 	}
+	w.writeDirectives(frag.Directives)
 	w.writeSelectionSet(frag.SelectionSet)
+}
+
+func (w *fingerprintWriter) writeArguments(args []*ast.Argument) {
+	if len(args) == 0 {
+		return
+	}
+	w.writeByte('(')
+	for _, a := range args {
+		if a == nil || a.Name == nil {
+			continue
+		}
+		w.writeString(a.Name.Value)
+		w.writeByte('=')
+		w.writeValue(a.Value)
+		w.writeByte(',')
+	}
+	w.writeByte(')')
+}
+
+// writeDirectives writes directives with their arguments: the planner
+// evaluates literal @include and @skip, and resolvers can read any
+// directive from ResolveInfo.FieldASTs, so they are part of the plan.
+func (w *fingerprintWriter) writeDirectives(directives []*ast.Directive) {
+	for _, d := range directives {
+		if d == nil || d.Name == nil {
+			continue
+		}
+		w.writeByte('@')
+		w.writeString(d.Name.Value)
+		w.writeArguments(d.Arguments)
+	}
 }
 
 // writeValue writes canonical bytes for an ast.Value. Variables are
@@ -282,7 +311,10 @@ func (w *fingerprintWriter) writeValue(v ast.Value) {
 		w.writeByte('f')
 		w.writeString(n.Value)
 	case *ast.StringValue:
+		// A string can contain the separators, so its length comes first.
 		w.writeByte('s')
+		w.writeString(strconv.Itoa(len(n.Value)))
+		w.writeByte(':')
 		w.writeString(n.Value)
 	case *ast.BooleanValue:
 		w.writeByte('b')
