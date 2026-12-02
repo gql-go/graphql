@@ -84,3 +84,18 @@ func TestFingerprintDocument_NilEntries(t *testing.T) {
 		t.Errorf("fingerprint with nil entries = %s, want %s", got, want)
 	}
 }
+
+// A type definition built in code has no source; each document then gets a key
+// of its own instead of sharing one.
+func TestFingerprintDocument_DefinitionWithoutSource(t *testing.T) {
+	op := &ast.OperationDefinition{
+		Operation:    ast.OperationTypeQuery,
+		SelectionSet: &ast.SelectionSet{Selections: []ast.Selection{&ast.Field{Name: &ast.Name{Value: "f"}}}},
+	}
+	document := func() *ast.Document {
+		return &ast.Document{Definitions: []ast.Node{op, &ast.ObjectDefinition{Name: &ast.Name{Value: "Extra"}}}}
+	}
+	if fingerprintDocument(document(), op, "") == fingerprintDocument(document(), op, "") {
+		t.Error("two documents with definitions built in code share a key")
+	}
+}

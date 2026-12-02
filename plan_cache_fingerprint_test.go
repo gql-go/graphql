@@ -2,7 +2,9 @@ package graphql_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 )
@@ -138,5 +140,30 @@ func TestPlanCache_NormalizeKeysTheWholeDocument(t *testing.T) {
 				t.Errorf("after %s\n  %s = %s\n  want %s", order[0], order[1], got, want)
 			}
 		}
+	}
+}
+
+// Type definitions in an executable document are rejected by validation; on a
+// cache hit, their key is built from the document's source in linear time,
+// even when they hold deeply nested values.
+func TestPlanCache_NormalizeTypeDefinitionKeyIsLinear(t *testing.T) {
+	schema := fingerprintSchema(t)
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 20})
+	depth := 3000
+	query := `{ g(v: 1) } type Extra @d(a: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) { a: Int }`
+	if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {
+		t.Fatalf("result = %s, want a validation error", got)
+	}
+	start := time.Now()
+	for i := 0; i < 2; i++ {
+		if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {
+			t.Fatalf("cached result = %s, want the validation error", got)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("two cache hits took %v", elapsed)
+	}
+	if hits, _ := cache.HitsMisses(); hits != 2 {
+		t.Errorf("hits = %d, want 2", hits)
 	}
 }

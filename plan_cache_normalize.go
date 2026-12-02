@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/gql-go/graphql/language/ast"
-	"github.com/gql-go/graphql/language/printer"
 )
 
 // normalizeDocument walks the given operation in `doc`, replacing
@@ -141,6 +140,7 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 	w.writeSelectionSet(op.SelectionSet)
 	// Validation, which runs only on a miss, checks the whole document, so
 	// the key covers the definitions the operation does not use as well.
+	wroteSource := false
 	for _, def := range doc.Definitions {
 		switch d := def.(type) {
 		case *ast.OperationDefinition:
@@ -150,11 +150,13 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 		case *ast.FragmentDefinition:
 			w.writeFragmentDefinition(d)
 		default:
-			w.writeByte('X')
-			w.writeString(def.GetKind())
-			w.writeByte(0)
-			w.writeString(fmt.Sprint(printer.Print(def)))
-			w.writeByte(0)
+			// Validation rejects other definitions in an executable document,
+			// so they only need a distinct key: the document's source, once,
+			// in linear time.
+			if !wroteSource {
+				wroteSource = true
+				w.writeDocumentSource(def)
+			}
 		}
 	}
 	return strconv.FormatUint(h.Sum64(), 16)
@@ -277,6 +279,20 @@ func (w *fingerprintWriter) writeFragmentBody(name string) {
 	}
 	w.writeDirectives(frag.Directives)
 	w.writeSelectionSet(frag.SelectionSet)
+}
+
+// writeDocumentSource writes the source text of the document that def belongs
+// to. A definition without a source, from a document built in code, gets a
+// key of its own.
+func (w *fingerprintWriter) writeDocumentSource(def ast.Node) {
+	w.writeByte('X')
+	if loc := def.GetLoc(); loc != nil && loc.Source != nil {
+		w.writeString(strconv.Itoa(len(loc.Source.Body)))
+		w.writeByte(':')
+		_, _ = w.h.Write(loc.Source.Body)
+		return
+	}
+	w.writeString(fmt.Sprintf("%p", def))
 }
 
 // writeOperation writes an operation other than the one being executed.
