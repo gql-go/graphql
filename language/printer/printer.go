@@ -981,6 +981,9 @@ func Print(astNode ast.Node) (printed interface{}) {
 // not handle, such as one with a nil name or without the Kind the reducer
 // dispatches on, so the reducer prints it.
 func printValue(value ast.Value) (string, bool) {
+	if !valueKeysUnchanged() {
+		return "", false
+	}
 	var b strings.Builder
 	if !writeValue(&b, value) {
 		return "", false
@@ -1054,6 +1057,43 @@ func writeValue(b *strings.Builder, value ast.Value) bool {
 			}
 		}
 		b.WriteString("}")
+	}
+	return true
+}
+
+// valueKinds are the kinds the value path prints.
+var valueKinds = []string{
+	kinds.Name, kinds.Variable, kinds.IntValue, kinds.FloatValue, kinds.StringValue,
+	kinds.BooleanValue, kinds.NullValue, kinds.EnumValue, kinds.ListValue,
+	kinds.ObjectValue, kinds.ObjectField,
+}
+
+// initialValueKeys holds visitor.QueryDocumentKeys for valueKinds as the
+// visitor package defines them. The reducer only sees the children those keys
+// list, so the value path applies only while an application has not changed
+// them.
+var initialValueKeys = valueKeys()
+
+func valueKeys() map[string][]string {
+	keys := make(map[string][]string, len(valueKinds))
+	for _, kind := range valueKinds {
+		keys[kind] = append([]string(nil), visitor.QueryDocumentKeys[kind]...)
+	}
+	return keys
+}
+
+func valueKeysUnchanged() bool {
+	for _, kind := range valueKinds {
+		current, ok := visitor.QueryDocumentKeys[kind]
+		initial := initialValueKeys[kind]
+		if !ok || len(current) != len(initial) {
+			return false
+		}
+		for i := range current {
+			if current[i] != initial[i] {
+				return false
+			}
+		}
 	}
 	return true
 }

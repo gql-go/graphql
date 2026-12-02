@@ -83,6 +83,41 @@ func TestPrint_ValueMatchesReducer(t *testing.T) {
 	}
 }
 
+// An application that changes visitor.QueryDocumentKeys changes what the
+// reducer prints; the value path then leaves values to the reducer.
+func TestPrint_ValueFollowsQueryDocumentKeys(t *testing.T) {
+	value, err := parser.ParseValue(parser.ParseParams{Source: `[1, {a: [2]}]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{kinds.ListValue, kinds.ObjectValue, kinds.ObjectField} {
+		saved, had := visitor.QueryDocumentKeys[kind]
+		visitor.QueryDocumentKeys[kind] = []string{}
+		got, want := Print(value), reducerPrint(value)
+		if had {
+			visitor.QueryDocumentKeys[kind] = saved
+		} else {
+			delete(visitor.QueryDocumentKeys, kind)
+		}
+		if got != want {
+			t.Errorf("with no %s children: got %#v, want %#v", kind, got, want)
+		}
+	}
+	saved := visitor.QueryDocumentKeys[kinds.ListValue]
+	visitor.QueryDocumentKeys[kinds.ListValue] = []string{"Fields"}
+	got, want := Print(value), reducerPrint(value)
+	visitor.QueryDocumentKeys[kinds.ListValue] = saved
+	if got != want {
+		t.Errorf("with ListValue keys replaced: got %#v, want %#v", got, want)
+	}
+	delete(visitor.QueryDocumentKeys, kinds.IntValue)
+	got, want = Print(value), reducerPrint(value)
+	visitor.QueryDocumentKeys[kinds.IntValue] = initialValueKeys[kinds.IntValue]
+	if got != want {
+		t.Errorf("without IntValue keys: got %#v, want %#v", got, want)
+	}
+}
+
 // Printing a deeply nested value used to be quadratic in its depth.
 func TestPrint_DeeplyNestedValue(t *testing.T) {
 	depth := 100000
