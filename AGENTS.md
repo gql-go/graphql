@@ -44,6 +44,11 @@ behaving the same way.
   it was. This applies to bug fixes too when existing users may depend on the
   current behaviour: fix it behind an option, and propose the new default for a
   future major version instead.
+- **Security fixes are the exception.** When a vulnerability cannot be fixed
+  safely behind an option, the maintainers may change the default behaviour,
+  even in a patch release. The security advisory and the release notes state
+  what changed and what users must do. See the
+  [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md).
 - The inherited test suite keeps passing, and its existing cases and assertions
   stay as they are: never change or remove one to make a change pass.
   Extending an inherited table-driven test with new cases is fine as long as
