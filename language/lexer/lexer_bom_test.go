@@ -117,3 +117,21 @@ func TestLexer_OlderEndIsAByteOffset(t *testing.T) {
 		t.Fatalf("lex(%d) = %+v, want the name ab", ab.End, token)
 	}
 }
+
+func TestLexer_ImplicitResumeAfterExplicitReset(t *testing.T) {
+	lex := Lex(&source.Source{Body: []byte(bom + "#!!!\nx")})
+	var got []string
+	for _, reset := range []int{0, 6, 0} {
+		token, err := lex(reset)
+		if err != nil {
+			t.Fatalf("lex(%d): unexpected error: %v", reset, err)
+		}
+		got = append(got, token.Kind.String()+":"+token.Value)
+	}
+	want := []string{"Name:x", "!:", "Name:x"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("tokens = %q, want %q", got, want)
+		}
+	}
+}

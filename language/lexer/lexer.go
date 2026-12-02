@@ -96,7 +96,7 @@ type Lexer func(resetPosition int) (Token, error)
 // A resetPosition equal to the End of one of the last two tokens returned
 // resumes right after that token.
 func Lex(s *source.Source) Lexer {
-	var prevPosition int
+	var prevByteEnd int
 	// A name token after a byte order mark reports offsets that count the
 	// mark as one position, so its End is not the byte offset where lexing
 	// resumes. The parser only resumes after the current or the peeked token,
@@ -106,12 +106,13 @@ func Lex(s *source.Source) Lexer {
 	var next int
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
-			resetPosition = prevPosition
-		}
-		for _, r := range recent {
-			if r.end == resetPosition {
-				resetPosition = r.byteEnd
-				break
+			resetPosition = prevByteEnd
+		} else {
+			for _, r := range recent {
+				if r.end == resetPosition {
+					resetPosition = r.byteEnd
+					break
+				}
 			}
 		}
 		position, runePosition := positionAfterWhitespace(s.Body, resetPosition)
@@ -125,7 +126,7 @@ func Lex(s *source.Source) Lexer {
 		}
 		recent[next] = resume{end: token.End, byteEnd: byteEnd}
 		next = 1 - next
-		prevPosition = token.End
+		prevByteEnd = byteEnd
 		return token, nil
 	}
 }
