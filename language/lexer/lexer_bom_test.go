@@ -135,3 +135,23 @@ func TestLexer_ImplicitResumeAfterExplicitReset(t *testing.T) {
 		}
 	}
 }
+
+func TestLexer_ExplicitResumePrefersNewestToken(t *testing.T) {
+	lex := Lex(&source.Source{Body: []byte(bom + "#!!!\nx")})
+	if _, err := lex(0); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	bang, err := lex(6)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Both retained tokens end at the same reported position; resuming
+	// after the last one returned must read x again.
+	token, err := lex(bang.End)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if token.Kind != NAME || token.Value != "x" {
+		t.Fatalf("lex(%d) = %+v, want the name x", bang.End, token)
+	}
+}

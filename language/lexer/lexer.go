@@ -107,13 +107,11 @@ func Lex(s *source.Source) Lexer {
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
 			resetPosition = prevByteEnd
-		} else {
-			for _, r := range recent {
-				if r.end == resetPosition {
-					resetPosition = r.byteEnd
-					break
-				}
-			}
+		} else if r := recent[1-next]; r.end == resetPosition {
+			// The newest token first, in case both ends are equal.
+			resetPosition = r.byteEnd
+		} else if r := recent[next]; r.end == resetPosition {
+			resetPosition = r.byteEnd
 		}
 		position, runePosition := positionAfterWhitespace(s.Body, resetPosition)
 		token, err := readToken(s, position, runePosition)
