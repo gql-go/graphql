@@ -104,6 +104,7 @@ does that in the default mode, with nothing to log. See
 | `v0.11.0` | `SchemaConfig.Serialization`, an opt-in mode that reports or rejects values that cannot be serialized to the built-in scalars and enums. |
 | `v0.12.0` | The `null` literal, `ResolveParams.ArgumentState` to tell an explicit `null` from an omitted argument, and `SchemaConfig.Coercion`, an opt-in mode that reports or keeps explicit `null` values in `ResolveParams.Args`. |
 | `v0.13.0` | `Metadata` on every schema element, the equivalent of `extensions` in `graphql-js`: values the application attaches to types, fields and arguments, not exposed in introspection. |
+| `v0.14.0` | `DecodeArgs`, `SourceAs` and `Optional`: arguments decoded into a typed struct and the source read with its Go type, instead of type assertions in every resolver. |
 
 The [release notes](https://github.com/gql-go/graphql/releases) list every change
 and credit their authors.

@@ -39,6 +39,62 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 }
 ```
 
+## Typed arguments and sources
+
+`graphql.DecodeArgs` and `graphql.SourceAs` (`v0.14.0`) replace the type
+assertions on `p.Args` and `p.Source` with a struct and an error:
+
+```go
+type BookArgs struct {
+	ID string `graphql:"id"`
+}
+
+func resolveBook(p graphql.ResolveParams) (interface{}, error) {
+	args, err := graphql.DecodeArgs[BookArgs](p)
+	if err != nil {
+		return nil, err
+	}
+	book, ok := books[args.ID]
+	if !ok {
+		return nil, fmt.Errorf("no book with ID %s", args.ID)
+	}
+	return book, nil
+}
+
+func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
+	book, err := graphql.SourceAs[*Book](p)
+	if err != nil {
+		return nil, err
+	}
+	return authorNames[book.AuthorID], nil
+}
+```
+
+`DecodeArgs` fills a struct from `p.Args`:
+
+- A field takes the argument named by its `graphql` tag, else by its `json`
+  tag, else the one that matches its name without regard to case, which are the
+  names the default resolver reads, so one struct can serve as input and as
+  output. A tag of `-` skips the field, and the fields of embedded structs
+  count as fields of the struct.
+- An input object decodes into a nested struct, and a list into a slice.
+- A value is converted to the field's type when it fits: an `Int` argument
+  fills an `int64` or a `uint8`, a `String` or an enum value fills a named
+  string type. A number that overflows, or a value of another kind, is an
+  error that names the value, such as `graphql: cannot decode argument
+  "input.items[1].quantity": string does not fit int`.
+- An argument without a field is ignored. An argument that is omitted or
+  `null` leaves its field at the zero value; use a pointer when `nil` should
+  mean "no value", or `graphql.Optional[T]` to tell `null` from omitted, as in
+  [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
+
+`SourceAs` returns `p.Source` as the type asked for, and an error instead of a
+panic when it is something else. It accepts a `*Book` where a `Book` is asked
+for, and the other way around.
+
+Both work on a `ResolveParams` built by hand, so resolvers that use them are
+tested like any other; see [Testing resolvers](#testing-resolvers).
+
 ## ResolveInfo
 
 `p.Info` describes the field within the request:

@@ -1,0 +1,402 @@
+package graphql
+
+import (
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Optional is an argument or input field that keeps whether the operation
+// gave it, gave it as null or left it out. DecodeArgs fills it; the zero value
+// is omitted.
+type Optional[T any] struct {
+	value T
+	state ArgumentState
+}
+
+// OptionalOf returns an Optional that is set to value.
+func OptionalOf[T any](value T) Optional[T] {
+	return Optional[T]{value: value, state: ArgumentSet}
+}
+
+// OptionalNull returns an Optional that holds an explicit null.
+func OptionalNull[T any]() Optional[T] {
+	return Optional[T]{state: ArgumentNull}
+}
+
+// State reports whether the operation gave the value, as
+// ResolveParams.ArgumentState does.
+func (o Optional[T]) State() ArgumentState {
+	return o.state
+}
+
+// Value returns the value found in Args: the one the operation gave or, when
+// it gave none, the default value of the argument or input field. It is the
+// zero value of T when Args holds no value.
+func (o Optional[T]) Value() T {
+	return o.value
+}
+
+// Get returns the value and true when the operation gave one, and the zero
+// value of T and false when it gave null or left it out.
+func (o Optional[T]) Get() (T, bool) {
+	if o.state != ArgumentSet {
+		var zero T
+		return zero, false
+	}
+	return o.value, true
+}
+
+func (o *Optional[T]) optionalValue() reflect.Value {
+	return reflect.ValueOf(&o.value).Elem()
+}
+
+func (o *Optional[T]) setOptionalState(state ArgumentState) {
+	o.state = state
+}
+
+// optionalTarget is implemented by *Optional[T], so that the decoder can
+// recognize an Optional of any T.
+type optionalTarget interface {
+	optionalValue() reflect.Value
+	setOptionalState(state ArgumentState)
+}
+
+var optionalTargetType = reflect.TypeFor[optionalTarget]()
+
+// DecodeArgs decodes the arguments of p into a T, which must be a struct. A
+// struct field takes the argument named by its graphql tag, else by its json
+// tag, else the one that matches its name without regard to case; a tag of
+// "-" skips the field, and the fields of embedded structs are decoded as
+// fields of T. Input objects decode into structs and lists into slices.
+//
+// An argument that is omitted or null leaves its field at the zero value; use
+// a pointer or an Optional to tell them from a value. Arguments without a
+// field are ignored. It returns an error when T is not a struct, when two
+// fields match the same argument, or when a value does not fit its field.
+func DecodeArgs[T any](p ResolveParams) (T, error) {
+	var target T
+	value := reflect.ValueOf(&target).Elem()
+	if value.Kind() != reflect.Struct {
+		return target, fmt.Errorf("graphql: DecodeArgs needs a struct type, got %v", value.Type())
+	}
+	d := argDecoder{params: p}
+	if err := d.decodeStruct(value, p.Args); err != nil {
+		var zero T
+		return zero, err
+	}
+	return target, nil
+}
+
+// SourceAs returns the source of p as a T. A source that is a pointer to T is
+// dereferenced, and a T is given as a pointer to a copy when T is a pointer
+// type. It returns an error when the source is nil or has another type.
+func SourceAs[T any](p ResolveParams) (T, error) {
+	if source, ok := p.Source.(T); ok {
+		return source, nil
+	}
+	var zero T
+	if p.Source == nil {
+		return zero, fmt.Errorf("graphql: source is nil, want %v", reflect.TypeFor[T]())
+	}
+	want := reflect.TypeFor[T]()
+	source := reflect.ValueOf(p.Source)
+	switch {
+	case source.Kind() == reflect.Pointer && !source.IsNil() && source.Type().Elem() == want:
+		return source.Elem().Interface().(T), nil
+	case want.Kind() == reflect.Pointer && source.Type() == want.Elem():
+		ptr := reflect.New(source.Type())
+		ptr.Elem().Set(source)
+		return ptr.Interface().(T), nil
+	}
+	return zero, fmt.Errorf("graphql: source is %v, want %v", source.Type(), want)
+}
+
+// argField is a struct field that takes an argument or input field.
+type argField struct {
+	name string
+	// fold means that name is the Go field name, matched without regard to
+	// case.
+	fold  bool
+	index []int
+}
+
+type argStruct struct {
+	fields []argField
+	err    error
+}
+
+var argStructs sync.Map // reflect.Type to *argStruct
+
+func argStructOf(t reflect.Type) *argStruct {
+	if cached, ok := argStructs.Load(t); ok {
+		return cached.(*argStruct)
+	}
+	info := &argStruct{}
+	info.collect(t, nil, map[reflect.Type]bool{})
+	if info.err == nil {
+		info.err = info.duplicate(t)
+	}
+	cached, _ := argStructs.LoadOrStore(t, info)
+	return cached.(*argStruct)
+}
+
+func (s *argStruct) collect(t reflect.Type, index []int, embedded map[reflect.Type]bool) {
+	if embedded[t] {
+		return
+	}
+	embedded[t] = true
+	defer delete(embedded, t)
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		name, tagged, skip := argFieldName(field)
+		if skip {
+			continue
+		}
+		fieldIndex := append(append([]int(nil), index...), i)
+		if field.Anonymous && !tagged {
+			inner := field.Type
+			if inner.Kind() == reflect.Pointer {
+				inner = inner.Elem()
+			}
+			if inner.Kind() == reflect.Struct && !reflect.PointerTo(inner).Implements(optionalTargetType) {
+				// A pointer to an unexported embedded struct cannot be allocated.
+				if field.IsExported() || field.Type.Kind() != reflect.Pointer {
+					s.collect(inner, fieldIndex, embedded)
+				}
+				continue
+			}
+		}
+		if !field.IsExported() {
+			continue
+		}
+		s.fields = append(s.fields, argField{name: name, fold: !tagged, index: fieldIndex})
+	}
+}
+
+// argFieldName returns the argument name a struct field asks for, and whether
+// it comes from a tag.
+func argFieldName(field reflect.StructField) (name string, tagged bool, skip bool) {
+	for _, key := range []string{"graphql", "json"} {
+		tag, _, _ := strings.Cut(field.Tag.Get(key), ",")
+		if tag == "-" {
+			return "", false, true
+		}
+		if tag != "" {
+			return tag, true, false
+		}
+	}
+	return field.Name, false, false
+}
+
+func (s *argStruct) duplicate(t reflect.Type) error {
+	for i, field := range s.fields {
+		for _, other := range s.fields[:i] {
+			same := field.name == other.name
+			if field.fold || other.fold {
+				same = strings.EqualFold(field.name, other.name)
+			}
+			if same {
+				return fmt.Errorf("graphql: %v has more than one field for argument %q", t, other.name)
+			}
+		}
+	}
+	return nil
+}
+
+// lookup returns the value for a field in values, and whether it is present.
+func (f argField) lookup(values map[string]interface{}) (string, interface{}, bool) {
+	if value, ok := values[f.name]; ok {
+		return f.name, value, true
+	}
+	if f.fold {
+		for key, value := range values {
+			if strings.EqualFold(key, f.name) {
+				return key, value, true
+			}
+		}
+	}
+	return f.name, nil, false
+}
+
+// argDecoder decodes the arguments of one field; path is the position of the
+// value being decoded.
+type argDecoder struct {
+	params ResolveParams
+	path   []interface{}
+}
+
+func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
+	info := argStructOf(dst.Type())
+	if info.err != nil {
+		return info.err
+	}
+	for _, field := range info.fields {
+		name, value, present := field.lookup(values)
+		target, isOptional := fieldTarget(dst, field.index, present)
+		if !present && !isOptional {
+			continue
+		}
+		d.path = append(d.path, name)
+		var err error
+		if isOptional {
+			err = d.decodeOptional(target, value)
+		} else {
+			err = d.decode(target, value)
+		}
+		d.path = d.path[:len(d.path)-1]
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fieldTarget returns the field at index, allocating embedded pointers on the
+// way when alloc is set or the field is an Optional, which is filled even
+// when its argument is absent. The Value is invalid when an embedded pointer
+// is nil and is not allocated.
+func fieldTarget(dst reflect.Value, index []int, alloc bool) (target reflect.Value, isOptional bool) {
+	leaf := dst.Type().FieldByIndex(index).Type
+	isOptional = reflect.PointerTo(leaf).Implements(optionalTargetType)
+	for i, x := range index {
+		if i > 0 && dst.Kind() == reflect.Pointer {
+			if dst.IsNil() {
+				if !alloc && !isOptional {
+					return reflect.Value{}, isOptional
+				}
+				dst.Set(reflect.New(dst.Type().Elem()))
+			}
+			dst = dst.Elem()
+		}
+		dst = dst.Field(x)
+	}
+	return dst, isOptional
+}
+
+func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error {
+	optional := dst.Addr().Interface().(optionalTarget)
+	optional.setOptionalState(d.params.ArgumentState(d.path...))
+	if value == nil {
+		return nil
+	}
+	return d.decode(optional.optionalValue(), value)
+}
+
+func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
+	if dst.Addr().Type().Implements(optionalTargetType) {
+		return d.decodeOptional(dst, value)
+	}
+	if value == nil {
+		dst.SetZero()
+		return nil
+	}
+	src := reflect.ValueOf(value)
+	if src.Type().AssignableTo(dst.Type()) {
+		dst.Set(src)
+		return nil
+	}
+	switch dst.Kind() {
+	case reflect.Pointer:
+		elem := reflect.New(dst.Type().Elem())
+		if err := d.decode(elem.Elem(), value); err != nil {
+			return err
+		}
+		dst.Set(elem)
+		return nil
+	case reflect.Struct:
+		if fields, ok := value.(map[string]interface{}); ok {
+			return d.decodeStruct(dst, fields)
+		}
+	case reflect.Slice:
+		if src.Kind() == reflect.Slice {
+			items := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
+			for i := 0; i < src.Len(); i++ {
+				d.path = append(d.path, i)
+				err := d.decode(items.Index(i), src.Index(i).Interface())
+				d.path = d.path[:len(d.path)-1]
+				if err != nil {
+					return err
+				}
+			}
+			dst.Set(items)
+			return nil
+		}
+	default:
+		if convertScalar(dst, src) {
+			return nil
+		}
+	}
+	return fmt.Errorf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(src), dst.Type())
+}
+
+// convertScalar sets dst from a src of the same kind of scalar and reports
+// whether it fits: strings, booleans, and numbers that do not overflow. A
+// float does not fit an integer.
+func convertScalar(dst, src reflect.Value) bool {
+	switch {
+	case dst.Kind() == reflect.String && src.Kind() == reflect.String:
+		dst.SetString(src.String())
+	case dst.Kind() == reflect.Bool && src.Kind() == reflect.Bool:
+		dst.SetBool(src.Bool())
+	case dst.CanInt() && src.CanInt():
+		if dst.OverflowInt(src.Int()) {
+			return false
+		}
+		dst.SetInt(src.Int())
+	case dst.CanInt() && src.CanUint():
+		if src.Uint() > 1<<63-1 || dst.OverflowInt(int64(src.Uint())) {
+			return false
+		}
+		dst.SetInt(int64(src.Uint()))
+	case dst.CanUint() && src.CanInt():
+		if src.Int() < 0 || dst.OverflowUint(uint64(src.Int())) {
+			return false
+		}
+		dst.SetUint(uint64(src.Int()))
+	case dst.CanUint() && src.CanUint():
+		if dst.OverflowUint(src.Uint()) {
+			return false
+		}
+		dst.SetUint(src.Uint())
+	case dst.CanFloat() && src.CanFloat():
+		if dst.OverflowFloat(src.Float()) {
+			return false
+		}
+		dst.SetFloat(src.Float())
+	case dst.CanFloat() && src.CanInt():
+		dst.SetFloat(float64(src.Int()))
+	case dst.CanFloat() && src.CanUint():
+		dst.SetFloat(float64(src.Uint()))
+	default:
+		return false
+	}
+	return true
+}
+
+func describeArg(src reflect.Value) string {
+	switch {
+	case src.CanInt(), src.CanUint(), src.CanFloat():
+		return fmt.Sprintf("%v %v", src.Type(), src.Interface())
+	}
+	return src.Type().String()
+}
+
+// argPathString formats a path as input.items[2].quantity.
+func argPathString(path []interface{}) string {
+	var b strings.Builder
+	for i, key := range path {
+		switch k := key.(type) {
+		case int:
+			b.WriteString("[" + strconv.Itoa(k) + "]")
+		default:
+			if i > 0 {
+				b.WriteByte('.')
+			}
+			fmt.Fprint(&b, k)
+		}
+	}
+	return b.String()
+}

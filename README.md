@@ -180,6 +180,10 @@ only then switch to strict. Custom scalars are not checked.
   an explicit `null` from an omitted argument, and the opt-in `Coercion` option
   to receive explicit `null` values in `Args` as the specification does (see
   [Null and omitted arguments](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#null-and-omitted-arguments)).
+- **Typed arguments and sources:** `DecodeArgs` to decode arguments into a
+  struct, `Optional` fields that tell `null` from omitted, and `SourceAs` to
+  read the parent value with its Go type (see
+  [Typed arguments and sources](https://gql-go.github.io/graphql/docs/resolvers/resolve-functions/#typed-arguments-and-sources)).
 - **Extensions:** hooks around parsing, validation, execution and field
   resolution.
 - **Query plans:** `PlanQuery`, `ExecutePlan` and `PlanCache`, to reuse the

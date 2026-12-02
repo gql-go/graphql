@@ -156,6 +156,35 @@ This is what an update needs to tell "clear the description", `{description:
 null}`, from "leave it as it is", no `description`:
 `p.ArgumentState("input", "description")`.
 
+A struct decoded with `graphql.DecodeArgs` (`v0.14.0`) carries the same answer
+in fields of type `graphql.Optional[T]`, which hold the state next to the value:
+
+```go
+type UpdateBookArgs struct {
+	ID    string `graphql:"id"`
+	Input struct {
+		Title       graphql.Optional[string] `graphql:"title"`
+		Description graphql.Optional[string] `graphql:"description"`
+	} `graphql:"input"`
+}
+
+args, err := graphql.DecodeArgs[UpdateBookArgs](p)
+if err != nil {
+	return nil, err
+}
+if title, ok := args.Input.Title.Get(); ok {
+	book.Title = title
+}
+if args.Input.Description.State() == graphql.ArgumentNull {
+	book.Description = ""
+}
+```
+
+`Get` returns the value and whether the request gave one, `State` returns the
+`ArgumentState`, and `Value` returns what `p.Args` holds, which is the
+`DefaultValue` when the request gave none. See
+[Typed arguments and sources]({{< relref "../resolvers/resolve-functions#typed-arguments-and-sources" >}}).
+
 The `Coercion` option of the schema (`v0.12.0`) makes `p.Args` itself follow
 the specification:
 

@@ -1,0 +1,599 @@
+package graphql_test
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gql-go/graphql"
+)
+
+type decodeFormat string
+
+type decodeItem struct {
+	SKU      string `graphql:"sku"`
+	Quantity int    `json:"quantity,omitempty"`
+}
+
+func decodeParams(args map[string]interface{}) graphql.ResolveParams {
+	return graphql.ResolveParams{Args: args}
+}
+
+func TestDecodeArgs_FieldNames(t *testing.T) {
+	type args struct {
+		Tagged     string `graphql:"first" json:"ignored"`
+		JSON       string `json:"second,omitempty"`
+		OnlyOption string `json:",omitempty"`
+		ByName     string
+		Skipped    string `graphql:"-"`
+		JSONSkip   string `json:"-"`
+		unexported string
+	}
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"first":      "a",
+		"second":     "b",
+		"onlyOption": "c",
+		"byName":     "d",
+		"Skipped":    "e",
+		"JSONSkip":   "f",
+		"unexported": "g",
+		"ignored":    "h",
+		"extra":      1,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := args{Tagged: "a", JSON: "b", OnlyOption: "c", ByName: "d"}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if got.unexported != "" {
+		t.Errorf("unexported field was set to %q", got.unexported)
+	}
+}
+
+func TestDecodeArgs_ExactNameBeforeFold(t *testing.T) {
+	type args struct{ Name string }
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{"Name": "exact"}))
+	if err != nil || got.Name != "exact" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestDecodeArgs_Scalars(t *testing.T) {
+	type args struct {
+		Int     int64        `graphql:"int"`
+		Small   int8         `graphql:"small"`
+		Uint    uint16       `graphql:"uint"`
+		FromU   int          `graphql:"fromU"`
+		UFromU  uint8        `graphql:"uFromU"`
+		Float   float64      `graphql:"float"`
+		Float32 float32      `graphql:"float32"`
+		FromInt float64      `graphql:"fromInt"`
+		FromUF  float64      `graphql:"fromUF"`
+		Format  decodeFormat `graphql:"format"`
+		Plain   string       `graphql:"plain"`
+		Bool    bool         `graphql:"bool"`
+		Flag    bool         `graphql:"flag"`
+		Any     interface{}  `graphql:"any"`
+		When    time.Time    `graphql:"when"`
+	}
+	type flag bool
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"int":     7,
+		"small":   -8,
+		"uint":    9,
+		"fromU":   uint(10),
+		"uFromU":  uint64(11),
+		"float":   1.5,
+		"float32": 2.5,
+		"fromInt": 3,
+		"fromUF":  uint(4),
+		"format":  "PDF",
+		"plain":   decodeFormat("EPUB"),
+		"bool":    true,
+		"flag":    flag(true),
+		"any":     []interface{}{1},
+		"when":    when,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := args{
+		Int: 7, Small: -8, Uint: 9, FromU: 10, UFromU: 11, Float: 1.5, Float32: 2.5, FromInt: 3, FromUF: 4,
+		Format: "PDF", Plain: "EPUB", Bool: true, Flag: true, Any: []interface{}{1}, When: when,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestDecodeArgs_Nested(t *testing.T) {
+	type input struct {
+		Title string                 `graphql:"title"`
+		Items []decodeItem           `graphql:"items"`
+		First *decodeItem            `graphql:"first"`
+		Tags  []string               `graphql:"tags"`
+		Refs  []*int                 `graphql:"refs"`
+		Raw   map[string]interface{} `graphql:"raw"`
+	}
+	type args struct {
+		Input input `graphql:"input"`
+	}
+	raw := map[string]interface{}{"k": "v"}
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"input": map[string]interface{}{
+			"title": "T",
+			"items": []interface{}{
+				map[string]interface{}{"sku": "a", "quantity": 1},
+				map[string]interface{}{"sku": "b"},
+			},
+			"first": map[string]interface{}{"sku": "c", "quantity": 3},
+			"tags":  []interface{}{"x", "y"},
+			"refs":  []interface{}{1, nil},
+			"raw":   raw,
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := 1
+	want := args{Input: input{
+		Title: "T",
+		Items: []decodeItem{{SKU: "a", Quantity: 1}, {SKU: "b"}},
+		First: &decodeItem{SKU: "c", Quantity: 3},
+		Tags:  []string{"x", "y"},
+		Refs:  []*int{&one, nil},
+		Raw:   raw,
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestDecodeArgs_NullAndOmitted(t *testing.T) {
+	type args struct {
+		Null    *string  `graphql:"null"`
+		Omitted *string  `graphql:"omitted"`
+		List    []string `graphql:"list"`
+		Zero    int      `graphql:"zero"`
+	}
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"null": nil, "list": nil, "zero": nil,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Null != nil || got.Omitted != nil || got.List != nil || got.Zero != 0 {
+		t.Errorf("got %+v, want zero values", got)
+	}
+	if _, err := graphql.DecodeArgs[args](graphql.ResolveParams{}); err != nil {
+		t.Errorf("nil Args: %v", err)
+	}
+}
+
+type DecodeBase struct {
+	ID string `graphql:"id"`
+}
+
+type decodeLimits struct {
+	Max int `graphql:"max"`
+}
+
+func TestDecodeArgs_Embedded(t *testing.T) {
+	type args struct {
+		DecodeBase
+		*decodeLimits
+		Page *DecodeBase `graphql:"page"`
+		decodeItem
+	}
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"id": "1", "sku": "s", "quantity": 2, "max": 5, "page": map[string]interface{}{"id": "p"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "1" || got.SKU != "s" || got.Quantity != 2 || got.Page == nil || got.Page.ID != "p" {
+		t.Errorf("got %+v", got)
+	}
+	if got.decodeLimits != nil {
+		t.Errorf("pointer to an unexported embedded struct was allocated: %+v", got.decodeLimits)
+	}
+}
+
+type DecodeLimits struct {
+	Max int `graphql:"max"`
+}
+
+type DecodePage struct {
+	After graphql.Optional[int] `graphql:"after"`
+}
+
+func TestDecodeArgs_EmbeddedPointer(t *testing.T) {
+	type args struct {
+		*DecodeLimits
+	}
+	got, err := graphql.DecodeArgs[args](decodeParams(nil))
+	if err != nil || got.DecodeLimits != nil {
+		t.Errorf("absent: got %+v, %v; want a nil embedded pointer", got, err)
+	}
+	got, err = graphql.DecodeArgs[args](decodeParams(map[string]interface{}{"max": 5}))
+	if err != nil || got.DecodeLimits == nil || got.Max != 5 {
+		t.Errorf("present: got %+v, %v", got, err)
+	}
+
+	type optionalArgs struct {
+		*DecodePage
+	}
+	withOptional, err := graphql.DecodeArgs[optionalArgs](decodeParams(map[string]interface{}{"after": nil}))
+	if err != nil || withOptional.DecodePage == nil || withOptional.After.State() != graphql.ArgumentNull {
+		t.Errorf("optional: got %+v, %v", withOptional, err)
+	}
+}
+
+type decodeNode struct {
+	*decodeNode
+	Name string `graphql:"name"`
+}
+
+type DecodeTree struct {
+	*DecodeTree
+	Name string `graphql:"name"`
+}
+
+func TestDecodeArgs_RecursiveEmbedding(t *testing.T) {
+	type args struct {
+		decodeNode
+		Tree DecodeTree `graphql:"tree"`
+	}
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"name": "n", "tree": map[string]interface{}{"name": "t"},
+	}))
+	if err != nil || got.Name != "n" || got.Tree.Name != "t" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if got.decodeNode.decodeNode != nil || got.Tree.DecodeTree != nil {
+		t.Errorf("an embedded pointer without arguments was allocated: %+v", got)
+	}
+}
+
+func TestDecodeArgs_InvalidTargets(t *testing.T) {
+	type dupTags struct {
+		A string `graphql:"x"`
+		B string `json:"x"`
+	}
+	type dupFold struct {
+		Name string
+		NAME string
+	}
+	type dupMixed struct {
+		Name  string
+		Other string `graphql:"name"`
+	}
+	type dupEmbedded struct {
+		DecodeBase
+		ID string `graphql:"id"`
+	}
+	type nested struct {
+		Input dupTags `graphql:"input"`
+	}
+	tests := []struct {
+		name string
+		err  func() error
+		want string
+	}{
+		{"not a struct", func() error { _, err := graphql.DecodeArgs[int](decodeParams(nil)); return err },
+			"graphql: DecodeArgs needs a struct type, got int"},
+		{"pointer", func() error { _, err := graphql.DecodeArgs[*decodeItem](decodeParams(nil)); return err },
+			"graphql: DecodeArgs needs a struct type, got *graphql_test.decodeItem"},
+		{"duplicate tags", func() error { _, err := graphql.DecodeArgs[dupTags](decodeParams(nil)); return err },
+			`has more than one field for argument "x"`},
+		{"duplicate names", func() error { _, err := graphql.DecodeArgs[dupFold](decodeParams(nil)); return err },
+			`has more than one field for argument "Name"`},
+		{"duplicate name and tag", func() error { _, err := graphql.DecodeArgs[dupMixed](decodeParams(nil)); return err },
+			`has more than one field for argument "Name"`},
+		{"duplicate embedded", func() error { _, err := graphql.DecodeArgs[dupEmbedded](decodeParams(nil)); return err },
+			`has more than one field for argument "id"`},
+		{"nested duplicate", func() error {
+			_, err := graphql.DecodeArgs[nested](decodeParams(map[string]interface{}{"input": map[string]interface{}{}}))
+			return err
+		}, `has more than one field for argument "x"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.err()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeArgs_ValuesThatDoNotFit(t *testing.T) {
+	type args struct {
+		Small  int8         `graphql:"small"`
+		Uint   uint         `graphql:"uint"`
+		UintS  uint8        `graphql:"uintS"`
+		IntU   int8         `graphql:"intU"`
+		Huge   int64        `graphql:"huge"`
+		Int    int          `graphql:"int"`
+		Float  float32      `graphql:"float"`
+		Str    string       `graphql:"str"`
+		Bool   bool         `graphql:"bool"`
+		Item   decodeItem   `graphql:"item"`
+		Items  []decodeItem `graphql:"items"`
+		Ptr    *int         `graphql:"ptr"`
+		Nested struct {
+			Items []decodeItem `graphql:"items"`
+		} `graphql:"nested"`
+	}
+	one := func(key string, value interface{}) map[string]interface{} {
+		return map[string]interface{}{key: value}
+	}
+	tests := []struct {
+		name string
+		args map[string]interface{}
+		want string
+	}{
+		{"overflow", one("small", 300), `graphql: cannot decode argument "small": int 300 does not fit int8`},
+		{"negative", one("uint", -1), `graphql: cannot decode argument "uint": int -1 does not fit uint`},
+		{"uint overflow", one("uintS", uint(300)), `graphql: cannot decode argument "uintS": uint 300 does not fit uint8`},
+		{"uint to int overflow", one("intU", uint(200)), `graphql: cannot decode argument "intU": uint 200 does not fit int8`},
+		{"uint beyond int64", one("huge", uint64(1<<63)), `graphql: cannot decode argument "huge": uint64 9223372036854775808 does not fit int64`},
+		{"int to uint overflow", one("uintS", 300), `graphql: cannot decode argument "uintS": int 300 does not fit uint8`},
+		{"float to int", one("int", 1.5), `graphql: cannot decode argument "int": float64 1.5 does not fit int`},
+		{"float overflow", one("float", 1e300), `graphql: cannot decode argument "float": float64 1e+300 does not fit float32`},
+		{"string to int", one("int", "1"), `graphql: cannot decode argument "int": string does not fit int`},
+		{"int to string", one("str", 1), `graphql: cannot decode argument "str": int 1 does not fit string`},
+		{"string to bool", one("bool", "true"), `graphql: cannot decode argument "bool": string does not fit bool`},
+		{"scalar to struct", one("item", "x"), `graphql: cannot decode argument "item": string does not fit graphql_test.decodeItem`},
+		{"scalar to slice", one("items", "x"), `graphql: cannot decode argument "items": string does not fit []graphql_test.decodeItem`},
+		{"through pointer", one("ptr", "x"), `graphql: cannot decode argument "ptr": string does not fit int`},
+		{"path", one("nested", one("items", []interface{}{
+			map[string]interface{}{"quantity": 1},
+			map[string]interface{}{"quantity": "two"},
+		})), `graphql: cannot decode argument "nested.items[1].quantity": string does not fit int`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := graphql.DecodeArgs[args](decodeParams(tt.args))
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("got %v, want %q", err, tt.want)
+			}
+			if !reflect.DeepEqual(got, args{}) {
+				t.Errorf("got %+v with an error, want the zero value", got)
+			}
+		})
+	}
+}
+
+func TestOptional(t *testing.T) {
+	var zero graphql.Optional[string]
+	if v, ok := zero.Get(); zero.State() != graphql.ArgumentOmitted || ok || v != "" || zero.Value() != "" {
+		t.Errorf("zero value: %v %q %v", zero.State(), v, ok)
+	}
+	null := graphql.OptionalNull[string]()
+	if v, ok := null.Get(); null.State() != graphql.ArgumentNull || ok || v != "" {
+		t.Errorf("null: %v %q %v", null.State(), v, ok)
+	}
+	set := graphql.OptionalOf("x")
+	if v, ok := set.Get(); set.State() != graphql.ArgumentSet || !ok || v != "x" || set.Value() != "x" {
+		t.Errorf("set: %v %q %v", set.State(), v, ok)
+	}
+	if set != graphql.OptionalOf("x") {
+		t.Error("equal Optionals do not compare equal")
+	}
+}
+
+func TestDecodeArgs_OptionalOutsideExecution(t *testing.T) {
+	type args struct {
+		Set     graphql.Optional[string]       `graphql:"set"`
+		Null    graphql.Optional[string]       `graphql:"null"`
+		Omitted graphql.Optional[string]       `graphql:"omitted"`
+		Pointer *graphql.Optional[int]         `graphql:"pointer"`
+		List    []graphql.Optional[int]        `graphql:"list"`
+		Item    graphql.Optional[decodeItem]   `graphql:"item"`
+		Format  graphql.Optional[decodeFormat] `graphql:"format"`
+		Bad     graphql.Optional[int]          `graphql:"bad"`
+	}
+	got, err := graphql.DecodeArgs[args](decodeParams(map[string]interface{}{
+		"set": "x", "null": nil, "pointer": 1, "list": []interface{}{1, nil},
+		"item": map[string]interface{}{"sku": "s"}, "format": "PDF",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointer := graphql.OptionalOf(1)
+	want := args{
+		Set:     graphql.OptionalOf("x"),
+		Null:    graphql.OptionalNull[string](),
+		Pointer: &pointer,
+		List:    []graphql.Optional[int]{graphql.OptionalOf(1), graphql.OptionalNull[int]()},
+		Item:    graphql.OptionalOf(decodeItem{SKU: "s"}),
+		Format:  graphql.OptionalOf(decodeFormat("PDF")),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	_, err = graphql.DecodeArgs[args](decodeParams(map[string]interface{}{"bad": "x"}))
+	if err == nil || !strings.Contains(err.Error(), `cannot decode argument "bad": string does not fit int`) {
+		t.Errorf("got %v", err)
+	}
+}
+
+type decodePatch struct {
+	Title graphql.Optional[string] `graphql:"title"`
+	Pages graphql.Optional[int]    `graphql:"pages"`
+	Notes graphql.Optional[string] `graphql:"notes"`
+}
+
+type decodePatchArgs struct {
+	ID      string                   `graphql:"id"`
+	Comment graphql.Optional[string] `graphql:"comment"`
+	Limit   graphql.Optional[int]    `graphql:"limit"`
+	Patch   decodePatch              `graphql:"patch"`
+	Patches []decodePatch            `graphql:"patches"`
+}
+
+func decodePatchSchema(t *testing.T, mode graphql.CoercionMode, seen *decodePatchArgs) graphql.Schema {
+	t.Helper()
+	patch := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "Patch",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"title": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"pages": &graphql.InputObjectFieldConfig{Type: graphql.Int},
+			"notes": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Coercion: graphql.CoercionConfig{Mode: mode},
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"update": &graphql.Field{
+					Type: graphql.Boolean,
+					Args: graphql.FieldConfigArgument{
+						"id":      &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
+						"comment": &graphql.ArgumentConfig{Type: graphql.String},
+						"limit":   &graphql.ArgumentConfig{Type: graphql.Int, DefaultValue: 5},
+						"patch":   &graphql.ArgumentConfig{Type: patch},
+						"patches": &graphql.ArgumentConfig{Type: graphql.NewList(patch)},
+					},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						args, err := graphql.DecodeArgs[decodePatchArgs](p)
+						*seen = args
+						return err == nil, err
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func TestDecodeArgs_OptionalInExecution(t *testing.T) {
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		var seen decodePatchArgs
+		schema := decodePatchSchema(t, mode, &seen)
+		result := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `query ($notes: String, $patch: Patch) {
+				update(
+					id: "1"
+					comment: null
+					patch: {title: null, notes: $notes}
+					patches: [{title: "a", pages: 3}, $patch]
+				)
+			}`,
+			VariableValues: map[string]interface{}{
+				"patch": map[string]interface{}{"notes": nil},
+			},
+		})
+		if len(result.Errors) > 0 {
+			t.Fatalf("mode %v: %v", mode, result.Errors)
+		}
+		if seen.ID != "1" {
+			t.Errorf("mode %v: id = %q", mode, seen.ID)
+		}
+		states := map[string][2]graphql.ArgumentState{
+			"comment":          {seen.Comment.State(), graphql.ArgumentNull},
+			"limit":            {seen.Limit.State(), graphql.ArgumentOmitted},
+			"patch.title":      {seen.Patch.Title.State(), graphql.ArgumentNull},
+			"patch.pages":      {seen.Patch.Pages.State(), graphql.ArgumentOmitted},
+			"patch.notes":      {seen.Patch.Notes.State(), graphql.ArgumentOmitted},
+			"patches[0].title": {seen.Patches[0].Title.State(), graphql.ArgumentSet},
+			"patches[0].pages": {seen.Patches[0].Pages.State(), graphql.ArgumentSet},
+			"patches[0].notes": {seen.Patches[0].Notes.State(), graphql.ArgumentOmitted},
+			"patches[1].title": {seen.Patches[1].Title.State(), graphql.ArgumentOmitted},
+			"patches[1].notes": {seen.Patches[1].Notes.State(), graphql.ArgumentNull},
+		}
+		for path, state := range states {
+			if state[0] != state[1] {
+				t.Errorf("mode %v: %s is %v, want %v", mode, path, state[0], state[1])
+			}
+		}
+		if v, ok := seen.Patches[0].Title.Get(); !ok || v != "a" {
+			t.Errorf("mode %v: patches[0].title = %q, %v", mode, v, ok)
+		}
+		if got := seen.Limit.Value(); got != 5 {
+			t.Errorf("mode %v: limit.Value() = %d, want the default 5", mode, got)
+		}
+		if _, ok := seen.Limit.Get(); ok {
+			t.Errorf("mode %v: limit.Get() reports a value for an omitted argument", mode)
+		}
+		if got := seen.Patches[0].Pages.Value(); got != 3 {
+			t.Errorf("mode %v: patches[0].pages = %d", mode, got)
+		}
+	}
+}
+
+func TestDecodeArgs_Concurrent(t *testing.T) {
+	type args struct {
+		Items []decodeItem `graphql:"items"`
+	}
+	params := decodeParams(map[string]interface{}{
+		"items": []interface{}{map[string]interface{}{"sku": "a"}},
+	})
+	done := make(chan error)
+	for i := 0; i < 8; i++ {
+		go func() {
+			got, err := graphql.DecodeArgs[args](params)
+			if err == nil && (len(got.Items) != 1 || got.Items[0].SKU != "a") {
+				t.Errorf("got %+v", got)
+			}
+			done <- err
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+type sourceBook struct{ Title string }
+
+func TestSourceAs(t *testing.T) {
+	book := &sourceBook{Title: "T"}
+
+	if got, err := graphql.SourceAs[*sourceBook](graphql.ResolveParams{Source: book}); err != nil || got != book {
+		t.Errorf("exact pointer: %v, %v", got, err)
+	}
+	if got, err := graphql.SourceAs[sourceBook](graphql.ResolveParams{Source: *book}); err != nil || got != *book {
+		t.Errorf("exact value: %v, %v", got, err)
+	}
+	if got, err := graphql.SourceAs[sourceBook](graphql.ResolveParams{Source: book}); err != nil || got != *book {
+		t.Errorf("pointer as value: %v, %v", got, err)
+	}
+	if got, err := graphql.SourceAs[*sourceBook](graphql.ResolveParams{Source: *book}); err != nil || got == nil || *got != *book {
+		t.Errorf("value as pointer: %v, %v", got, err)
+	}
+	if got, err := graphql.SourceAs[map[string]interface{}](graphql.ResolveParams{Source: map[string]interface{}{}}); err != nil || got == nil {
+		t.Errorf("default root: %v, %v", got, err)
+	}
+	if got, err := graphql.SourceAs[interface{ Error() string }](graphql.ResolveParams{Source: book}); err == nil {
+		t.Errorf("interface not implemented: got %v", got)
+	}
+
+	failures := []struct {
+		name   string
+		source interface{}
+		want   string
+	}{
+		{"nil", nil, "graphql: source is nil, want graphql_test.sourceBook"},
+		{"other type", "text", "graphql: source is string, want graphql_test.sourceBook"},
+		{"nil pointer", (*sourceBook)(nil), "graphql: source is *graphql_test.sourceBook, want graphql_test.sourceBook"},
+	}
+	for _, tt := range failures {
+		got, err := graphql.SourceAs[sourceBook](graphql.ResolveParams{Source: tt.source})
+		if err == nil || err.Error() != tt.want || got != (sourceBook{}) {
+			t.Errorf("%s: got %v, %v; want %q", tt.name, got, err, tt.want)
+		}
+	}
+}
