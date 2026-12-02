@@ -147,6 +147,11 @@ option, because no valid result changes:
   sending, closes its channel and ends, even if nothing reads the channel.
   Results can still be delivered around the cancellation to a reader that is
   still reading, and one computed then may be dropped instead (`v0.14.0`).
+- A custom scalar whose `ParseLiteral` panics no longer crashes `Do`,
+  `ValidateDocument`, `PlanCache.Get` or `Execute`. Validation reports the
+  value as invalid, with the panic's message. `Execute` on a document that was
+  not validated fails the field whose literal argument panicked, or the whole
+  request when the panic is in a variable's default value (`v0.14.0`).
 
 ## Security fixes that change behaviour
 

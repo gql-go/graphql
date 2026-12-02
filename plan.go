@@ -502,7 +502,12 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 	}
 	// All-literal: coerce once. Pass nil variableValues — guaranteed
 	// no variable refs.
-	static := getArgumentValues(argDefs, argASTs, nil)
+	var static map[string]interface{}
+	if err := catchPanic(func() { static = getArgumentValues(argDefs, argASTs, nil) }); err != nil {
+		// A custom scalar panicked: coerce per request instead, where the
+		// panic becomes an error on the field.
+		return argPlan{hasVariables: true, fieldDefArgs: argDefs, argASTs: argASTs}
+	}
 	if len(static) == 0 {
 		static = nil
 	}

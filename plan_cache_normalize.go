@@ -529,12 +529,14 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 	}
 	// Coerce literal once at extract time. We pass nil variableValues
 	// because we already know the value tree contains no variables.
-	coerced := valueFromAST(value, expected, nil)
-	if coerced == nil {
+	var coerced interface{}
+	err := catchPanic(func() { coerced = valueFromAST(value, expected, nil) })
+	if err != nil || coerced == nil {
 		// valueFromAST returns nil for literals it can't coerce
 		// (typically a type mismatch the validator should have caught
 		// earlier). Don't extract; let the executor surface the
-		// downstream error against the original literal.
+		// downstream error against the original literal. A panic in a
+		// custom scalar is left for validation to report the same way.
 		return value, false
 	}
 	name := c.nextName()
