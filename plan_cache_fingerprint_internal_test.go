@@ -38,6 +38,15 @@ func TestFingerprintDocument_Distinguishes(t *testing.T) {
 		{`{ f(a: "1,b=s2") }`, `{ f(a: "1", b: "2") }`},
 		{`{ f(a: "x") }`, `{ f(a: "x,") }`},
 		{`{ f(a: ["1,", "2"]) }`, `{ f(a: ["1", ",2"]) }`},
+		{`{ f }`, `{ f } fragment Unused on Q { f }`},
+		{`{ f } fragment A on Q { f }`, `{ f } fragment B on Q { f }`},
+		{`{ f } fragment A on Q { f }`, `{ f } fragment A on Q { g }`},
+		{`{ f } fragment A on Q { f }`, `{ f } fragment A on Q { f } fragment A on Q { f }`},
+		{`query A { f }`, `query A { f } query B { f }`},
+		{`query A { f } query B { f }`, `query A { f } query B { g }`},
+		{`query A { f } query B { f }`, `query A { f } query C { f }`},
+		{`{ f }`, `{ f } type Extra { a: Int }`},
+		{`{ f } type Extra { a: Int }`, `{ f } type Extra { b: Int }`},
 	}
 	for _, p := range pairs {
 		if fingerprintOf(t, p[0]) == fingerprintOf(t, p[1]) {
@@ -73,5 +82,21 @@ func TestFingerprintDocument_NilEntries(t *testing.T) {
 	doc := &ast.Document{Definitions: []ast.Node{op}}
 	if got, want := fingerprintDocument(doc, op, ""), fingerprintOf(t, `{ f(a: 1) @d }`); got != want {
 		t.Errorf("fingerprint with nil entries = %s, want %s", got, want)
+	}
+}
+
+// A type definition built in code has no source; each document then gets a key
+// of its own instead of sharing one.
+func TestFingerprintDocument_DefinitionWithoutSource(t *testing.T) {
+	op := &ast.OperationDefinition{
+		Operation:    ast.OperationTypeQuery,
+		SelectionSet: &ast.SelectionSet{Selections: []ast.Selection{&ast.Field{Name: &ast.Name{Value: "f"}}}},
+	}
+	document := func() *ast.Document {
+		return &ast.Document{Definitions: []ast.Node{op, &ast.ObjectDefinition{Name: &ast.Name{Value: "Extra"}}}}
+	}
+	first, second := document(), document()
+	if fingerprintDocument(first, op, "") == fingerprintDocument(second, op, "") {
+		t.Error("two documents with definitions built in code share a key")
 	}
 }
