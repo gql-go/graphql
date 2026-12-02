@@ -15,12 +15,11 @@ func ExampleNewMetadata() {
 		"authors": {{"name": "Frank Herbert"}},
 	}
 	listResolver := func(p graphql.ResolveParams) (interface{}, error) {
-		object := graphql.GetNamed(p.Info.ReturnType).(*graphql.Object)
-		table, ok := object.Metadata().Get("table")
+		table, ok := graphql.MetadataValue[string](p.Info.ReturnTypeMetadata(), "table")
 		if !ok {
-			return nil, fmt.Errorf("%s has no table", object.Name())
+			return nil, fmt.Errorf("%s returns a type without a table", p.Info.FieldName)
 		}
-		return tables[table.(string)], nil
+		return tables[table], nil
 	}
 
 	book := graphql.NewObject(graphql.ObjectConfig{

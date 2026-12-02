@@ -620,6 +620,62 @@ type ResolveInfo struct {
 	VariableValues map[string]interface{}
 }
 
+// FieldDefinition returns the definition of the field being resolved, looked
+// up by FieldName on ParentType, so it also works on a ResolveInfo built
+// outside execution. It returns nil when ParentType is nil, is not an object
+// or interface, or has no such field, as for the introspection fields.
+func (info ResolveInfo) FieldDefinition() *FieldDefinition {
+	switch parent := info.ParentType.(type) {
+	case *Object:
+		if parent != nil {
+			return parent.Fields()[info.FieldName]
+		}
+	case *Interface:
+		if parent != nil {
+			return parent.Fields()[info.FieldName]
+		}
+	}
+	return nil
+}
+
+// FieldMetadata returns the metadata of the field being resolved, or empty
+// Metadata when FieldDefinition returns nil.
+func (info ResolveInfo) FieldMetadata() Metadata {
+	if field := info.FieldDefinition(); field != nil {
+		return field.Metadata
+	}
+	return Metadata{}
+}
+
+// ReturnTypeMetadata returns the metadata of the named type the field
+// returns, unwrapping List and NonNull, or empty Metadata when ReturnType is
+// nil.
+func (info ResolveInfo) ReturnTypeMetadata() Metadata {
+	switch named := GetNamed(info.ReturnType).(type) {
+	case *Object:
+		if named != nil {
+			return named.Metadata()
+		}
+	case *Interface:
+		if named != nil {
+			return named.Metadata()
+		}
+	case *Union:
+		if named != nil {
+			return named.Metadata()
+		}
+	case *Enum:
+		if named != nil {
+			return named.Metadata()
+		}
+	case *Scalar:
+		if named != nil {
+			return named.Metadata()
+		}
+	}
+	return Metadata{}
+}
+
 type Fields map[string]*Field
 
 type Field struct {

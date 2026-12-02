@@ -2,10 +2,12 @@ package graphql_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/testutil"
@@ -323,6 +325,203 @@ func TestMetadata_NotInJSON(t *testing.T) {
 		}
 		if strings.Contains(strings.ToLower(string(b)), "metadata") {
 			t.Errorf("%T marshals its metadata: %s", v, b)
+		}
+	}
+}
+
+func TestMetadataValue(t *testing.T) {
+	m := graphql.NewMetadata(map[string]interface{}{
+		"name":    "books",
+		"limit":   10,
+		"timeout": 2 * time.Second,
+	})
+	if v, ok := graphql.MetadataValue[string](m, "name"); !ok || v != "books" {
+		t.Errorf("string = %q, %v", v, ok)
+	}
+	if v, ok := graphql.MetadataValue[int](m, "limit"); !ok || v != 10 {
+		t.Errorf("int = %v, %v", v, ok)
+	}
+	if v, ok := graphql.MetadataValue[fmt.Stringer](m, "timeout"); !ok || v.String() != "2s" {
+		t.Errorf("interface = %v, %v", v, ok)
+	}
+	if v, ok := graphql.MetadataValue[string](m, "limit"); ok || v != "" {
+		t.Errorf("wrong type = %q, %v; want zero value and false", v, ok)
+	}
+	if v, ok := graphql.MetadataValue[int](m, "missing"); ok || v != 0 {
+		t.Errorf("missing key = %v, %v; want zero value and false", v, ok)
+	}
+	if _, ok := graphql.MetadataValue[int](graphql.Metadata{}, "limit"); ok {
+		t.Error("zero Metadata returned a value")
+	}
+}
+
+func TestResolveInfo_MetadataShortcuts(t *testing.T) {
+	type seen struct {
+		returnType, field interface{}
+		definition        string
+	}
+	var got []seen
+	record := func(p graphql.ResolveParams) {
+		rt, _ := p.Info.ReturnTypeMetadata().Get("k")
+		f, _ := p.Info.FieldMetadata().Get("k")
+		name := ""
+		if def := p.Info.FieldDefinition(); def != nil {
+			name = def.Name
+		}
+		got = append(got, seen{rt, f, name})
+	}
+	resolve := func(value interface{}) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			record(p)
+			return value, nil
+		}
+	}
+
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:     "Node",
+		Metadata: meta("k", "node"),
+		Fields:   graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	item := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Item",
+		Metadata:   meta("k", "item"),
+		Interfaces: []*graphql.Interface{node},
+		Fields: graphql.Fields{
+			"id": &graphql.Field{Type: graphql.ID, Metadata: meta("k", "item.id"), Resolve: resolve("1")},
+		},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool { return true },
+	})
+	color := graphql.NewEnum(graphql.EnumConfig{
+		Name:     "Color",
+		Metadata: meta("k", "color"),
+		Values:   graphql.EnumValueConfigMap{"RED": &graphql.EnumValueConfig{Value: 1}},
+	})
+	date := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Date",
+		Metadata:  meta("k", "date"),
+		Serialize: func(v interface{}) interface{} { return v },
+	})
+	result := graphql.NewUnion(graphql.UnionConfig{
+		Name:     "Result",
+		Metadata: meta("k", "result"),
+		Types:    []*graphql.Object{item},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+			return item
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"items": &graphql.Field{
+					Type:     graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(item))),
+					Metadata: meta("k", "items"),
+					Resolve:  resolve([]interface{}{map[string]interface{}{}}),
+				},
+				"node":   &graphql.Field{Type: node, Resolve: resolve(map[string]interface{}{})},
+				"color":  &graphql.Field{Type: color, Resolve: resolve(1)},
+				"date":   &graphql.Field{Type: date, Resolve: resolve("today")},
+				"result": &graphql.Field{Type: result, Resolve: resolve(map[string]interface{}{})},
+				"plain":  &graphql.Field{Type: graphql.String, Resolve: resolve("x")},
+			},
+		}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Mutation",
+			Fields: graphql.Fields{
+				"save": &graphql.Field{Type: item, Metadata: meta("k", "save"), Resolve: resolve(map[string]interface{}{})},
+			},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{
+				"changed": &graphql.Field{
+					Type:     color,
+					Metadata: meta("k", "changed"),
+					Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+						record(p)
+						c := make(chan interface{})
+						close(c)
+						return c, nil
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		query string
+		want  []seen
+	}{
+		{`{ items { id } }`, []seen{{"item", "items", "items"}, {nil, "item.id", "id"}}},
+		{`{ node { id } }`, []seen{{"node", nil, "node"}, {nil, "item.id", "id"}}},
+		{`{ color date plain }`, []seen{{"color", nil, "color"}, {"date", nil, "date"}, {nil, nil, "plain"}}},
+		{`{ result { ... on Item { id } } }`, []seen{{"result", nil, "result"}, {nil, "item.id", "id"}}},
+		{`mutation { save { id } }`, []seen{{"item", "save", "save"}, {nil, "item.id", "id"}}},
+	}
+	for _, c := range cases {
+		got = nil
+		if r := graphql.Do(graphql.Params{Schema: schema, RequestString: c.query}); len(r.Errors) > 0 {
+			t.Fatalf("%s: %v", c.query, r.Errors)
+		}
+		sortSeen := func(s []seen) {
+			sort.Slice(s, func(i, j int) bool { return s[i].definition < s[j].definition })
+		}
+		sortSeen(got)
+		sortSeen(c.want)
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v, want %+v", c.query, got, c.want)
+		}
+	}
+
+	got = nil
+	for range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { changed }`}) {
+	}
+	if want := []seen{{"color", "changed", "changed"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("subscription: got %+v, want %+v", got, want)
+	}
+}
+
+func TestResolveInfo_MetadataShortcutsOutsideExecution(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Node",
+		Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID, Metadata: meta("k", "node.id")}},
+	})
+	item := graphql.NewObject(graphql.ObjectConfig{
+		Name:     "Item",
+		Metadata: meta("k", "item"),
+		Fields:   graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	union := graphql.NewUnion(graphql.UnionConfig{Name: "U", Types: []*graphql.Object{item}})
+
+	info := graphql.ResolveInfo{ParentType: node, FieldName: "id", ReturnType: graphql.NewList(item)}
+	if def := info.FieldDefinition(); def == nil || def.Name != "id" {
+		t.Errorf("interface parent: FieldDefinition = %v", def)
+	}
+	metaValue(t, info.FieldMetadata(), "node.id")
+	metaValue(t, info.ReturnTypeMetadata(), "item")
+
+	empty := []graphql.ResolveInfo{
+		{},
+		{ParentType: item, FieldName: "missing"},
+		{ParentType: union, FieldName: "id"},
+		{ParentType: (*graphql.Object)(nil), FieldName: "id", ReturnType: (*graphql.Object)(nil)},
+		{ParentType: (*graphql.Interface)(nil), ReturnType: (*graphql.Interface)(nil)},
+		{ReturnType: (*graphql.Union)(nil)},
+		{ReturnType: (*graphql.Enum)(nil)},
+		{ReturnType: (*graphql.Scalar)(nil)},
+	}
+	for i, info := range empty {
+		if def := info.FieldDefinition(); def != nil {
+			t.Errorf("case %d: FieldDefinition = %v, want nil", i, def)
+		}
+		if _, ok := info.FieldMetadata().Get("k"); ok {
+			t.Errorf("case %d: FieldMetadata has a value", i)
+		}
+		if _, ok := info.ReturnTypeMetadata().Get("k"); ok {
+			t.Errorf("case %d: ReturnTypeMetadata has a value", i)
 		}
 	}
 }

@@ -52,3 +52,16 @@ func (m Metadata) Keys() []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// MetadataValue returns the value of m stored under key as a T, and whether it
+// is present with that type. A missing key and a value of another type both
+// return the zero value of T and false.
+func MetadataValue[T any](m Metadata, key string) (T, bool) {
+	value, ok := m.Get(key)
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	typed, ok := value.(T)
+	return typed, ok
+}

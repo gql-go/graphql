@@ -52,24 +52,31 @@ Fields and arguments defined through a thunk, and fields added with
 ## Reading metadata
 
 `Get` returns a value and whether its key is present; `Keys` lists the keys in
-sorted order. An element without metadata returns an empty `Metadata`, so
-reading it never needs a nil check:
+sorted order. `graphql.MetadataValue` returns the value already converted to
+the type you ask for, and `false` when the key is missing or holds another
+type. An element without metadata returns an empty `Metadata`, so reading it
+never needs a nil check:
 
 ```go
-table, ok := bookType.Metadata().Get("table")
+table, ok := graphql.MetadataValue[string](bookType.Metadata(), "table")
 fmt.Println(table, ok) // books true
 
-_, ok = bookType.Metadata().Get("cost")
-fmt.Println(ok) // false
+_, ok = graphql.MetadataValue[int](bookType.Metadata(), "table")
+fmt.Println(ok) // false: the value is a string
 ```
 
-In a resolver, `ResolveInfo` leads to every element involved in the field:
+In a resolver, `ResolveInfo` gives the metadata of the elements involved in
+the field directly:
 
-- `graphql.GetNamed(p.Info.ReturnType)` is the type the field returns, without
-  its list and non-null wrappers.
-- `p.Info.ParentType.(*graphql.Object).Fields()[p.Info.FieldName]` is the
-  field's own definition, with its arguments in `Args`.
-- `p.Info.Schema.Metadata()` is the schema's.
+| Call | Returns |
+|------|---------|
+| `p.Info.ReturnTypeMetadata()` | The metadata of the type the field returns, without its list and non-null wrappers. |
+| `p.Info.FieldMetadata()` | The metadata of the field being resolved. |
+| `p.Info.FieldDefinition()` | The field's whole definition, including its arguments in `Args` with their metadata; `nil` when the parent type has no such field. |
+| `p.Info.Schema.Metadata()` | The schema's metadata. |
+
+They work out the answer from `ReturnType`, `ParentType` and `FieldName`, so
+they also work on a `ResolveInfo` built outside execution.
 
 A resolver that reads the metadata of its return type can serve many fields:
 the complete program below resolves every list from the table named by its
@@ -111,21 +118,16 @@ var tables = map[string][]map[string]interface{}{
 // listResolver serves any list field whose element type names a table in its
 // metadata.
 func listResolver(p graphql.ResolveParams) (interface{}, error) {
-	object, ok := graphql.GetNamed(p.Info.ReturnType).(*graphql.Object)
+	table, ok := graphql.MetadataValue[string](p.Info.ReturnTypeMetadata(), "table")
 	if !ok {
-		return nil, fmt.Errorf("%s does not return an object type", p.Info.FieldName)
+		return nil, fmt.Errorf("%s returns a type without a table", p.Info.FieldName)
 	}
-	table, ok := object.Metadata().Get("table")
-	if !ok {
-		return nil, fmt.Errorf("%s has no table", object.Name())
-	}
-	return tables[table.(string)], nil
+	return tables[table], nil
 }
 
 // restricted hides the value of fields marked as internal.
 func restricted(p graphql.ResolveParams) (interface{}, error) {
-	field := p.Info.ParentType.(*graphql.Object).Fields()[p.Info.FieldName]
-	if internal, _ := field.Metadata.Get("internal"); internal == true {
+	if internal, _ := graphql.MetadataValue[bool](p.Info.FieldMetadata(), "internal"); internal {
 		return nil, fmt.Errorf("%s is internal", p.Info.FieldName)
 	}
 	return graphql.DefaultResolveFn(p)
