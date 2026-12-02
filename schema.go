@@ -194,36 +194,33 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 //Added Check implementation of interfaces at runtime..
 //Add Implementations at Runtime..
 func (gq *Schema) AddImplementation() error {
-	// The implementations are rebuilt, not appended to, so repeated calls do
-	// not list a type twice. Validation runs against the rebuilt state, since
-	// checking a field type can ask whether an appended object implements an
-	// interface, and a failed validation restores the previous state.
-	previous := make(map[string][]*Object, len(gq.implementations))
-	for name, impls := range gq.implementations {
-		previous[name] = impls
-	}
-	var previousIndex map[string]possibleTypeEntry
-	if gq.possibleTypes == nil {
-		gq.possibleTypes = &possibleTypeIndex{}
-	} else {
-		previousIndex = gq.possibleTypes.load()
-	}
-	gq.replaceImplementations(collectImplementations(gq.typeMap, previous))
-	gq.possibleTypes.store(buildPossibleTypeMap(gq))
+	// Validate against a private candidate, so nothing shared with other copies
+	// of the schema changes unless validation succeeds. The candidate holds the
+	// rebuilt implementations and possible types, since checking a field type
+	// can ask whether an appended object implements an interface. Rebuilding
+	// instead of appending keeps each type listed once.
+	candidate := *gq
+	candidate.implementations = collectImplementations(gq.typeMap, gq.implementations)
+	candidate.possibleTypes = &possibleTypeIndex{}
+	candidate.possibleTypes.store(buildPossibleTypeMap(&candidate))
 
 	// Enforce correct interface implementations
-	for _, ttype := range gq.typeMap {
+	for _, ttype := range candidate.typeMap {
 		if ttype, ok := ttype.(*Object); ok {
 			for _, iface := range ttype.Interfaces() {
-				err := assertObjectImplementsInterface(gq, ttype, iface)
+				err := assertObjectImplementsInterface(&candidate, ttype, iface)
 				if err != nil {
-					gq.replaceImplementations(previous)
-					gq.possibleTypes.store(previousIndex)
 					return err
 				}
 			}
 		}
 	}
+
+	gq.replaceImplementations(candidate.implementations)
+	if gq.possibleTypes == nil {
+		gq.possibleTypes = &possibleTypeIndex{}
+	}
+	gq.possibleTypes.store(candidate.possibleTypes.load())
 	return nil
 }
 
