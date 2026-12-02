@@ -95,7 +95,8 @@ func TestFingerprintDocument_DefinitionWithoutSource(t *testing.T) {
 	document := func() *ast.Document {
 		return &ast.Document{Definitions: []ast.Node{op, &ast.ObjectDefinition{Name: &ast.Name{Value: "Extra"}}}}
 	}
-	if fingerprintDocument(document(), op, "") == fingerprintDocument(document(), op, "") {
+	first, second := document(), document()
+	if fingerprintDocument(first, op, "") == fingerprintDocument(second, op, "") {
 		t.Error("two documents with definitions built in code share a key")
 	}
 }
