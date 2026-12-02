@@ -198,6 +198,10 @@ func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{
 		path           = []interface{}{}
 		ancestors      = []interface{}{}
 		ancestorsSlice = [][]interface{}{}
+		// ancestorsConcrete mirrors ancestors as ast.Node values, kept in step
+		// with it, so that a visit function gets them without copying the
+		// whole stack at every node.
+		ancestorsConcrete = []ast.Node{}
 	)
 	// these algorithm must be simple!!!
 	// abstract algorithm
@@ -218,6 +222,9 @@ Loop:
 
 			node = parent
 			parent, ancestors = pop(ancestors)
+			if len(ancestorsConcrete) > 0 {
+				ancestorsConcrete = ancestorsConcrete[:len(ancestorsConcrete)-1]
+			}
 			nodeSlice = parentSlice
 			parentSlice, ancestorsSlice = popNodeSlice(ancestorsSlice)
 
@@ -312,14 +319,6 @@ Loop:
 			// Note that since user can potentially return a non-ast.Node from visit functions.
 			// if not exist map type for node, nodes implement ast.Node
 			parentConcrete, _ := parent.(ast.Node)
-			ancestorsConcrete := []ast.Node{}
-			for _, ancestor := range ancestors {
-				if ancestorConcrete, ok := ancestor.(ast.Node); ok {
-					ancestorsConcrete = append(ancestorsConcrete, ancestorConcrete)
-				} else {
-					ancestorsConcrete = append(ancestorsConcrete, nil) // map for nil
-				}
-			}
 
 			var kind string
 			switch tmp := node.(type) {
@@ -331,12 +330,15 @@ Loop:
 
 			visitFn := GetVisitFn(visitorOpts, kind, isLeaving)
 			if visitFn != nil {
+				// The capacity is capped so that an append in the visit
+				// function cannot overwrite the stack.
+				ancestorsView := ancestorsConcrete[:len(ancestorsConcrete):len(ancestorsConcrete)]
 				p := VisitFuncParams{
 					Node:      node,
 					Key:       key,
 					Parent:    parentConcrete,
 					Path:      path,
-					Ancestors: ancestorsConcrete,
+					Ancestors: ancestorsView,
 				}
 				var action string
 				switch action, result = visitFn(p); action {
@@ -405,6 +407,9 @@ Loop:
 				}
 			}
 			ancestors = append(ancestors, parent)
+			// A map left by an edit is not an ast.Node; it is passed as nil.
+			ancestorConcrete, _ := parent.(ast.Node)
+			ancestorsConcrete = append(ancestorsConcrete, ancestorConcrete)
 			parent = node
 			ancestorsSlice = append(ancestorsSlice, parentSlice)
 			parentSlice = nodeSlice
