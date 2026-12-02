@@ -156,6 +156,10 @@ This is what an update needs to tell "clear the description", `{description:
 null}`, from "leave it as it is", no `description`:
 `p.ArgumentState("input", "description")`.
 
+The indexes are those of `p.Args`: a single value given for a list argument,
+such as `tags: "x"`, is at index 0 (since `v0.14.0`; before, it read as
+omitted).
+
 The `Coercion` option of the schema (`v0.12.0`) makes `p.Args` itself follow
 the specification:
 

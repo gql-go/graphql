@@ -54,7 +54,7 @@ func TestCoercion_MalformedAST(t *testing.T) {
 	if _, isSent, def := noOperation.lookup("v"); isSent || def != nil {
 		t.Errorf("lookup without an operation = %v, %v", isSent, def)
 	}
-	if got := stateOfAST(nameless, nil, noOperation); got != ArgumentOmitted {
+	if got := stateOfAST(nameless, nil, noOperation, nil); got != ArgumentOmitted {
 		t.Errorf("stateOfAST of a nameless variable = %v", got)
 	}
 	undeclared := givenVariables{exec: &executionContext{Operation: &ast.OperationDefinition{}}}

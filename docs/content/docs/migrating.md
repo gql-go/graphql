@@ -151,6 +151,10 @@ option, because no valid result changes:
   value as invalid, with the panic's message. `Execute` on a document that was
   not validated fails the field whose literal argument panicked, or the whole
   request when the panic is in a variable's default value (`v0.14.0`).
+- `ResolveParams.ArgumentState` finds a single value given where the schema
+  declares a list, such as `tags: "x"` for `[String]`, at index 0, where
+  `p.Args` holds it. Before, `p.ArgumentState("tags", 0)` and any path through
+  the index reported `ArgumentOmitted` (`v0.14.0`).
 
 ## Security fixes that change behaviour
 
