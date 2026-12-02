@@ -1,5 +1,7 @@
 package graphql
 
+import "sync/atomic"
+
 type SchemaConfig struct {
 	Query        *Object
 	Mutation     *Object
@@ -52,11 +54,10 @@ type Schema struct {
 	mutationType     *Object
 	subscriptionType *Object
 	implementations  map[string][]*Object
-	// possibleTypeMap holds the names of the possible types of each abstract
-	// type in the schema. NewSchema and AddImplementation replace it and
-	// nothing writes to it afterwards, so concurrent executions can read it.
-	possibleTypeMap map[string]map[string]bool
 	extensions       []Extension
+	// possibleTypes is shared by every copy of the schema, like typeMap and
+	// implementations, so a copy made before AppendType sees its result.
+	possibleTypes *possibleTypeIndex
 	// options holds the opt-in settings behind one pointer, so that Schema,
 	// which ResolveInfo embeds by value, stays small.
 	options *schemaOptions
@@ -169,7 +170,6 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			}
 		}
 	}
-	schema.possibleTypeMap = buildPossibleTypeMap(&schema)
 
 	// Enforce correct interface implementations
 	for _, ttype := range schema.typeMap {
@@ -182,6 +182,8 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			}
 		}
 	}
+	schema.possibleTypes = &possibleTypeIndex{}
+	schema.possibleTypes.store(buildPossibleTypeMap(&schema))
 
 	// Add extensions from config
 	if len(config.Extensions) != 0 {
@@ -223,7 +225,6 @@ func (gq *Schema) AddImplementation() error {
 			}
 		}
 	}
-	gq.possibleTypeMap = buildPossibleTypeMap(gq)
 
 	// Enforce correct interface implementations
 	for _, ttype := range gq.typeMap {
@@ -237,6 +238,10 @@ func (gq *Schema) AddImplementation() error {
 		}
 	}
 
+	if gq.possibleTypes == nil {
+		gq.possibleTypes = &possibleTypeIndex{}
+	}
+	gq.possibleTypes.store(buildPossibleTypeMap(gq))
 	return nil
 }
 
@@ -300,7 +305,7 @@ func (gq *Schema) PossibleTypes(abstractType Abstract) []*Object {
 	return []*Object{}
 }
 func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bool {
-	if names, ok := gq.possibleTypeMap[abstractType.Name()]; ok {
+	if names, ok := gq.possibleTypes.load()[abstractType.Name()]; ok {
 		return names[possibleType.Name()]
 	}
 	// An abstract type outside the schema, or a Schema not built by NewSchema:
@@ -311,6 +316,28 @@ func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bo
 		}
 	}
 	return false
+}
+
+// possibleTypeIndex holds the possible type names of each union and interface
+// in a schema. NewSchema and AddImplementation replace the map atomically and
+// nothing writes to a published map, so concurrent executions can read it.
+type possibleTypeIndex struct {
+	names atomic.Pointer[map[string]map[string]bool]
+}
+
+func (idx *possibleTypeIndex) store(names map[string]map[string]bool) {
+	idx.names.Store(&names)
+}
+
+// load returns the published map, or nil for a nil index or before any store.
+func (idx *possibleTypeIndex) load() map[string]map[string]bool {
+	if idx == nil {
+		return nil
+	}
+	if names := idx.names.Load(); names != nil {
+		return *names
+	}
+	return nil
 }
 
 // buildPossibleTypeMap returns the possible type names of every abstract type

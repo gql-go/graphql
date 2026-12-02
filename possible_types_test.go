@@ -234,3 +234,76 @@ func BenchmarkIsPossibleType(b *testing.B) {
 		schema.IsPossibleType(union, objects[k])
 	}
 }
+
+// A Schema is passed by value, for example in Params. A copy made before
+// AppendType sees the appended type, as it sees the new type map entry.
+func TestIsPossibleType_CopyBeforeAppendType(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Node",
+		Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	author := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Author",
+		Interfaces: []*graphql.Interface{node},
+		Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return "a1", nil
+		}}},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool { return p.Value == "author" },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"node": &graphql.Field{
+				Type:    node,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return "author", nil },
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := graphql.Params{Schema: schema, RequestString: `{ node { ... on Author { id } } }`}
+	if err := schema.AppendType(author); err != nil {
+		t.Fatal(err)
+	}
+	if !params.Schema.IsPossibleType(node, author) {
+		t.Error("a copy made before AppendType does not see the appended type")
+	}
+	r := graphql.Do(params)
+	if len(r.Errors) > 0 {
+		t.Fatal(r.Errors)
+	}
+	if got := fmt.Sprint(r.Data); got != "map[node:map[id:a1]]" {
+		t.Errorf("data through the copy = %s", got)
+	}
+}
+
+// An AppendType rejected by interface validation does not make the rejected
+// type a possible type.
+func TestIsPossibleType_FailedAppendType(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Node",
+		Fields:      graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"node": &graphql.Field{Type: node}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Broken",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	if err := schema.AppendType(broken); err == nil {
+		t.Fatal("AppendType accepted an object that does not implement its interface")
+	}
+	if schema.IsPossibleType(node, broken) {
+		t.Error("a type rejected by AppendType is a possible type")
+	}
+}
