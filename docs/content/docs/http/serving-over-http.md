@@ -31,13 +31,14 @@ func GraphQLHandler(schema graphql.Schema) http.Handler {
 			writeErrors(w, http.StatusUnsupportedMediaType, "GraphQL requests must be application/json.")
 			return
 		}
-		var req request
+		// A pointer, so that a body of null is told apart from an object.
+		var req *request
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 		if err := dec.Decode(&req); err != nil {
 			writeErrors(w, http.StatusBadRequest, "The request body is not valid JSON: "+err.Error())
 			return
 		}
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
+		if err := dec.Decode(&struct{}{}); req == nil || err != io.EOF {
 			writeErrors(w, http.StatusBadRequest, "The request body must hold a single JSON object.")
 			return
 		}
@@ -255,13 +256,14 @@ func GraphQLHandler(schema graphql.Schema) http.Handler {
 			writeErrors(w, http.StatusUnsupportedMediaType, "GraphQL requests must be application/json.")
 			return
 		}
-		var req request
+		// A pointer, so that a body of null is told apart from an object.
+		var req *request
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 		if err := dec.Decode(&req); err != nil {
 			writeErrors(w, http.StatusBadRequest, "The request body is not valid JSON: "+err.Error())
 			return
 		}
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
+		if err := dec.Decode(&struct{}{}); req == nil || err != io.EOF {
 			writeErrors(w, http.StatusBadRequest, "The request body must hold a single JSON object.")
 			return
 		}
