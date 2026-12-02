@@ -1,6 +1,8 @@
 package graphql
 
 import (
+	"reflect"
+
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
@@ -27,12 +29,14 @@ type ValidationResult struct {
  */
 
 func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn) (vr ValidationResult) {
-	// The specified rules read the ancestors only during their visit
+	// The library's rules read the ancestors only during their visit
 	// functions, so they can share the visitor's stack instead of a copy per
-	// node; rules from the caller keep their own copies.
-	specified := len(rules) == 0
-	if specified {
+	// node. Rules from the caller, including any an application put in
+	// SpecifiedRules, keep their own copies.
+	shareAncestors := false
+	if len(rules) == 0 {
 		rules = SpecifiedRules
+		shareAncestors = onlyLibraryRules(rules)
 	}
 
 	if schema == nil {
@@ -47,7 +51,7 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
 		Schema: schema,
 	})
-	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, specified)
+	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, shareAncestors)
 	if len(vr.Errors) == 0 {
 		vr.IsValid = true
 	}
@@ -62,6 +66,29 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 // but not meant for public consumption
 func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn) []gqlerrors.FormattedError {
 	return visitUsingRules(schema, typeInfo, astDoc, rules, false)
+}
+
+// libraryRules holds the code pointers of the rules SpecifiedRules starts
+// with, so that onlyLibraryRules can tell them from rules an application
+// added to or replaced in the exported slice.
+var libraryRules = rulePointers(SpecifiedRules)
+
+func rulePointers(rules []ValidationRuleFn) map[uintptr]bool {
+	pointers := make(map[uintptr]bool, len(rules))
+	for _, rule := range rules {
+		pointers[reflect.ValueOf(rule).Pointer()] = true
+	}
+	return pointers
+}
+
+// onlyLibraryRules reports whether every rule is one this package defines.
+func onlyLibraryRules(rules []ValidationRuleFn) bool {
+	for _, rule := range rules {
+		if rule == nil || !libraryRules[reflect.ValueOf(rule).Pointer()] {
+			return false
+		}
+	}
+	return true
 }
 
 func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, shareAncestors bool) []gqlerrors.FormattedError {
