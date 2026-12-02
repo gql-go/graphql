@@ -91,30 +91,40 @@ type Token struct {
 
 type Lexer func(resetPosition int) (Token, error)
 
+// Lex returns a Lexer that reads the tokens of s. Each call returns the token
+// after resetPosition, or after the previous token when resetPosition is 0.
+// A resetPosition equal to the End of one of the last two tokens returned
+// resumes right after that token.
 func Lex(s *source.Source) Lexer {
 	var prevPosition int
 	// A name token after a byte order mark reports offsets that count the
 	// mark as one position, so its End is not the byte offset where lexing
-	// resumes. byteEnds maps such an End to that byte offset.
-	var byteEnds map[int]int
+	// resumes. The parser only resumes after the current or the peeked token,
+	// so the byte offsets of the last two tokens are enough.
+	type resume struct{ end, byteEnd int }
+	var recent [2]resume
+	var next int
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
 			resetPosition = prevPosition
 		}
-		if end, ok := byteEnds[resetPosition]; ok {
-			resetPosition = end
+		for _, r := range recent {
+			if r.end == resetPosition {
+				resetPosition = r.byteEnd
+				break
+			}
 		}
 		position, runePosition := positionAfterWhitespace(s.Body, resetPosition)
 		token, err := readToken(s, position, runePosition)
 		if err != nil {
 			return token, err
 		}
-		if end := position + len(token.Value); token.Kind == NAME && token.End != end {
-			if byteEnds == nil {
-				byteEnds = map[int]int{}
-			}
-			byteEnds[token.End] = end
+		byteEnd := token.End
+		if token.Kind == NAME {
+			byteEnd = position + len(token.Value)
 		}
+		recent[next] = resume{end: token.End, byteEnd: byteEnd}
+		next = 1 - next
 		prevPosition = token.End
 		return token, nil
 	}

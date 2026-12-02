@@ -77,3 +77,43 @@ func TestLexer_NameAfterBOMKeepsItsOffsets(t *testing.T) {
 		t.Fatalf("bar = %+v, want %+v", bar, want)
 	}
 }
+
+func TestLexer_ManyNamesAfterBOMs(t *testing.T) {
+	body := bom + "a " + bom + "bb " + bom + "ccc { " + bom + "dd }"
+	tokens := lexAll(t, body)
+	var got []string
+	for _, token := range tokens {
+		got = append(got, token.Value)
+	}
+	want := []string{"a", "bb", "ccc", "", "dd", ""}
+	if len(got) != len(want) {
+		t.Fatalf("tokens = %q, want %q", got, want)
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Fatalf("tokens = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestLexer_OlderEndIsAByteOffset(t *testing.T) {
+	lex := Lex(&source.Source{Body: []byte(bom + "ab cd ef")})
+	ab, err := lex(0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := lex(0); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	// ab is no longer one of the last two tokens, so its End is read as a
+	// byte offset, which falls on the start of the name.
+	token, err := lex(ab.End)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if token.Value != "ab" {
+		t.Fatalf("lex(%d) = %+v, want the name ab", ab.End, token)
+	}
+}
