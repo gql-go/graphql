@@ -147,21 +147,22 @@ ending the subscription of a client that falls behind, fit the same place.
 
 ## Ending a subscription
 
-Cancel the context to end a subscription, then keep reading until the channel is
-closed:
+Cancel the context to end a subscription. Once the context is done, the
+executor stops sending, closes the result channel and returns, whether or not
+anything still reads it (`v0.14.0`). A result computed around the cancellation
+may be dropped instead of delivered.
+
+Before `v0.14.0`, the executor sent each result without watching the context:
+if nothing read the channel after the context was done, the goroutine that
+executes the subscription could block forever on a result it had already
+computed. Code that has to support those versions keeps reading until the
+channel is closed:
 
 ```go
 cancel()
 for range results {
 }
 ```
-
-The executor sends each result without watching the context. If nothing reads
-the channel after the context is done, the goroutine that executes the
-subscription can block forever on a result it already computed
-([#57](https://github.com/gql-go/graphql/issues/57)). Reading until the channel
-is closed avoids it; the results it reads, computed from events that were
-already waiting, are discarded.
 
 ## Errors
 
