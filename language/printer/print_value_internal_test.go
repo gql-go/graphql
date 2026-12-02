@@ -2,6 +2,7 @@ package printer
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -83,8 +84,18 @@ func TestPrint_ValueMatchesReducer(t *testing.T) {
 	}
 }
 
-// An application that changes visitor.QueryDocumentKeys changes what the
-// reducer prints; the value path then leaves values to the reducer.
+// The fixed keys the value path expects are the visitor's defaults.
+func TestPrint_ValueKeysMatchVisitor(t *testing.T) {
+	for kind, expected := range valueKeys {
+		current, ok := visitor.QueryDocumentKeys[kind]
+		if !ok || !reflect.DeepEqual(append([]string{}, current...), append([]string{}, expected...)) {
+			t.Errorf("visitor.QueryDocumentKeys[%s] = %v, want %v", kind, current, expected)
+		}
+	}
+}
+
+// An application that changes visitor.QueryDocumentKeys, at any time, changes
+// what the reducer prints; the value path then leaves values to the reducer.
 func TestPrint_ValueFollowsQueryDocumentKeys(t *testing.T) {
 	value, err := parser.ParseValue(parser.ParseParams{Source: `[1, {a: [2]}]`})
 	if err != nil {
@@ -112,7 +123,7 @@ func TestPrint_ValueFollowsQueryDocumentKeys(t *testing.T) {
 	}
 	delete(visitor.QueryDocumentKeys, kinds.IntValue)
 	got, want = Print(value), reducerPrint(value)
-	visitor.QueryDocumentKeys[kinds.IntValue] = initialValueKeys[kinds.IntValue]
+	visitor.QueryDocumentKeys[kinds.IntValue] = []string{}
 	if got != want {
 		t.Errorf("without IntValue keys: got %#v, want %#v", got, want)
 	}

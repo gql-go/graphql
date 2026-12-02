@@ -1061,36 +1061,33 @@ func writeValue(b *strings.Builder, value ast.Value) bool {
 	return true
 }
 
-// valueKinds are the kinds the value path prints.
-var valueKinds = []string{
-	kinds.Name, kinds.Variable, kinds.IntValue, kinds.FloatValue, kinds.StringValue,
-	kinds.BooleanValue, kinds.NullValue, kinds.EnumValue, kinds.ListValue,
-	kinds.ObjectValue, kinds.ObjectField,
-}
-
-// initialValueKeys holds visitor.QueryDocumentKeys for valueKinds as the
-// visitor package defines them. The reducer only sees the children those keys
-// list, so the value path applies only while an application has not changed
-// them.
-var initialValueKeys = valueKeys()
-
-func valueKeys() map[string][]string {
-	keys := make(map[string][]string, len(valueKinds))
-	for _, kind := range valueKinds {
-		keys[kind] = append([]string(nil), visitor.QueryDocumentKeys[kind]...)
-	}
-	return keys
+// valueKeys are the children visitor.QueryDocumentKeys lists for the kinds
+// the value path prints, as the visitor package defines them. The reducer
+// only sees the children those keys list, so the value path applies only
+// while the map still holds these. They are fixed here rather than read when
+// the printer initializes, since another package may change the map first.
+var valueKeys = map[string][]string{
+	kinds.Name:         {},
+	kinds.Variable:     {"Name"},
+	kinds.IntValue:     {},
+	kinds.FloatValue:   {},
+	kinds.StringValue:  {},
+	kinds.BooleanValue: {},
+	kinds.NullValue:    {},
+	kinds.EnumValue:    {},
+	kinds.ListValue:    {"Values"},
+	kinds.ObjectValue:  {"Fields"},
+	kinds.ObjectField:  {"Name", "Value"},
 }
 
 func valueKeysUnchanged() bool {
-	for _, kind := range valueKinds {
+	for kind, expected := range valueKeys {
 		current, ok := visitor.QueryDocumentKeys[kind]
-		initial := initialValueKeys[kind]
-		if !ok || len(current) != len(initial) {
+		if !ok || len(current) != len(expected) {
 			return false
 		}
 		for i := range current {
-			if current[i] != initial[i] {
+			if current[i] != expected[i] {
 				return false
 			}
 		}
