@@ -581,6 +581,18 @@ func TestSourceAs(t *testing.T) {
 		t.Errorf("interface not implemented: got %v", got)
 	}
 
+	if got, err := graphql.SourceAs[*sourceBook](graphql.ResolveParams{Source: (*sourceBook)(nil)}); got != nil ||
+		err == nil || err.Error() != "graphql: source is a nil *graphql_test.sourceBook, want *graphql_test.sourceBook" {
+		t.Errorf("nil pointer as pointer: %v, %v", got, err)
+	}
+	type bookPointer *sourceBook
+	if got, err := graphql.SourceAs[bookPointer](graphql.ResolveParams{Source: *book}); err != nil || got == nil || *got != *book {
+		t.Errorf("value as a named pointer type: %v, %v", got, err)
+	}
+	if got, err := graphql.SourceAs[bookPointer](graphql.ResolveParams{Source: book}); err == nil {
+		t.Errorf("pointer as a named pointer type: got %v, want an error", got)
+	}
+
 	failures := []struct {
 		name   string
 		source interface{}
@@ -588,12 +600,187 @@ func TestSourceAs(t *testing.T) {
 	}{
 		{"nil", nil, "graphql: source is nil, want graphql_test.sourceBook"},
 		{"other type", "text", "graphql: source is string, want graphql_test.sourceBook"},
-		{"nil pointer", (*sourceBook)(nil), "graphql: source is *graphql_test.sourceBook, want graphql_test.sourceBook"},
+		{"nil pointer", (*sourceBook)(nil), "graphql: source is a nil *graphql_test.sourceBook, want graphql_test.sourceBook"},
 	}
 	for _, tt := range failures {
 		got, err := graphql.SourceAs[sourceBook](graphql.ResolveParams{Source: tt.source})
 		if err == nil || err.Error() != tt.want || got != (sourceBook{}) {
 			t.Errorf("%s: got %v, %v; want %q", tt.name, got, err, tt.want)
 		}
+	}
+}
+
+func TestArgsAs_AmbiguousName(t *testing.T) {
+	type args struct{ Name string }
+	_, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"name": "a", "NAME": "b"}))
+	want := "graphql: field Name matches more than one name in the arguments; give it a graphql tag"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+
+	type nested struct {
+		Input args `graphql:"input"`
+	}
+	_, err = graphql.ArgsAs[nested](decodeParams(map[string]interface{}{
+		"input": map[string]interface{}{"name": "a", "NAME": "b"},
+	}))
+	want = `graphql: field Name matches more than one name in "input"; give it a graphql tag`
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"name": "a", "NAME": "b", "Name": "exact"}))
+	if err != nil || got.Name != "exact" {
+		t.Errorf("exact key: got %+v, %v", got, err)
+	}
+}
+
+type decodeUntaggedPatch struct {
+	Title graphql.Optional[string]
+	Notes graphql.Optional[string]
+	Extra struct {
+		Code graphql.Optional[string]
+	}
+}
+
+type decodeUntaggedArgs struct {
+	Comment graphql.Optional[string]
+	Exact   graphql.Optional[string]
+	Patch   decodeUntaggedPatch
+	Patches []decodeUntaggedPatch
+	Tags    []string
+	Scalar  struct{ Name string }
+}
+
+// Legacy coercion drops an explicit null from Args, so the name of a field
+// without a tag has to come from the schema.
+func TestArgsAs_UntaggedOptionalInExecution(t *testing.T) {
+	extra := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Extra",
+		Fields: graphql.InputObjectConfigFieldMap{"code": &graphql.InputObjectFieldConfig{Type: graphql.String}},
+	})
+	patch := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "Patch",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"title": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"notes": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"extra": &graphql.InputObjectFieldConfig{Type: extra},
+		},
+	})
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		var seen decodeUntaggedArgs
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Coercion: graphql.CoercionConfig{Mode: mode},
+			Query: graphql.NewObject(graphql.ObjectConfig{
+				Name: "Query",
+				Fields: graphql.Fields{
+					"update": &graphql.Field{
+						Type: graphql.Boolean,
+						Args: graphql.FieldConfigArgument{
+							"comment": &graphql.ArgumentConfig{Type: graphql.String},
+							"Exact":   &graphql.ArgumentConfig{Type: graphql.String},
+							"exact":   &graphql.ArgumentConfig{Type: graphql.String},
+							"patch":   &graphql.ArgumentConfig{Type: graphql.NewNonNull(patch)},
+							"patches": &graphql.ArgumentConfig{Type: graphql.NewList(graphql.NewNonNull(patch))},
+							"tags":    &graphql.ArgumentConfig{Type: graphql.NewList(graphql.String)},
+							"scalar":  &graphql.ArgumentConfig{Type: graphql.String},
+						},
+						Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+							args, err := graphql.ArgsAs[decodeUntaggedArgs](p)
+							seen = args
+							return err == nil, err
+						},
+					},
+				},
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.Do(graphql.Params{
+			Schema: schema,
+			RequestString: `{
+				update(
+					comment: null
+					Exact: null
+					exact: "other"
+					patch: {title: null, notes: "n", extra: {code: null}}
+					patches: [{title: null}]
+					tags: ["a"]
+				)
+			}`,
+		})
+		if len(result.Errors) > 0 {
+			t.Fatalf("mode %v: %v", mode, result.Errors)
+		}
+		states := map[string][2]graphql.ArgumentState{
+			"comment":          {seen.Comment.State(), graphql.ArgumentNull},
+			"Exact":            {seen.Exact.State(), graphql.ArgumentNull},
+			"patch.title":      {seen.Patch.Title.State(), graphql.ArgumentNull},
+			"patch.notes":      {seen.Patch.Notes.State(), graphql.ArgumentSet},
+			"patch.extra.code": {seen.Patch.Extra.Code.State(), graphql.ArgumentNull},
+			"patches[0].title": {seen.Patches[0].Title.State(), graphql.ArgumentNull},
+			"patches[0].notes": {seen.Patches[0].Notes.State(), graphql.ArgumentOmitted},
+		}
+		for path, state := range states {
+			if state[0] != state[1] {
+				t.Errorf("mode %v: %s is %v, want %v", mode, path, state[0], state[1])
+			}
+		}
+		if len(seen.Tags) != 1 || seen.Tags[0] != "a" || seen.Scalar.Name != "" {
+			t.Errorf("mode %v: got %+v", mode, seen)
+		}
+	}
+}
+
+// A struct that does not follow the schema falls back to the keys of Args.
+func TestArgsAs_UntaggedOffSchema(t *testing.T) {
+	type inner struct{ Name string }
+	type args struct {
+		Scalar inner
+		Tags   []inner
+		List   struct{ Inner inner }
+		Item   struct{ Inner inner }
+	}
+	var seen args
+	item := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Item",
+		Fields: graphql.InputObjectConfigFieldMap{"other": &graphql.InputObjectFieldConfig{Type: graphql.String}},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": &graphql.Field{
+					Type: graphql.Boolean,
+					Args: graphql.FieldConfigArgument{
+						"scalar": &graphql.ArgumentConfig{Type: graphql.String},
+						"tags":   &graphql.ArgumentConfig{Type: graphql.String},
+						"list":   &graphql.ArgumentConfig{Type: graphql.NewList(item)},
+						"item":   &graphql.ArgumentConfig{Type: item},
+					},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						p.Args = map[string]interface{}{
+							"scalar": map[string]interface{}{"name": "s"},
+							"tags":   []interface{}{map[string]interface{}{"name": "t"}},
+							"list":   map[string]interface{}{"inner": map[string]interface{}{"name": "l"}},
+							"item":   map[string]interface{}{"inner": map[string]interface{}{"name": "i"}},
+						}
+						args, err := graphql.ArgsAs[args](p)
+						seen = args
+						return err == nil, err
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if seen.Scalar.Name != "s" || len(seen.Tags) != 1 || seen.Tags[0].Name != "t" || seen.List.Inner.Name != "l" || seen.Item.Inner.Name != "i" {
+		t.Errorf("got %+v", seen)
 	}
 }

@@ -72,10 +72,11 @@ var optionalTargetType = reflect.TypeFor[optionalTarget]()
 // "-" skips the field, and the fields of embedded structs are decoded as
 // fields of T. Input objects decode into structs and lists into slices.
 //
-// An argument that is omitted or null leaves its field at the zero value; use
-// a pointer or an Optional to tell them from a value. Arguments without a
-// field are ignored. It returns an error when T is not a struct, when two
-// fields match the same argument, or when a value does not fit its field.
+// An argument that Args does not hold, or holds as nil, leaves its field at
+// the zero value; use a pointer or an Optional to tell that from a value.
+// Arguments without a field are ignored. It returns an error when T is not a
+// struct, when two fields match the same argument, when a field name matches
+// more than one argument, or when a value does not fit its field.
 func ArgsAs[T any](p ResolveParams) (T, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
@@ -92,24 +93,29 @@ func ArgsAs[T any](p ResolveParams) (T, error) {
 
 // SourceAs returns the source of p as a T. A source that is a pointer to T is
 // dereferenced, and a T is given as a pointer to a copy when T is a pointer
-// type. It returns an error when the source is nil or has another type.
+// type. It returns an error when the source is nil, is a nil pointer or has
+// another type.
 func SourceAs[T any](p ResolveParams) (T, error) {
-	if source, ok := p.Source.(T); ok {
-		return source, nil
-	}
 	var zero T
-	if p.Source == nil {
-		return zero, fmt.Errorf("graphql: source is nil, want %v", reflect.TypeFor[T]())
-	}
 	want := reflect.TypeFor[T]()
+	if p.Source == nil {
+		return zero, fmt.Errorf("graphql: source is nil, want %v", want)
+	}
 	source := reflect.ValueOf(p.Source)
+	if source.Kind() == reflect.Pointer && source.IsNil() {
+		return zero, fmt.Errorf("graphql: source is a nil %v, want %v", source.Type(), want)
+	}
+	if typed, ok := p.Source.(T); ok {
+		return typed, nil
+	}
 	switch {
-	case source.Kind() == reflect.Pointer && !source.IsNil() && source.Type().Elem() == want:
+	case source.Kind() == reflect.Pointer && source.Type().Elem() == want:
 		return source.Elem().Interface().(T), nil
 	case want.Kind() == reflect.Pointer && source.Type() == want.Elem():
 		ptr := reflect.New(source.Type())
 		ptr.Elem().Set(source)
-		return ptr.Interface().(T), nil
+		// Convert, since T may be a named pointer type.
+		return ptr.Convert(want).Interface().(T), nil
 	}
 	return zero, fmt.Errorf("graphql: source is %v, want %v", source.Type(), want)
 }
@@ -206,21 +212,6 @@ func (s *argStruct) duplicate(t reflect.Type) error {
 	return nil
 }
 
-// lookup returns the value for a field in values, and whether it is present.
-func (f argField) lookup(values map[string]interface{}) (string, interface{}, bool) {
-	if value, ok := values[f.name]; ok {
-		return f.name, value, true
-	}
-	if f.fold {
-		for key, value := range values {
-			if strings.EqualFold(key, f.name) {
-				return key, value, true
-			}
-		}
-	}
-	return f.name, nil, false
-}
-
 // argDecoder decodes the arguments of one field; path is the position of the
 // value being decoded.
 type argDecoder struct {
@@ -234,13 +225,16 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 		return info.err
 	}
 	for _, field := range info.fields {
-		name, value, present := field.lookup(values)
+		name, err := d.argName(field, values)
+		if err != nil {
+			return err
+		}
+		value, present := values[name]
 		target, isOptional := fieldTarget(dst, field.index, present)
 		if !present && !isOptional {
 			continue
 		}
 		d.path = append(d.path, name)
-		var err error
 		if isOptional {
 			err = d.decodeOptional(target, value)
 		} else {
@@ -252,6 +246,100 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 		}
 	}
 	return nil
+}
+
+// argName returns the name of the argument or input field that a struct
+// field takes. A field without a tag takes the name that matches its own
+// without regard to case: one that the schema declares at the position being
+// decoded or, outside execution, a key of values.
+func (d *argDecoder) argName(field argField, values map[string]interface{}) (string, error) {
+	if !field.fold {
+		return field.name, nil
+	}
+	if _, ok := values[field.name]; ok {
+		return field.name, nil
+	}
+	name, matches, exact := field.name, 0, false
+	match := func(candidate string) {
+		switch {
+		case candidate == field.name:
+			name, matches, exact = candidate, 1, true
+		case !exact && strings.EqualFold(candidate, field.name):
+			name = candidate
+			matches++
+		}
+	}
+	// Args that do not follow the schema, as a test may build, are matched by
+	// their own keys.
+	if !d.declaredNames(match) || matches == 0 {
+		for key := range values {
+			match(key)
+		}
+	}
+	if matches > 1 {
+		at := "the arguments"
+		if len(d.path) > 0 {
+			at = strconv.Quote(argPathString(d.path))
+		}
+		return "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
+	}
+	return name, nil
+}
+
+// declaredNames calls yield with the names that the schema declares at the
+// position being decoded: the arguments of the field, or the fields of an
+// input object. It reports false when the schema does not tell, as on a
+// ResolveParams built outside execution.
+func (d *argDecoder) declaredNames(yield func(name string)) bool {
+	def := d.params.Info.FieldDefinition()
+	if def == nil {
+		return false
+	}
+	if len(d.path) == 0 {
+		for _, arg := range def.Args {
+			yield(arg.PrivateName)
+		}
+		return true
+	}
+	var declared Type
+	for _, arg := range def.Args {
+		if arg.PrivateName == d.path[0] {
+			declared = arg.Type
+		}
+	}
+	for _, key := range d.path[1:] {
+		switch t := nullableType(declared).(type) {
+		case *List:
+			if _, isIndex := key.(int); !isIndex {
+				return false
+			}
+			declared = t.OfType
+		case *InputObject:
+			name, _ := key.(string)
+			field := t.Fields()[name]
+			if field == nil {
+				return false
+			}
+			declared = field.Type
+		default:
+			return false
+		}
+	}
+	object, ok := nullableType(declared).(*InputObject)
+	if !ok {
+		return false
+	}
+	for name := range object.Fields() {
+		yield(name)
+	}
+	return true
+}
+
+func nullableType(t Type) Type {
+	if nonNull, ok := t.(*NonNull); ok {
+		return nonNull.OfType
+	}
+	return t
 }
 
 // fieldTarget returns the field at index, allocating embedded pointers on the

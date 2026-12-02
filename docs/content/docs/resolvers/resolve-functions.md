@@ -76,21 +76,24 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   tag, else the one that matches its name without regard to case, which are the
   names the default resolver reads, so one struct can serve as input and as
   output. A tag of `-` skips the field, and the fields of embedded structs
-  count as fields of the struct.
+  count as fields of the struct. A field without a tag whose name matches more
+  than one argument, such as `id` and `ID`, is an error; give it a tag.
 - An input object decodes into a nested struct, and a list into a slice.
 - A value is converted to the field's type when it fits: an `Int` argument
   fills an `int64` or a `uint8`, a `String` or an enum value fills a named
   string type. A number that overflows, or a value of another kind, is an
   error that names the value, such as `graphql: cannot decode argument
   "input.items[1].quantity": string does not fit int`.
-- An argument without a field is ignored. An argument that is omitted or
-  `null` leaves its field at the zero value; use a pointer when `nil` should
-  mean "no value", or `graphql.Optional[T]` to tell `null` from omitted, as in
+- An argument without a field is ignored. An argument that `p.Args` does not
+  hold, or holds as `nil`, leaves its field at the zero value: an omitted
+  argument with a `DefaultValue` fills the field with the default. Use a
+  pointer when `nil` should mean "no value", or `graphql.Optional[T]` to tell
+  `null` from omitted, as in
   [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
 
 `SourceAs` returns `p.Source` as the type asked for, and an error instead of a
-panic when it is something else. It accepts a `*Book` where a `Book` is asked
-for, and the other way around.
+panic when it is something else, `nil` or a nil pointer. It accepts a `*Book`
+where a `Book` is asked for, and the other way around.
 
 Both work on a `ResolveParams` built by hand, so resolvers that use them are
 tested like any other; see [Testing resolvers](#testing-resolvers).
