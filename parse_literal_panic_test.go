@@ -113,6 +113,23 @@ func TestParseLiteralPanic_ExecuteUnvalidated(t *testing.T) {
 	}
 }
 
+func TestParseLiteralPanic_ExecuteUnvalidatedVariableDefault(t *testing.T) {
+	schema := panickingLiteralSchema(t, "boom")
+	query := `query ($v: Boom = "x") { f(b: $v) ok }`
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+	checkSingleError(t, query, result.Errors, "boom")
+	if path := result.Errors[0].Path; path != nil {
+		t.Errorf("error path = %v, want none", path)
+	}
+	if result.Data != nil {
+		t.Errorf("data = %v, want nil", result.Data)
+	}
+}
+
 func checkSingleError(t *testing.T, name string, errs []gqlerrors.FormattedError, want string) {
 	t.Helper()
 	if len(errs) != 1 {
