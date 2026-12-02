@@ -9,7 +9,7 @@ import (
 )
 
 // Optional is an argument or input field that keeps whether the operation
-// gave it, gave it as null or left it out. DecodeArgs fills it; the zero value
+// gave it, gave it as null or left it out. ArgsAs fills it; the zero value
 // is omitted.
 type Optional[T any] struct {
 	value T
@@ -66,7 +66,7 @@ type optionalTarget interface {
 
 var optionalTargetType = reflect.TypeFor[optionalTarget]()
 
-// DecodeArgs decodes the arguments of p into a T, which must be a struct. A
+// ArgsAs decodes the arguments of p into a T, which must be a struct. A
 // struct field takes the argument named by its graphql tag, else by its json
 // tag, else the one that matches its name without regard to case; a tag of
 // "-" skips the field, and the fields of embedded structs are decoded as
@@ -76,11 +76,11 @@ var optionalTargetType = reflect.TypeFor[optionalTarget]()
 // a pointer or an Optional to tell them from a value. Arguments without a
 // field are ignored. It returns an error when T is not a struct, when two
 // fields match the same argument, or when a value does not fit its field.
-func DecodeArgs[T any](p ResolveParams) (T, error) {
+func ArgsAs[T any](p ResolveParams) (T, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
 	if value.Kind() != reflect.Struct {
-		return target, fmt.Errorf("graphql: DecodeArgs needs a struct type, got %v", value.Type())
+		return target, fmt.Errorf("graphql: ArgsAs needs a struct type, got %v", value.Type())
 	}
 	d := argDecoder{params: p}
 	if err := d.decodeStruct(value, p.Args); err != nil {

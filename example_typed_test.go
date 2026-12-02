@@ -27,7 +27,7 @@ type exampleUpdateArgs struct {
 
 // A partial update changes only the fields the client sent: title is set,
 // subtitle is cleared with an explicit null, and pages is left out.
-func ExampleDecodeArgs() {
+func ExampleArgsAs() {
 	subtitle := "A Novel"
 	books := map[string]*exampleBook{
 		"1": {ID: "1", Title: "Dune", Subtitle: &subtitle, Pages: 412},
@@ -57,7 +57,7 @@ func ExampleDecodeArgs() {
 			"patch": &graphql.ArgumentConfig{Type: graphql.NewNonNull(patchType)},
 		},
 		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-			args, err := graphql.DecodeArgs[exampleUpdateArgs](p)
+			args, err := graphql.ArgsAs[exampleUpdateArgs](p)
 			if err != nil {
 				return nil, err
 			}

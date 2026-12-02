@@ -80,7 +80,7 @@ the map. The specification keeps both as `null`. `p.ArgumentState("input",
 option keeps the `null` in the map (`v0.12.0`); see
 [Null and omitted arguments]({{< relref "objects-and-fields.md#null-and-omitted-arguments" >}}).
 
-Reading many fields from the map is tedious. `graphql.DecodeArgs` (`v0.14.0`)
+Reading many fields from the map is tedious. `graphql.ArgsAs` (`v0.14.0`)
 decodes the arguments of a field into a struct, input objects included:
 
 ```go
@@ -95,7 +95,7 @@ type AddBookArgs struct {
 	Input AddBookInput `json:"input"`
 }
 
-args, err := graphql.DecodeArgs[AddBookArgs](p)
+args, err := graphql.ArgsAs[AddBookArgs](p)
 ```
 
 When the struct does not match the schema, the error names the value, such as
@@ -275,7 +275,7 @@ func newSchema() (graphql.Schema, error) {
 					"input": &graphql.ArgumentConfig{Type: graphql.NewNonNull(addBookInputType)},
 				},
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					args, err := graphql.DecodeArgs[AddBookArgs](p)
+					args, err := graphql.ArgsAs[AddBookArgs](p)
 					if err != nil {
 						return nil, err
 					}

@@ -156,7 +156,7 @@ This is what an update needs to tell "clear the description", `{description:
 null}`, from "leave it as it is", no `description`:
 `p.ArgumentState("input", "description")`.
 
-A struct decoded with `graphql.DecodeArgs` (`v0.14.0`) carries the same answer
+A struct decoded with `graphql.ArgsAs` (`v0.14.0`) carries the same answer
 in fields of type `graphql.Optional[T]`, which hold the state next to the value:
 
 ```go
@@ -168,7 +168,7 @@ type UpdateBookArgs struct {
 	} `graphql:"input"`
 }
 
-args, err := graphql.DecodeArgs[UpdateBookArgs](p)
+args, err := graphql.ArgsAs[UpdateBookArgs](p)
 if err != nil {
 	return nil, err
 }

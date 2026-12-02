@@ -41,7 +41,7 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 
 ## Typed arguments and sources
 
-`graphql.DecodeArgs` and `graphql.SourceAs` (`v0.14.0`) replace the type
+`graphql.ArgsAs` and `graphql.SourceAs` (`v0.14.0`) replace the type
 assertions on `p.Args` and `p.Source` with a struct and an error:
 
 ```go
@@ -50,7 +50,7 @@ type BookArgs struct {
 }
 
 func resolveBook(p graphql.ResolveParams) (interface{}, error) {
-	args, err := graphql.DecodeArgs[BookArgs](p)
+	args, err := graphql.ArgsAs[BookArgs](p)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 }
 ```
 
-`DecodeArgs` fills a struct from `p.Args`:
+`ArgsAs` fills a struct from `p.Args`:
 
 - A field takes the argument named by its `graphql` tag, else by its `json`
   tag, else the one that matches its name without regard to case, which are the
