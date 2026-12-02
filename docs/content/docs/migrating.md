@@ -121,6 +121,10 @@ option, because no valid result changes:
 - The `null` literal is accepted, as in the specification, instead of being a
   syntax error. Unless `Coercion` is enabled, an explicit `null` reaches the
   resolver as an omitted value does (`v0.12.0`).
+- An object type added with `Schema.AppendType` is a possible type of its
+  interfaces even when an interface was already checked before the call.
+  Before, such a value could fail with `Runtime Object type "X" is not a
+  possible type for "Y".` (`v0.13.1`).
 
 ## Security fixes that change behaviour
 

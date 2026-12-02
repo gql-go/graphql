@@ -52,7 +52,10 @@ type Schema struct {
 	mutationType     *Object
 	subscriptionType *Object
 	implementations  map[string][]*Object
-	possibleTypeMap  map[string]map[string]bool
+	// possibleTypeMap holds the names of the possible types of each abstract
+	// type in the schema. NewSchema and AddImplementation replace it and
+	// nothing writes to it afterwards, so concurrent executions can read it.
+	possibleTypeMap map[string]map[string]bool
 	extensions       []Extension
 	// options holds the opt-in settings behind one pointer, so that Schema,
 	// which ResolveInfo embeds by value, stays small.
@@ -166,6 +169,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			}
 		}
 	}
+	schema.possibleTypeMap = buildPossibleTypeMap(&schema)
 
 	// Enforce correct interface implementations
 	for _, ttype := range schema.typeMap {
@@ -219,6 +223,7 @@ func (gq *Schema) AddImplementation() error {
 			}
 		}
 	}
+	gq.possibleTypeMap = buildPossibleTypeMap(gq)
 
 	// Enforce correct interface implementations
 	for _, ttype := range gq.typeMap {
@@ -295,25 +300,40 @@ func (gq *Schema) PossibleTypes(abstractType Abstract) []*Object {
 	return []*Object{}
 }
 func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bool {
-	possibleTypeMap := gq.possibleTypeMap
-	if possibleTypeMap == nil {
-		possibleTypeMap = map[string]map[string]bool{}
+	if names, ok := gq.possibleTypeMap[abstractType.Name()]; ok {
+		return names[possibleType.Name()]
 	}
-
-	if typeMap, ok := possibleTypeMap[abstractType.Name()]; !ok {
-		typeMap = map[string]bool{}
-		for _, possibleType := range gq.PossibleTypes(abstractType) {
-			typeMap[possibleType.Name()] = true
+	// An abstract type outside the schema, or a Schema not built by NewSchema:
+	// answer without caching, since the map must stay read-only.
+	for _, ttype := range gq.PossibleTypes(abstractType) {
+		if ttype.Name() == possibleType.Name() {
+			return true
 		}
-		possibleTypeMap[abstractType.Name()] = typeMap
-	}
-
-	gq.possibleTypeMap = possibleTypeMap
-	if typeMap, ok := possibleTypeMap[abstractType.Name()]; ok {
-		isPossible, _ := typeMap[possibleType.Name()]
-		return isPossible
 	}
 	return false
+}
+
+// buildPossibleTypeMap returns the possible type names of every abstract type
+// in the schema's type map.
+func buildPossibleTypeMap(gq *Schema) map[string]map[string]bool {
+	possibleTypeMap := map[string]map[string]bool{}
+	for _, ttype := range gq.typeMap {
+		var abstractType Abstract
+		switch ttype := ttype.(type) {
+		case *Union:
+			abstractType = ttype
+		case *Interface:
+			abstractType = ttype
+		default:
+			continue
+		}
+		names := map[string]bool{}
+		for _, possibleType := range gq.PossibleTypes(abstractType) {
+			names[possibleType.Name()] = true
+		}
+		possibleTypeMap[abstractType.Name()] = names
+	}
+	return possibleTypeMap
 }
 
 // AddExtensions can be used to add additional extensions to the schema
