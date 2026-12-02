@@ -44,13 +44,13 @@ func TestExecute_FragmentOnUnknownTypeIsSkipped(t *testing.T) {
 		query string
 		want  map[string]interface{}
 	}{
-		{`{ ... on Unknown { g } g }`, map[string]interface{}{"g": "g"}},
-		{`{ ...F g } fragment F on Unknown { g }`, map[string]interface{}{"g": "g"}},
-		{`{ dog { ... on Unknown { name } name } }`, map[string]interface{}{"dog": map[string]interface{}{"name": "rex"}}},
-		{`{ dog { ...F name } } fragment F on Unknown { name }`, map[string]interface{}{"dog": map[string]interface{}{"name": "rex"}}},
+		{`{ ... on Unknown { skipped: g } g }`, map[string]interface{}{"g": "g"}},
+		{`{ ...F g } fragment F on Unknown { skipped: g }`, map[string]interface{}{"g": "g"}},
+		{`{ dog { ... on Unknown { skipped: name } name } }`, map[string]interface{}{"dog": map[string]interface{}{"name": "rex"}}},
+		{`{ dog { ...F name } } fragment F on Unknown { skipped: name }`, map[string]interface{}{"dog": map[string]interface{}{"name": "rex"}}},
 		// Abstract fields plan their concrete selections at execution time.
-		{`{ pet { ... on Unknown { name } name } }`, map[string]interface{}{"pet": map[string]interface{}{"name": "rex"}}},
-		{`{ pet { ...F name } } fragment F on Unknown { name }`, map[string]interface{}{"pet": map[string]interface{}{"name": "rex"}}},
+		{`{ pet { ... on Unknown { skipped: name } name } }`, map[string]interface{}{"pet": map[string]interface{}{"name": "rex"}}},
+		{`{ pet { ...F name } } fragment F on Unknown { skipped: name }`, map[string]interface{}{"pet": map[string]interface{}{"name": "rex"}}},
 	}
 	for _, tc := range tests {
 		doc, err := parser.Parse(parser.ParseParams{Source: tc.query})
