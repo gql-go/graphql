@@ -496,7 +496,7 @@ func TestResolveInfo_MetadataShortcutsOutsideExecution(t *testing.T) {
 	})
 	union := graphql.NewUnion(graphql.UnionConfig{Name: "U", Types: []*graphql.Object{item}})
 
-	info := graphql.ResolveInfo{ParentType: node, FieldName: "id", ReturnType: graphql.NewList(item)}
+	info := graphql.ResolveInfo{ParentType: node, FieldName: "id", ReturnType: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(item)))}
 	if def := info.FieldDefinition(); def == nil || def.Name != "id" {
 		t.Errorf("interface parent: FieldDefinition = %v", def)
 	}
@@ -512,6 +512,9 @@ func TestResolveInfo_MetadataShortcutsOutsideExecution(t *testing.T) {
 		{ReturnType: (*graphql.Union)(nil)},
 		{ReturnType: (*graphql.Enum)(nil)},
 		{ReturnType: (*graphql.Scalar)(nil)},
+		{ReturnType: (*graphql.List)(nil)},
+		{ReturnType: (*graphql.NonNull)(nil)},
+		{ReturnType: graphql.NewList((*graphql.NonNull)(nil))},
 	}
 	for i, info := range empty {
 		if def := info.FieldDefinition(); def != nil {

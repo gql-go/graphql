@@ -651,7 +651,27 @@ func (info ResolveInfo) FieldMetadata() Metadata {
 // returns, unwrapping List and NonNull, or empty Metadata when ReturnType is
 // nil.
 func (info ResolveInfo) ReturnTypeMetadata() Metadata {
-	switch named := GetNamed(info.ReturnType).(type) {
+	// GetNamed would dereference a nil *List or *NonNull, which a ResolveInfo
+	// built outside execution may hold.
+	var named Type = info.ReturnType
+	for {
+		if list, ok := named.(*List); ok {
+			if list == nil {
+				return Metadata{}
+			}
+			named = list.OfType
+			continue
+		}
+		if nonNull, ok := named.(*NonNull); ok {
+			if nonNull == nil {
+				return Metadata{}
+			}
+			named = nonNull.OfType
+			continue
+		}
+		break
+	}
+	switch named := named.(type) {
 	case *Object:
 		if named != nil {
 			return named.Metadata()
