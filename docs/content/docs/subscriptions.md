@@ -148,9 +148,17 @@ ending the subscription of a client that falls behind, fit the same place.
 ## Ending a subscription
 
 Cancel the context to end a subscription. Once the context is done, the
-executor stops sending, closes the result channel and returns, whether or not
-anything still reads it (`v0.14.0`). A result computed around the cancellation
-may be dropped instead of delivered.
+executor no longer waits for a reader to take a result: it stops sending,
+closes the result channel and returns, whether or not anything still reads it
+(`v0.14.0`). Two things qualify this:
+
+- Cancellation competes with incoming events in the executor's `select`. While
+  a reader is still reading, events that were already waiting can still be
+  executed and delivered after the cancellation; once nothing reads, a result
+  computed around the cancellation is dropped instead.
+- The executor waits for your `Subscribe` function to return before it can
+  close the channel. A `Subscribe` function that blocks should watch
+  `p.Context` and return when it is done.
 
 Before `v0.14.0`, the executor sent each result without watching the context:
 if nothing read the channel after the context was done, the goroutine that
