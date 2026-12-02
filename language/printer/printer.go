@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/visitor"
 )
 
@@ -960,8 +961,174 @@ func Print(astNode ast.Node) (printed interface{}) {
 		}
 		return printed
 	}()
+	if value, ok := astNode.(ast.Value); ok {
+		if printedValue, ok := printValue(value); ok {
+			return printedValue
+		}
+	}
 	printed = visitor.Visit(astNode, &visitor.VisitorOptions{
 		LeaveKindMap: printDocASTReducer,
+		// The reducer does not read the ancestors.
+		ShareAncestors: true,
 	}, nil)
 	return printed
+}
+
+// printValue prints a value into one buffer, with the same output as the
+// reducer. The reducer builds each list or object from its children's
+// strings, which is quadratic in the depth of nested values; validation
+// prints values in its error messages. It returns false for a value it does
+// not handle, such as one with a nil name or without the Kind the reducer
+// dispatches on, so the reducer prints it.
+func printValue(value ast.Value) (string, bool) {
+	if !valueKeysUnchanged() {
+		return "", false
+	}
+	var b strings.Builder
+	if !writeValue(&b, value) {
+		return "", false
+	}
+	return b.String(), true
+}
+
+func writeValue(b *strings.Builder, value ast.Value) bool {
+	// kindOf is empty for value types this function does not handle, so the
+	// switch below covers every type that passes.
+	expected := kindOf(value)
+	if expected == "" {
+		return false
+	}
+	if rv := reflect.ValueOf(value); rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return false
+	}
+	if value.GetKind() != expected {
+		return false
+	}
+	switch v := value.(type) {
+	case *ast.Variable:
+		if v.Name == nil || v.Name.Kind != kinds.Name {
+			return false
+		}
+		b.WriteString("$")
+		b.WriteString(v.Name.Value)
+	case *ast.IntValue:
+		b.WriteString(v.Value)
+	case *ast.FloatValue:
+		b.WriteString(v.Value)
+	case *ast.StringValue:
+		b.WriteString(strconv.Quote(v.Value))
+	case *ast.BooleanValue:
+		b.WriteString(strconv.FormatBool(v.Value))
+	case *ast.NullValue:
+		b.WriteString("null")
+	case *ast.EnumValue:
+		b.WriteString(v.Value)
+	case *ast.ListValue:
+		b.WriteString("[")
+		first := true
+		for _, item := range v.Values {
+			// The reducer leaves out items that print as an empty string.
+			if printsEmpty(item) {
+				continue
+			}
+			if !first {
+				b.WriteString(", ")
+			}
+			first = false
+			if !writeValue(b, item) {
+				return false
+			}
+		}
+		b.WriteString("]")
+	case *ast.ObjectValue:
+		b.WriteString("{")
+		for i, field := range v.Fields {
+			if field == nil || field.Kind != kinds.ObjectField || field.Name == nil ||
+				field.Name.Kind != kinds.Name || field.Value == nil {
+				return false
+			}
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(field.Name.Value)
+			b.WriteString(": ")
+			if !writeValue(b, field.Value) {
+				return false
+			}
+		}
+		b.WriteString("}")
+	}
+	return true
+}
+
+// valueKeys are the children visitor.QueryDocumentKeys lists for the kinds
+// the value path prints, as the visitor package defines them. The reducer
+// only sees the children those keys list, so the value path applies only
+// while the map still holds these. They are fixed here rather than read when
+// the printer initializes, since another package may change the map first.
+var valueKeys = map[string][]string{
+	kinds.Name:         {},
+	kinds.Variable:     {"Name"},
+	kinds.IntValue:     {},
+	kinds.FloatValue:   {},
+	kinds.StringValue:  {},
+	kinds.BooleanValue: {},
+	kinds.NullValue:    {},
+	kinds.EnumValue:    {},
+	kinds.ListValue:    {"Values"},
+	kinds.ObjectValue:  {"Fields"},
+	kinds.ObjectField:  {"Name", "Value"},
+}
+
+func valueKeysUnchanged() bool {
+	for kind, expected := range valueKeys {
+		current, ok := visitor.QueryDocumentKeys[kind]
+		if !ok || len(current) != len(expected) {
+			return false
+		}
+		for i := range current {
+			if current[i] != expected[i] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// kindOf returns the Kind the reducer expects for a value node.
+func kindOf(value ast.Value) string {
+	switch value.(type) {
+	case *ast.Variable:
+		return kinds.Variable
+	case *ast.IntValue:
+		return kinds.IntValue
+	case *ast.FloatValue:
+		return kinds.FloatValue
+	case *ast.StringValue:
+		return kinds.StringValue
+	case *ast.BooleanValue:
+		return kinds.BooleanValue
+	case *ast.NullValue:
+		return kinds.NullValue
+	case *ast.EnumValue:
+		return kinds.EnumValue
+	case *ast.ListValue:
+		return kinds.ListValue
+	case *ast.ObjectValue:
+		return kinds.ObjectValue
+	}
+	return ""
+}
+
+// printsEmpty reports whether the reducer prints item as an empty string.
+func printsEmpty(item ast.Value) bool {
+	switch v := item.(type) {
+	case *ast.IntValue:
+		return v != nil && v.Kind == kinds.IntValue && v.Value == ""
+	case *ast.FloatValue:
+		return v != nil && v.Kind == kinds.FloatValue && v.Value == ""
+	case *ast.EnumValue:
+		return v != nil && v.Kind == kinds.EnumValue && v.Value == ""
+	}
+	return false
 }

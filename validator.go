@@ -1,6 +1,8 @@
 package graphql
 
 import (
+	"reflect"
+
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
@@ -27,8 +29,14 @@ type ValidationResult struct {
  */
 
 func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn) (vr ValidationResult) {
+	// The library's rules read the ancestors only during their visit
+	// functions, so they can share the visitor's stack instead of a copy per
+	// node. Rules from the caller, including any an application put in
+	// SpecifiedRules, keep their own copies.
+	shareAncestors := false
 	if len(rules) == 0 {
 		rules = SpecifiedRules
+		shareAncestors = onlyLibraryRules(rules)
 	}
 
 	if schema == nil {
@@ -43,7 +51,7 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
 		Schema: schema,
 	})
-	vr.Errors = VisitUsingRules(schema, typeInfo, astDoc, rules)
+	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, shareAncestors)
 	if len(vr.Errors) == 0 {
 		vr.IsValid = true
 	}
@@ -57,7 +65,33 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 // Had to expose it to unit test experimental customizable validation feature,
 // but not meant for public consumption
 func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn) []gqlerrors.FormattedError {
+	return visitUsingRules(schema, typeInfo, astDoc, rules, false)
+}
 
+// libraryRules holds the code pointers of the rules SpecifiedRules starts
+// with, so that onlyLibraryRules can tell them from rules an application
+// added to or replaced in the exported slice.
+var libraryRules = rulePointers(SpecifiedRules)
+
+func rulePointers(rules []ValidationRuleFn) map[uintptr]bool {
+	pointers := make(map[uintptr]bool, len(rules))
+	for _, rule := range rules {
+		pointers[reflect.ValueOf(rule).Pointer()] = true
+	}
+	return pointers
+}
+
+// onlyLibraryRules reports whether every rule is one this package defines.
+func onlyLibraryRules(rules []ValidationRuleFn) bool {
+	for _, rule := range rules {
+		if rule == nil || !libraryRules[reflect.ValueOf(rule).Pointer()] {
+			return false
+		}
+	}
+	return true
+}
+
+func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, shareAncestors bool) []gqlerrors.FormattedError {
 	context := NewValidationContext(schema, astDoc, typeInfo)
 	visitors := []*visitor.VisitorOptions{}
 
@@ -67,7 +101,9 @@ func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 	}
 
 	// Visit the whole document with each instance of all provided rules.
-	visitor.Visit(astDoc, visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...)), nil)
+	opts := visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...))
+	opts.ShareAncestors = shareAncestors
+	visitor.Visit(astDoc, opts, nil)
 	return context.Errors()
 }
 
@@ -228,7 +264,7 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 		Schema: ctx.schema,
 	})
 
-	visitor.Visit(node, visitor.VisitWithTypeInfo(typeInfo, &visitor.VisitorOptions{
+	opts := visitor.VisitWithTypeInfo(typeInfo, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.VariableDefinition: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -247,7 +283,10 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 				},
 			},
 		},
-	}), nil)
+	})
+	// These visit functions do not read the ancestors.
+	opts.ShareAncestors = true
+	visitor.Visit(node, opts, nil)
 
 	ctx.variableUsages[node] = usages
 	return usages
