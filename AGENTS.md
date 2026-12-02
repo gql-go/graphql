@@ -203,6 +203,13 @@ how to use the library and link there instead of repeating signatures.
   `docs:`, `test:`, `refactor:`, `perf:`, `ci:`, `chore:`. Keep the subject
   short and imperative. Breaking changes (`!`) are not accepted; see rule 1.
 - Keep pull requests small and focused on one change.
+- Open pull requests from a fork with **Allow edits by maintainers** ticked.
+  Maintainers can then bring the branch up to date with `master`, which
+  branch protection requires before merging, and push small fixes such as a
+  missing test case, a guide update or a wording change, instead of asking
+  for another round. They describe what they pushed in a comment. Branches in
+  an organization's fork cannot allow these edits; open the pull request from
+  a personal fork instead.
 - Contributions made with AI tools are welcome. The author is responsible for
   understanding, testing and defending every line, and ticks the AI-assistance
   box in the pull request template when the tool wrote a substantial part of
