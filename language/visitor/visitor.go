@@ -176,6 +176,13 @@ type VisitorOptions struct {
 
 	EnterKindMap map[string]VisitFunc // 4) Parallel visitors for entering and leaving nodes of a specific kind
 	LeaveKindMap map[string]VisitFunc // 4) Parallel visitors for entering and leaving nodes of a specific kind
+
+	// ShareAncestors makes VisitFuncParams.Ancestors a view of the visitor's
+	// stack instead of a copy for each call, which keeps visiting linear in
+	// the depth of the document. The view is valid only during the call: a
+	// visit function must not keep it or write to it. By default each call
+	// gets its own copy.
+	ShareAncestors bool
 }
 
 func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{} {
@@ -330,9 +337,14 @@ Loop:
 
 			visitFn := GetVisitFn(visitorOpts, kind, isLeaving)
 			if visitFn != nil {
-				// The capacity is capped so that an append in the visit
-				// function cannot overwrite the stack.
-				ancestorsView := ancestorsConcrete[:len(ancestorsConcrete):len(ancestorsConcrete)]
+				var ancestorsView []ast.Node
+				if visitorOpts.ShareAncestors {
+					// The capacity is capped so that an append in the visit
+					// function cannot overwrite the stack.
+					ancestorsView = ancestorsConcrete[:len(ancestorsConcrete):len(ancestorsConcrete)]
+				} else {
+					ancestorsView = append([]ast.Node{}, ancestorsConcrete...)
+				}
 				p := VisitFuncParams{
 					Node:      node,
 					Key:       key,

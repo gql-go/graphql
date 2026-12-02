@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/visitor"
 )
@@ -72,6 +73,8 @@ func TestPrint_ValueMatchesReducer(t *testing.T) {
 		ast.NewObjectValue(&ast.ObjectValue{Fields: []*ast.ObjectField{field(name("a"), &ast.IntValue{Value: "1"})}}),
 		otherValue{},
 		ast.NewListValue(&ast.ListValue{Values: []ast.Value{otherValue{}}}),
+		// An empty value whose Kind is another node's prints by that Kind.
+		ast.NewListValue(&ast.ListValue{Values: []ast.Value{&ast.IntValue{Kind: kinds.NullValue}, &ast.FloatValue{Kind: kinds.NullValue}, &ast.EnumValue{Kind: kinds.NullValue}}}),
 	}
 	for i, value := range handBuilt {
 		if got, want := Print(value), reducerPrint(value); got != want {

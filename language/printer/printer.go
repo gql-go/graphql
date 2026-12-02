@@ -968,6 +968,8 @@ func Print(astNode ast.Node) (printed interface{}) {
 	}
 	printed = visitor.Visit(astNode, &visitor.VisitorOptions{
 		LeaveKindMap: printDocASTReducer,
+		// The reducer does not read the ancestors.
+		ShareAncestors: true,
 	}, nil)
 	return printed
 }
@@ -1085,11 +1087,11 @@ func kindOf(value ast.Value) string {
 func printsEmpty(item ast.Value) bool {
 	switch v := item.(type) {
 	case *ast.IntValue:
-		return v != nil && v.Value == ""
+		return v != nil && v.Kind == kinds.IntValue && v.Value == ""
 	case *ast.FloatValue:
-		return v != nil && v.Value == ""
+		return v != nil && v.Kind == kinds.FloatValue && v.Value == ""
 	case *ast.EnumValue:
-		return v != nil && v.Value == ""
+		return v != nil && v.Kind == kinds.EnumValue && v.Value == ""
 	}
 	return false
 }

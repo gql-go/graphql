@@ -72,8 +72,41 @@ func TestVisit_Ancestors(t *testing.T) {
 	}
 }
 
+// By default each visit function gets its own copy of the ancestors, which it
+// may keep and change without affecting later calls.
+func TestVisit_AncestorsAreCopiesByDefault(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: [[1], [2]]) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []ast.Node
+	var keptKinds []string
+	var second []string
+	visitor.Visit(doc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.IntValue: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if kept == nil {
+					kept = p.Ancestors
+					keptKinds = ancestorKinds(kept)
+					kept[len(kept)-1] = nil
+					return visitor.ActionNoChange, nil
+				}
+				second = ancestorKinds(p.Ancestors)
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}, nil)
+	keptKinds[len(keptKinds)-1] = "nil"
+	if !reflect.DeepEqual(ancestorKinds(kept), keptKinds) {
+		t.Errorf("kept ancestors changed during the visit: %v, want %v", ancestorKinds(kept), keptKinds)
+	}
+	if len(second) == 0 || second[len(second)-1] == "nil" {
+		t.Errorf("a write to one call's ancestors reached a later call: %v", second)
+	}
+}
+
 // Visiting a deeply nested value used to copy the whole ancestor stack at
-// every node, which is quadratic in the depth.
+// every node, which is quadratic in the depth; ShareAncestors avoids it.
 func TestVisit_DeeplyNested(t *testing.T) {
 	depth := 100000
 	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) }`})
@@ -83,6 +116,7 @@ func TestVisit_DeeplyNested(t *testing.T) {
 	deepest := 0
 	start := time.Now()
 	visitor.Visit(doc, &visitor.VisitorOptions{
+		ShareAncestors: true,
 		Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
 			if len(p.Ancestors) > deepest {
 				deepest = len(p.Ancestors)
