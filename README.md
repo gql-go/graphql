@@ -329,10 +329,8 @@ Divergences from the specification:
 
 ### 8. Documentation
 
-- [ ] Guides on the [documentation site](https://gql-go.github.io/graphql/) for
-      every part of the library. Every part of `gql-go/graphql` is covered;
-      serving over HTTP with `gql-go/handler` follows when the handler is
-      documented. ([#93](https://github.com/gql-go/graphql/issues/93))
+- [x] Guides on the [documentation site](https://gql-go.github.io/graphql/) for
+      every part of the library, including serving it over HTTP. ([#93](https://github.com/gql-go/graphql/issues/93))
 - [ ] Doc comments for every exported symbol, and Go examples instead of the
       JavaScript ones in `definition.go`. ([#46](https://github.com/gql-go/graphql/issues/46), [#45](https://github.com/gql-go/graphql/issues/45))
 

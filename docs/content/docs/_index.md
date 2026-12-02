@@ -61,6 +61,12 @@ new behaviour is enabled through configuration.
   {{< card link="language-tools" title="Language tools" icon="code" subtitle="Parsing documents, the syntax tree, printing, and walking and rewriting it with the visitor." >}}
 {{< /cards >}}
 
+## HTTP
+
+{{< cards >}}
+  {{< card link="http/serving-over-http" title="Serving over HTTP" icon="globe-alt" subtitle="Serving a schema from any router or framework, or with gql-go/handler." >}}
+{{< /cards >}}
+
 ## Where to find what
 
 These guides explain how to use the library. The details of each type and
