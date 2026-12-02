@@ -141,6 +141,11 @@ option, because no valid result changes:
   plans. Before, they could share one, and the second query ran with the first
   one's plan or validation result, returning its fields, its default, its
   arguments or its validation errors (`v0.14.0`).
+- A subscription whose context is cancelled no longer blocks forever on a
+  result nobody reads: once its `Subscribe` function has returned, it stops
+  sending, closes its channel and ends, even if nothing reads the channel.
+  Results can still be delivered around the cancellation to a reader that is
+  still reading, and one computed then may be dropped instead (`v0.14.0`).
 
 ## Security fixes that change behaviour
 
