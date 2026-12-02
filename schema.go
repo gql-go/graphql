@@ -155,7 +155,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	schema.typeMap = typeMap
 
 	// Keep track of all implementations by interface name.
-	schema.implementations = collectImplementations(schema.typeMap)
+	schema.implementations = collectImplementations(schema.typeMap, nil)
 
 	// Enforce correct interface implementations
 	for _, ttype := range schema.typeMap {
@@ -202,13 +202,13 @@ func (gq *Schema) AddImplementation() error {
 	for name, impls := range gq.implementations {
 		previous[name] = impls
 	}
-	var previousIndex map[string]map[string]bool
+	var previousIndex map[string]possibleTypeEntry
 	if gq.possibleTypes == nil {
 		gq.possibleTypes = &possibleTypeIndex{}
 	} else {
 		previousIndex = gq.possibleTypes.load()
 	}
-	gq.replaceImplementations(collectImplementations(gq.typeMap))
+	gq.replaceImplementations(collectImplementations(gq.typeMap, previous))
 	gq.possibleTypes.store(buildPossibleTypeMap(gq))
 
 	// Enforce correct interface implementations
@@ -242,15 +242,42 @@ func (gq *Schema) replaceImplementations(impls map[string][]*Object) {
 }
 
 // collectImplementations returns the object types of typeMap that implement
-// each interface, keyed by interface name.
-func collectImplementations(typeMap TypeMap) map[string][]*Object {
-	impls := map[string][]*Object{}
+// each interface, keyed by interface name, each type once. Types listed in
+// previous keep their order and come first, since default type resolution
+// picks the first type whose IsTypeOf matches.
+func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[string][]*Object {
+	current := map[string][]*Object{}
+	isCurrent := map[string]map[*Object]bool{}
 	for _, ttype := range typeMap {
 		if object, ok := ttype.(*Object); ok {
 			for _, iface := range object.Interfaces() {
-				impls[iface.Name()] = append(impls[iface.Name()], object)
+				name := iface.Name()
+				if isCurrent[name] == nil {
+					isCurrent[name] = map[*Object]bool{}
+				}
+				if !isCurrent[name][object] {
+					isCurrent[name][object] = true
+					current[name] = append(current[name], object)
+				}
 			}
 		}
+	}
+	impls := make(map[string][]*Object, len(current))
+	for name, objects := range current {
+		listed := map[*Object]bool{}
+		ordered := make([]*Object, 0, len(objects))
+		for _, object := range previous[name] {
+			if isCurrent[name][object] && !listed[object] {
+				listed[object] = true
+				ordered = append(ordered, object)
+			}
+		}
+		for _, object := range objects {
+			if !listed[object] {
+				ordered = append(ordered, object)
+			}
+		}
+		impls[name] = ordered
 	}
 	return impls
 }
@@ -315,10 +342,11 @@ func (gq *Schema) PossibleTypes(abstractType Abstract) []*Object {
 	return []*Object{}
 }
 func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bool {
-	if names, ok := gq.possibleTypes.load()[abstractType.Name()]; ok {
-		return names[possibleType.Name()]
+	if entry, ok := gq.possibleTypes.load()[abstractType.Name()]; ok && entry.abstractType == abstractType {
+		return entry.names[possibleType.Name()]
 	}
-	// An abstract type outside the schema, or a Schema not built by NewSchema:
+	// An abstract type outside the schema, even one named like a schema type,
+	// or a Schema not built by NewSchema:
 	// answer without caching, since the map must stay read-only.
 	for _, ttype := range gq.PossibleTypes(abstractType) {
 		if ttype.Name() == possibleType.Name() {
@@ -332,15 +360,22 @@ func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bo
 // in a schema. NewSchema and AddImplementation replace the map atomically and
 // nothing writes to a published map, so concurrent executions can read it.
 type possibleTypeIndex struct {
-	names atomic.Pointer[map[string]map[string]bool]
+	names atomic.Pointer[map[string]possibleTypeEntry]
 }
 
-func (idx *possibleTypeIndex) store(names map[string]map[string]bool) {
+// possibleTypeEntry records the abstract type it was built from, so that a
+// different type with the same name is not answered from it.
+type possibleTypeEntry struct {
+	abstractType Abstract
+	names        map[string]bool
+}
+
+func (idx *possibleTypeIndex) store(names map[string]possibleTypeEntry) {
 	idx.names.Store(&names)
 }
 
 // load returns the published map, or nil for a nil index or before any store.
-func (idx *possibleTypeIndex) load() map[string]map[string]bool {
+func (idx *possibleTypeIndex) load() map[string]possibleTypeEntry {
 	if idx == nil {
 		return nil
 	}
@@ -352,8 +387,8 @@ func (idx *possibleTypeIndex) load() map[string]map[string]bool {
 
 // buildPossibleTypeMap returns the possible type names of every abstract type
 // in the schema's type map.
-func buildPossibleTypeMap(gq *Schema) map[string]map[string]bool {
-	possibleTypeMap := map[string]map[string]bool{}
+func buildPossibleTypeMap(gq *Schema) map[string]possibleTypeEntry {
+	possibleTypeMap := map[string]possibleTypeEntry{}
 	for _, ttype := range gq.typeMap {
 		var abstractType Abstract
 		switch ttype := ttype.(type) {
@@ -368,7 +403,7 @@ func buildPossibleTypeMap(gq *Schema) map[string]map[string]bool {
 		for _, possibleType := range gq.PossibleTypes(abstractType) {
 			names[possibleType.Name()] = true
 		}
-		possibleTypeMap[abstractType.Name()] = names
+		possibleTypeMap[abstractType.Name()] = possibleTypeEntry{abstractType: abstractType, names: names}
 	}
 	return possibleTypeMap
 }

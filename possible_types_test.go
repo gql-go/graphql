@@ -483,3 +483,85 @@ func TestAddImplementation_ZeroSchema(t *testing.T) {
 		t.Error("a union member is not a possible type on a zero Schema")
 	}
 }
+
+// A union outside the schema that shares the name of a schema union is
+// answered from its own members, not from the schema's.
+func TestIsPossibleType_SameNameOutsideSchema(t *testing.T) {
+	object := func(name string) *graphql.Object {
+		return graphql.NewObject(graphql.ObjectConfig{Name: name, Fields: graphql.Fields{"f": &graphql.Field{Type: graphql.String}}})
+	}
+	a, b := object("A"), object("B")
+	union := func(member *graphql.Object) *graphql.Union {
+		return graphql.NewUnion(graphql.UnionConfig{
+			Name:        "U",
+			Types:       []*graphql.Object{member},
+			ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+		})
+	}
+	inSchema, outside := union(a), union(b)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"u": &graphql.Field{Type: inSchema}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !schema.IsPossibleType(outside, b) || schema.IsPossibleType(outside, a) {
+		t.Error("a union outside the schema is answered from the schema union with its name")
+	}
+	if !schema.IsPossibleType(inSchema, a) || schema.IsPossibleType(inSchema, b) {
+		t.Error("the schema union is not answered from its own members")
+	}
+}
+
+// AppendType keeps the order of the implementations an interface already
+// had, since default type resolution picks the first type whose IsTypeOf
+// matches.
+func TestAppendType_KeepsImplementationOrder(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Node",
+		Fields:      graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	object := func(name string) *graphql.Object {
+		return graphql.NewObject(graphql.ObjectConfig{
+			Name:       name,
+			Interfaces: []*graphql.Interface{node},
+			Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		})
+	}
+	var types []graphql.Type
+	for i := 0; i < 8; i++ {
+		types = append(types, object(fmt.Sprintf("T%d", i)))
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"node": &graphql.Field{Type: node}},
+		}),
+		Types: types,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := func() []string {
+		var names []string
+		for _, object := range schema.PossibleTypes(node) {
+			names = append(names, object.Name())
+		}
+		return names
+	}
+	want := order()
+	for i := 0; i < 5; i++ {
+		name := fmt.Sprintf("Added%d", i)
+		if err := schema.AppendType(object(name)); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, name)
+		if got := order(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("after appending %s: order = %v, want %v", name, got, want)
+		}
+	}
+}
