@@ -151,6 +151,9 @@ option, because no valid result changes:
   value as invalid, with the panic's message. `Execute` on a document that was
   not validated fails the field whose literal argument panicked, or the whole
   request when the panic is in a variable's default value (`v0.14.0`).
+- `Execute` on a document that was not validated no longer panics on a
+  fragment whose type condition names a type the schema does not have, such as
+  `... on Unknown { id }`; the fragment is skipped (`v0.14.0`).
 
 ## Security fixes that change behaviour
 
