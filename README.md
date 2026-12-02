@@ -232,6 +232,9 @@ fixed in patch releases.
       rewriting the parse-validate-execute pipeline. ([#17](https://github.com/gql-go/graphql/issues/17))
 - [ ] A hook to observe panics recovered in resolvers, for logging, metrics and
       crash reporting. ([#67](https://github.com/gql-go/graphql/issues/67))
+- [ ] The information a resolver needs reachable in one call: arguments of
+      directives applied to the field, argument definitions, the operation
+      type. ([#175](https://github.com/gql-go/graphql/issues/175))
 
 ### 3. Security
 
