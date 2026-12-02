@@ -128,6 +128,10 @@ option, because no valid result changes:
   implementations of an interface again, in `PossibleTypes` and in the
   `possibleTypes` of introspection; they are listed once, and a rejected
   `AppendType` no longer adds its types to them (`v0.13.1`).
+- `Schema.IsPossibleType` answers for the union or interface it is given.
+  Before, it cached answers by type name, so a different union or interface
+  with the same name could get another type's answer, depending on the order
+  of the calls (`v0.13.1`).
 
 ## Security fixes that change behaviour
 
