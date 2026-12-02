@@ -155,21 +155,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	schema.typeMap = typeMap
 
 	// Keep track of all implementations by interface name.
-	if schema.implementations == nil {
-		schema.implementations = map[string][]*Object{}
-	}
-	for _, ttype := range schema.typeMap {
-		if ttype, ok := ttype.(*Object); ok {
-			for _, iface := range ttype.Interfaces() {
-				impls, ok := schema.implementations[iface.Name()]
-				if impls == nil || !ok {
-					impls = []*Object{}
-				}
-				impls = append(impls, ttype)
-				schema.implementations[iface.Name()] = impls
-			}
-		}
-	}
+	schema.implementations = collectImplementations(schema.typeMap)
 
 	// Enforce correct interface implementations
 	for _, ttype := range schema.typeMap {
@@ -208,23 +194,22 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 //Added Check implementation of interfaces at runtime..
 //Add Implementations at Runtime..
 func (gq *Schema) AddImplementation() error {
-
-	// Keep track of all implementations by interface name.
-	if gq.implementations == nil {
-		gq.implementations = map[string][]*Object{}
+	// The implementations are rebuilt, not appended to, so repeated calls do
+	// not list a type twice. Validation runs against the rebuilt state, since
+	// checking a field type can ask whether an appended object implements an
+	// interface, and a failed validation restores the previous state.
+	previous := make(map[string][]*Object, len(gq.implementations))
+	for name, impls := range gq.implementations {
+		previous[name] = impls
 	}
-	for _, ttype := range gq.typeMap {
-		if ttype, ok := ttype.(*Object); ok {
-			for _, iface := range ttype.Interfaces() {
-				impls, ok := gq.implementations[iface.Name()]
-				if impls == nil || !ok {
-					impls = []*Object{}
-				}
-				impls = append(impls, ttype)
-				gq.implementations[iface.Name()] = impls
-			}
-		}
+	var previousIndex map[string]map[string]bool
+	if gq.possibleTypes == nil {
+		gq.possibleTypes = &possibleTypeIndex{}
+	} else {
+		previousIndex = gq.possibleTypes.load()
 	}
+	gq.replaceImplementations(collectImplementations(gq.typeMap))
+	gq.possibleTypes.store(buildPossibleTypeMap(gq))
 
 	// Enforce correct interface implementations
 	for _, ttype := range gq.typeMap {
@@ -232,17 +217,42 @@ func (gq *Schema) AddImplementation() error {
 			for _, iface := range ttype.Interfaces() {
 				err := assertObjectImplementsInterface(gq, ttype, iface)
 				if err != nil {
+					gq.replaceImplementations(previous)
+					gq.possibleTypes.store(previousIndex)
 					return err
 				}
 			}
 		}
 	}
-
-	if gq.possibleTypes == nil {
-		gq.possibleTypes = &possibleTypeIndex{}
-	}
-	gq.possibleTypes.store(buildPossibleTypeMap(gq))
 	return nil
+}
+
+// replaceImplementations replaces the contents of the implementations map in
+// place, since every copy of the schema shares it.
+func (gq *Schema) replaceImplementations(impls map[string][]*Object) {
+	if gq.implementations == nil {
+		gq.implementations = map[string][]*Object{}
+	}
+	for name := range gq.implementations {
+		delete(gq.implementations, name)
+	}
+	for name, objects := range impls {
+		gq.implementations[name] = objects
+	}
+}
+
+// collectImplementations returns the object types of typeMap that implement
+// each interface, keyed by interface name.
+func collectImplementations(typeMap TypeMap) map[string][]*Object {
+	impls := map[string][]*Object{}
+	for _, ttype := range typeMap {
+		if object, ok := ttype.(*Object); ok {
+			for _, iface := range object.Interfaces() {
+				impls[iface.Name()] = append(impls[iface.Name()], object)
+			}
+		}
+	}
+	return impls
 }
 
 //Edited. To check add Types at RunTime..

@@ -124,7 +124,10 @@ option, because no valid result changes:
 - An object type added with `Schema.AppendType` is a possible type of its
   interfaces even when an interface was already checked before the call.
   Before, such a value could fail with `Runtime Object type "X" is not a
-  possible type for "Y".` (`v0.13.1`).
+  possible type for "Y".` Each `AppendType` also listed the earlier
+  implementations of an interface again, in `PossibleTypes` and in the
+  `possibleTypes` of introspection; they are listed once, and a rejected
+  `AppendType` no longer adds its types to them (`v0.13.1`).
 
 ## Security fixes that change behaviour
 

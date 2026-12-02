@@ -2,6 +2,8 @@ package graphql_test
 
 import (
 	"fmt"
+	"reflect"
+	"sort"
 	"sync"
 	"testing"
 
@@ -305,5 +307,179 @@ func TestIsPossibleType_FailedAppendType(t *testing.T) {
 	}
 	if schema.IsPossibleType(node, broken) {
 		t.Error("a type rejected by AppendType is a possible type")
+	}
+}
+
+func objectNames(objects []*graphql.Object) []string {
+	names := make([]string, 0, len(objects))
+	for _, object := range objects {
+		names = append(names, object.Name())
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Validating an appended implementation can ask whether that same type is a
+// possible type, as for a field that narrows Node.next to B.next: B.
+func TestAppendType_ImplementationNarrowsFieldToItself(t *testing.T) {
+	var node *graphql.Interface
+	node = graphql.NewInterface(graphql.InterfaceConfig{
+		Name: "Node",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{"next": &graphql.Field{Type: node}}
+		}),
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"node": &graphql.Field{Type: node}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b *graphql.Object
+	b = graphql.NewObject(graphql.ObjectConfig{
+		Name:       "B",
+		Interfaces: []*graphql.Interface{node},
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{"next": &graphql.Field{Type: b}}
+		}),
+	})
+	if err := schema.AppendType(b); err != nil {
+		t.Fatalf("AppendType rejected a valid implementation: %v", err)
+	}
+	if !schema.IsPossibleType(node, b) {
+		t.Error("B is not a possible type of Node")
+	}
+}
+
+// A rejected AppendType that introduces both an interface and an invalid
+// implementation leaves neither in the possible types.
+func TestAppendType_RejectedWithNewInterface(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.String}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Named",
+		Fields:      graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	broken := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Broken",
+		Interfaces: []*graphql.Interface{named},
+		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	if err := schema.AppendType(broken); err == nil {
+		t.Fatal("AppendType accepted an object that does not implement its interface")
+	}
+	if schema.IsPossibleType(named, broken) {
+		t.Error("a type rejected by AppendType is a possible type of a new interface")
+	}
+	if got := schema.PossibleTypes(named); len(got) != 0 {
+		t.Errorf("PossibleTypes = %v, want none", objectNames(got))
+	}
+}
+
+// After a rejected AppendType, PossibleTypes and IsPossibleType agree with the
+// state before the call.
+func TestAppendType_RejectedRestoresImplementations(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Node",
+		Fields:      graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	book := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Book",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"node": &graphql.Field{Type: node}},
+		}),
+		Types: []graphql.Type{book},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Broken",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	if err := schema.AppendType(broken); err == nil {
+		t.Fatal("AppendType accepted an object that does not implement its interface")
+	}
+	if got := objectNames(schema.PossibleTypes(node)); !reflect.DeepEqual(got, []string{"Book"}) {
+		t.Errorf("PossibleTypes = %v, want [Book]", got)
+	}
+	if schema.IsPossibleType(node, broken) || !schema.IsPossibleType(node, book) {
+		t.Error("IsPossibleType does not match the state before the rejected append")
+	}
+}
+
+// Each AppendType used to list the earlier implementations again, also in
+// introspection.
+func TestAppendType_NoDuplicateImplementations(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Node",
+		Fields:      graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	object := func(name string) *graphql.Object {
+		return graphql.NewObject(graphql.ObjectConfig{
+			Name:       name,
+			Interfaces: []*graphql.Interface{node},
+			Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		})
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"node": &graphql.Field{Type: node}},
+		}),
+		Types: []graphql.Type{object("A")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"B", "C"} {
+		if err := schema.AppendType(object(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := objectNames(schema.PossibleTypes(node)); !reflect.DeepEqual(got, []string{"A", "B", "C"}) {
+		t.Errorf("PossibleTypes = %v, want [A B C]", got)
+	}
+	r := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ __type(name: "Node") { possibleTypes { name } } }`})
+	if len(r.Errors) > 0 {
+		t.Fatal(r.Errors)
+	}
+	if got := len(r.Data.(map[string]interface{})["__type"].(map[string]interface{})["possibleTypes"].([]interface{})); got != 3 {
+		t.Errorf("introspection lists %d possible types, want 3", got)
+	}
+}
+
+func TestAddImplementation_ZeroSchema(t *testing.T) {
+	var schema graphql.Schema
+	if err := schema.AddImplementation(); err != nil {
+		t.Fatal(err)
+	}
+	union := graphql.NewUnion(graphql.UnionConfig{
+		Name:        "U",
+		Types:       []*graphql.Object{graphql.NewObject(graphql.ObjectConfig{Name: "O", Fields: graphql.Fields{"f": &graphql.Field{Type: graphql.String}}})},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	if !schema.IsPossibleType(union, union.Types()[0]) {
+		t.Error("a union member is not a possible type on a zero Schema")
 	}
 }
