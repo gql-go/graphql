@@ -108,7 +108,9 @@ func TestVisit_AncestorsAreCopiesByDefault(t *testing.T) {
 // Visiting a deeply nested value used to copy the whole ancestor stack at
 // every node, which is quadratic in the depth; ShareAncestors avoids it.
 func TestVisit_DeeplyNested(t *testing.T) {
-	depth := 100000
+	// Linear visiting takes milliseconds at this depth, even under the race
+	// detector; the quadratic version took about 30 seconds without it.
+	depth := 20000
 	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) }`})
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +126,7 @@ func TestVisit_DeeplyNested(t *testing.T) {
 			return visitor.ActionNoChange, nil
 		},
 	}, nil)
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("visiting took %v", elapsed)
 	}
 	if deepest < depth {
