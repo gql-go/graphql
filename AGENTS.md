@@ -249,8 +249,9 @@ the tests again.
 
 ## Versions and tags
 
-- Releases follow [semantic versioning](https://semver.org/) within `v0`: a new
-  feature is a minor release (`v0.10.0`), fixes only are a patch (`v0.9.1`).
+- Releases follow [semantic versioning](https://semver.org/) within `v0`: a
+  release that adds to the exported API is a minor release (`v0.10.0`), even
+  when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
 - Maintainers cut releases with the `Release` workflow (Actions, Run
   workflow, enter the version). It runs the tests, checks that the exported API
   has no incompatible change against `graphql-go/graphql` `v0.8.1` (ignoring the

@@ -130,17 +130,27 @@ option, because no valid result changes:
   possible type for "Y".` Each `AppendType` also listed the earlier
   implementations of an interface again, in `PossibleTypes` and in the
   `possibleTypes` of introspection; they are listed once, and a rejected
-  `AppendType` no longer adds its types to them (`v0.13.1`).
+  `AppendType` no longer adds its types to them (`v0.14.0`).
 - `Schema.IsPossibleType` answers for the union or interface it is given.
   Before, it cached answers by type name, so a different union or interface
   with the same name could get another type's answer, depending on the order
-  of the calls (`v0.13.1`).
+  of the calls (`v0.14.0`).
 - With `PlanCacheOptions.Normalize`, queries that differ in a directive, in a
   variable's default value, in a literal string inside a fragment, or in
   fragments and operations the executed operation does not use get separate
   plans. Before, they could share one, and the second query ran with the first
   one's plan or validation result, returning its fields, its default, its
-  arguments or its validation errors (`v0.13.1`).
+  arguments or its validation errors (`v0.14.0`).
+- A subscription whose context is cancelled no longer blocks forever on a
+  result nobody reads: once its `Subscribe` function has returned, it stops
+  sending, closes its channel and ends, even if nothing reads the channel.
+  Results can still be delivered around the cancellation to a reader that is
+  still reading, and one computed then may be dropped instead (`v0.14.0`).
+- A custom scalar whose `ParseLiteral` panics no longer crashes `Do`,
+  `ValidateDocument`, `PlanCache.Get` or `Execute`. Validation reports the
+  value as invalid, with the panic's message. `Execute` on a document that was
+  not validated fails the field whose literal argument panicked, or the whole
+  request when the panic is in a variable's default value (`v0.14.0`).
 
 ## Security fixes that change behaviour
 

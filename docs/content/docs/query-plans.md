@@ -73,7 +73,9 @@ Things to know:
   cache.Get(&s, ...)`, makes every lookup miss. After rebuilding the schema, the
   old entries are dropped as they are looked up, or all at once with `Reset`.
 - **Errors are cached too.** A query that fails validation returns the same
-  errors from the cache the next time, without validating again.
+  errors from the cache the next time, without validating again. That includes
+  a literal a custom scalar's `ParseLiteral` rejected by returning `nil` or
+  panicking, so its result should depend only on the value.
 - **Only the specified rules are applied**: `Get` validates with
   `graphql.SpecifiedRules`. To add [rules of your own]({{< relref "validation#adding-rules" >}}),
   validate and plan yourself, and keep the plans as described in
@@ -126,7 +128,7 @@ has to be parsed to be normalized.
 Only literal arguments are shared. Queries that differ in anything else, such
 as their directives (`@skip(if: true)` and `@skip(if: false)`), a variable's
 default value, or fragments and operations the executed operation does not use,
-get separate plans and are validated separately (`v0.13.1`; before, they could
+get separate plans and are validated separately (`v0.14.0`; before, they could
 share one, and the second query ran with the first one's plan or validation
 result). Clients that send variables instead of literals, as most do, get
 one plan per query without `Normalize`.
