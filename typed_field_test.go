@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 type typedBook struct {
@@ -148,9 +149,10 @@ func TestTypedField_ConfigIsCopied(t *testing.T) {
 func TestTypedField_Errors(t *testing.T) {
 	failure := errors.New("boom")
 	raw := graphql.NewScalar(graphql.ScalarConfig{
-		Name:       "Raw",
-		Serialize:  func(value interface{}) interface{} { return value },
-		ParseValue: func(value interface{}) interface{} { return value },
+		Name:         "Raw",
+		Serialize:    func(value interface{}) interface{} { return value },
+		ParseValue:   func(value interface{}) interface{} { return value },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
 	})
 	schema := typedSchema(t, graphql.Fields{
 		"fails": graphql.TypedField(graphql.TypedFieldConfig[any, graphql.NoArgs, string]{
@@ -277,6 +279,9 @@ type typedGoodArgs struct {
 	AsMap   map[string]interface{} `graphql:"inputMap"`
 	Untyped interface{}            `graphql:"inputAny"`
 	Byname  bool
+	// A time.Time implements fmt.Stringer, and a custom scalar is not checked.
+	When   interface{ String() string } `graphql:"when"`
+	Custom interface{ String() string } `graphql:"custom"`
 }
 
 func typedArgTypes() (color, size *graphql.Enum, input *graphql.InputObject, raw *graphql.Scalar) {
@@ -292,9 +297,10 @@ func typedArgTypes() (color, size *graphql.Enum, input *graphql.InputObject, raw
 		Values: graphql.EnumValueConfigMap{"SMALL": &graphql.EnumValueConfig{Value: typedSize(1)}},
 	})
 	raw = graphql.NewScalar(graphql.ScalarConfig{
-		Name:       "Raw",
-		Serialize:  func(value interface{}) interface{} { return value },
-		ParseValue: func(value interface{}) interface{} { return value },
+		Name:         "Raw",
+		Serialize:    func(value interface{}) interface{} { return value },
+		ParseValue:   func(value interface{}) interface{} { return value },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
 	})
 	input = graphql.NewInputObject(graphql.InputObjectConfig{
 		Name: "Input",
@@ -315,7 +321,7 @@ func typedArgTypes() (color, size *graphql.Enum, input *graphql.InputObject, raw
 }
 
 func typedArgs() graphql.FieldConfigArgument {
-	color, size, input, _ := typedArgTypes()
+	color, size, input, raw := typedArgTypes()
 	return graphql.FieldConfigArgument{
 		"id":       &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
 		"limit":    &graphql.ArgumentConfig{Type: graphql.Int},
@@ -335,6 +341,7 @@ func typedArgs() graphql.FieldConfigArgument {
 		"byName":   &graphql.ArgumentConfig{Type: graphql.Boolean},
 		"when":     &graphql.ArgumentConfig{Type: graphql.DateTime},
 		"extra":    &graphql.ArgumentConfig{Type: graphql.String},
+		"custom":   &graphql.ArgumentConfig{Type: raw},
 	}
 }
 
@@ -473,6 +480,21 @@ func TestTypedField_CheckRejects(t *testing.T) {
 				When string `graphql:"when"`
 			}](typedArgs())
 		}, `has type string, which cannot hold argument "when" of type DateTime`},
+		{"interface with methods for ID", func() error {
+			return typedCheck[struct {
+				ID interface{ String() string } `graphql:"id"`
+			}](typedArgs())
+		}, `has type interface { String() string }, which cannot hold argument "id" of type ID!`},
+		{"interface with methods for a list", func() error {
+			return typedCheck[struct {
+				Tags interface{ Len() int } `graphql:"tags"`
+			}](typedArgs())
+		}, `which cannot hold argument "tags" of type [String!]`},
+		{"interface with methods for an input object", func() error {
+			return typedCheck[struct {
+				Input interface{ Len() int } `graphql:"input"`
+			}](typedArgs())
+		}, `which cannot hold argument "input" of type Input`},
 		{"type that wraps itself", func() error {
 			return typedCheck[struct {
 				ID typedLoop `graphql:"id"`
