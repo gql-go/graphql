@@ -159,6 +159,9 @@ option, because no valid result changes:
   declares a list, such as `tags: "x"` for `[String]`, at index 0, where
   `p.Args` holds it. Before, `p.ArgumentState("tags", 0)` and any path through
   the index reported `ArgumentOmitted` (`v0.14.0`).
+- The first requests that use an enum concurrently no longer race on its
+  internal lookup tables, which the race detector reported for a schema shared
+  across goroutines (`v0.14.0`).
 
 ## Security fixes that change behaviour
 
