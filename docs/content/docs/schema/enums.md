@@ -64,9 +64,10 @@ formatType := graphql.TypedEnum(graphql.TypedEnumConfig[Format]{
 })
 ```
 
-It returns a `*graphql.Enum`, used like the one above, and the type parameter
-must be comparable, which rules out the slice and map values described above
-at compile time. A `Value` left out is the zero value of the type, such as `0`
+It returns a `*graphql.Enum`, used like the one above. The type parameter must
+be comparable, so a slice or map type does not compile. An interface type such
+as `any` is comparable, though, and the values held in it are not checked: a
+slice inside one still fails when the enum is used. A `Value` left out is the zero value of the type, such as `0`
 or `""`, not the name. A [typed field]({{< relref "../resolvers/resolve-functions#typed-fields" >}})
 checks its arguments struct against the Go type of the values.
 
