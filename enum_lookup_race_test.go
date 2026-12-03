@@ -77,10 +77,12 @@ func TestEnum_UnhashableValuePanicsOnEveryUse(t *testing.T) {
 		func() {
 			defer func() {
 				if recover() == nil {
-					t.Errorf("Serialize call %d: want a panic on an unhashable value", i+1)
+					t.Errorf("Serialize call %d: want a panic building the lookup of an unhashable value", i+1)
 				}
 			}()
-			e.Serialize([]int{1})
+			// A hashable argument: only building the lookup can panic, so a
+			// second call that returns means an empty map was cached.
+			e.Serialize(0)
 		}()
 	}
 	// The name lookup does not hash values and keeps working.
