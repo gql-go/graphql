@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 type decodeFormat string
@@ -770,6 +771,7 @@ func TestArgsAs_UntaggedOffSchema(t *testing.T) {
 		Tags   []inner
 		List   struct{ Inner inner }
 		Item   struct{ Inner inner }
+		Extra  struct{ Inner inner }
 	}
 	var seen args
 	item := graphql.NewInputObject(graphql.InputObjectConfig{
@@ -794,6 +796,7 @@ func TestArgsAs_UntaggedOffSchema(t *testing.T) {
 							"tags":   []interface{}{map[string]interface{}{"name": "t"}},
 							"list":   map[string]interface{}{"inner": map[string]interface{}{"name": "l"}},
 							"item":   map[string]interface{}{"inner": map[string]interface{}{"name": "i"}},
+							"extra":  map[string]interface{}{"inner": map[string]interface{}{"name": "e"}},
 						}
 						args, err := graphql.ArgsAs[args](p)
 						seen = args
@@ -809,7 +812,8 @@ func TestArgsAs_UntaggedOffSchema(t *testing.T) {
 	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`}); len(result.Errors) > 0 {
 		t.Fatal(result.Errors)
 	}
-	if seen.Scalar.Name != "s" || len(seen.Tags) != 1 || seen.Tags[0].Name != "t" || seen.List.Inner.Name != "l" || seen.Item.Inner.Name != "i" {
+	if seen.Scalar.Name != "s" || len(seen.Tags) != 1 || seen.Tags[0].Name != "t" || seen.List.Inner.Name != "l" || seen.Item.Inner.Name != "i" ||
+		seen.Extra.Inner.Name != "e" {
 		t.Errorf("got %+v", seen)
 	}
 }
@@ -948,6 +952,7 @@ func TestSourceAs_PointerToNilInterface(t *testing.T) {
 func TestArgsAs_UntaggedWithReplacedArgs(t *testing.T) {
 	type args struct{ Name string }
 	var seen args
+	var optional struct{ Name graphql.Optional[string] }
 	var failure error
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
@@ -963,6 +968,7 @@ func TestArgsAs_UntaggedWithReplacedArgs(t *testing.T) {
 					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 						p.Args = map[string]interface{}{"NAME": "updated"}
 						seen, _ = graphql.ArgsAs[args](p)
+						optional, _ = graphql.ArgsAs[struct{ Name graphql.Optional[string] }](p)
 						// Two declared names match Id, whichever of them Args holds.
 						p.Args = map[string]interface{}{"ID": "1"}
 						_, failure = graphql.ArgsAs[struct{ Id string }](p)
@@ -975,11 +981,16 @@ func TestArgsAs_UntaggedWithReplacedArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`}); len(result.Errors) > 0 {
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f(name: "original") }`}); len(result.Errors) > 0 {
 		t.Fatal(result.Errors)
 	}
 	if seen.Name != "updated" {
 		t.Errorf("got %+v, want the value of the NAME key", seen)
+	}
+	// The state comes from the operation, which names the argument as the
+	// schema does.
+	if value, ok := optional.Name.Get(); !ok || value != "updated" {
+		t.Errorf("Optional: got %q, %v; want the value of the NAME key, set", value, ok)
 	}
 	want := "graphql: field Id matches more than one name in the arguments; give it a graphql tag"
 	if failure == nil || failure.Error() != want {
@@ -992,5 +1003,119 @@ func TestArgsAs_UntaggedWithoutArgument(t *testing.T) {
 	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"other": "x"}))
 	if err != nil || got.Missing != "" {
 		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+type decodeCycle struct {
+	Child *decodeCycle   `graphql:"child"`
+	Items []*decodeCycle `graphql:"items"`
+}
+
+// Only a custom scalar can put a value that contains itself in Args.
+func TestArgsAs_ValueThatContainsItself(t *testing.T) {
+	type args struct {
+		Node decodeCycle `graphql:"node"`
+	}
+	object := map[string]interface{}{}
+	object["child"] = object
+	_, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"node": object}))
+	want := `graphql: cannot decode argument "node": nested more than 10000 levels deep`
+	if err == nil || err.Error() != want {
+		t.Errorf("object: got %v, want %q", err, want)
+	}
+
+	list := map[string]interface{}{}
+	list["items"] = []interface{}{list}
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"node": list}))
+	if err == nil || err.Error() != want {
+		t.Errorf("list: got %v, want %q", err, want)
+	}
+}
+
+// The operation does not describe the parts of a custom scalar's value, so
+// the state of an Optional inside it comes from the value.
+func TestArgsAs_OptionalInsideCustomScalar(t *testing.T) {
+	var parse func(value ast.Value) interface{}
+	parse = func(value ast.Value) interface{} {
+		switch v := value.(type) {
+		case *ast.StringValue:
+			return v.Value
+		case *ast.ObjectValue:
+			fields := map[string]interface{}{}
+			for _, field := range v.Fields {
+				fields[field.Name.Value] = parse(field.Value)
+			}
+			return fields
+		case *ast.ListValue:
+			items := []interface{}{}
+			for _, item := range v.Values {
+				items = append(items, parse(item))
+			}
+			return items
+		}
+		return nil
+	}
+	raw := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Raw",
+		Serialize:    func(value interface{}) interface{} { return value },
+		ParseValue:   func(value interface{}) interface{} { return value },
+		ParseLiteral: parse,
+	})
+	type part struct {
+		Title graphql.Optional[string] `graphql:"title"`
+		Notes graphql.Optional[string] `graphql:"notes"`
+		Gone  graphql.Optional[string] `graphql:"gone"`
+	}
+	type args struct {
+		Raw struct {
+			part
+			Parts []part `graphql:"parts"`
+		} `graphql:"raw"`
+	}
+	var seen args
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": &graphql.Field{
+					Type: graphql.Boolean,
+					Args: graphql.FieldConfigArgument{"raw": &graphql.ArgumentConfig{Type: raw}},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						args, err := graphql.ArgsAs[args](p)
+						seen = args
+						return err == nil, err
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := []struct {
+		query     string
+		variables map[string]interface{}
+	}{
+		{`{ f(raw: {title: "a", notes: null, parts: [{title: "b", notes: null}]}) }`, nil},
+		{`query ($v: Raw) { f(raw: $v) }`, map[string]interface{}{"v": map[string]interface{}{
+			"title": "a", "notes": nil,
+			"parts": []interface{}{map[string]interface{}{"title": "b", "notes": nil}},
+		}}},
+	}
+	for _, request := range requests {
+		seen = args{}
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request.query, VariableValues: request.variables})
+		if len(result.Errors) > 0 {
+			t.Fatalf("%s: %v", request.query, result.Errors)
+		}
+		if len(seen.Raw.Parts) != 1 {
+			t.Fatalf("%s: parts = %+v, want 1", request.query, seen.Raw.Parts)
+		}
+		for name, got := range map[string]part{"raw": seen.Raw.part, "raw.parts[0]": seen.Raw.Parts[0]} {
+			if _, ok := got.Title.Get(); !ok || got.Notes.State() != graphql.ArgumentNull || got.Gone.State() != graphql.ArgumentOmitted {
+				t.Errorf("%s, %s: title %v, notes %v, gone %v; want set, null, omitted",
+					request.query, name, got.Title.State(), got.Notes.State(), got.Gone.State())
+			}
+		}
 	}
 }

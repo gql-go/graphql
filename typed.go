@@ -252,19 +252,20 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 		return info.err
 	}
 	for _, field := range info.fields {
-		name, err := d.argName(field, values)
+		key, name, err := d.argName(field, values)
 		if err != nil {
 			return err
 		}
-		value, present := values[name]
+		value, present := values[key]
 		target, isOptional := fieldTarget(dst, field.index, present)
 		if !present && !isOptional {
 			continue
 		}
-		d.path = append(d.path, name)
-		d.wrappers = d.wrappers[:0]
+		if err := d.push(name); err != nil {
+			return err
+		}
 		if isOptional {
-			err = d.decodeOptional(target, value)
+			err = d.decodeOptional(target, value, present)
 		} else {
 			err = d.decode(target, value)
 		}
@@ -276,72 +277,110 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 	return nil
 }
 
-// argName returns the name of the argument or input field that a struct
-// field takes. A field without a tag takes the name that matches its own
-// without regard to case: one that the schema declares at the position being
-// decoded or, outside execution, a key of values.
-func (d *argDecoder) argName(field argField, values map[string]interface{}) (string, error) {
-	if !field.fold {
-		return field.name, nil
+// maxArgDepth bounds the nesting of the values decoded, so that a value that
+// contains itself, which only a custom scalar can produce, is an error
+// instead of endless recursion.
+const maxArgDepth = 10000
+
+// push moves the decoder to a field or list item of the current value.
+func (d *argDecoder) push(key interface{}) error {
+	if len(d.path) >= maxArgDepth {
+		return fmt.Errorf("graphql: cannot decode argument %q: nested more than %d levels deep", fmt.Sprint(d.path[0]), maxArgDepth)
 	}
-	if _, ok := values[field.name]; ok {
-		return field.name, nil
+	d.path = append(d.path, key)
+	d.wrappers = d.wrappers[:0]
+	return nil
+}
+
+// argName returns the key of values that a struct field takes, and the name
+// of the argument or input field for it in the operation. A field without a
+// tag takes the name that matches its own without regard to case, among those
+// that the schema declares at the position being decoded and the keys of
+// values. The two differ when values has another letter case than the schema,
+// as after a resolver replaces Args.
+func (d *argDecoder) argName(field argField, values map[string]interface{}) (key, name string, err error) {
+	if !field.fold {
+		return field.name, field.name, nil
 	}
 	// The schema says which names exist, also for a null that legacy coercion
 	// leaves out of Args.
-	declared, declaredMatches, exact := "", 0, false
+	declared, declaredMatches, declaredExact := "", 0, false
 	d.declaredNames(func(candidate string) {
 		switch {
 		case candidate == field.name:
-			exact = true
+			declaredExact = true
 		case strings.EqualFold(candidate, field.name):
 			declared = candidate
 			declaredMatches++
 		}
 	})
-	if exact {
-		return field.name, nil
-	}
-	// Args may hold other keys than the schema declares, as when a test or a
-	// wrapping resolver builds them.
+	_, givenExact := values[field.name]
 	given, givenMatches := "", 0
-	for key := range values {
-		if strings.EqualFold(key, field.name) {
-			given = key
-			givenMatches++
+	if !givenExact {
+		for candidate := range values {
+			if strings.EqualFold(candidate, field.name) {
+				given = candidate
+				givenMatches++
+			}
 		}
 	}
 	switch {
+	case givenExact || declaredExact:
+		key = field.name
 	case declaredMatches > 1 || givenMatches > 1:
 		at := "the arguments"
 		if len(d.path) > 0 {
 			at = strconv.Quote(argPathString(d.path))
 		}
-		return "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
+		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
 	case givenMatches == 1:
-		return given, nil
+		key = given
 	case declaredMatches == 1:
-		return declared, nil
+		key = declared
+	default:
+		key = field.name
 	}
-	return field.name, nil
+	switch {
+	case declaredExact:
+		name = field.name
+	case declaredMatches == 1:
+		name = declared
+	default:
+		name = key
+	}
+	return key, name, nil
 }
 
 // declaredNames calls yield with the names that the schema declares at the
 // position being decoded: the arguments of the field, or the fields of an
-// input object. It reports false when the schema does not tell, as on a
+// input object. It calls nothing when the schema does not tell, as on a
 // ResolveParams built outside execution.
-func (d *argDecoder) declaredNames(yield func(name string)) bool {
-	def := d.params.Info.FieldDefinition()
-	if def == nil {
-		return false
-	}
+func (d *argDecoder) declaredNames(yield func(name string)) {
 	if len(d.path) == 0 {
-		for _, arg := range def.Args {
-			yield(arg.PrivateName)
+		if def := d.params.Info.FieldDefinition(); def != nil {
+			for _, arg := range def.Args {
+				yield(arg.PrivateName)
+			}
 		}
-		return true
+		return
 	}
-	var declared Type
+	declared, _ := d.declaredType()
+	if object, ok := nullableOf(declared).(*InputObject); ok {
+		for name := range object.Fields() {
+			yield(name)
+		}
+	}
+}
+
+// declaredType returns the type that the schema declares at the position
+// being decoded, or nil when it does not tell. insideLeaf reports that the
+// position is inside the value of a scalar or enum, which the operation does
+// not describe part by part.
+func (d *argDecoder) declaredType() (declared Type, insideLeaf bool) {
+	def := d.params.Info.FieldDefinition()
+	if def == nil || len(d.path) == 0 {
+		return nil, false
+	}
 	for _, arg := range def.Args {
 		if arg.PrivateName == d.path[0] {
 			declared = arg.Type
@@ -349,30 +388,25 @@ func (d *argDecoder) declaredNames(yield func(name string)) bool {
 	}
 	for _, key := range d.path[1:] {
 		switch t := nullableOf(declared).(type) {
+		case nil:
+			return nil, false
 		case *List:
 			if _, isIndex := key.(int); !isIndex {
-				return false
+				return nil, false
 			}
 			declared = t.OfType
 		case *InputObject:
 			name, _ := key.(string)
 			field := t.Fields()[name]
 			if field == nil {
-				return false
+				return nil, false
 			}
 			declared = field.Type
 		default:
-			return false
+			return nil, true
 		}
 	}
-	object, ok := nullableOf(declared).(*InputObject)
-	if !ok {
-		return false
-	}
-	for name := range object.Fields() {
-		yield(name)
-	}
-	return true
+	return declared, false
 }
 
 // fieldTarget returns the field at index, allocating embedded pointers on the
@@ -417,9 +451,24 @@ func optionalIn(dst reflect.Value) (reflect.Value, bool) {
 	return dst.Elem(), true
 }
 
-func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error {
+// decodeOptional fills an Optional from value; present tells whether the
+// value being decoded holds it.
+func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}, present bool) error {
+	state := d.params.ArgumentState(d.path...)
+	// ArgumentState does not look inside the value of a custom scalar, so
+	// there the value itself tells.
+	if _, insideLeaf := d.declaredType(); insideLeaf {
+		switch {
+		case !present:
+			state = ArgumentOmitted
+		case value == nil:
+			state = ArgumentNull
+		default:
+			state = ArgumentSet
+		}
+	}
 	optional := dst.Addr().Interface().(optionalTarget)
-	optional.setOptionalState(d.params.ArgumentState(d.path...))
+	optional.setOptionalState(state)
 	if value == nil {
 		return nil
 	}
@@ -431,7 +480,7 @@ func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error 
 
 func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	if optional, ok := optionalIn(dst); ok {
-		return d.decodeOptional(optional, value)
+		return d.decodeOptional(optional, value, true)
 	}
 	if value == nil {
 		dst.SetZero()
@@ -460,8 +509,9 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 		if src.Kind() == reflect.Slice {
 			items := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
 			for i := 0; i < src.Len(); i++ {
-				d.path = append(d.path, i)
-				d.wrappers = d.wrappers[:0]
+				if err := d.push(i); err != nil {
+					return err
+				}
 				err := d.decode(items.Index(i), src.Index(i).Interface())
 				d.path = d.path[:len(d.path)-1]
 				if err != nil {
