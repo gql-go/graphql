@@ -303,3 +303,57 @@ func TestAppendType_NestedAppendSurvivesARejectedOuter(t *testing.T) {
 		t.Error("the type appended by the callback is not in the schema and its indexes")
 	}
 }
+
+// A nested append publishes the possible types while the outer type is still
+// in the type map. When the outer type is rejected afterwards, it is taken
+// out of the possible types too, and the nested type stays.
+func TestAppendType_RejectedOuterIsNotAPossibleType(t *testing.T) {
+	schema, node := appendTypeSchema(t)
+	copied := schema
+	extra := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Extra",
+		Fields:      graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	inner := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Inner",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	var nested error
+	child := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Child",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			nested = schema.AppendType(inner)
+			return graphql.Fields{"1bad": &graphql.Field{Type: graphql.String}}
+		}),
+	})
+	outer := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Outer",
+		Interfaces: []*graphql.Interface{node, extra},
+		Fields: graphql.Fields{
+			"id":    &graphql.Field{Type: graphql.ID},
+			"child": &graphql.Field{Type: child},
+		},
+	})
+	if err := schema.AppendType(outer); err == nil || nested != nil {
+		t.Fatalf("outer: %v, want an error; nested: %v, want none", err, nested)
+	}
+	for name, s := range map[string]graphql.Schema{"schema": schema, "copy": copied} {
+		if s.Type("Outer") != nil || s.Type("Child") != nil || s.Type("Extra") != nil {
+			t.Errorf("%s: the rejected types are in the type map: %q", name, typeNames(s))
+		}
+		if s.Type("Inner") != inner {
+			t.Errorf("%s: the nested type is not in the type map", name)
+		}
+		if s.IsPossibleType(node, outer) || s.IsPossibleType(extra, outer) {
+			t.Errorf("%s: the rejected type is a possible type of its interfaces", name)
+		}
+		if got := strings.Join(objectNames(s.PossibleTypes(node)), " "); got != "Inner" {
+			t.Errorf("%s: possible types of Node are %q, want Inner", name, got)
+		}
+		if got := s.PossibleTypes(extra); len(got) != 0 {
+			t.Errorf("%s: possible types of Extra are %v, want none", name, objectNames(got))
+		}
+	}
+}

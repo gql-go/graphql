@@ -296,14 +296,32 @@ func (gq *Schema) AppendType(objectType Type) error {
 		//Now Add interface implementation..
 		err = gq.AddImplementation()
 	}
-	if err != nil {
+	if err != nil && len(added) > 0 {
 		for _, ttype := range added {
 			if gq.typeMap[ttype.Name()] == ttype {
 				delete(gq.typeMap, ttype.Name())
 			}
 		}
+		gq.restoreImplementations()
 	}
 	return err
+}
+
+// restoreImplementations rebuilds the implementations and possible types
+// from the type map after types were taken out of it. A definition callback
+// that appended a type meanwhile may have published them with the rejected
+// types in.
+func (gq *Schema) restoreImplementations() {
+	impls := collectImplementations(gq.typeMap, gq.implementations)
+	for name := range gq.implementations {
+		if _, ok := impls[name]; !ok {
+			delete(gq.implementations, name)
+		}
+	}
+	gq.replaceImplementations(impls)
+	if gq.possibleTypes != nil {
+		gq.possibleTypes.store(buildPossibleTypeMap(gq))
+	}
 }
 
 func (gq *Schema) QueryType() *Object {
