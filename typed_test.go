@@ -1,6 +1,7 @@
 package graphql_test
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -311,6 +312,13 @@ func TestArgsAs_InvalidTargets(t *testing.T) {
 	}
 }
 
+type decodeLoop *decodeLoop
+
+type (
+	decodeLoopA *decodeLoopB
+	decodeLoopB *decodeLoopA
+)
+
 func TestArgsAs_ValuesThatDoNotFit(t *testing.T) {
 	type args struct {
 		Small  int8         `graphql:"small"`
@@ -320,6 +328,9 @@ func TestArgsAs_ValuesThatDoNotFit(t *testing.T) {
 		Huge   int64        `graphql:"huge"`
 		Int    int          `graphql:"int"`
 		Float  float32      `graphql:"float"`
+		Wide   float64      `graphql:"float64"`
+		Loop   decodeLoop   `graphql:"loop"`
+		LoopA  decodeLoopA  `graphql:"loopA"`
 		Str    string       `graphql:"str"`
 		Bool   bool         `graphql:"bool"`
 		Item   decodeItem   `graphql:"item"`
@@ -346,6 +357,10 @@ func TestArgsAs_ValuesThatDoNotFit(t *testing.T) {
 		{"float to int", one("int", 1.5), `graphql: cannot decode argument "int": float64 1.5 does not fit int`},
 		{"float overflow", one("float", 1e300), `graphql: cannot decode argument "float": float64 1e+300 does not fit float32`},
 		{"int not exact in float32", one("float", 16777217), `graphql: cannot decode argument "float": int 16777217 does not fit float32`},
+		{"int64 not exact in float64", one("float64", int64(1<<63-1)), `graphql: cannot decode argument "float64": int64 9223372036854775807 does not fit float64`},
+		{"uint64 not exact in float64", one("float64", uint64(1<<64-1)), `graphql: cannot decode argument "float64": uint64 18446744073709551615 does not fit float64`},
+		{"pointer cycle", one("loop", "x"), `graphql: cannot decode argument "loop": string does not fit graphql_test.decodeLoop`},
+		{"longer pointer cycle", one("loopA", "x"), `graphql: cannot decode argument "loopA": string does not fit graphql_test.decodeLoopA`},
 		{"uint not exact in float32", one("float", uint(16777217)), `graphql: cannot decode argument "float": uint 16777217 does not fit float32`},
 		{"string to int", one("int", "1"), `graphql: cannot decode argument "int": string does not fit int`},
 		{"int to string", one("str", 1), `graphql: cannot decode argument "str": int 1 does not fit string`},
@@ -502,6 +517,9 @@ func TestArgsAs_OptionalInExecution(t *testing.T) {
 		}
 		if seen.ID != "1" {
 			t.Errorf("mode %v: id = %q", mode, seen.ID)
+		}
+		if len(seen.Patches) != 2 {
+			t.Fatalf("mode %v: patches = %+v, want 2", mode, seen.Patches)
 		}
 		states := map[string][2]graphql.ArgumentState{
 			"comment":          {seen.Comment.State(), graphql.ArgumentNull},
@@ -715,6 +733,9 @@ func TestArgsAs_UntaggedOptionalInExecution(t *testing.T) {
 		if len(result.Errors) > 0 {
 			t.Fatalf("mode %v: %v", mode, result.Errors)
 		}
+		if len(seen.Patches) != 1 {
+			t.Fatalf("mode %v: patches = %+v, want 1", mode, seen.Patches)
+		}
 		states := map[string][2]graphql.ArgumentState{
 			"comment":          {seen.Comment.State(), graphql.ArgumentNull},
 			"Exact":            {seen.Exact.State(), graphql.ArgumentNull},
@@ -863,5 +884,55 @@ func TestArgsAs_EmbeddedOptional(t *testing.T) {
 	}
 	if got.Value.Count != 2 || got.Value.State() != graphql.ArgumentNull {
 		t.Errorf("value: got %+v", got.Value)
+	}
+}
+
+func TestArgsAs_ExactIntegersInFloats(t *testing.T) {
+	type args struct {
+		Min   float64 `graphql:"min"`
+		Power float64 `graphql:"power"`
+		Deep  **int   `graphql:"deep"`
+	}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{
+		"min": int64(-1 << 63), "power": uint64(1 << 63), "deep": 7,
+	}))
+	if err != nil || got.Min != -(1<<63) || got.Power != 1<<63 || got.Deep == nil || **got.Deep != 7 {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+// A pointer to an Optional is always set, so that nil does not stand for
+// both an omitted value and a null.
+func TestArgsAs_PointerToOptional(t *testing.T) {
+	type args struct {
+		Null    *graphql.Optional[string]   `graphql:"null"`
+		Omitted *graphql.Optional[string]   `graphql:"omitted"`
+		List    []*graphql.Optional[string] `graphql:"list"`
+	}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{
+		"null": nil, "list": []interface{}{nil, "x"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Null == nil || got.Null.State() != graphql.ArgumentNull {
+		t.Errorf("null: %+v", got.Null)
+	}
+	if got.Omitted == nil || got.Omitted.State() != graphql.ArgumentOmitted {
+		t.Errorf("omitted: %+v", got.Omitted)
+	}
+	if len(got.List) != 2 || got.List[0] == nil || got.List[0].State() != graphql.ArgumentNull || got.List[1].Value() != "x" {
+		t.Errorf("list: %+v", got.List)
+	}
+}
+
+func TestSourceAs_PointerToNilInterface(t *testing.T) {
+	var none error
+	if got, err := graphql.SourceAs[error](graphql.ResolveParams{Source: &none}); err == nil || got != nil {
+		t.Errorf("pointer to a nil interface: got %v, %v; want an error", got, err)
+	}
+	some := error(context.Canceled)
+	if got, err := graphql.SourceAs[error](graphql.ResolveParams{Source: &some}); err != nil || got != context.Canceled {
+		t.Errorf("pointer to an error: got %v, %v", got, err)
 	}
 }

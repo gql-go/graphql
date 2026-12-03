@@ -76,17 +76,11 @@ func isOptionalType(t reflect.Type) bool {
 		strings.HasPrefix(t.Name(), "Optional[") && reflect.PointerTo(t).Implements(optionalTargetType)
 }
 
-// ArgsAs decodes the arguments of p into a T, which must be a struct. A
-// struct field takes the argument named by its graphql tag, else by its json
-// tag, else the one that matches its name without regard to case; a tag of
-// "-" skips the field, and the fields of embedded structs are decoded as
-// fields of T. Input objects decode into structs and lists into slices.
-//
-// An argument that Args does not hold, or holds as nil, leaves its field at
-// the zero value; use a pointer or an Optional to tell that from a value.
-// Arguments without a field are ignored. It returns an error when T is not a
-// struct, when two fields match the same argument, when a field name matches
-// more than one argument, or when a value does not fit its field.
+// ArgsAs decodes the arguments of p into a T, which must be a struct. A field
+// takes the argument named by its graphql tag, else by its json tag, else the
+// one that matches its name without regard to case. It returns an error when
+// T is not a struct, when its fields do not tell which argument each one
+// takes, or when a value does not fit its field.
 func ArgsAs[T any](p ResolveParams) (T, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
@@ -120,7 +114,10 @@ func SourceAs[T any](p ResolveParams) (T, error) {
 	}
 	switch {
 	case source.Kind() == reflect.Pointer && source.Type().Elem() == want:
-		return source.Elem().Interface().(T), nil
+		// The assertion fails for a pointer to a nil interface.
+		if typed, ok := source.Elem().Interface().(T); ok {
+			return typed, nil
+		}
 	case want.Kind() == reflect.Pointer && source.Type() == want.Elem():
 		ptr := reflect.New(source.Type())
 		ptr.Elem().Set(source)
@@ -351,7 +348,7 @@ func (d *argDecoder) declaredNames(yield func(name string)) bool {
 // is nil and is not allocated.
 func fieldTarget(dst reflect.Value, index []int, alloc bool) (target reflect.Value, isOptional bool) {
 	leaf := dst.Type().FieldByIndex(index).Type
-	isOptional = isOptionalType(leaf)
+	isOptional = isOptionalType(leaf) || leaf.Kind() == reflect.Pointer && isOptionalType(leaf.Elem())
 	for i, x := range index {
 		if i > 0 && dst.Kind() == reflect.Pointer {
 			if dst.IsNil() {
@@ -364,7 +361,45 @@ func fieldTarget(dst reflect.Value, index []int, alloc bool) (target reflect.Val
 		}
 		dst = dst.Field(x)
 	}
+	if isOptional {
+		dst, _ = optionalIn(dst)
+	}
 	return dst, isOptional
+}
+
+// optionalIn returns the Optional that dst is or points to, and whether there
+// is one. It allocates the pointer, so that a nil pointer to an Optional never
+// stands for both an omitted value and a null.
+func optionalIn(dst reflect.Value) (reflect.Value, bool) {
+	t := dst.Type()
+	if isOptionalType(t) {
+		return dst, true
+	}
+	if t.Kind() != reflect.Pointer || !isOptionalType(t.Elem()) {
+		return dst, false
+	}
+	if dst.IsNil() {
+		dst.Set(reflect.New(t.Elem()))
+	}
+	return dst.Elem(), true
+}
+
+// pointerCycle reports whether following the pointers of t never reaches a
+// value, as for type Loop *Loop.
+func pointerCycle(t reflect.Type) bool {
+	slow, fast := t, t
+	for {
+		for range 2 {
+			if fast.Kind() != reflect.Pointer {
+				return false
+			}
+			fast = fast.Elem()
+		}
+		slow = slow.Elem()
+		if slow == fast {
+			return true
+		}
+	}
 }
 
 func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error {
@@ -377,8 +412,8 @@ func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error 
 }
 
 func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
-	if isOptionalType(dst.Type()) {
-		return d.decodeOptional(dst, value)
+	if optional, ok := optionalIn(dst); ok {
+		return d.decodeOptional(optional, value)
 	}
 	if value == nil {
 		dst.SetZero()
@@ -391,12 +426,14 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	}
 	switch dst.Kind() {
 	case reflect.Pointer:
-		elem := reflect.New(dst.Type().Elem())
-		if err := d.decode(elem.Elem(), value); err != nil {
-			return err
+		if !pointerCycle(dst.Type()) {
+			elem := reflect.New(dst.Type().Elem())
+			if err := d.decode(elem.Elem(), value); err != nil {
+				return err
+			}
+			dst.Set(elem)
+			return nil
 		}
-		dst.Set(elem)
-		return nil
 	case reflect.Struct:
 		if fields, ok := value.(map[string]interface{}); ok {
 			return d.decodeStruct(dst, fields)
@@ -460,13 +497,14 @@ func convertScalar(dst, src reflect.Value) bool {
 		dst.SetFloat(src.Float())
 	case dst.CanFloat() && src.CanInt():
 		dst.SetFloat(float64(src.Int()))
-		if int64(dst.Float()) != src.Int() {
+		// Outside the range of int64, the conversion back is not defined.
+		if f := dst.Float(); f >= 1<<63 || f < -(1<<63) || int64(f) != src.Int() {
 			dst.SetZero()
 			return false
 		}
 	case dst.CanFloat() && src.CanUint():
 		dst.SetFloat(float64(src.Uint()))
-		if uint64(dst.Float()) != src.Uint() {
+		if f := dst.Float(); f >= 1<<64 || uint64(f) != src.Uint() {
 			dst.SetZero()
 			return false
 		}
