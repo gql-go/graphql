@@ -314,6 +314,8 @@ func TestArgsAs_InvalidTargets(t *testing.T) {
 
 type decodeLoop *decodeLoop
 
+type decodeLoopO *graphql.Optional[decodeLoopO]
+
 type (
 	decodeLoopA *decodeLoopB
 	decodeLoopB *decodeLoopA
@@ -331,6 +333,8 @@ func TestArgsAs_ValuesThatDoNotFit(t *testing.T) {
 		Wide   float64      `graphql:"float64"`
 		Loop   decodeLoop   `graphql:"loop"`
 		LoopA  decodeLoopA  `graphql:"loopA"`
+		LoopO  decodeLoopO  `graphql:"loopO"`
+		Loops  []decodeLoop `graphql:"loops"`
 		Str    string       `graphql:"str"`
 		Bool   bool         `graphql:"bool"`
 		Item   decodeItem   `graphql:"item"`
@@ -361,6 +365,8 @@ func TestArgsAs_ValuesThatDoNotFit(t *testing.T) {
 		{"uint64 not exact in float64", one("float64", uint64(1<<64-1)), `graphql: cannot decode argument "float64": uint64 18446744073709551615 does not fit float64`},
 		{"pointer cycle", one("loop", "x"), `graphql: cannot decode argument "loop": string does not fit graphql_test.decodeLoop`},
 		{"longer pointer cycle", one("loopA", "x"), `graphql: cannot decode argument "loopA": string does not fit graphql_test.decodeLoopA`},
+		{"cycle through an Optional", one("loopO", "x"), `graphql: cannot decode argument "loopO": string does not fit graphql.Optional[github.com/gql-go/graphql_test.decodeLoopO]`},
+		{"cycle in a list item", one("loops", []interface{}{"x"}), `graphql: cannot decode argument "loops[0]": string does not fit graphql_test.decodeLoop`},
 		{"uint not exact in float32", one("float", uint(16777217)), `graphql: cannot decode argument "float": uint 16777217 does not fit float32`},
 		{"string to int", one("int", "1"), `graphql: cannot decode argument "int": string does not fit int`},
 		{"int to string", one("str", 1), `graphql: cannot decode argument "str": int 1 does not fit string`},

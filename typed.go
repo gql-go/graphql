@@ -224,6 +224,26 @@ func (s *argStruct) duplicate(t reflect.Type) error {
 type argDecoder struct {
 	params ResolveParams
 	path   []interface{}
+	// wrappers holds the pointer and Optional types entered since the decoder
+	// last moved to another value, to stop at a type that wraps itself.
+	wrappers []reflect.Type
+}
+
+// enter records that the decoder goes into a pointer or Optional type, and
+// reports false when it is already inside that type for the same value, as
+// for type Loop *Loop.
+func (d *argDecoder) enter(t reflect.Type) bool {
+	for _, wrapper := range d.wrappers {
+		if wrapper == t {
+			return false
+		}
+	}
+	d.wrappers = append(d.wrappers, t)
+	return true
+}
+
+func (d *argDecoder) doesNotFit(value interface{}, t reflect.Type) error {
+	return fmt.Errorf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)
 }
 
 func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
@@ -242,6 +262,7 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 			continue
 		}
 		d.path = append(d.path, name)
+		d.wrappers = d.wrappers[:0]
 		if isOptional {
 			err = d.decodeOptional(target, value)
 		} else {
@@ -384,29 +405,14 @@ func optionalIn(dst reflect.Value) (reflect.Value, bool) {
 	return dst.Elem(), true
 }
 
-// pointerCycle reports whether following the pointers of t never reaches a
-// value, as for type Loop *Loop.
-func pointerCycle(t reflect.Type) bool {
-	slow, fast := t, t
-	for {
-		for range 2 {
-			if fast.Kind() != reflect.Pointer {
-				return false
-			}
-			fast = fast.Elem()
-		}
-		slow = slow.Elem()
-		if slow == fast {
-			return true
-		}
-	}
-}
-
 func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error {
 	optional := dst.Addr().Interface().(optionalTarget)
 	optional.setOptionalState(d.params.ArgumentState(d.path...))
 	if value == nil {
 		return nil
+	}
+	if !d.enter(dst.Type()) {
+		return d.doesNotFit(value, dst.Type())
 	}
 	return d.decode(optional.optionalValue(), value)
 }
@@ -426,7 +432,7 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	}
 	switch dst.Kind() {
 	case reflect.Pointer:
-		if !pointerCycle(dst.Type()) {
+		if d.enter(dst.Type()) {
 			elem := reflect.New(dst.Type().Elem())
 			if err := d.decode(elem.Elem(), value); err != nil {
 				return err
@@ -443,6 +449,7 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			items := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
 			for i := 0; i < src.Len(); i++ {
 				d.path = append(d.path, i)
+				d.wrappers = d.wrappers[:0]
 				err := d.decode(items.Index(i), src.Index(i).Interface())
 				d.path = d.path[:len(d.path)-1]
 				if err != nil {
@@ -457,7 +464,7 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(src), dst.Type())
+	return d.doesNotFit(value, dst.Type())
 }
 
 // convertScalar sets dst from a src of the same kind of scalar and reports
