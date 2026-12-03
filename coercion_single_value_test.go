@@ -4,7 +4,36 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 )
+
+// rawScalar is a custom scalar whose Go value can be a slice or a map.
+var rawScalar = graphql.NewScalar(graphql.ScalarConfig{
+	Name:         "Raw",
+	Serialize:    func(value interface{}) interface{} { return value },
+	ParseValue:   func(value interface{}) interface{} { return value },
+	ParseLiteral: parseRawLiteral,
+})
+
+func parseRawLiteral(value ast.Value) interface{} {
+	switch v := value.(type) {
+	case *ast.StringValue:
+		return v.Value
+	case *ast.ListValue:
+		items := []interface{}{}
+		for _, item := range v.Values {
+			items = append(items, parseRawLiteral(item))
+		}
+		return items
+	case *ast.ObjectValue:
+		fields := map[string]interface{}{}
+		for _, field := range v.Fields {
+			fields[field.Name.Value] = parseRawLiteral(field.Value)
+		}
+		return fields
+	}
+	return nil
+}
 
 // A single value given where the schema declares a list is coerced to a list
 // of that value, so ArgumentState finds it at index 0.
@@ -14,6 +43,7 @@ func TestResolveParams_ArgumentStateSingleValueForList(t *testing.T) {
 		Fields: graphql.InputObjectConfigFieldMap{
 			"title": &graphql.InputObjectFieldConfig{Type: graphql.String},
 			"tags":  &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.String)},
+			"raw":   &graphql.InputObjectFieldConfig{Type: rawScalar},
 		},
 	})
 	var params graphql.ResolveParams
@@ -31,6 +61,7 @@ func TestResolveParams_ArgumentStateSingleValueForList(t *testing.T) {
 							"matrix": &graphql.ArgumentConfig{Type: graphql.NewList(graphql.NewList(graphql.Int))},
 							"item":   &graphql.ArgumentConfig{Type: item},
 							"tag":    &graphql.ArgumentConfig{Type: graphql.String},
+							"raw":    &graphql.ArgumentConfig{Type: rawScalar},
 						},
 						Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 							params = p
@@ -90,6 +121,17 @@ func TestResolveParams_ArgumentStateSingleValueForList(t *testing.T) {
 		{`{ f(items: [], tag: "x") }`, nil, []interface{}{"tag", 0}, graphql.ArgumentOmitted},
 		{`query ($v: Item) { f(items: [], item: $v) }`, map[string]interface{}{"v": single}, []interface{}{"item", 0}, graphql.ArgumentOmitted},
 		{`query ($v: Item) { f(items: [], item: $v) }`, map[string]interface{}{"v": single}, []interface{}{"item", "title", 0}, graphql.ArgumentOmitted},
+		// A custom scalar has no parts, even when its Go value is a slice or a map.
+		{`{ f(items: [], raw: ["x"]) }`, nil, []interface{}{"raw"}, graphql.ArgumentSet},
+		{`{ f(items: [], raw: ["x"]) }`, nil, []interface{}{"raw", 0}, graphql.ArgumentOmitted},
+		{`{ f(items: [], raw: {k: "x"}) }`, nil, []interface{}{"raw", "k"}, graphql.ArgumentOmitted},
+		{`{ f(items: {raw: ["x"]}) }`, nil, []interface{}{"items", 0, "raw"}, graphql.ArgumentSet},
+		{`{ f(items: {raw: ["x"]}) }`, nil, []interface{}{"items", 0, "raw", 0}, graphql.ArgumentOmitted},
+		{`query ($v: Raw) { f(items: [], raw: $v) }`, map[string]interface{}{"v": []interface{}{"x"}}, []interface{}{"raw", 0}, graphql.ArgumentOmitted},
+		{`query ($v: Raw) { f(items: [], raw: $v) }`, map[string]interface{}{"v": map[string]interface{}{"k": "x"}}, []interface{}{"raw", "k"}, graphql.ArgumentOmitted},
+		{`query ($v: [Item!]!) { f(items: $v) }`, map[string]interface{}{"v": map[string]interface{}{"raw": []interface{}{"x"}}}, []interface{}{"items", 0, "raw"}, graphql.ArgumentSet},
+		{`query ($v: [Item!]!) { f(items: $v) }`, map[string]interface{}{"v": map[string]interface{}{"raw": []interface{}{"x"}}}, []interface{}{"items", 0, "raw", 0}, graphql.ArgumentOmitted},
+		{`query ($v: [Item!]!) { f(items: $v) }`, map[string]interface{}{"v": map[string]interface{}{"raw": map[string]interface{}{"k": "x"}}}, []interface{}{"items", 0, "raw", "k"}, graphql.ArgumentOmitted},
 	}
 	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
 		schema := newSchema(mode)

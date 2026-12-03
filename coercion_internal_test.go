@@ -124,3 +124,16 @@ func TestValueOmitsDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestArgumentStatePathWithoutDeclaredType(t *testing.T) {
+	none := givenVariables{}
+	if got := stateOfAST(&ast.ObjectValue{}, []interface{}{0}, none, nil); got != ArgumentOmitted {
+		t.Errorf("index into an object = %v", got)
+	}
+	if got := stateOfAST(&ast.StringValue{Value: "x"}, []interface{}{"a"}, none, nil); got != ArgumentOmitted {
+		t.Errorf("field of a scalar = %v", got)
+	}
+	if pathReaches(String, 1.5) {
+		t.Error("pathReaches accepts a key that is neither an index nor a name")
+	}
+}

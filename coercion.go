@@ -223,6 +223,9 @@ func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables, d
 			return stateOfAST(value, rest[1:], variables, list.OfType)
 		}
 	}
+	if len(rest) > 0 && !pathReaches(declared, rest[0]) {
+		return ArgumentOmitted
+	}
 	switch v := value.(type) {
 	case *ast.ObjectValue:
 		if len(rest) == 0 {
@@ -272,9 +275,7 @@ func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentSt
 		declared = nullableOf(declared)
 		switch k := key.(type) {
 		case string:
-			// The items of a list are found by index, also when it is given
-			// as a single value.
-			if _, isList := declared.(*List); isList {
+			if !pathReaches(declared, k) {
 				return ArgumentOmitted
 			}
 			fields, ok := data.(map[string]interface{})
@@ -297,6 +298,9 @@ func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentSt
 				declared = itemType(declared)
 				continue
 			}
+			if !pathReaches(declared, k) {
+				return ArgumentOmitted
+			}
 			if items.Kind() != reflect.Slice || k < 0 || k >= items.Len() {
 				return ArgumentOmitted
 			}
@@ -310,6 +314,25 @@ func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentSt
 		return ArgumentNull
 	}
 	return ArgumentSet
+}
+
+// pathReaches reports whether a path key can lead into a value of the
+// declared type: an index into a list, a field name into an input object. A
+// scalar or enum, even one whose Go value is a slice or a map, has no parts.
+// Without a declared type, any key can.
+func pathReaches(declared Type, key interface{}) bool {
+	if declared == nil {
+		return true
+	}
+	switch key.(type) {
+	case int:
+		_, ok := declared.(*List)
+		return ok
+	case string:
+		_, ok := declared.(*InputObject)
+		return ok
+	}
+	return false
 }
 
 // nullableOf returns t without its NonNull wrapper.
