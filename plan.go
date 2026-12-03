@@ -881,11 +881,15 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
-		// The thunk is completed after its field returns, so it carries the
-		// field's context for its sub-fields.
-		fieldCtx := eCtx.Context
+		// The thunk is completed after its field returns, so in scoped mode it
+		// carries the field's context for its sub-fields.
+		var fieldCtx context.Context
+		scoped := eCtx.Schema.fieldContextScoped()
+		if scoped {
+			fieldCtx = eCtx.Context
+		}
 		return func() interface{} {
-			if eCtx.Schema.fieldContextScoped() {
+			if scoped {
 				parentCtx := eCtx.Context
 				eCtx.Context = fieldCtx
 				defer func() { eCtx.Context = parentCtx }()
