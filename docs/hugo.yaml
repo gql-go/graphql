@@ -58,6 +58,9 @@ menu:
 
 params:
   description: A code-first GraphQL library for Go that follows the specification and graphql-js, the community-maintained continuation of graphql-go/graphql.
+  # The image of link previews (Open Graph and Twitter cards), 1200x630.
+  images:
+    - images/social.png
   navbar:
     title: gql-go/graphql
     displayTitle: true
