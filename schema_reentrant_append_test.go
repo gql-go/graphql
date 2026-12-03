@@ -208,3 +208,31 @@ func TestAppendType_InProgressCoversTheWholeCall(t *testing.T) {
 		t.Errorf("after a callback replaced the schema value and panicked: %v", err)
 	}
 }
+
+// zeroingType is a Type whose Error replaces the schema with a zero value.
+type zeroingType struct {
+	*graphql.Object
+	schema *graphql.Schema
+}
+
+func (z zeroingType) Error() error {
+	*z.schema = graphql.Schema{}
+	return z.Object.Error()
+}
+
+func TestAppendType_ErrorThatReplacesTheSchema(t *testing.T) {
+	schema, _ := reentrantSchema(t)
+	typ := zeroingType{
+		Object: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Book",
+			Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		}),
+		schema: &schema,
+	}
+	if err := schema.AppendType(typ); err != nil {
+		t.Fatal(err)
+	}
+	if schema.Type("Book") == nil {
+		t.Errorf("types are %q", reentrantTypeNames(schema))
+	}
+}
