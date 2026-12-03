@@ -154,6 +154,10 @@ option, because no valid result changes:
 - `Execute` on a document that was not validated no longer panics on a
   fragment whose type condition names a type the schema does not have, such as
   `... on Unknown { id }`; the fragment is skipped (`v0.14.0`).
+- `ResolveParams.ArgumentState` finds a single value given where the schema
+  declares a list, such as `tags: "x"` for `[String]`, at index 0, where
+  `p.Args` holds it. Before, `p.ArgumentState("tags", 0)` and any path through
+  the index reported `ArgumentOmitted` (`v0.14.0`).
 - The first requests that use an enum concurrently no longer race on its
   internal lookup tables, which the race detector reported for a schema shared
   across goroutines (`v0.14.0`).
