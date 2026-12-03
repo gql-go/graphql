@@ -3,6 +3,7 @@
 # graphql
 
 [![CI](https://github.com/gql-go/graphql/actions/workflows/ci.yml/badge.svg)](https://github.com/gql-go/graphql/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/gql-go/graphql?sort=semver)](https://github.com/gql-go/graphql/releases/latest)
 [![Coverage](https://codecov.io/gh/gql-go/graphql/graph/badge.svg)](https://codecov.io/gh/gql-go/graphql)
 [![Go Reference](https://pkg.go.dev/badge/github.com/gql-go/graphql.svg)](https://pkg.go.dev/github.com/gql-go/graphql)
 
