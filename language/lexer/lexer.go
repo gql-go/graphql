@@ -91,17 +91,40 @@ type Token struct {
 
 type Lexer func(resetPosition int) (Token, error)
 
+// Lex returns a Lexer that reads the tokens of s. Each call returns the token
+// after resetPosition, or after the previous token when resetPosition is 0.
+// A resetPosition equal to the End of one of the last two tokens returned
+// resumes right after that token.
 func Lex(s *source.Source) Lexer {
-	var prevPosition int
+	var prevByteEnd int
+	// A name token after a byte order mark reports offsets that count the
+	// mark as one position, so its End is not the byte offset where lexing
+	// resumes. The parser only resumes after the current or the peeked token,
+	// so the byte offsets of the last two tokens are enough.
+	type resume struct{ end, byteEnd int }
+	var recent [2]resume
+	var next int
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
-			resetPosition = prevPosition
+			resetPosition = prevByteEnd
+		} else if r := recent[1-next]; r.end == resetPosition {
+			// The newest token first, in case both ends are equal.
+			resetPosition = r.byteEnd
+		} else if r := recent[next]; r.end == resetPosition {
+			resetPosition = r.byteEnd
 		}
-		token, err := readToken(s, resetPosition)
+		position, runePosition := positionAfterWhitespace(s.Body, resetPosition)
+		token, err := readToken(s, position, runePosition)
 		if err != nil {
 			return token, err
 		}
-		prevPosition = token.End
+		byteEnd := token.End
+		if token.Kind == NAME {
+			byteEnd = position + len(token.Value)
+		}
+		recent[next] = resume{end: token.End, byteEnd: byteEnd}
+		next = 1 - next
+		prevByteEnd = byteEnd
 		return token, nil
 	}
 }
@@ -479,10 +502,9 @@ func printCharCode(code rune) string {
 	return fmt.Sprintf(`"\\u%04X"`, code)
 }
 
-func readToken(s *source.Source, fromPosition int) (Token, error) {
+func readToken(s *source.Source, position, runePosition int) (Token, error) {
 	body := s.Body
 	bodyLength := len(body)
-	position, runePosition := positionAfterWhitespace(body, fromPosition)
 	if position >= bodyLength {
 		return makeToken(EOF, position, position, ""), nil
 	}
