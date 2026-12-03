@@ -65,6 +65,11 @@ the request, such as a field that does not exist, are returned in `r.Errors`
 together with any partial `r.Data`, as the specification requires; they are
 not Go errors.
 
+To include application error metadata, return an error implementing
+`gqlerrors.ExtendedError` or a `gqlerrors.FormattedError` with an `Extensions`
+map. That map appears in the field error's `extensions` entry, including when
+the error comes from a deferred resolver.
+
 ## Coming from graphql-go/graphql
 
 The package name and the API are unchanged; only the module path is different.
