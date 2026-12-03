@@ -238,10 +238,10 @@ If your resolvers use that pattern widely, stay in the default mode and call
 `p.ArgumentState` in the resolvers that need to tell `null` from omitted. To
 switch to spec mode instead, run report mode first, fix the resolvers it points
 to, and only then switch. Report mode can log a lot: every explicit `null`
-sent for an argument or input field that has a `DefaultValue` is reported as
-`null defaulted`, which in a schema that gives most arguments a default can be
-nearly every request, so filter by `Kind` or field, or sample, in
-`OnDifference`. A resolver that works in both modes reads the value
+sent where there is a `DefaultValue` is reported, as `null defaulted`, or as
+`null dropped` for an input object field written as `null` in the query. In a
+schema that gives most arguments a default, that can be nearly every request,
+so filter by `Kind` or field, or sample, in `OnDifference`. A resolver that works in both modes reads the value
 with the two-value form:
 
 ```go
