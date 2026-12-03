@@ -287,31 +287,43 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (str
 	if _, ok := values[field.name]; ok {
 		return field.name, nil
 	}
-	name, matches, exact := field.name, 0, false
-	match := func(candidate string) {
+	// The schema says which names exist, also for a null that legacy coercion
+	// leaves out of Args.
+	declared, declaredMatches, exact := "", 0, false
+	d.declaredNames(func(candidate string) {
 		switch {
 		case candidate == field.name:
-			name, matches, exact = candidate, 1, true
-		case !exact && strings.EqualFold(candidate, field.name):
-			name = candidate
-			matches++
+			exact = true
+		case strings.EqualFold(candidate, field.name):
+			declared = candidate
+			declaredMatches++
+		}
+	})
+	if exact {
+		return field.name, nil
+	}
+	// Args may hold other keys than the schema declares, as when a test or a
+	// wrapping resolver builds them.
+	given, givenMatches := "", 0
+	for key := range values {
+		if strings.EqualFold(key, field.name) {
+			given = key
+			givenMatches++
 		}
 	}
-	// Args that do not follow the schema, as a test may build, are matched by
-	// their own keys.
-	if !d.declaredNames(match) || matches == 0 {
-		for key := range values {
-			match(key)
-		}
-	}
-	if matches > 1 {
+	switch {
+	case declaredMatches > 1 || givenMatches > 1:
 		at := "the arguments"
 		if len(d.path) > 0 {
 			at = strconv.Quote(argPathString(d.path))
 		}
 		return "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
+	case givenMatches == 1:
+		return given, nil
+	case declaredMatches == 1:
+		return declared, nil
 	}
-	return name, nil
+	return field.name, nil
 }
 
 // declaredNames calls yield with the names that the schema declares at the

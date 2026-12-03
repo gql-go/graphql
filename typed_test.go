@@ -942,3 +942,55 @@ func TestSourceAs_PointerToNilInterface(t *testing.T) {
 		t.Errorf("pointer to an error: got %v, %v", got, err)
 	}
 }
+
+// A resolver may replace Args with keys that the schema does not declare; a
+// field without a tag still finds the key that matches its name.
+func TestArgsAs_UntaggedWithReplacedArgs(t *testing.T) {
+	type args struct{ Name string }
+	var seen args
+	var failure error
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": &graphql.Field{
+					Type: graphql.Boolean,
+					Args: graphql.FieldConfigArgument{
+						"name": &graphql.ArgumentConfig{Type: graphql.String},
+						"ID":   &graphql.ArgumentConfig{Type: graphql.String},
+						"id":   &graphql.ArgumentConfig{Type: graphql.String},
+					},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						p.Args = map[string]interface{}{"NAME": "updated"}
+						seen, _ = graphql.ArgsAs[args](p)
+						// Two declared names match Id, whichever of them Args holds.
+						p.Args = map[string]interface{}{"ID": "1"}
+						_, failure = graphql.ArgsAs[struct{ Id string }](p)
+						return true, nil
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if seen.Name != "updated" {
+		t.Errorf("got %+v, want the value of the NAME key", seen)
+	}
+	want := "graphql: field Id matches more than one name in the arguments; give it a graphql tag"
+	if failure == nil || failure.Error() != want {
+		t.Errorf("got %v, want %q", failure, want)
+	}
+}
+
+func TestArgsAs_UntaggedWithoutArgument(t *testing.T) {
+	type args struct{ Missing string }
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"other": "x"}))
+	if err != nil || got.Missing != "" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
