@@ -34,6 +34,12 @@ var sendStatusEnum = graphql.TypedEnum(graphql.TypedEnumConfig[sendStatus]{
 	Values: map[string]graphql.TypedEnumValue[sendStatus]{"SENT": {Value: "SENT"}},
 })
 
+// sharedEnum is a TypedEnum whose two names share one value.
+var sharedEnum = graphql.TypedEnum(graphql.TypedEnumConfig[sendStatus]{
+	Name:   "Shared",
+	Values: map[string]graphql.TypedEnumValue[sendStatus]{"SENT": {Value: "SENT"}, "DISPATCHED": {Value: "SENT"}},
+})
+
 var levelEnum = graphql.TypedEnum(graphql.TypedEnumConfig[level]{
 	Name:   "Level",
 	Values: map[string]graphql.TypedEnumValue[level]{"HIGH": {Value: 2}},
@@ -479,6 +485,9 @@ var differingLeafValues = []struct {
 	{name: "typed enum given another named string type", typ: sendStatusEnum, value: sendKind("SENT"),
 		lenient: nil, kind: graphql.SerializationCorrected, strict: "SENT",
 		message: `Enum "SendStatus" value changes from null to "SENT"`},
+	{name: "typed enum with a shared value given a string", typ: sharedEnum, value: "SENT",
+		lenient: nil, kind: graphql.SerializationInvalid,
+		message: `Enum "Shared" cannot represent value: "SENT" (ambiguous: DISPATCHED, SENT)`},
 	{name: "typed int enum given an int", typ: levelEnum, value: 2,
 		lenient: nil, kind: graphql.SerializationCorrected, strict: "HIGH",
 		message: `Enum "Level" value changes from null to "HIGH"`},

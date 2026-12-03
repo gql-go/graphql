@@ -206,9 +206,9 @@ func isCheckedLeaf(t Leaf) bool {
 
 // serializeConverted looks up a value of another Go type than the enum value
 // it stands for, with the same kind, such as a string for a value of a named
-// string type. A TypedEnum converts it to the type of its values. Otherwise
-// the value must convert to exactly one enum value of another type;
-// ambiguous lists the names when it converts to more than one.
+// string type. A TypedEnum converts it to the type of its values; another
+// enum converts it to the type of each value of another type. It must then
+// equal exactly one value; ambiguous lists the names when it equals more.
 func (gt *Enum) serializeConverted(value interface{}) (name interface{}, ambiguous []string) {
 	v := reflect.ValueOf(value)
 	if v.Kind() == reflect.Pointer && !v.IsNil() {
@@ -217,11 +217,8 @@ func (gt *Enum) serializeConverted(value interface{}) (name interface{}, ambiguo
 	if !v.IsValid() || !v.Type().Comparable() {
 		return nil, nil
 	}
-	if gt.goType != nil {
-		if v.Kind() != gt.goType.Kind() || !v.Type().ConvertibleTo(gt.goType) {
-			return nil, nil
-		}
-		return gt.Serialize(v.Convert(gt.goType).Interface()), nil
+	if gt.goType != nil && (v.Kind() != gt.goType.Kind() || !v.Type().ConvertibleTo(gt.goType)) {
+		return nil, nil
 	}
 	var matches []string
 	for _, def := range gt.Values() {
@@ -229,6 +226,7 @@ func (gt *Enum) serializeConverted(value interface{}) (name interface{}, ambiguo
 		if !ev.IsValid() || ev.Type() == v.Type() || ev.Kind() != v.Kind() || !v.Type().ConvertibleTo(ev.Type()) {
 			continue
 		}
+		// Two names of a TypedEnum may share a value; that is ambiguous too.
 		if v.Convert(ev.Type()).Interface() == def.Value {
 			matches = append(matches, def.Name)
 		}

@@ -113,12 +113,11 @@ them before switching to strict mode.
 
 A value of another Go type with the same kind, such as the plain `int` `1` for
 `Format(1)` or a `string` for a value of a named string type, is converted in
-the report and strict modes (`v0.14.0`): strict mode returns the name, and
-both report the value as `corrected`. The lenient mode still returns `null`
-for it. For an enum built with `TypedEnum`, the value is converted to the type
-of the values. For one built with `NewEnum`, whose values may have different
-types, it must convert to exactly one of them; when it matches more, such as a
-`string` `"x"` for both `Status("x")` and `Kind("x")`, it stays invalid and the
+the report and strict modes (`v0.14.0`) when it then equals exactly one enum
+value: strict mode returns the name, and both report the value as
+`corrected`. The lenient mode still returns `null` for it. When it equals
+more than one, such as a `string` `"x"` for both `Status("x")` and
+`Kind("x")`, or for two names that share a value, it stays invalid and the
 error names the candidates:
 
 ```text
