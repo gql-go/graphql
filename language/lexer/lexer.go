@@ -638,8 +638,10 @@ func positionAfterWhitespace(body []byte, startPosition int) (position int, rune
 				position += n
 				runePosition++
 			} else if code == 35 { // #
+				// Advance by byte width so Token Start/End stay byte offsets
+				// when the comment contains multibyte UTF-8 characters.
 				position += n
-				runePosition++
+				runePosition += n
 				for {
 					code, n := runeAt(body, position)
 					if position < bodyLength &&
@@ -647,7 +649,7 @@ func positionAfterWhitespace(body []byte, startPosition int) (position int, rune
 						// SourceCharacter but not LineTerminator
 						(code > 0x001F || code == 0x0009) && code != 0x000A && code != 0x000D {
 						position += n
-						runePosition++
+						runePosition += n
 						continue
 					} else {
 						break
