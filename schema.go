@@ -147,7 +147,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		if ttype.Error() != nil {
 			return schema, ttype.Error()
 		}
-		if typeMap, err = typeMapReducer(&schema, typeMap, ttype); err != nil {
+		if typeMap, err = typeMapReducer(&schema, typeMap, ttype, nil); err != nil {
 			return schema, err
 		}
 	}
@@ -194,24 +194,13 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 //Added Check implementation of interfaces at runtime..
 //Add Implementations at Runtime..
 func (gq *Schema) AddImplementation() error {
-	candidate, err := gq.implementationsFor(gq.typeMap)
-	if err != nil {
-		return err
-	}
-	gq.publishImplementations(candidate)
-	return nil
-}
-
-// implementationsFor validates the interface implementations of typeMap
-// against a private candidate, so nothing shared with other copies of the
-// schema changes unless validation succeeds. The candidate holds the rebuilt
-// implementations and possible types, since checking a field type can ask
-// whether an appended object implements an interface. Rebuilding instead of
-// appending keeps each type listed once.
-func (gq *Schema) implementationsFor(typeMap TypeMap) (*Schema, error) {
+	// Validate against a private candidate, so nothing shared with other copies
+	// of the schema changes unless validation succeeds. The candidate holds the
+	// rebuilt implementations and possible types, since checking a field type
+	// can ask whether an appended object implements an interface. Rebuilding
+	// instead of appending keeps each type listed once.
 	candidate := *gq
-	candidate.typeMap = typeMap
-	candidate.implementations = collectImplementations(typeMap, gq.implementations)
+	candidate.implementations = collectImplementations(gq.typeMap, gq.implementations)
 	candidate.possibleTypes = &possibleTypeIndex{}
 	candidate.possibleTypes.store(buildPossibleTypeMap(&candidate))
 
@@ -221,22 +210,18 @@ func (gq *Schema) implementationsFor(typeMap TypeMap) (*Schema, error) {
 			for _, iface := range ttype.Interfaces() {
 				err := assertObjectImplementsInterface(&candidate, ttype, iface)
 				if err != nil {
-					return nil, err
+					return err
 				}
 			}
 		}
 	}
-	return &candidate, nil
-}
 
-// publishImplementations makes the implementations and possible types of a
-// validated candidate those of the schema.
-func (gq *Schema) publishImplementations(candidate *Schema) {
 	gq.replaceImplementations(candidate.implementations)
 	if gq.possibleTypes == nil {
 		gq.possibleTypes = &possibleTypeIndex{}
 	}
 	gq.possibleTypes.store(candidate.possibleTypes.load())
+	return nil
 }
 
 // replaceImplementations writes impls into the implementations map in place,
@@ -299,39 +284,26 @@ func (gq *Schema) AppendType(objectType Type) error {
 	if objectType.Error() != nil {
 		return objectType.Error()
 	}
-	// Collect and validate on a copy of the type map, so a rejected type
-	// leaves the schema as it was.
-	typeMap := make(TypeMap, len(gq.typeMap)+1)
-	for name, ttype := range gq.typeMap {
-		typeMap[name] = ttype
-	}
-	typeMap, err := typeMapReducer(gq, typeMap, objectType)
-	if err != nil {
-		return err
-	}
-	// A definition callback run above may itself have appended types to this
-	// schema; they count for the validation and the indexes built from it.
-	for name, ttype := range gq.typeMap {
-		if _, ok := typeMap[name]; !ok {
-			typeMap[name] = ttype
-		}
-	}
-	candidate, err := gq.implementationsFor(typeMap)
-	if err != nil {
-		return err
-	}
-	// The type map is shared by every copy of the schema, so it is added to
-	// in place.
 	if gq.typeMap == nil {
 		gq.typeMap = TypeMap{}
 	}
-	for name, ttype := range typeMap {
-		if _, ok := gq.typeMap[name]; !ok {
-			gq.typeMap[name] = ttype
+	// The types are collected in the type map itself, which a definition
+	// callback may read or append to meanwhile, and are taken out again when
+	// the type is rejected, so that the schema is left as it was.
+	var added []Type
+	_, err := typeMapReducer(gq, gq.typeMap, objectType, &added)
+	if err == nil {
+		//Now Add interface implementation..
+		err = gq.AddImplementation()
+	}
+	if err != nil {
+		for _, ttype := range added {
+			if gq.typeMap[ttype.Name()] == ttype {
+				delete(gq.typeMap, ttype.Name())
+			}
 		}
 	}
-	gq.publishImplementations(candidate)
-	return nil
+	return err
 }
 
 func (gq *Schema) QueryType() *Object {
@@ -451,7 +423,10 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 }
 
 // map-reduce
-func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, error) {
+//
+// The types it adds to typeMap are also appended to added, when not nil, so
+// that the caller can take them out again.
+func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]Type) (TypeMap, error) {
 	var err error
 	if objectType == nil || objectType.Name() == "" {
 		return typeMap, nil
@@ -461,11 +436,11 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 	switch objectType := objectType.(type) {
 	case *List:
 		if objectType.OfType != nil {
-			return typeMapReducer(schema, typeMap, objectType.OfType)
+			return typeMapReducer(schema, typeMap, objectType.OfType, added)
 		}
 	case *NonNull:
 		if objectType.OfType != nil {
-			return typeMapReducer(schema, typeMap, objectType.OfType)
+			return typeMapReducer(schema, typeMap, objectType.OfType, added)
 		}
 	case *Object:
 		if objectType.err != nil {
@@ -480,6 +455,9 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 		return typeMap, err
 	}
 	typeMap[objectType.Name()] = objectType
+	if added != nil {
+		*added = append(*added, objectType)
+	}
 
 	// second:
 	switch objectType := objectType.(type) {
@@ -492,7 +470,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 			if innerObjectType.err != nil {
 				return typeMap, innerObjectType.err
 			}
-			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType); err != nil {
+			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType, added); err != nil {
 				return typeMap, err
 			}
 		}
@@ -505,7 +483,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 			if innerObjectType.err != nil {
 				return typeMap, innerObjectType.err
 			}
-			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType); err != nil {
+			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType, added); err != nil {
 				return typeMap, err
 			}
 		}
@@ -519,12 +497,12 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 		}
 		for _, field := range fieldMap {
 			for _, arg := range field.Args {
-				typeMap, err = typeMapReducer(schema, typeMap, arg.Type)
+				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
 					return typeMap, err
 				}
 			}
-			typeMap, err = typeMapReducer(schema, typeMap, field.Type)
+			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
 			}
@@ -536,12 +514,12 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 		}
 		for _, field := range fieldMap {
 			for _, arg := range field.Args {
-				typeMap, err = typeMapReducer(schema, typeMap, arg.Type)
+				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
 					return typeMap, err
 				}
 			}
-			typeMap, err = typeMapReducer(schema, typeMap, field.Type)
+			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
 			}
@@ -552,7 +530,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 			return typeMap, objectType.err
 		}
 		for _, field := range fieldMap {
-			typeMap, err = typeMapReducer(schema, typeMap, field.Type)
+			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
 			}

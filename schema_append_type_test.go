@@ -233,35 +233,73 @@ func TestAddImplementation_RejectsAnInvalidTypeMap(t *testing.T) {
 }
 
 // A fields thunk may append another type to the same schema while its own
-// type is being appended; both end up in the schema and its indexes.
+// type is being appended, also one that refers back to it. Both end up in
+// the schema and its indexes, and another type with the name of the one in
+// progress is rejected.
 func TestAppendType_NestedAppendFromADefinition(t *testing.T) {
+	schema, node := appendTypeSchema(t)
+	var outer *graphql.Object
+	inner := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Inner",
+		Interfaces: []*graphql.Interface{node},
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{
+				"id":    &graphql.Field{Type: graphql.ID},
+				"outer": &graphql.Field{Type: outer},
+			}
+		}),
+	})
+	var nested, duplicate error
+	outer = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Outer",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			nested = schema.AppendType(inner)
+			duplicate = schema.AppendType(graphql.NewObject(graphql.ObjectConfig{
+				Name:   "Outer",
+				Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+			}))
+			return graphql.Fields{"inner": &graphql.Field{Type: inner}}
+		}),
+	})
+	if err := schema.AppendType(outer); err != nil || nested != nil {
+		t.Fatalf("outer: %v, nested: %v", err, nested)
+	}
+	if duplicate == nil || !strings.Contains(duplicate.Error(), `multiple types named "Outer"`) {
+		t.Errorf("another type named Outer: got %v, want a duplicate name error", duplicate)
+	}
+	if schema.Type("Inner") != inner || schema.Type("Outer") != outer {
+		t.Errorf("types are %q", typeNames(schema))
+	}
+	if got := strings.Join(objectNames(schema.PossibleTypes(node)), " "); got != "Inner" {
+		t.Errorf("possible types of Node are %q, want Inner", got)
+	}
+}
+
+// A type that a definition callback appends by itself stays in the schema
+// when the type being defined is rejected afterwards.
+func TestAppendType_NestedAppendSurvivesARejectedOuter(t *testing.T) {
 	schema, node := appendTypeSchema(t)
 	inner := graphql.NewObject(graphql.ObjectConfig{
 		Name:       "Inner",
 		Interfaces: []*graphql.Interface{node},
 		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
 	})
-	var nested error
 	outer := graphql.NewObject(graphql.ObjectConfig{
-		Name:       "Outer",
-		Interfaces: []*graphql.Interface{node},
+		Name: "Outer",
 		Fields: graphql.FieldsThunk(func() graphql.Fields {
-			nested = schema.AppendType(inner)
-			return graphql.Fields{"id": &graphql.Field{Type: graphql.ID}}
+			if err := schema.AppendType(inner); err != nil {
+				t.Errorf("nested: %v", err)
+			}
+			return graphql.Fields{"1bad": &graphql.Field{Type: graphql.String}}
 		}),
 	})
-	if err := schema.AppendType(outer); err != nil || nested != nil {
-		t.Fatalf("outer: %v, nested: %v", err, nested)
+	if err := schema.AppendType(outer); err == nil {
+		t.Fatal("AppendType accepted a type with an invalid field name")
 	}
-	for _, object := range []*graphql.Object{inner, outer} {
-		if schema.Type(object.Name()) != object {
-			t.Errorf("%s is not in the schema", object.Name())
-		}
-		if !schema.IsPossibleType(node, object) {
-			t.Errorf("%s is not a possible type of Node", object.Name())
-		}
+	if schema.Type("Outer") != nil {
+		t.Error("the rejected type is in the schema")
 	}
-	if got := strings.Join(objectNames(schema.PossibleTypes(node)), " "); got != "Inner Outer" {
-		t.Errorf("possible types of Node are %q", got)
+	if schema.Type("Inner") != inner || !schema.IsPossibleType(node, inner) {
+		t.Error("the type appended by the callback is not in the schema and its indexes")
 	}
 }
