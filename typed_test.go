@@ -1203,3 +1203,51 @@ func TestArgsAs_OptionalOutsideExecutionWithParentType(t *testing.T) {
 		t.Errorf("notes is %v, gone is %v; want null, omitted", got.Notes.State(), got.Gone.State())
 	}
 }
+
+// The schema may declare a name with the letter case of the Go field; a
+// resolver that replaces Args with another letter case is still read, and a
+// key that is another declared argument is not taken for it.
+func TestArgsAs_UntaggedExactNameWithReplacedArgs(t *testing.T) {
+	type args struct{ Name graphql.Optional[string] }
+	var replaced, other, ambiguous args
+	var failure error
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": &graphql.Field{
+					Type: graphql.Boolean,
+					Args: graphql.FieldConfigArgument{
+						"Name": &graphql.ArgumentConfig{Type: graphql.String},
+						"name": &graphql.ArgumentConfig{Type: graphql.String},
+					},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						p.Args = map[string]interface{}{"NAME": "updated"}
+						replaced, _ = graphql.ArgsAs[args](p)
+						p.Args = map[string]interface{}{"name": "another argument"}
+						other, _ = graphql.ArgsAs[args](p)
+						p.Args = map[string]interface{}{"NAME": "a", "nAME": "b"}
+						ambiguous, failure = graphql.ArgsAs[args](p)
+						return true, nil
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f(Name: "original") }`}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if value, ok := replaced.Name.Get(); !ok || value != "updated" {
+		t.Errorf("replaced: got %q, %v; want updated, true", value, ok)
+	}
+	if value := other.Name.Value(); value != "" {
+		t.Errorf("another argument: got %q, want no value", value)
+	}
+	want := "graphql: field Name matches more than one name in the arguments; give it a graphql tag"
+	if failure == nil || failure.Error() != want || ambiguous != (args{}) {
+		t.Errorf("ambiguous: got %+v, %v; want %q", ambiguous, failure, want)
+	}
+}

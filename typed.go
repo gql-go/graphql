@@ -3,6 +3,7 @@ package graphql
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -304,6 +305,7 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 	}
 	// The schema says which names exist, also for a null that legacy coercion
 	// leaves out of Args.
+	var others []string
 	declared, declaredMatches, declaredExact := "", 0, false
 	d.declaredNames(func(candidate string) {
 		switch {
@@ -312,12 +314,18 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 		case strings.EqualFold(candidate, field.name):
 			declared = candidate
 			declaredMatches++
+			others = append(others, candidate)
 		}
 	})
 	_, givenExact := values[field.name]
 	given, givenMatches := "", 0
 	if !givenExact {
 		for candidate := range values {
+			// When the schema declares the field's own name, the other names
+			// it declares are other arguments.
+			if declaredExact && slices.Contains(others, candidate) {
+				continue
+			}
 			if strings.EqualFold(candidate, field.name) {
 				given = candidate
 				givenMatches++
@@ -325,9 +333,9 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 		}
 	}
 	switch {
-	case givenExact || declaredExact:
+	case givenExact:
 		key = field.name
-	case declaredMatches > 1 || givenMatches > 1:
+	case !declaredExact && declaredMatches > 1 || givenMatches > 1:
 		at := "the arguments"
 		if len(d.path) > 0 {
 			at = strconv.Quote(argPathString(d.path))
@@ -335,7 +343,7 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
 	case givenMatches == 1:
 		key = given
-	case declaredMatches == 1:
+	case !declaredExact && declaredMatches == 1:
 		key = declared
 	default:
 		key = field.name
