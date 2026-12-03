@@ -170,6 +170,11 @@ option, because no valid result changes:
   `Schema.Type` and introspection returned them, a corrected type with the
   same name was rejected as a duplicate, and appending the same type again
   could return no error (`v0.14.0`).
+- `Schema.AppendType` called while another `AppendType` is in progress on the
+  same schema, as from the fields thunk of a type being appended, returns
+  `ErrAppendTypeInProgress`. Before, it could recurse until the stack
+  overflowed, or leave the schema inconsistent when the outer call failed.
+  Call `AppendType` from outside type definitions (`v0.14.0`).
 
 ## Security fixes that change behaviour
 
