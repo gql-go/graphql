@@ -289,17 +289,17 @@ func (gq *Schema) AppendType(objectType Type) error {
 	}
 	// The types added to the type map are taken out again when the type is
 	// rejected, so that the schema is left as it was.
-	var added []Type
+	var added []string
 	_, err := typeMapReducer(gq, gq.typeMap, objectType, &added)
 	if err == nil {
 		//Now Add interface implementation..
 		err = gq.AddImplementation()
 	}
 	if err != nil {
-		for _, ttype := range added {
-			if gq.typeMap[ttype.Name()] == ttype {
-				delete(gq.typeMap, ttype.Name())
-			}
+		// By the name each type was added under, which a definition callback
+		// may have changed since.
+		for _, name := range added {
+			delete(gq.typeMap, name)
 		}
 	}
 	return err
@@ -423,9 +423,9 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 
 // map-reduce
 //
-// The types it adds to typeMap are also appended to added, when not nil, so
+// The names it adds to typeMap are also appended to added, when not nil, so
 // that the caller can take them out again.
-func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]Type) (TypeMap, error) {
+func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
 	if objectType == nil || objectType.Name() == "" {
 		return typeMap, nil
@@ -455,7 +455,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]T
 	}
 	typeMap[objectType.Name()] = objectType
 	if added != nil {
-		*added = append(*added, objectType)
+		*added = append(*added, objectType.Name())
 	}
 
 	// second:

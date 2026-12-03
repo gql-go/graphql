@@ -231,3 +231,53 @@ func TestAddImplementation_RejectsAnInvalidTypeMap(t *testing.T) {
 		t.Error("the rejected type is a possible type of the interface")
 	}
 }
+
+// A rejected type is taken out by the name it was added under, also when a
+// definition changes the name afterwards.
+func TestAppendType_RejectedTypeThatChangesItsName(t *testing.T) {
+	schema, _ := appendTypeSchema(t)
+	before := typeNames(schema)
+	var pending *graphql.Object
+	pending = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Pending",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			pending.PrivateName = "Renamed"
+			return graphql.Fields{"1bad": &graphql.Field{Type: graphql.String}}
+		}),
+	})
+	if err := schema.AppendType(pending); err == nil {
+		t.Fatal("AppendType accepted a type with an invalid field name")
+	}
+	if after := typeNames(schema); after != before {
+		t.Errorf("types are %q, were %q", after, before)
+	}
+}
+
+// uncomparableType is a Type implemented outside the package whose Go value
+// cannot be compared.
+type uncomparableType struct {
+	*graphql.Scalar
+	tags []string
+}
+
+func TestAppendType_RejectedWithAnUncomparableType(t *testing.T) {
+	schema, node := appendTypeSchema(t)
+	before := typeNames(schema)
+	custom := uncomparableType{tags: []string{"a slice makes the value uncomparable"}}
+	custom.Scalar = graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Custom",
+		Serialize: func(value interface{}) interface{} { return custom.tags },
+	})
+	// The interface is validated after every type was added.
+	added := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Added",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"custom": &graphql.Field{Type: custom}},
+	})
+	if err := schema.AppendType(added); err == nil {
+		t.Fatal("AppendType accepted an object that does not implement its interface")
+	}
+	if after := typeNames(schema); after != before {
+		t.Errorf("types are %q, were %q", after, before)
+	}
+}
