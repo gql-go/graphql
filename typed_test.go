@@ -345,6 +345,8 @@ func TestArgsAs_ValuesThatDoNotFit(t *testing.T) {
 		{"int to uint overflow", one("uintS", 300), `graphql: cannot decode argument "uintS": int 300 does not fit uint8`},
 		{"float to int", one("int", 1.5), `graphql: cannot decode argument "int": float64 1.5 does not fit int`},
 		{"float overflow", one("float", 1e300), `graphql: cannot decode argument "float": float64 1e+300 does not fit float32`},
+		{"int not exact in float32", one("float", 16777217), `graphql: cannot decode argument "float": int 16777217 does not fit float32`},
+		{"uint not exact in float32", one("float", uint(16777217)), `graphql: cannot decode argument "float": uint 16777217 does not fit float32`},
 		{"string to int", one("int", "1"), `graphql: cannot decode argument "int": string does not fit int`},
 		{"int to string", one("str", 1), `graphql: cannot decode argument "str": int 1 does not fit string`},
 		{"string to bool", one("bool", "true"), `graphql: cannot decode argument "bool": string does not fit bool`},
@@ -824,5 +826,42 @@ func TestArgsAs_OptionalInSingleValueForList(t *testing.T) {
 				t.Errorf("mode %v, %s: pages is %v, want omitted", mode, request.query, got)
 			}
 		}
+	}
+}
+
+type decodeEmbeddedOptional struct {
+	*graphql.Optional[string] `graphql:"title"`
+	Count                     int `graphql:"count"`
+}
+
+type decodeEmbeddedOptionalValue struct {
+	graphql.Optional[string] `graphql:"title"`
+	Count                    int `graphql:"count"`
+}
+
+// A struct that embeds an Optional has the methods of one, and is still
+// decoded as a struct.
+func TestArgsAs_EmbeddedOptional(t *testing.T) {
+	type args struct {
+		Input decodeEmbeddedOptional      `graphql:"input"`
+		Value decodeEmbeddedOptionalValue `graphql:"value"`
+	}
+	got, err := graphql.ArgsAs[args](decodeParams(nil))
+	if err != nil || got.Input.Optional != nil || got.Value.State() != graphql.ArgumentOmitted {
+		t.Errorf("without arguments: got %+v, %v", got, err)
+	}
+
+	got, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{
+		"input": map[string]interface{}{"title": "a", "count": 1},
+		"value": map[string]interface{}{"title": nil, "count": 2},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Input.Count != 1 || got.Input.Optional == nil || got.Input.Value() != "a" || got.Input.State() != graphql.ArgumentSet {
+		t.Errorf("input: got %+v", got.Input)
+	}
+	if got.Value.Count != 2 || got.Value.State() != graphql.ArgumentNull {
+		t.Errorf("value: got %+v", got.Value)
 	}
 }

@@ -64,7 +64,17 @@ type optionalTarget interface {
 	setOptionalState(state ArgumentState)
 }
 
-var optionalTargetType = reflect.TypeFor[optionalTarget]()
+var (
+	optionalTargetType = reflect.TypeFor[optionalTarget]()
+	optionalPkgPath    = reflect.TypeFor[Optional[struct{}]]().PkgPath()
+)
+
+// isOptionalType reports whether t is an Optional[T]. A struct that embeds an
+// Optional has its methods too, so the methods alone do not tell.
+func isOptionalType(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t.PkgPath() == optionalPkgPath &&
+		strings.HasPrefix(t.Name(), "Optional[") && reflect.PointerTo(t).Implements(optionalTargetType)
+}
 
 // ArgsAs decodes the arguments of p into a T, which must be a struct. A
 // struct field takes the argument named by its graphql tag, else by its json
@@ -167,7 +177,7 @@ func (s *argStruct) collect(t reflect.Type, index []int, embedded map[reflect.Ty
 			if inner.Kind() == reflect.Pointer {
 				inner = inner.Elem()
 			}
-			if inner.Kind() == reflect.Struct && !reflect.PointerTo(inner).Implements(optionalTargetType) {
+			if inner.Kind() == reflect.Struct && !isOptionalType(inner) {
 				// A pointer to an unexported embedded struct cannot be allocated.
 				if field.IsExported() || field.Type.Kind() != reflect.Pointer {
 					s.collect(inner, fieldIndex, embedded)
@@ -341,7 +351,7 @@ func (d *argDecoder) declaredNames(yield func(name string)) bool {
 // is nil and is not allocated.
 func fieldTarget(dst reflect.Value, index []int, alloc bool) (target reflect.Value, isOptional bool) {
 	leaf := dst.Type().FieldByIndex(index).Type
-	isOptional = reflect.PointerTo(leaf).Implements(optionalTargetType)
+	isOptional = isOptionalType(leaf)
 	for i, x := range index {
 		if i > 0 && dst.Kind() == reflect.Pointer {
 			if dst.IsNil() {
@@ -367,7 +377,7 @@ func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}) error 
 }
 
 func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
-	if dst.Addr().Type().Implements(optionalTargetType) {
+	if isOptionalType(dst.Type()) {
 		return d.decodeOptional(dst, value)
 	}
 	if value == nil {
@@ -415,7 +425,8 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 
 // convertScalar sets dst from a src of the same kind of scalar and reports
 // whether it fits: strings, booleans, and numbers that do not overflow. A
-// float does not fit an integer.
+// float does not fit an integer, and an integer fits a float only when the
+// float holds it exactly.
 func convertScalar(dst, src reflect.Value) bool {
 	switch {
 	case dst.Kind() == reflect.String && src.Kind() == reflect.String:
@@ -449,8 +460,16 @@ func convertScalar(dst, src reflect.Value) bool {
 		dst.SetFloat(src.Float())
 	case dst.CanFloat() && src.CanInt():
 		dst.SetFloat(float64(src.Int()))
+		if int64(dst.Float()) != src.Int() {
+			dst.SetZero()
+			return false
+		}
 	case dst.CanFloat() && src.CanUint():
 		dst.SetFloat(float64(src.Uint()))
+		if uint64(dst.Float()) != src.Uint() {
+			dst.SetZero()
+			return false
+		}
 	default:
 		return false
 	}
