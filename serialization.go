@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -203,6 +204,45 @@ func isCheckedLeaf(t Leaf) bool {
 	return ok
 }
 
+// serializeConverted looks up a value of another Go type than the enum value
+// it stands for, with the same kind, such as a string for a value of a named
+// string type. A TypedEnum converts it to the type of its values. Otherwise
+// the value must convert to exactly one enum value of another type;
+// ambiguous lists the names when it converts to more than one.
+func (gt *Enum) serializeConverted(value interface{}) (name interface{}, ambiguous []string) {
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	if !v.IsValid() || !v.Type().Comparable() {
+		return nil, nil
+	}
+	if gt.goType != nil {
+		if v.Kind() != gt.goType.Kind() || !v.Type().ConvertibleTo(gt.goType) {
+			return nil, nil
+		}
+		return gt.Serialize(v.Convert(gt.goType).Interface()), nil
+	}
+	var matches []string
+	for _, def := range gt.Values() {
+		ev := reflect.ValueOf(def.Value)
+		if !ev.IsValid() || ev.Type() == v.Type() || ev.Kind() != v.Kind() || !v.Type().ConvertibleTo(ev.Type()) {
+			continue
+		}
+		if v.Convert(ev.Type()).Interface() == def.Value {
+			matches = append(matches, def.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return matches[0], nil
+	}
+	sort.Strings(matches)
+	return nil, matches
+}
+
 func cannotRepresent(t Leaf, value interface{}) string {
 	return fmt.Sprintf("%s cannot represent value: %s", typeLabel(t), inspect(value))
 }
@@ -260,7 +300,14 @@ func strictSerialize(t Leaf, original, unwrapped, lenient interface{}) (result i
 		// does), so a match of the unwrapped value is a correction.
 		name := enum.Serialize(unwrapped)
 		if isNullish(name) {
-			return nil, false, cannotRepresent(enum, original)
+			var ambiguous []string
+			if name, ambiguous = enum.serializeConverted(unwrapped); name == nil {
+				problem := cannotRepresent(enum, original)
+				if len(ambiguous) > 0 {
+					problem += " (ambiguous: " + strings.Join(ambiguous, ", ") + ")"
+				}
+				return nil, false, problem
+			}
 		}
 		return name, true, ""
 	}

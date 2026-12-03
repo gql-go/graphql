@@ -42,6 +42,7 @@ Values measured on `master` for a few common cases:
 | `sql.NullInt64{Int64: 5, Valid: true}` | `Int` | `null` | `5` | corrected |
 | `sql.NullString{String: "s", Valid: true}` | `String` | `"{s true}"` | `"s"` | corrected |
 | an unknown enum value, or `int64(1)` for an `int` value | enum | `null` | field error: `Enum "Color" cannot represent value: 9` | invalid |
+| the plain `int` `1` for a value `Color(1)` | enum | `null` | `"RED"` | corrected |
 | `"12"`, `3`, `1` | `Int`, `String`, `Boolean` | `12`, `"3"`, `true` | the same | none |
 
 The last row shows that strict mode keeps the conversions `graphql-js` also
@@ -87,7 +88,8 @@ without surprises:
 Only the built-in scalars and enums are checked. A custom scalar serializes
 with its own `Serialize` function in every mode; see
 [Custom scalars]({{< relref "../schema/custom-scalars#serializing" >}}). Enum
-values are matched by identity, as described in
+values are matched by identity, and the strict and report modes also convert a
+value of another Go type with the same kind, as described in
 [Enums]({{< relref "../schema/enums#enum-fields" >}}).
 
 ## Complete program

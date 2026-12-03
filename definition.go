@@ -1067,6 +1067,9 @@ type Enum struct {
 	enumConfig EnumConfig
 	values     []*EnumValueDefinition
 	lookups    *enumLookups
+	// goType is the Go type of every value, set by TypedEnum; nil for an enum
+	// whose values may have different types.
+	goType reflect.Type
 
 	err error
 }
