@@ -310,7 +310,8 @@ func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentSt
 			return ArgumentOmitted
 		}
 	}
-	if data == nil {
+	// A nil pointer is null, as it is for coercion.
+	if isNullish(data) {
 		return ArgumentNull
 	}
 	return ArgumentSet
