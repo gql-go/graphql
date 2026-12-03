@@ -1,5 +1,6 @@
 ---
 title: Custom scalars
+description: "Write a custom GraphQL scalar in Go, with your own rules for converting values to and from Go, using a Date scalar as the example."
 weight: 5
 ---
 

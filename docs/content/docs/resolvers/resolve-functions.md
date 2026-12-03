@@ -1,5 +1,6 @@
 ---
 title: Resolve functions
+description: "Write GraphQL resolve functions in Go: what a resolver receives about the field and what it returns."
 weight: 1
 ---
 

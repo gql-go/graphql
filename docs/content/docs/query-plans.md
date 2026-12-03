@@ -1,5 +1,6 @@
 ---
 title: Query plans and caching
+description: "Cache validated GraphQL query plans in Go so that repeated queries skip parsing and validation."
 weight: 8
 ---
 
