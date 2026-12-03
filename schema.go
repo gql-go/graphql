@@ -309,6 +309,13 @@ func (gq *Schema) AppendType(objectType Type) error {
 	if err != nil {
 		return err
 	}
+	// A definition callback run above may itself have appended types to this
+	// schema; they count for the validation and the indexes built from it.
+	for name, ttype := range gq.typeMap {
+		if _, ok := typeMap[name]; !ok {
+			typeMap[name] = ttype
+		}
+	}
 	candidate, err := gq.implementationsFor(typeMap)
 	if err != nil {
 		return err
