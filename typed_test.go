@@ -1079,7 +1079,10 @@ func TestArgsAs_OptionalInsideCustomScalar(t *testing.T) {
 			Fields: graphql.Fields{
 				"f": &graphql.Field{
 					Type: graphql.Boolean,
-					Args: graphql.FieldConfigArgument{"raw": &graphql.ArgumentConfig{Type: raw}},
+					Args: graphql.FieldConfigArgument{"raw": &graphql.ArgumentConfig{
+						Type:         raw,
+						DefaultValue: map[string]interface{}{"title": "default"},
+					}},
 					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 						args, err := graphql.ArgsAs[args](p)
 						seen = args
@@ -1117,5 +1120,86 @@ func TestArgsAs_OptionalInsideCustomScalar(t *testing.T) {
 					request.query, name, got.Title.State(), got.Notes.State(), got.Gone.State())
 			}
 		}
+	}
+}
+
+// A default value of a custom scalar is not something the operation gave.
+func TestArgsAs_OptionalInsideCustomScalarDefault(t *testing.T) {
+	raw := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Raw",
+		Serialize:    func(value interface{}) interface{} { return value },
+		ParseValue:   func(value interface{}) interface{} { return value },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
+	})
+	type args struct {
+		Raw struct {
+			Title graphql.Optional[string] `graphql:"title"`
+		} `graphql:"raw"`
+	}
+	var seen args
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": &graphql.Field{
+					Type: graphql.Boolean,
+					Args: graphql.FieldConfigArgument{"raw": &graphql.ArgumentConfig{
+						Type:         raw,
+						DefaultValue: map[string]interface{}{"title": "default"},
+					}},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						args, err := graphql.ArgsAs[args](p)
+						seen = args
+						return err == nil, err
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	title := seen.Raw.Title
+	if _, ok := title.Get(); ok || title.State() != graphql.ArgumentOmitted || title.Value() != "default" {
+		t.Errorf("got state %v, value %q; want omitted with the default as Value", title.State(), title.Value())
+	}
+}
+
+// A ResolveParams built by hand answers from Args, also when it names the
+// parent type and Args has another letter case than the schema.
+func TestArgsAs_OptionalOutsideExecutionWithParentType(t *testing.T) {
+	parent := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"f": &graphql.Field{
+				Type: graphql.Boolean,
+				Args: graphql.FieldConfigArgument{
+					"name":  &graphql.ArgumentConfig{Type: graphql.String},
+					"notes": &graphql.ArgumentConfig{Type: graphql.String},
+					"gone":  &graphql.ArgumentConfig{Type: graphql.String},
+				},
+			},
+		},
+	})
+	type args struct {
+		Name  graphql.Optional[string]
+		Notes graphql.Optional[string]
+		Gone  graphql.Optional[string]
+	}
+	got, err := graphql.ArgsAs[args](graphql.ResolveParams{
+		Args: map[string]interface{}{"NAME": "updated", "NOTES": nil},
+		Info: graphql.ResolveInfo{FieldName: "f", ParentType: parent},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := got.Name.Get(); !ok || value != "updated" {
+		t.Errorf("name: got %q, %v; want updated, true", value, ok)
+	}
+	if got.Notes.State() != graphql.ArgumentNull || got.Gone.State() != graphql.ArgumentOmitted {
+		t.Errorf("notes is %v, gone is %v; want null, omitted", got.Notes.State(), got.Gone.State())
 	}
 }

@@ -373,40 +373,41 @@ func (d *argDecoder) declaredNames(yield func(name string)) {
 }
 
 // declaredType returns the type that the schema declares at the position
-// being decoded, or nil when it does not tell. insideLeaf reports that the
+// being decoded, or nil when it does not tell. leaf is not zero when the
 // position is inside the value of a scalar or enum, which the operation does
-// not describe part by part.
-func (d *argDecoder) declaredType() (declared Type, insideLeaf bool) {
+// not describe part by part: the first leaf elements of the path lead to that
+// scalar or enum.
+func (d *argDecoder) declaredType() (declared Type, leaf int) {
 	def := d.params.Info.FieldDefinition()
 	if def == nil || len(d.path) == 0 {
-		return nil, false
+		return nil, 0
 	}
 	for _, arg := range def.Args {
 		if arg.PrivateName == d.path[0] {
 			declared = arg.Type
 		}
 	}
-	for _, key := range d.path[1:] {
+	for i, key := range d.path[1:] {
 		switch t := nullableOf(declared).(type) {
 		case nil:
-			return nil, false
+			return nil, 0
 		case *List:
 			if _, isIndex := key.(int); !isIndex {
-				return nil, false
+				return nil, 0
 			}
 			declared = t.OfType
 		case *InputObject:
 			name, _ := key.(string)
 			field := t.Fields()[name]
 			if field == nil {
-				return nil, false
+				return nil, 0
 			}
 			declared = field.Type
 		default:
-			return nil, true
+			return nil, i + 1
 		}
 	}
-	return declared, false
+	return declared, 0
 }
 
 // fieldTarget returns the field at index, allocating embedded pointers on the
@@ -454,19 +455,7 @@ func optionalIn(dst reflect.Value) (reflect.Value, bool) {
 // decodeOptional fills an Optional from value; present tells whether the
 // value being decoded holds it.
 func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}, present bool) error {
-	state := d.params.ArgumentState(d.path...)
-	// ArgumentState does not look inside the value of a custom scalar, so
-	// there the value itself tells.
-	if _, insideLeaf := d.declaredType(); insideLeaf {
-		switch {
-		case !present:
-			state = ArgumentOmitted
-		case value == nil:
-			state = ArgumentNull
-		default:
-			state = ArgumentSet
-		}
-	}
+	state := d.optionalState(value, present)
 	optional := dst.Addr().Interface().(optionalTarget)
 	optional.setOptionalState(state)
 	if value == nil {
@@ -476,6 +465,31 @@ func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}, presen
 		return d.doesNotFit(value, dst.Type())
 	}
 	return d.decode(optional.optionalValue(), value)
+}
+
+// optionalState returns the state of the value at the position being
+// decoded. It asks the operation, except where the operation does not tell:
+// on a ResolveParams built outside execution, and inside the value of a
+// custom scalar. There the value tells, unless the operation leaves out the
+// scalar itself and its value is a default.
+func (d *argDecoder) optionalState(value interface{}, present bool) ArgumentState {
+	inExecution := d.params.exec != nil && len(d.params.Info.FieldASTs) > 0 && d.params.Info.FieldASTs[0] != nil
+	if inExecution {
+		_, leaf := d.declaredType()
+		if leaf == 0 {
+			return d.params.ArgumentState(d.path...)
+		}
+		if d.params.ArgumentState(d.path[:leaf]...) != ArgumentSet {
+			return ArgumentOmitted
+		}
+	}
+	switch {
+	case !present:
+		return ArgumentOmitted
+	case value == nil:
+		return ArgumentNull
+	}
+	return ArgumentSet
 }
 
 func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
