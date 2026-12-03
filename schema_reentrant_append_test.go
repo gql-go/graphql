@@ -147,3 +147,64 @@ func TestAppendType_InProgressIsCleared(t *testing.T) {
 		t.Errorf("the zero schema: %v", err)
 	}
 }
+
+// reentrantType is a Type whose Error calls AppendType on the schema.
+type reentrantType struct {
+	*graphql.Object
+	schema *graphql.Schema
+	nested *error
+}
+
+func (r reentrantType) Error() error {
+	*r.nested = r.schema.AppendType(graphql.NewObject(graphql.ObjectConfig{
+		Name:   "FromError",
+		Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	}))
+	return r.Object.Error()
+}
+
+// The guard covers the whole call, including the Error method of the type,
+// and it is cleared even when a callback replaces the schema value.
+func TestAppendType_InProgressCoversTheWholeCall(t *testing.T) {
+	schema, _ := reentrantSchema(t)
+	var nested error
+	typ := reentrantType{
+		Object: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Outer",
+			Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		}),
+		schema: &schema,
+		nested: &nested,
+	}
+	if err := schema.AppendType(typ); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(nested, graphql.ErrAppendTypeInProgress) || schema.Type("FromError") != nil {
+		t.Errorf("an AppendType from Error: got %v, types are %q", nested, reentrantTypeNames(schema))
+	}
+
+	// The callback replaces the very value AppendType was called on; another
+	// copy shares the index that the flag was set on.
+	replaced, other := schema, schema
+	replacing := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Replacing",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			replaced = graphql.Schema{}
+			panic("boom")
+		}),
+	})
+	func() {
+		defer func() {
+			if r := recover(); r != "boom" {
+				t.Errorf("recovered %v, want the panic of the callback", r)
+			}
+		}()
+		_ = replaced.AppendType(replacing)
+	}()
+	if err := other.AppendType(graphql.NewObject(graphql.ObjectConfig{
+		Name:   "After",
+		Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})); err != nil {
+		t.Errorf("after a callback replaced the schema value and panicked: %v", err)
+	}
+}

@@ -300,14 +300,17 @@ func (gq *Schema) AppendType(objectType Type) error {
 	// A definition callback, such as a fields thunk, runs while its type is
 	// being appended; an AppendType from there would see a schema in the
 	// middle of a change.
-	if gq.possibleTypes.appending {
+	index := gq.possibleTypes
+	if index.appending {
 		return ErrAppendTypeInProgress
 	}
+	// The flag is cleared on the index it was set on, which a callback cannot
+	// swap out, and it covers Error too, which a Type may implement.
+	index.appending = true
+	defer func() { index.appending = false }()
 	if objectType.Error() != nil {
 		return objectType.Error()
 	}
-	gq.possibleTypes.appending = true
-	defer func() { gq.possibleTypes.appending = false }()
 
 	// The types added to the type map are taken out again when the type is
 	// rejected, so that the schema is left as it was.
