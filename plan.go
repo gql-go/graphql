@@ -830,6 +830,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// saves ~22% of allocs per resolved field on hot paths.
 	var resolveFieldFinishFn resolveFieldFinishFuncHandler
 	if len(eCtx.Schema.extensions) > 0 {
+		if eCtx.Schema.fieldContextScoped() {
+			// Restored after the sub-fields are completed, so that they see
+			// this field's context and the next field sees the parent's.
+			parentCtx := eCtx.Context
+			defer func() { eCtx.Context = parentCtx }()
+		}
 		var extErrs []gqlerrors.FormattedError
 		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, &info)
 		if len(extErrs) != 0 {
@@ -875,7 +881,15 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
+		// The thunk is completed after its field returns, so it carries the
+		// field's context for its sub-fields.
+		fieldCtx := eCtx.Context
 		return func() interface{} {
+			if eCtx.Schema.fieldContextScoped() {
+				parentCtx := eCtx.Context
+				eCtx.Context = fieldCtx
+				defer func() { eCtx.Context = parentCtx }()
+			}
 			return completePlannedThunkValueCatchingError(eCtx, returnType, fp, info, path, result)
 		}
 	}

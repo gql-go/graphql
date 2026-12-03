@@ -25,6 +25,11 @@ type SchemaConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata
+
+	// FieldContext selects whether the context returned by an extension's
+	// ResolveFieldDidStart is kept for the fields resolved after it or
+	// applies to that field only. The default keeps it.
+	FieldContext FieldContextMode
 }
 
 type TypeMap map[string]Type
@@ -70,6 +75,7 @@ type schemaOptions struct {
 	serialization *SerializationConfig
 	coercion      *CoercionConfig
 	metadata      Metadata
+	fieldContext  FieldContextMode
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -84,6 +90,10 @@ func (gq *Schema) coercionConfig() *CoercionConfig {
 		return nil
 	}
 	return gq.options.coercion
+}
+
+func (gq *Schema) fieldContextScoped() bool {
+	return gq.options != nil && gq.options.fieldContext == FieldContextScoped
 }
 
 // Metadata returns the metadata given in SchemaConfig.
@@ -178,7 +188,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata}
+	options := schemaOptions{metadata: config.Metadata, fieldContext: config.FieldContext}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
