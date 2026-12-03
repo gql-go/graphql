@@ -140,7 +140,7 @@ By default, the context returned by `ResolveFieldDidStart` is not scoped to its
 field: every field resolved after it starts from that context, siblings and
 other branches included, and the chain of contexts grows by one layer per field
 ([#145](https://github.com/gql-go/graphql/issues/145)). Set
-`SchemaConfig.FieldContext` to `graphql.FieldContextScoped` (`v0.14.0`) to apply
+`SchemaConfig.FieldContext` to `graphql.FieldContextScoped` (`v0.15.0`) to apply
 it to that field only:
 
 ```go
