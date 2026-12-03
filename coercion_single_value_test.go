@@ -47,6 +47,7 @@ func TestResolveParams_ArgumentStateSingleValueForList(t *testing.T) {
 	}
 
 	single := map[string]interface{}{"title": "a", "tags": "x"}
+	text := "x"
 	cases := []struct {
 		query     string
 		variables map[string]interface{}
@@ -76,6 +77,10 @@ func TestResolveParams_ArgumentStateSingleValueForList(t *testing.T) {
 		{`query ($v: [Item!]!) { f(items: $v) }`, map[string]interface{}{"v": []interface{}{single}}, []interface{}{"items", 0, "title"}, graphql.ArgumentSet},
 		{`query ($v: [String]) { f(items: [], tags: $v) }`, map[string]interface{}{"v": "x"}, []interface{}{"tags", 0}, graphql.ArgumentSet},
 		{`query ($v: [String]) { f(items: [], tags: $v) }`, map[string]interface{}{"v": nil}, []interface{}{"tags", 0}, graphql.ArgumentOmitted},
+		{`query ($v: [String]) { f(items: [], tags: $v) }`, map[string]interface{}{"v": (*string)(nil)}, []interface{}{"tags", 0}, graphql.ArgumentOmitted},
+		{`query ($v: [String]) { f(items: [], tags: $v) }`, map[string]interface{}{"v": &text}, []interface{}{"tags", 0}, graphql.ArgumentSet},
+		{`query ($v: [Item!]!) { f(items: $v) }`, map[string]interface{}{"v": single}, []interface{}{"items", "title"}, graphql.ArgumentOmitted},
+		{`query ($v: [Item!]!) { f(items: $v) }`, map[string]interface{}{"v": single}, []interface{}{"items", 0, "tags", "x"}, graphql.ArgumentOmitted},
 		{`query ($v: [String] = "x") { f(items: [], tags: $v) }`, map[string]interface{}{}, []interface{}{"tags", 0}, graphql.ArgumentSet},
 		{`query ($v: [[Int]]) { f(items: [], matrix: $v) }`, map[string]interface{}{"v": 1}, []interface{}{"matrix", 0, 0}, graphql.ArgumentSet},
 		// Where the schema declares no list, an index finds nothing.

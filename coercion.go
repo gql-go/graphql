@@ -272,6 +272,11 @@ func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentSt
 		declared = nullableOf(declared)
 		switch k := key.(type) {
 		case string:
+			// The items of a list are found by index, also when it is given
+			// as a single value.
+			if _, isList := declared.(*List); isList {
+				return ArgumentOmitted
+			}
 			fields, ok := data.(map[string]interface{})
 			if !ok {
 				return ArgumentOmitted
@@ -284,7 +289,7 @@ func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentSt
 			declared = inputFieldType(declared, k)
 		case int:
 			items := reflect.ValueOf(data)
-			if _, isList := declared.(*List); isList && data != nil && items.Kind() != reflect.Slice {
+			if _, isList := declared.(*List); isList && !isNullish(data) && items.Kind() != reflect.Slice {
 				// A single value where a list is declared is a list of that value.
 				if k != 0 {
 					return ArgumentOmitted
