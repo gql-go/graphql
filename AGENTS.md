@@ -189,6 +189,11 @@ how to use the library and link there instead of repeating signatures.
 - A change that adds or alters behaviour updates the guides in the same pull
   request. A feature added after `v0.9.0` is marked with the version that
   introduced it.
+- Features are documented in the guide of their topic, not in a list of
+  changes. A fix goes into the "Changes that may need action" section of the
+  migration guide only when code that worked before can observe it, or when it
+  is a security fix that changes a default; other fixes are described in their
+  pull request, which the release notes link.
 - Preview with `hugo server` from `docs/` (Hugo extended, the version in
   `.github/workflows/docs.yml`, and Go). The build fails on warnings and on
   broken `ref` and `relref` links; plain Markdown links are not checked, so
