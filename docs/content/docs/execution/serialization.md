@@ -1,5 +1,6 @@
 ---
 title: Serialization
+description: "How resolver values become GraphQL response values in Go, and the Serialization option that reports or rejects invalid values."
 weight: 3
 ---
 

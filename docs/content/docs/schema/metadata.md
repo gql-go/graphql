@@ -1,5 +1,6 @@
 ---
 title: Metadata
+description: "Attach your own values to GraphQL schema elements in Go, such as a table name, a field cost or a required role, and read them back."
 weight: 7
 ---
 

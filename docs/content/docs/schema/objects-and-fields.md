@@ -1,5 +1,6 @@
 ---
 title: Objects and fields
+description: "Define GraphQL object types in Go with graphql.NewObject: fields, resolvers, arguments, lists, non-null types and types that refer to each other."
 weight: 1
 ---
 

@@ -1,5 +1,6 @@
 ---
 title: Serving over HTTP
+description: "Serve a GraphQL API over HTTP in Go: a handler of your own for any router, authentication middleware, or the ready-made gql-go/handler."
 weight: 1
 ---
 

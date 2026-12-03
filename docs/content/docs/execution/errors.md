@@ -1,5 +1,6 @@
 ---
 title: Errors
+description: "How GraphQL errors reach the response in Go: request and field errors, error codes in extensions, the original error and masking internal details."
 weight: 2
 ---
 

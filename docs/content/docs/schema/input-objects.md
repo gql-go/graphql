@@ -1,5 +1,6 @@
 ---
 title: Input objects
+description: "Define GraphQL input objects in Go and use them as arguments, with a mutation that adds a book as the example."
 weight: 4
 ---
 
