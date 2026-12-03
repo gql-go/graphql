@@ -280,37 +280,72 @@ func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[
 
 //Edited. To check add Types at RunTime..
 //Append Runtime schema to typeMap
-func (gq *Schema) AppendType(objectType Type) error {
+func (gq *Schema) AppendType(objectType Type) (err error) {
 	if objectType.Error() != nil {
 		return objectType.Error()
 	}
 	if gq.typeMap == nil {
 		gq.typeMap = TypeMap{}
 	}
+	if gq.possibleTypes == nil {
+		gq.possibleTypes = &possibleTypeIndex{}
+	}
+	// A definition callback may call AppendType on the same schema while a
+	// type is being appended. Such a call joins the one in progress: its
+	// types stay only if the outermost call succeeds.
+	shared := gq.possibleTypes
+	appending := shared.appending
+	outermost := appending == nil
+	if outermost {
+		appending = &appendInProgress{}
+		shared.appending = appending
+	}
+	mark := len(appending.added)
+	finished := false
+	defer func() {
+		// A panic in a definition callback is a rejection too.
+		if err != nil || !finished {
+			for _, ttype := range appending.added[mark:] {
+				if gq.typeMap[ttype.Name()] == ttype {
+					delete(gq.typeMap, ttype.Name())
+				}
+			}
+			appending.added = appending.added[:mark]
+			appending.removed = true
+		}
+		if outermost {
+			shared.appending = nil
+			if appending.removed {
+				gq.restoreImplementations()
+			}
+		}
+	}()
+
 	// The types are collected in the type map itself, which a definition
-	// callback may read or append to meanwhile, and are taken out again when
-	// the type is rejected, so that the schema is left as it was.
-	var added []Type
-	_, err := typeMapReducer(gq, gq.typeMap, objectType, &added)
+	// callback may read meanwhile, and are taken out again when the type is
+	// rejected, so that the schema is left as it was.
+	_, err = typeMapReducer(gq, gq.typeMap, objectType, &appending.added)
 	if err == nil {
 		//Now Add interface implementation..
 		err = gq.AddImplementation()
 	}
-	if err != nil && len(added) > 0 {
-		for _, ttype := range added {
-			if gq.typeMap[ttype.Name()] == ttype {
-				delete(gq.typeMap, ttype.Name())
-			}
-		}
-		gq.restoreImplementations()
-	}
+	finished = true
 	return err
 }
 
+// appendInProgress is the state of the outermost AppendType call on a
+// schema, shared with the calls that definition callbacks make inside it.
+type appendInProgress struct {
+	// added holds the types added to the type map so far.
+	added []Type
+	// removed tells that types were taken out again, so the implementations
+	// and possible types may list types that are gone.
+	removed bool
+}
+
 // restoreImplementations rebuilds the implementations and possible types
-// from the type map after types were taken out of it. A definition callback
-// that appended a type meanwhile may have published them with the rejected
-// types in.
+// from the type map after types were taken out of it, since an AppendType
+// made by a definition callback may have published them with those types in.
 func (gq *Schema) restoreImplementations() {
 	impls := collectImplementations(gq.typeMap, gq.implementations)
 	for name := range gq.implementations {
@@ -319,9 +354,7 @@ func (gq *Schema) restoreImplementations() {
 		}
 	}
 	gq.replaceImplementations(impls)
-	if gq.possibleTypes != nil {
-		gq.possibleTypes.store(buildPossibleTypeMap(gq))
-	}
+	gq.possibleTypes.store(buildPossibleTypeMap(gq))
 }
 
 func (gq *Schema) QueryType() *Object {
@@ -388,6 +421,9 @@ func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bo
 // nothing writes to a published map, so concurrent executions can read it.
 type possibleTypeIndex struct {
 	names atomic.Pointer[map[string]possibleTypeEntry]
+	// appending is the AppendType call in progress on the schema, if any. It
+	// lives here because this struct is what the copies of a schema share.
+	appending *appendInProgress
 }
 
 // possibleTypeEntry records the abstract type it was built from, so that a

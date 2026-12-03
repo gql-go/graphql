@@ -275,41 +275,12 @@ func TestAppendType_NestedAppendFromADefinition(t *testing.T) {
 	}
 }
 
-// A type that a definition callback appends by itself stays in the schema
-// when the type being defined is rejected afterwards.
-func TestAppendType_NestedAppendSurvivesARejectedOuter(t *testing.T) {
+// A type that a definition callback appends belongs to the append in
+// progress: when the outer type is rejected, it goes too, with the types that
+// only the outer call had brought in. Appending it by itself works afterwards.
+func TestAppendType_NestedAppendIsRejectedWithTheOuter(t *testing.T) {
 	schema, node := appendTypeSchema(t)
-	inner := graphql.NewObject(graphql.ObjectConfig{
-		Name:       "Inner",
-		Interfaces: []*graphql.Interface{node},
-		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
-	})
-	outer := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Outer",
-		Fields: graphql.FieldsThunk(func() graphql.Fields {
-			if err := schema.AppendType(inner); err != nil {
-				t.Errorf("nested: %v", err)
-			}
-			return graphql.Fields{"1bad": &graphql.Field{Type: graphql.String}}
-		}),
-	})
-	if err := schema.AppendType(outer); err == nil {
-		t.Fatal("AppendType accepted a type with an invalid field name")
-	}
-	if schema.Type("Outer") != nil {
-		t.Error("the rejected type is in the schema")
-	}
-	if schema.Type("Inner") != inner || !schema.IsPossibleType(node, inner) {
-		t.Error("the type appended by the callback is not in the schema and its indexes")
-	}
-}
-
-// A nested append publishes the possible types while the outer type is still
-// in the type map. When the outer type is rejected afterwards, it is taken
-// out of the possible types too, and the nested type stays.
-func TestAppendType_RejectedOuterIsNotAPossibleType(t *testing.T) {
-	schema, node := appendTypeSchema(t)
-	copied := schema
+	before := typeNames(schema)
 	extra := graphql.NewInterface(graphql.InterfaceConfig{
 		Name:        "Extra",
 		Fields:      graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
@@ -317,7 +288,7 @@ func TestAppendType_RejectedOuterIsNotAPossibleType(t *testing.T) {
 	})
 	inner := graphql.NewObject(graphql.ObjectConfig{
 		Name:       "Inner",
-		Interfaces: []*graphql.Interface{node},
+		Interfaces: []*graphql.Interface{node, extra},
 		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
 	})
 	var nested error
@@ -339,21 +310,89 @@ func TestAppendType_RejectedOuterIsNotAPossibleType(t *testing.T) {
 	if err := schema.AppendType(outer); err == nil || nested != nil {
 		t.Fatalf("outer: %v, want an error; nested: %v, want none", err, nested)
 	}
+	copied := schema
 	for name, s := range map[string]graphql.Schema{"schema": schema, "copy": copied} {
-		if s.Type("Outer") != nil || s.Type("Child") != nil || s.Type("Extra") != nil {
-			t.Errorf("%s: the rejected types are in the type map: %q", name, typeNames(s))
+		if after := typeNames(s); after != before {
+			t.Errorf("%s: types are %q, were %q", name, after, before)
 		}
-		if s.Type("Inner") != inner {
-			t.Errorf("%s: the nested type is not in the type map", name)
+		if s.IsPossibleType(node, outer) || s.IsPossibleType(node, inner) || s.IsPossibleType(extra, inner) {
+			t.Errorf("%s: a rejected type is a possible type of its interfaces", name)
 		}
-		if s.IsPossibleType(node, outer) || s.IsPossibleType(extra, outer) {
-			t.Errorf("%s: the rejected type is a possible type of its interfaces", name)
-		}
-		if got := strings.Join(objectNames(s.PossibleTypes(node)), " "); got != "Inner" {
-			t.Errorf("%s: possible types of Node are %q, want Inner", name, got)
+		if got := s.PossibleTypes(node); len(got) != 0 {
+			t.Errorf("%s: possible types of Node are %v, want none", name, objectNames(got))
 		}
 		if got := s.PossibleTypes(extra); len(got) != 0 {
 			t.Errorf("%s: possible types of Extra are %v, want none", name, objectNames(got))
 		}
+	}
+
+	if err := schema.AppendType(inner); err != nil {
+		t.Fatalf("appending the nested type by itself: %v", err)
+	}
+	if schema.Type("Inner") != inner || schema.Type("Extra") != extra || !schema.IsPossibleType(extra, inner) {
+		t.Errorf("types are %q", typeNames(schema))
+	}
+}
+
+// A nested append that is rejected takes out only what it added, and the
+// outer append goes on.
+func TestAppendType_RejectedNestedAppend(t *testing.T) {
+	schema, node := appendTypeSchema(t)
+	var nested error
+	outer := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Outer",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			nested = schema.AppendType(graphql.NewObject(graphql.ObjectConfig{
+				Name:       "Inner",
+				Interfaces: []*graphql.Interface{node},
+				Fields:     graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+			}))
+			return graphql.Fields{"id": &graphql.Field{Type: graphql.ID}}
+		}),
+	})
+	if err := schema.AppendType(outer); err != nil {
+		t.Fatal(err)
+	}
+	if nested == nil {
+		t.Error("the nested append accepted an object that does not implement its interface")
+	}
+	if schema.Type("Outer") != outer || schema.Type("Inner") != nil {
+		t.Errorf("types are %q", typeNames(schema))
+	}
+	if got := schema.PossibleTypes(node); len(got) != 0 {
+		t.Errorf("possible types of Node are %v, want none", objectNames(got))
+	}
+}
+
+// A panic in a definition callback leaves the schema as it was, and the next
+// AppendType is not taken for a nested one.
+func TestAppendType_PanicInADefinition(t *testing.T) {
+	schema, node := appendTypeSchema(t)
+	before := typeNames(schema)
+	outer := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Outer",
+		Interfaces: []*graphql.Interface{node},
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			panic("boom")
+		}),
+	})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic of the callback did not reach the caller")
+			}
+		}()
+		_ = schema.AppendType(outer)
+	}()
+	if after := typeNames(schema); after != before {
+		t.Errorf("types are %q, were %q", after, before)
+	}
+
+	bad := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Bad",
+		Fields: graphql.Fields{"1bad": &graphql.Field{Type: graphql.String}},
+	})
+	if err := schema.AppendType(bad); err == nil || schema.Type("Bad") != nil {
+		t.Errorf("after a panic: got %v, types are %q", err, typeNames(schema))
 	}
 }
