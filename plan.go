@@ -651,17 +651,19 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if plan == nil {
 		return &Result{Errors: gqlerrors.FormatErrors(errors.New("graphql: ExecutePlan: plan is nil"))}
 	}
-	ctx := p.Context
-	if ctx == nil {
-		ctx = context.Background()
+	// Match resolvers and Do: unset Context becomes Background before
+	// ExecutionDidStart so extension hooks never see a nil parent.
+	if p.Context == nil {
+		p.Context = context.Background()
 	}
+	ctx := p.Context
 
 	extErrs, executionFinishFn := handleExtensionsExecutionDidStart(&p)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
 	// Resolvers get the context returned by the extensions; the wait below
-	// watches the caller's context.
+	// watches the caller's context (or Background when none was given).
 	execCtx := p.Context
 	if execCtx == nil {
 		execCtx = ctx

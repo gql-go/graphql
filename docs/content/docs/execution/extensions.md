@@ -146,18 +146,8 @@ have no location or path.
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
 | `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
 
-Two cases still escape this handling:
-
-- **Panics with a value that is not an `error`**, such as `panic("...")` or a
-  runtime error of the form `cannot create context from nil parent`, panic again
-  while they are reported. In the hooks that `graphql.Do` calls before
-  execution, the panic leaves `graphql.Do` and stops the program
-  ([#143](https://github.com/gql-go/graphql/issues/143)). Panic with `error`
-  values, or better, do not panic in hooks.
-- **No context.** When `Params.Context` is not set, the hooks receive a nil
-  context, so `context.WithValue(ctx, ...)` panics, with the effect above
-  ([#144](https://github.com/gql-go/graphql/issues/144)). Always pass a context,
-  as the example does.
+When `Params.Context` or `ExecuteParams.Context` is not set, the hooks receive
+`context.Background()`, as resolvers do.
 
 ## Cost
 
