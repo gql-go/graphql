@@ -19,6 +19,10 @@ type Params struct {
 	// level type (e.g. the query object type).
 	RootObject map[string]interface{}
 
+	// Root is the value provided to top-level resolvers. When non-nil, it
+	// takes precedence over RootObject; otherwise RootObject is used.
+	Root interface{}
+
 	// A mapping of variable name to runtime value to use for all variables
 	// defined in the requestString.
 	VariableValues map[string]interface{}
@@ -105,9 +109,14 @@ func Do(p Params) *Result {
 		}
 	}
 
+	root := p.Root
+	if root == nil {
+		root = p.RootObject
+	}
+
 	return Execute(ExecuteParams{
 		Schema:        p.Schema,
-		Root:          p.RootObject,
+		Root:          root,
 		AST:           AST,
 		OperationName: p.OperationName,
 		Args:          p.VariableValues,

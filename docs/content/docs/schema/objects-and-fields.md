@@ -53,7 +53,7 @@ and an error:
 ```
 
 `p.Source` is the value returned for the parent object; here, the `*Book` that
-the `book` or `books` field returned. On the root type it is the `RootObject`
+the `book` or `books` field returned. On the root type it is the non-nil `Root` or the `RootObject`
 given to `graphql.Do`, or an empty `map[string]interface{}` when none is given.
 
 A field without `Resolve` uses the default resolver, which reads the field from

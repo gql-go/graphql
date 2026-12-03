@@ -25,6 +25,7 @@ result := graphql.Do(graphql.Params{
 | `RequestString`  | The GraphQL document, as sent by the client. |
 | `OperationName`  | Which operation to run, when the document has more than one. |
 | `VariableValues` | The values of the operation's variables, usually decoded from JSON. |
+| `Root` | An optional root value of any Go type; takes precedence over `RootObject` when non-nil (unreleased). |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
 
@@ -64,8 +65,10 @@ of being rejected ([#10](https://github.com/gql-go/graphql/issues/10)).
 
 ## Root value
 
-The `Source` of the root fields is `RootObject`. Use it for values that every
-root resolver may need:
+The `Source` of the root fields is `Root` when non-nil, otherwise `RootObject`.
+`Root` accepts any Go value, including a struct or pointer (unreleased). A typed
+nil pointer is a supplied root value; an unset or nil `Root` uses `RootObject`.
+Use the root for values that every root resolver may need:
 
 ```go
 graphql.Do(graphql.Params{
@@ -75,7 +78,7 @@ graphql.Do(graphql.Params{
 })
 ```
 
-Without `RootObject`, root resolvers receive a nil `map[string]interface{}`
+Without `Root` or `RootObject`, root resolvers receive a nil `map[string]interface{}`
 from `Do`: reading from it works, but assigning a key panics. Pass an
 initialized map when resolvers write to it. (`Execute` without `Root` passes an
 empty map.)
