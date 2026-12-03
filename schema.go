@@ -194,13 +194,24 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 //Added Check implementation of interfaces at runtime..
 //Add Implementations at Runtime..
 func (gq *Schema) AddImplementation() error {
-	// Validate against a private candidate, so nothing shared with other copies
-	// of the schema changes unless validation succeeds. The candidate holds the
-	// rebuilt implementations and possible types, since checking a field type
-	// can ask whether an appended object implements an interface. Rebuilding
-	// instead of appending keeps each type listed once.
+	candidate, err := gq.implementationsFor(gq.typeMap)
+	if err != nil {
+		return err
+	}
+	gq.publishImplementations(candidate)
+	return nil
+}
+
+// implementationsFor validates the interface implementations of typeMap
+// against a private candidate, so nothing shared with other copies of the
+// schema changes unless validation succeeds. The candidate holds the rebuilt
+// implementations and possible types, since checking a field type can ask
+// whether an appended object implements an interface. Rebuilding instead of
+// appending keeps each type listed once.
+func (gq *Schema) implementationsFor(typeMap TypeMap) (*Schema, error) {
 	candidate := *gq
-	candidate.implementations = collectImplementations(gq.typeMap, gq.implementations)
+	candidate.typeMap = typeMap
+	candidate.implementations = collectImplementations(typeMap, gq.implementations)
 	candidate.possibleTypes = &possibleTypeIndex{}
 	candidate.possibleTypes.store(buildPossibleTypeMap(&candidate))
 
@@ -210,18 +221,22 @@ func (gq *Schema) AddImplementation() error {
 			for _, iface := range ttype.Interfaces() {
 				err := assertObjectImplementsInterface(&candidate, ttype, iface)
 				if err != nil {
-					return err
+					return nil, err
 				}
 			}
 		}
 	}
+	return &candidate, nil
+}
 
+// publishImplementations makes the implementations and possible types of a
+// validated candidate those of the schema.
+func (gq *Schema) publishImplementations(candidate *Schema) {
 	gq.replaceImplementations(candidate.implementations)
 	if gq.possibleTypes == nil {
 		gq.possibleTypes = &possibleTypeIndex{}
 	}
 	gq.possibleTypes.store(candidate.possibleTypes.load())
-	return nil
 }
 
 // replaceImplementations writes impls into the implementations map in place,
@@ -284,13 +299,32 @@ func (gq *Schema) AppendType(objectType Type) error {
 	if objectType.Error() != nil {
 		return objectType.Error()
 	}
-	var err error
-	gq.typeMap, err = typeMapReducer(gq, gq.typeMap, objectType)
+	// Collect and validate on a copy of the type map, so a rejected type
+	// leaves the schema as it was.
+	typeMap := make(TypeMap, len(gq.typeMap)+1)
+	for name, ttype := range gq.typeMap {
+		typeMap[name] = ttype
+	}
+	typeMap, err := typeMapReducer(gq, typeMap, objectType)
 	if err != nil {
 		return err
 	}
-	//Now Add interface implementation..
-	return gq.AddImplementation()
+	candidate, err := gq.implementationsFor(typeMap)
+	if err != nil {
+		return err
+	}
+	// The type map is shared by every copy of the schema, so it is added to
+	// in place.
+	if gq.typeMap == nil {
+		gq.typeMap = TypeMap{}
+	}
+	for name, ttype := range typeMap {
+		if _, ok := gq.typeMap[name]; !ok {
+			gq.typeMap[name] = ttype
+		}
+	}
+	gq.publishImplementations(candidate)
+	return nil
 }
 
 func (gq *Schema) QueryType() *Object {

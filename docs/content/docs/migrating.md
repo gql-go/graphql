@@ -165,6 +165,11 @@ option, because no valid result changes:
 - The first requests that use an enum concurrently no longer race on its
   internal lookup tables, which the race detector reported for a schema shared
   across goroutines (`v0.14.0`).
+- A `Schema.AppendType` that returns an error leaves the schema as it was.
+  Before, the rejected type, and the types it refers to, stayed in the schema:
+  `Schema.Type` and introspection returned them, a corrected type with the
+  same name was rejected as a duplicate, and appending the same type again
+  could return no error (`v0.14.0`).
 
 ## Security fixes that change behaviour
 
