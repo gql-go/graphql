@@ -186,7 +186,13 @@ if args.Input.Description.State() == graphql.ArgumentNull {
 
 `Get` returns the value and whether the request gave one, `State` returns the
 `ArgumentState`, and `Value` returns what `p.Args` holds, which is the
-`DefaultValue` when the request gave none. See
+`DefaultValue` when the request gave none.
+
+Inside the value of a custom scalar, the state does not come from the request,
+which gives the scalar as one value: it comes from what the scalar's
+`ParseValue` or `ParseLiteral` returned. A key with a value is set, a key with
+`nil` is null and a missing key is omitted, whether the client wrote that key
+or the scalar added it. See
 [Typed arguments and sources]({{< relref "../resolvers/resolve-functions#typed-arguments-and-sources" >}}).
 
 The `Coercion` option of the schema (`v0.12.0`) makes `p.Args` itself follow
