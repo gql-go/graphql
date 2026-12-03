@@ -171,6 +171,10 @@ option, because no valid result changes:
   `Schema.Type` and introspection returned them, a corrected type with the
   same name was rejected as a duplicate, and appending the same type again
   could return no error (`v0.14.0`).
+- An input object field whose name is not a valid GraphQL name, such as
+  `first-name`, makes `NewSchema` and `AppendType` return an error, as an
+  object field with such a name does. Before, the field was left out of the
+  type without an error, so no client could use it (`v0.14.0`).
 - `Schema.AppendType` called while another `AppendType` is in progress on the
   same schema, as from the fields thunk of a type being appended, returns
   `ErrAppendTypeInProgress`. Before, it could recurse until the stack
