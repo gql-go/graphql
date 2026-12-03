@@ -284,7 +284,8 @@ func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[
 // ErrAppendTypeInProgress is returned by Schema.AppendType when it is called
 // while another AppendType is in progress on the same schema, as from the
 // fields thunk of a type being appended. Append the type from outside type
-// definitions instead.
+// definitions instead. It is not a lock: AppendType is still not safe to call
+// from several goroutines at once, or while queries run.
 var ErrAppendTypeInProgress = errors.New("graphql: AppendType called while another AppendType is in progress on the same schema")
 
 //Edited. To check add Types at RunTime..
