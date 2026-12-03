@@ -98,6 +98,62 @@ where a `Book` is asked for, and the other way around.
 Both work on a `ResolveParams` built by hand, so resolvers that use them are
 tested like any other; see [Testing resolvers](#testing-resolvers).
 
+## Typed fields
+
+`graphql.TypedField` (`v0.14.0`) builds a field whose resolver receives the
+source and the arguments already typed, and returns a Go type instead of
+`interface{}`:
+
+```go
+"book": graphql.TypedField(graphql.TypedFieldConfig[any, BookArgs, *Book]{
+	Type: bookType,
+	Args: graphql.FieldConfigArgument{
+		"id": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
+	},
+	Resolve: func(p graphql.TypedParams[any, BookArgs]) (*Book, error) {
+		book, ok := books[p.Args.ID]
+		if !ok {
+			return nil, fmt.Errorf("no book with ID %s", p.Args.ID)
+		}
+		return book, nil
+	},
+}),
+
+"author": graphql.TypedField(graphql.TypedFieldConfig[*Book, graphql.NoArgs, string]{
+	Type: graphql.String,
+	Resolve: func(p graphql.TypedParams[*Book, graphql.NoArgs]) (string, error) {
+		return authorNames[p.Source.AuthorID], nil
+	},
+}),
+```
+
+The three type parameters are the Go type of the source, the struct for the
+arguments and the type the resolver returns. `any` accepts every source, as on
+a root field, and `graphql.NoArgs` is for a field without arguments.
+`TypedField` returns an ordinary `*graphql.Field`, so typed and untyped fields
+live in the same `graphql.Fields`, and a codebase can move one field at a time.
+
+`TypedParams` has `Source` and `Args` with those types, `Context` and `Info` as
+in `ResolveParams`, and the original `ResolveParams` in `Params`, for
+`p.Params.ArgumentState` or a helper that takes one. The source is read as by
+`SourceAs` and the arguments as by `ArgsAs`: a source of another type is a
+field error, not a panic. When the resolver returns an error, the field is
+`null`, whatever value it returns with it.
+
+The arguments struct is checked against `Args` when the schema is built.
+`graphql.NewSchema` returns an error when a field of the struct has no
+argument, which catches a misspelled tag, or has a type that can never hold
+the argument's value, in nested input objects and lists too:
+
+```text
+Query.book: field ID of main.BookArgs has type int, which cannot hold argument "id" of type ID!
+```
+
+An argument without a field in the struct is fine, and the value of a custom
+scalar is not checked, since the schema does not know its Go type. The type
+the resolver returns is checked by the compiler against the function only, not
+against the field's `Type`.
+
 ## ResolveInfo
 
 `p.Info` describes the field within the request:

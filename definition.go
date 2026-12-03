@@ -580,6 +580,11 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			}
 			fieldDef.Args = append(fieldDef.Args, fieldArg)
 		}
+		if field.check != nil {
+			if err = field.check(ttype, fieldName, fieldDef.Args); err != nil {
+				return resultFieldMap, err
+			}
+		}
 		resultFieldMap[fieldName] = fieldDef
 	}
 	return resultFieldMap, nil
@@ -711,6 +716,10 @@ type Field struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// check, set by TypedField, validates the Go types of the field against
+	// its arguments when the field is defined.
+	check func(parent Named, name string, args []*Argument) error
 }
 
 type FieldConfigArgument map[string]*ArgumentConfig
