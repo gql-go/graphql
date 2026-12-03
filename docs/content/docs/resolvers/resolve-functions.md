@@ -84,6 +84,15 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   string type. A number that overflows, or a value of another kind, is an
   error that names the value, such as `graphql: cannot decode argument
   "input.items[1].quantity": string does not fit int`.
+- No method is called to convert a value: unlike a round trip through JSON,
+  `ArgsAs` does not use `sql.Scanner`, `encoding.TextUnmarshaler` or
+  `json.Unmarshaler`. The value in `p.Args` must already be of the field's
+  type, or of the same kind. For a custom scalar, that is what its
+  `ParseValue` returns for a variable and its `ParseLiteral` returns for a
+  literal, so the two must return the same type: a scalar whose
+  `ParseValue` returns a `null.String` and whose `ParseLiteral` returns a
+  `string` decodes from variables and fails for literals with
+  `string does not fit null.String`.
 - An argument without a field is ignored. An argument that `p.Args` does not
   hold, or holds as `nil`, leaves its field at the zero value: an omitted
   argument with a `DefaultValue` fills the field with the default. Use a
