@@ -41,6 +41,14 @@ func TestInputObject_InvalidFieldNameRejectsTheSchema(t *testing.T) {
 		{"dash", graphql.InputObjectConfigFieldMap{
 			"first-name": &graphql.InputObjectFieldConfig{Type: graphql.String},
 		}, `"first-name" does not`},
+		{"empty", graphql.InputObjectConfigFieldMap{
+			"":      &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"title": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"" does not`},
+		{"empty before other invalid names", graphql.InputObjectConfigFieldMap{
+			"a-a": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"":    &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"" does not`},
 		{"the first of several in name order", graphql.InputObjectConfigFieldMap{
 			"b-b": &graphql.InputObjectFieldConfig{Type: graphql.String},
 			"a-a": &graphql.InputObjectFieldConfig{Type: graphql.String},

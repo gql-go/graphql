@@ -1357,13 +1357,14 @@ func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
 	// A field with an invalid name is left out of the map, as it always was,
 	// and makes the type invalid, so that NewSchema rejects it.
 	var invalidName string
+	invalid := false
 	for fieldName, fieldConfig := range fieldMap {
 		if fieldConfig == nil {
 			continue
 		}
 		if err = assertValidName(fieldName); err != nil {
-			if invalidName == "" || fieldName < invalidName {
-				invalidName = fieldName
+			if !invalid || fieldName < invalidName {
+				invalidName, invalid = fieldName, true
 			}
 			continue
 		}
@@ -1381,7 +1382,7 @@ func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
 		field.Metadata = fieldConfig.Metadata
 		resultFieldMap[fieldName] = field
 	}
-	if invalidName != "" {
+	if invalid {
 		gt.err = assertValidName(invalidName)
 	}
 	gt.init = true
