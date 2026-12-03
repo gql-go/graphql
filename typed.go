@@ -33,9 +33,10 @@ func (o Optional[T]) State() ArgumentState {
 	return o.state
 }
 
-// Value returns the value found in Args: the one the operation gave or, when
-// it gave none, the default value of the argument or input field. It is the
-// zero value of T when Args holds no value.
+// Value returns the value found in Args, whatever State reports: the one the
+// operation gave, or the default value when Args holds it, as for an omitted
+// argument and, in legacy coercion, for an explicit null. It is the zero
+// value of T when Args holds no value.
 func (o Optional[T]) Value() T {
 	return o.value
 }
@@ -293,12 +294,9 @@ func (d *argDecoder) push(key interface{}) error {
 	return nil
 }
 
-// argName returns the key of values that a struct field takes, and the name
-// of the argument or input field for it in the operation. A field without a
-// tag takes the name that matches its own without regard to case, among those
-// that the schema declares at the position being decoded and the keys of
-// values. The two differ when values has another letter case than the schema,
-// as after a resolver replaces Args.
+// argName returns the key of values that holds the value of a struct field,
+// and the name of the argument or input field in the operation, which differ
+// when values has another letter case than the schema.
 func (d *argDecoder) argName(field argField, values map[string]interface{}) (key, name string, err error) {
 	if !field.fold {
 		return field.name, field.name, nil
@@ -333,14 +331,14 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 		}
 	}
 	switch {
-	case givenExact:
-		key = field.name
 	case !declaredExact && declaredMatches > 1 || givenMatches > 1:
 		at := "the arguments"
 		if len(d.path) > 0 {
 			at = strconv.Quote(argPathString(d.path))
 		}
 		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
+	case givenExact:
+		key = field.name
 	case givenMatches == 1:
 		key = given
 	case !declaredExact && declaredMatches == 1:
@@ -364,6 +362,9 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 // input object. It calls nothing when the schema does not tell, as on a
 // ResolveParams built outside execution.
 func (d *argDecoder) declaredNames(yield func(name string)) {
+	if !d.inExecution() {
+		return
+	}
 	if len(d.path) == 0 {
 		if def := d.params.Info.FieldDefinition(); def != nil {
 			for _, arg := range def.Args {
@@ -381,13 +382,14 @@ func (d *argDecoder) declaredNames(yield func(name string)) {
 }
 
 // declaredType returns the type that the schema declares at the position
-// being decoded, or nil when it does not tell. leaf is not zero when the
+// being decoded, during execution and below an argument, or nil when it does
+// not tell. leaf is not zero when the
 // position is inside the value of a scalar or enum, which the operation does
 // not describe part by part: the first leaf elements of the path lead to that
 // scalar or enum.
 func (d *argDecoder) declaredType() (declared Type, leaf int) {
 	def := d.params.Info.FieldDefinition()
-	if def == nil || len(d.path) == 0 {
+	if def == nil {
 		return nil, 0
 	}
 	for _, arg := range def.Args {
@@ -466,7 +468,7 @@ func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}, presen
 	state := d.optionalState(value, present)
 	optional := dst.Addr().Interface().(optionalTarget)
 	optional.setOptionalState(state)
-	if value == nil {
+	if isNilValue(value) {
 		return nil
 	}
 	if !d.enter(dst.Type()) {
@@ -481,8 +483,7 @@ func (d *argDecoder) decodeOptional(dst reflect.Value, value interface{}, presen
 // custom scalar. There the value tells, unless the operation leaves out the
 // scalar itself and its value is a default.
 func (d *argDecoder) optionalState(value interface{}, present bool) ArgumentState {
-	inExecution := d.params.exec != nil && len(d.params.Info.FieldASTs) > 0 && d.params.Info.FieldASTs[0] != nil
-	if inExecution {
+	if d.inExecution() {
 		_, leaf := d.declaredType()
 		if leaf == 0 {
 			return d.params.ArgumentState(d.path...)
@@ -494,17 +495,36 @@ func (d *argDecoder) optionalState(value interface{}, present bool) ArgumentStat
 	switch {
 	case !present:
 		return ArgumentOmitted
-	case value == nil:
+	case isNilValue(value):
 		return ArgumentNull
 	}
 	return ArgumentSet
 }
 
+// inExecution reports whether the params come from the executor, which has
+// the operation and a schema that is already initialized. Params built by
+// hand are decoded from Args alone, without touching the types they name.
+func (d *argDecoder) inExecution() bool {
+	return d.params.exec != nil && len(d.params.Info.FieldASTs) > 0 && d.params.Info.FieldASTs[0] != nil
+}
+
+// isNilValue reports whether value is nil or a nil pointer, which is null as
+// it is for ArgumentState.
+func isNilValue(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+var objectMapType = reflect.TypeFor[map[string]interface{}]()
+
 func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	if optional, ok := optionalIn(dst); ok {
 		return d.decodeOptional(optional, value, true)
 	}
-	if value == nil {
+	if isNilValue(value) {
 		dst.SetZero()
 		return nil
 	}
@@ -512,6 +532,19 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	if src.Type().AssignableTo(dst.Type()) {
 		dst.Set(src)
 		return nil
+	}
+	// Args built by hand may hold a pointer to the value.
+	if src.Kind() == reflect.Pointer && dst.Kind() != reflect.Pointer {
+		src = src.Elem()
+		value = src.Interface()
+		if isNilValue(value) {
+			dst.SetZero()
+			return nil
+		}
+		if src.Type().AssignableTo(dst.Type()) {
+			dst.Set(src)
+			return nil
+		}
 	}
 	switch dst.Kind() {
 	case reflect.Pointer:
@@ -524,8 +557,9 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			return nil
 		}
 	case reflect.Struct:
-		if fields, ok := value.(map[string]interface{}); ok {
-			return d.decodeStruct(dst, fields)
+		// A custom scalar may return a named map type.
+		if src.Kind() == reflect.Map && src.Type().ConvertibleTo(objectMapType) {
+			return d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{}))
 		}
 	case reflect.Slice:
 		if src.Kind() == reflect.Slice {
