@@ -1251,3 +1251,37 @@ func TestArgsAs_UntaggedExactNameWithReplacedArgs(t *testing.T) {
 		t.Errorf("ambiguous: got %+v, %v; want %q", ambiguous, failure, want)
 	}
 }
+
+// A variable sent as a nil pointer is null, not an empty value.
+func TestArgsAs_OptionalFromNilPointerVariable(t *testing.T) {
+	empty := ""
+	cases := []struct {
+		variables map[string]interface{}
+		want      graphql.ArgumentState
+	}{
+		{map[string]interface{}{"c": (*string)(nil)}, graphql.ArgumentNull},
+		{map[string]interface{}{"c": &empty}, graphql.ArgumentSet},
+		{map[string]interface{}{"c": ""}, graphql.ArgumentSet},
+		{map[string]interface{}{}, graphql.ArgumentOmitted},
+	}
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		for _, c := range cases {
+			var seen decodePatchArgs
+			schema := decodePatchSchema(t, mode, &seen)
+			result := graphql.Do(graphql.Params{
+				Schema:         schema,
+				RequestString:  `query ($c: String) { update(id: "1", comment: $c) }`,
+				VariableValues: c.variables,
+			})
+			if len(result.Errors) > 0 {
+				t.Fatalf("mode %v, %v: %v", mode, c.variables, result.Errors)
+			}
+			if got := seen.Comment.State(); got != c.want {
+				t.Errorf("mode %v, %v: comment is %v, want %v", mode, c.variables, got, c.want)
+			}
+			if _, ok := seen.Comment.Get(); ok != (c.want == graphql.ArgumentSet) {
+				t.Errorf("mode %v, %v: Get reports %v", mode, c.variables, ok)
+			}
+		}
+	}
+}
