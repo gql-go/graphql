@@ -308,7 +308,7 @@ func (d *argDecoder) declaredNames(yield func(name string)) bool {
 		}
 	}
 	for _, key := range d.path[1:] {
-		switch t := nullableType(declared).(type) {
+		switch t := nullableOf(declared).(type) {
 		case *List:
 			if _, isIndex := key.(int); !isIndex {
 				return false
@@ -325,7 +325,7 @@ func (d *argDecoder) declaredNames(yield func(name string)) bool {
 			return false
 		}
 	}
-	object, ok := nullableType(declared).(*InputObject)
+	object, ok := nullableOf(declared).(*InputObject)
 	if !ok {
 		return false
 	}
@@ -333,13 +333,6 @@ func (d *argDecoder) declaredNames(yield func(name string)) bool {
 		yield(name)
 	}
 	return true
-}
-
-func nullableType(t Type) Type {
-	if nonNull, ok := t.(*NonNull); ok {
-		return nonNull.OfType
-	}
-	return t
 }
 
 // fieldTarget returns the field at index, allocating embedded pointers on the

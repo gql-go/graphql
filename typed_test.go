@@ -784,3 +784,45 @@ func TestArgsAs_UntaggedOffSchema(t *testing.T) {
 		t.Errorf("got %+v", seen)
 	}
 }
+
+// A single value given for a list is the list's item 0, in Args and in the
+// state of an Optional inside it.
+func TestArgsAs_OptionalInSingleValueForList(t *testing.T) {
+	requests := []struct {
+		query     string
+		variables map[string]interface{}
+	}{
+		{`{ update(id: "1", patches: {title: "a", notes: null}) }`, nil},
+		{`{ update(id: "1", patches: [{title: "a", notes: null}]) }`, nil},
+		{`query ($p: [Patch]) { update(id: "1", patches: $p) }`, map[string]interface{}{
+			"p": map[string]interface{}{"title": "a", "notes": nil},
+		}},
+	}
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		for _, request := range requests {
+			var seen decodePatchArgs
+			schema := decodePatchSchema(t, mode, &seen)
+			result := graphql.Do(graphql.Params{
+				Schema:         schema,
+				RequestString:  request.query,
+				VariableValues: request.variables,
+			})
+			if len(result.Errors) > 0 {
+				t.Fatalf("mode %v, %s: %v", mode, request.query, result.Errors)
+			}
+			if len(seen.Patches) != 1 {
+				t.Fatalf("mode %v, %s: patches = %+v", mode, request.query, seen.Patches)
+			}
+			patch := seen.Patches[0]
+			if title, ok := patch.Title.Get(); !ok || title != "a" {
+				t.Errorf("mode %v, %s: title = %q, %v", mode, request.query, title, ok)
+			}
+			if got := patch.Notes.State(); got != graphql.ArgumentNull {
+				t.Errorf("mode %v, %s: notes is %v, want null", mode, request.query, got)
+			}
+			if got := patch.Pages.State(); got != graphql.ArgumentOmitted {
+				t.Errorf("mode %v, %s: pages is %v, want omitted", mode, request.query, got)
+			}
+		}
+	}
+}
