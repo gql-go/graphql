@@ -158,6 +158,9 @@ option, because no valid result changes:
   declares a list, such as `tags: "x"` for `[String]`, at index 0, where
   `p.Args` holds it. Before, `p.ArgumentState("tags", 0)` and any path through
   the index reported `ArgumentOmitted` (`v0.14.0`).
+- `ResolveParams.ArgumentState` reports a variable sent as a nil pointer, such
+  as `(*string)(nil)` in `VariableValues`, as `ArgumentNull`, which is how it
+  reaches `p.Args`. Before, it reported `ArgumentSet` (`v0.14.0`).
 - The first requests that use an enum concurrently no longer race on its
   internal lookup tables, which the race detector reported for a schema shared
   across goroutines (`v0.14.0`).
