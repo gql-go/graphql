@@ -21,6 +21,10 @@ the end.
 | `ID`       | a string | `string` |
 | `DateTime` | an RFC 3339 string, from a `time.Time` | `time.Time` |
 
+`Int` and `Float` accept `json.Number` from variables decoded with
+`json.Decoder.UseNumber` and from resolver results. `Int` requires a whole value
+in the signed 32-bit range; `Float` requires a finite value.
+
 `DateTime` is not part of the specification; it is inherited from
 `graphql-go/graphql`.
 

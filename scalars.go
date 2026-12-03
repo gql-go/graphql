@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -9,6 +10,14 @@ import (
 	"github.com/gql-go/graphql/language/ast"
 )
 
+func parseJSONNumber(number json.Number) (float64, bool) {
+	if !json.Valid([]byte(number)) {
+		return 0, false
+	}
+	value, err := number.Float64()
+	return value, err == nil && !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
 // As per the GraphQL Spec, Integers are only treated as valid when a valid
 // 32-bit signed integer, providing the broadest support across platforms.
 //
@@ -16,6 +25,17 @@ import (
 // they are internally represented as IEEE 754 doubles.
 func coerceInt(value interface{}) interface{} {
 	switch value := value.(type) {
+	case json.Number:
+		n, ok := parseJSONNumber(value)
+		if !ok || n != math.Trunc(n) || n < math.MinInt32 || n > math.MaxInt32 {
+			return nil
+		}
+		return int(n)
+	case *json.Number:
+		if value == nil {
+			return nil
+		}
+		return coerceInt(*value)
 	case bool:
 		if value == true {
 			return 1
@@ -169,6 +189,17 @@ var Int = NewScalar(ScalarConfig{
 
 func coerceFloat(value interface{}) interface{} {
 	switch value := value.(type) {
+	case json.Number:
+		n, ok := parseJSONNumber(value)
+		if !ok {
+			return nil
+		}
+		return n
+	case *json.Number:
+		if value == nil {
+			return nil
+		}
+		return coerceFloat(*value)
 	case bool:
 		if value == true {
 			return 1.0
