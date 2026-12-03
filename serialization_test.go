@@ -22,6 +22,42 @@ var statusEnum = graphql.NewEnum(graphql.EnumConfig{
 	},
 })
 
+type sendStatus string
+
+type sendKind string
+
+type level int
+
+// sendStatusEnum is a TypedEnum, whose values all have the Go type sendStatus.
+var sendStatusEnum = graphql.TypedEnum(graphql.TypedEnumConfig[sendStatus]{
+	Name:   "SendStatus",
+	Values: map[string]graphql.TypedEnumValue[sendStatus]{"SENT": {Value: "SENT"}},
+})
+
+// sharedEnum is a TypedEnum whose two names share one value.
+var sharedEnum = graphql.TypedEnum(graphql.TypedEnumConfig[sendStatus]{
+	Name:   "Shared",
+	Values: map[string]graphql.TypedEnumValue[sendStatus]{"SENT": {Value: "SENT"}, "DISPATCHED": {Value: "SENT"}},
+})
+
+var levelEnum = graphql.TypedEnum(graphql.TypedEnumConfig[level]{
+	Name:   "Level",
+	Values: map[string]graphql.TypedEnumValue[level]{"HIGH": {Value: 2}},
+})
+
+// mixedEnum is an ordinary enum with values of two named string types; a
+// plain string "x" could stand for either.
+var mixedEnum = graphql.NewEnum(graphql.EnumConfig{
+	Name: "Mixed",
+	Values: graphql.EnumValueConfigMap{
+		"A": &graphql.EnumValueConfig{Value: sendStatus("x")},
+		"B": &graphql.EnumValueConfig{Value: sendKind("x")},
+		"C": &graphql.EnumValueConfig{Value: sendStatus("y")},
+	},
+})
+
+var sendNoneString = "SENT"
+
 type myInt int
 
 type flag bool
@@ -433,6 +469,41 @@ var differingLeafValues = []struct {
 	{name: "enum with valid NullString", typ: statusEnum, value: sql.NullString{String: "active", Valid: true},
 		lenient: nil, kind: graphql.SerializationCorrected, strict: "ACTIVE",
 		message: `Enum "Status" value changes from null to "ACTIVE"`},
+	{name: "typed enum given its own type", typ: sendStatusEnum, value: sendStatus("SENT"), lenient: "SENT"},
+	{name: "typed enum given a string", typ: sendStatusEnum, value: "SENT",
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "SENT",
+		message: `Enum "SendStatus" value changes from null to "SENT"`},
+	{name: "typed enum given a pointer to a string", typ: sendStatusEnum, value: &sendNoneString,
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "SENT",
+		message: `Enum "SendStatus" value changes from null to "SENT"`},
+	{name: "typed enum given a valid NullString", typ: sendStatusEnum, value: sql.NullString{String: "SENT", Valid: true},
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "SENT",
+		message: `Enum "SendStatus" value changes from null to "SENT"`},
+	{name: "typed enum given an invalid NullString", typ: sendStatusEnum, value: sql.NullString{}, lenient: nil},
+	{name: "typed enum given a string that is no value", typ: sendStatusEnum, value: "LOST",
+		lenient: nil, kind: graphql.SerializationInvalid, message: `Enum "SendStatus" cannot represent value: "LOST"`},
+	{name: "typed enum given another named string type", typ: sendStatusEnum, value: sendKind("SENT"),
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "SENT",
+		message: `Enum "SendStatus" value changes from null to "SENT"`},
+	{name: "typed enum with a shared value given a string", typ: sharedEnum, value: "SENT",
+		lenient: nil, kind: graphql.SerializationInvalid,
+		message: `Enum "Shared" cannot represent value: "SENT" (ambiguous: DISPATCHED, SENT)`},
+	{name: "typed int enum given an int", typ: levelEnum, value: 2,
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "HIGH",
+		message: `Enum "Level" value changes from null to "HIGH"`},
+	{name: "typed int enum given an int64", typ: levelEnum, value: int64(2),
+		lenient: nil, kind: graphql.SerializationInvalid, message: `Enum "Level" cannot represent value: 2`},
+	{name: "typed int enum given a string", typ: levelEnum, value: "2",
+		lenient: nil, kind: graphql.SerializationInvalid, message: `Enum "Level" cannot represent value: "2"`},
+	{name: "enum given a string for one value", typ: mixedEnum, value: "y",
+		lenient: nil, kind: graphql.SerializationCorrected, strict: "C",
+		message: `Enum "Mixed" value changes from null to "C"`},
+	{name: "enum given a string for two values", typ: mixedEnum, value: "x",
+		lenient: nil, kind: graphql.SerializationInvalid,
+		message: `Enum "Mixed" cannot represent value: "x" (ambiguous: A, B)`},
+	{name: "enum given a string for no value", typ: mixedEnum, value: "z",
+		lenient: nil, kind: graphql.SerializationInvalid, message: `Enum "Mixed" cannot represent value: "z"`},
+	{name: "enum given its own value", typ: mixedEnum, value: sendKind("x"), lenient: "B"},
 	{name: "named int type", typ: graphql.Int, value: myInt(7),
 		lenient: nil, kind: graphql.SerializationCorrected, strict: 7, message: "Int value changes from null to 7"},
 	{name: "named bool type", typ: graphql.Boolean, value: flag(true),

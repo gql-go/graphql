@@ -70,7 +70,9 @@ be comparable, so a slice or map type does not compile. An interface type such
 as `any` is comparable, though, and the values held in it are not checked: a
 slice inside one still fails when the enum is used. A `Value` left out is the zero value of the type, such as `0`
 or `""`, not the name. A [typed field]({{< relref "../resolvers/resolve-functions#typed-fields" >}})
-checks its arguments struct against the Go type of the values.
+checks its arguments struct against the Go type of the values, and the strict
+and report serialization modes convert a resolver result of another type with
+the same kind, as described in [Enum fields](#enum-fields).
 
 In `NewEnum`, when `Value` is omitted, the value is the name itself, as a
 `string`:
@@ -104,11 +106,28 @@ With [strict serialization]({{< relref "../execution/serialization" >}})
 (`v0.11.0`), a value that matches no enum value is a field error instead:
 
 ```text
-Enum "Format" cannot represent value: 1
+Enum "Format" cannot represent value: 9
 ```
 
 Report mode lists these values without changing responses, which helps find
 them before switching to strict mode.
+
+A value of another Go type with the same kind, such as the plain `int` `1` for
+`Format(1)` or a `string` for a value of a named string type, is converted in
+the report and strict modes (`v0.14.0`) when it then equals exactly one enum
+value: strict mode returns the name, and both report the value as
+`corrected`. The lenient mode still returns `null` for it. When it equals
+more than one, such as a `string` `"x"` for both `Status("x")` and
+`Kind("x")`, or for two names that share a value, it stays invalid and the
+error names the candidates:
+
+```text
+Enum "Mixed" cannot represent value: "x" (ambiguous: A, B)
+```
+
+Only the kind is compared, not the size: an `int64` is not converted for an
+`int` value. A wrapper such as `sql.NullString` is unwrapped first, through its
+`driver.Valuer` method.
 
 ## Enum arguments
 
