@@ -54,7 +54,7 @@ func TestCoercion_MalformedAST(t *testing.T) {
 	if _, isSent, def := noOperation.lookup("v"); isSent || def != nil {
 		t.Errorf("lookup without an operation = %v, %v", isSent, def)
 	}
-	if got := stateOfAST(nameless, nil, noOperation); got != ArgumentOmitted {
+	if got := stateOfAST(nameless, nil, noOperation, nil); got != ArgumentOmitted {
 		t.Errorf("stateOfAST of a nameless variable = %v", got)
 	}
 	undeclared := givenVariables{exec: &executionContext{Operation: &ast.OperationDefinition{}}}
@@ -122,5 +122,18 @@ func TestValueOmitsDefault(t *testing.T) {
 		if got := valueOmitsDefault(c.value, c.typ); got != c.want {
 			t.Errorf("%s: valueOmitsDefault = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestArgumentStatePathWithoutDeclaredType(t *testing.T) {
+	none := givenVariables{}
+	if got := stateOfAST(&ast.ObjectValue{}, []interface{}{0}, none, nil); got != ArgumentOmitted {
+		t.Errorf("index into an object = %v", got)
+	}
+	if got := stateOfAST(&ast.StringValue{Value: "x"}, []interface{}{"a"}, none, nil); got != ArgumentOmitted {
+		t.Errorf("field of a scalar = %v", got)
+	}
+	if pathReaches(String, 1.5) {
+		t.Error("pathReaches accepts a key that is neither an index nor a name")
 	}
 }

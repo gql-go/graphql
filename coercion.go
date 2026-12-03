@@ -134,7 +134,8 @@ func (s ArgumentState) String() string {
 // indexes (ints), as in p.ArgumentState("input", "description"). The answer
 // is the same in every CoercionMode and follows the specification: a
 // variable that is not sent counts as omitted, and one that falls back to the
-// default of its definition counts as given. A path that does not exist
+// default of its definition counts as given. A single value given where the
+// schema declares a list is the list's item 0. A path that does not exist
 // reports ArgumentOmitted.
 //
 // It is computed when called. On a ResolveParams built outside execution it
@@ -148,13 +149,21 @@ func (p ResolveParams) ArgumentState(path ...interface{}) ArgumentState {
 		return ArgumentOmitted
 	}
 	if p.exec == nil || len(p.Info.FieldASTs) == 0 || p.Info.FieldASTs[0] == nil {
-		return stateOfData(p.Args, path)
+		return stateOfData(p.Args, path, nil)
+	}
+	var declared Type
+	if def := p.Info.FieldDefinition(); def != nil {
+		for _, arg := range def.Args {
+			if arg.PrivateName == name {
+				declared = arg.Type
+			}
+		}
 	}
 	variables := givenVariables{exec: p.exec}
 	// Validation guarantees that merged fields have the same arguments.
 	for _, arg := range p.Info.FieldASTs[0].Arguments {
 		if arg != nil && arg.Name != nil && arg.Name.Value == name {
-			return stateOfAST(arg.Value, path[1:], variables)
+			return stateOfAST(arg.Value, path[1:], variables, declared)
 		}
 	}
 	return ArgumentOmitted
@@ -183,7 +192,10 @@ func (g givenVariables) lookup(name string) (sent interface{}, isSent bool, defa
 	return nil, false, nil
 }
 
-func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables) ArgumentState {
+// declared is the type that the schema declares for value, or nil when it is
+// not known.
+func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables, declared Type) ArgumentState {
+	declared = nullableOf(declared)
 	switch v := value.(type) {
 	case nil:
 		return ArgumentOmitted
@@ -193,14 +205,28 @@ func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables) A
 		}
 		sent, isSent, defaultValue := variables.lookup(v.Name.Value)
 		if isSent {
-			return stateOfData(sent, rest)
+			return stateOfData(sent, rest, declared)
 		}
-		return stateOfAST(defaultValue, rest, variables)
+		return stateOfAST(defaultValue, rest, variables, declared)
 	case *ast.NullValue:
 		if len(rest) == 0 {
 			return ArgumentNull
 		}
 		return ArgumentOmitted
+	case *ast.ListValue:
+	default:
+		// A single value where a list is declared is a list of that value.
+		if list, isList := declared.(*List); isList && len(rest) > 0 {
+			if index, ok := rest[0].(int); !ok || index != 0 {
+				return ArgumentOmitted
+			}
+			return stateOfAST(value, rest[1:], variables, list.OfType)
+		}
+	}
+	if len(rest) > 0 && !pathReaches(declared, rest[0]) {
+		return ArgumentOmitted
+	}
+	switch v := value.(type) {
 	case *ast.ObjectValue:
 		if len(rest) == 0 {
 			return ArgumentSet
@@ -211,7 +237,7 @@ func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables) A
 		}
 		for _, field := range v.Fields {
 			if field != nil && field.Name != nil && field.Name.Value == key {
-				return stateOfAST(field.Value, rest[1:], variables)
+				return stateOfAST(field.Value, rest[1:], variables, inputFieldType(declared, key))
 			}
 		}
 		return ArgumentOmitted
@@ -233,7 +259,7 @@ func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables) A
 				return ArgumentOmitted
 			}
 		}
-		return stateOfAST(item, rest[1:], variables)
+		return stateOfAST(item, rest[1:], variables, itemType(declared))
 	}
 	if len(rest) == 0 {
 		return ArgumentSet
@@ -242,10 +268,16 @@ func stateOfAST(value ast.Value, rest []interface{}, variables givenVariables) A
 }
 
 // stateOfData walks plain values: maps for input objects, slices for lists.
-func stateOfData(data interface{}, path []interface{}) ArgumentState {
+// declared is the type that the schema declares for data, or nil when it is
+// not known.
+func stateOfData(data interface{}, path []interface{}, declared Type) ArgumentState {
 	for _, key := range path {
+		declared = nullableOf(declared)
 		switch k := key.(type) {
 		case string:
+			if !pathReaches(declared, k) {
+				return ArgumentOmitted
+			}
 			fields, ok := data.(map[string]interface{})
 			if !ok {
 				return ArgumentOmitted
@@ -255,12 +287,25 @@ func stateOfData(data interface{}, path []interface{}) ArgumentState {
 				return ArgumentOmitted
 			}
 			data = value
+			declared = inputFieldType(declared, k)
 		case int:
 			items := reflect.ValueOf(data)
+			if _, isList := declared.(*List); isList && !isNullish(data) && items.Kind() != reflect.Slice {
+				// A single value where a list is declared is a list of that value.
+				if k != 0 {
+					return ArgumentOmitted
+				}
+				declared = itemType(declared)
+				continue
+			}
+			if !pathReaches(declared, k) {
+				return ArgumentOmitted
+			}
 			if items.Kind() != reflect.Slice || k < 0 || k >= items.Len() {
 				return ArgumentOmitted
 			}
 			data = items.Index(k).Interface()
+			declared = itemType(declared)
 		default:
 			return ArgumentOmitted
 		}
@@ -269,6 +314,51 @@ func stateOfData(data interface{}, path []interface{}) ArgumentState {
 		return ArgumentNull
 	}
 	return ArgumentSet
+}
+
+// pathReaches reports whether a path key can lead into a value of the
+// declared type: an index into a list, a field name into an input object. A
+// scalar or enum, even one whose Go value is a slice or a map, has no parts.
+// Without a declared type, any key can.
+func pathReaches(declared Type, key interface{}) bool {
+	if declared == nil {
+		return true
+	}
+	switch key.(type) {
+	case int:
+		_, ok := declared.(*List)
+		return ok
+	case string:
+		_, ok := declared.(*InputObject)
+		return ok
+	}
+	return false
+}
+
+// nullableOf returns t without its NonNull wrapper.
+func nullableOf(t Type) Type {
+	if nonNull, ok := t.(*NonNull); ok {
+		return nonNull.OfType
+	}
+	return t
+}
+
+// itemType returns the item type of a list type, or nil.
+func itemType(t Type) Type {
+	if list, ok := t.(*List); ok {
+		return list.OfType
+	}
+	return nil
+}
+
+// inputFieldType returns the type of a field of an input object type, or nil.
+func inputFieldType(t Type, name string) Type {
+	if object, ok := t.(*InputObject); ok {
+		if field := object.Fields()[name]; field != nil {
+			return field.Type
+		}
+	}
+	return nil
 }
 
 // resolveArguments returns the Args for a field in the schema's mode, given
