@@ -215,7 +215,7 @@ fixed in the next release.
 - [ ] Coercion of variables and default values aligned with the current
       specification, including a single value passed to a list argument through
       a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
-- [ ] Enum serialization that recognizes a value of another Go type with the
+- [x] Enum serialization that recognizes a value of another Go type with the
       same underlying value, in report and strict modes. ([#88](https://github.com/gql-go/graphql/issues/88))
 - [ ] Mutation fields whose resolvers return a function run serially, in
       document order, as the specification requires. ([#102](https://github.com/gql-go/graphql/issues/102))
