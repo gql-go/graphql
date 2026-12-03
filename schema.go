@@ -291,9 +291,6 @@ var ErrAppendTypeInProgress = errors.New("graphql: AppendType called while anoth
 //Edited. To check add Types at RunTime..
 //Append Runtime schema to typeMap
 func (gq *Schema) AppendType(objectType Type) error {
-	if objectType.Error() != nil {
-		return objectType.Error()
-	}
 	if gq.typeMap == nil {
 		gq.typeMap = TypeMap{}
 	}
@@ -305,6 +302,9 @@ func (gq *Schema) AppendType(objectType Type) error {
 	// middle of a change.
 	if gq.possibleTypes.appending {
 		return ErrAppendTypeInProgress
+	}
+	if objectType.Error() != nil {
+		return objectType.Error()
 	}
 	gq.possibleTypes.appending = true
 	defer func() { gq.possibleTypes.appending = false }()

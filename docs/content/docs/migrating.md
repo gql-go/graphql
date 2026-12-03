@@ -177,9 +177,11 @@ option, because no valid result changes:
   type without an error, so no client could use it (`v0.14.0`).
 - `Schema.AppendType` called while another `AppendType` is in progress on the
   same schema, as from the fields thunk of a type being appended, returns
-  `ErrAppendTypeInProgress`. Before, it could recurse until the stack
-  overflowed, or leave the schema inconsistent when the outer call failed.
-  Call `AppendType` from outside type definitions (`v0.14.0`).
+  `ErrAppendTypeInProgress` and adds nothing, whatever the type. Before, it
+  could recurse until the stack overflowed, leave the schema inconsistent
+  when the outer call failed, or, for types without interfaces, succeed;
+  that last case now fails too. Append the type after the outer
+  `AppendType` returns, outside the thunk (`v0.14.0`).
 
 ## Security fixes that change behaviour
 

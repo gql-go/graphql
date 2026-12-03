@@ -53,7 +53,7 @@ func TestAppendType_FromAFieldsThunk(t *testing.T) {
 			interfaces = []*graphql.Interface{node}
 		}
 		calls := 0
-		var nested error
+		var nested, invalid error
 		outer := graphql.NewObject(graphql.ObjectConfig{
 			Name:       "Outer",
 			Interfaces: interfaces,
@@ -63,6 +63,7 @@ func TestAppendType_FromAFieldsThunk(t *testing.T) {
 					t.Fatal("the fields thunk ran more than once")
 				}
 				nested = schema.AppendType(inner)
+				invalid = schema.AppendType(graphql.NewObject(graphql.ObjectConfig{Name: "1bad"}))
 				return graphql.Fields{"id": &graphql.Field{Type: graphql.ID}}
 			}),
 		})
@@ -72,6 +73,10 @@ func TestAppendType_FromAFieldsThunk(t *testing.T) {
 		}
 		if !errors.Is(nested, graphql.ErrAppendTypeInProgress) {
 			t.Errorf("implements Node %v: nested: got %v, want ErrAppendTypeInProgress", implementsNode, nested)
+		}
+		// The same error, also for a type that is itself invalid.
+		if !errors.Is(invalid, graphql.ErrAppendTypeInProgress) {
+			t.Errorf("implements Node %v: nested invalid type: got %v, want ErrAppendTypeInProgress", implementsNode, invalid)
 		}
 		if schema.Type("Outer") != outer || schema.Type("Inner") != nil {
 			t.Errorf("implements Node %v: types are %q", implementsNode, reentrantTypeNames(schema))
