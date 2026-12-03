@@ -1,5 +1,6 @@
 ---
 title: Default resolver
+description: "How the default GraphQL resolver reads field values from Go structs and maps, and the cases where it does not find what you expect."
 weight: 2
 ---
 

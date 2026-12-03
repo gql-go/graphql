@@ -1,5 +1,6 @@
 ---
 title: Directives
+description: "Use the built-in GraphQL directives such as @include, and declare, validate and act on custom directives in Go."
 weight: 6
 ---
 

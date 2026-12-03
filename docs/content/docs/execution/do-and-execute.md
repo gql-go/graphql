@@ -1,5 +1,6 @@
 ---
 title: Do and Execute
+description: "Run GraphQL requests in Go with graphql.Do, or parse and validate a document once and run it many times with graphql.Execute."
 weight: 1
 ---
 

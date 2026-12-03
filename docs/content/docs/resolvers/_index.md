@@ -1,5 +1,6 @@
 ---
 title: Resolvers
+description: "How GraphQL resolvers work in Go: resolve functions, the default resolver, the request context and concurrent resolvers."
 weight: 4
 ---
 

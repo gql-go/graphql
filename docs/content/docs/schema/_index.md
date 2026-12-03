@@ -1,5 +1,6 @@
 ---
 title: Schema
+description: "Build a GraphQL schema in Go code: objects, interfaces, unions, enums, input objects, custom scalars, directives and metadata."
 weight: 3
 ---
 

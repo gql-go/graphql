@@ -2,9 +2,21 @@
 # https://gql-go.github.io/graphql/ by .github/workflows/docs.yml.
 baseURL: https://gql-go.github.io/graphql/
 locale: en-US
-title: gql-go/graphql
+# The title of the home page and the suffix of every page title. The navbar
+# shows params.navbar.title.
+title: "gql-go/graphql: code-first GraphQL for Go"
 
 enableGitInfo: true
+# No page uses tags or categories; their list pages would be empty.
+disableKinds:
+  - taxonomy
+  - term
+# llms.txt is an index of the guides for language models.
+outputs:
+  home:
+    - html
+    - rss
+    - llms
 # A broken ref or relref link fails the build.
 refLinksErrorLevel: ERROR
 
@@ -45,8 +57,9 @@ menu:
         icon: github
 
 params:
-  description: A code-first implementation of GraphQL in Go.
+  description: A code-first GraphQL library for Go that follows the specification and graphql-js, the community-maintained continuation of graphql-go/graphql.
   navbar:
+    title: gql-go/graphql
     displayTitle: true
     displayLogo: true
     logo:

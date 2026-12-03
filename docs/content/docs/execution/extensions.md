@@ -1,5 +1,6 @@
 ---
 title: Extensions
+description: "Write a GraphQL extension in Go for tracing, metrics and logging across parsing, validation, execution and resolvers."
 weight: 4
 ---
 
