@@ -1,5 +1,6 @@
 ---
 title: Documentation
+description: "Guides for gql-go/graphql, a code-first GraphQL library for Go: schema, resolvers, execution, subscriptions, validation and serving over HTTP."
 weight: 1
 ---
 

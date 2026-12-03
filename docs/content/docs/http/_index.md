@@ -1,5 +1,6 @@
 ---
 title: HTTP
+description: "Serve a GraphQL schema over HTTP in Go, with a handler of your own or with gql-go/handler."
 weight: 10
 ---
 

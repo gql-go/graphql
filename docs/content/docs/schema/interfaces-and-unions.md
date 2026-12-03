@@ -1,5 +1,6 @@
 ---
 title: Interfaces and unions
+description: "Define GraphQL interfaces and unions in Go, choose the object type of each value and query them with fragments."
 weight: 2
 ---
 

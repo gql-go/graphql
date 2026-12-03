@@ -1,5 +1,6 @@
 ---
 title: Context
+description: "Pass a context.Context to GraphQL resolvers in Go for request-scoped values, deadlines and cancellation."
 weight: 3
 ---
 

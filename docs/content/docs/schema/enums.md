@@ -1,5 +1,6 @@
 ---
 title: Enums
+description: "Define GraphQL enums in Go with graphql.NewEnum and map each name to a Go value, usually a constant of a named type."
 weight: 3
 ---
 

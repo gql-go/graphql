@@ -1,5 +1,6 @@
 ---
 title: Language tools
+description: "Parse, walk, rewrite and print GraphQL documents in Go with the parser, visitor and printer packages."
 weight: 9
 ---
 
