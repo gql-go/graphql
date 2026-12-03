@@ -47,7 +47,31 @@ numbers. The executor looks values up in a map, so a slice or map value fails
 with `runtime error: hash of unhashable type []int`, and it dereferences the
 resolver's result first, so a pointer `Value` never matches.
 
-When `Value` is omitted, the value is the name itself, as a `string`:
+`graphql.TypedEnum` (`v0.14.0`) builds the same enum from values that all have
+one Go type, so that a value of another type, such as the plain string
+`"hardcover"` where a `Format` is expected, does not compile:
+
+```go
+formatType := graphql.TypedEnum(graphql.TypedEnumConfig[Format]{
+	Name:        "Format",
+	Description: "How a book is published.",
+	Values: map[string]graphql.TypedEnumValue[Format]{
+		"HARDCOVER": {Value: Hardcover},
+		"PAPERBACK": {Value: Paperback},
+		"EBOOK":     {Value: Ebook},
+		"AUDIOBOOK": {Value: Audiobook, DeprecationReason: "Audiobooks are no longer sold."},
+	},
+})
+```
+
+It returns a `*graphql.Enum`, used like the one above, and the type parameter
+must be comparable, which rules out the slice and map values described above
+at compile time. A `Value` left out is the zero value of the type, such as `0`
+or `""`, not the name. A [typed field]({{< relref "../resolvers/resolve-functions#typed-fields" >}})
+checks its arguments struct against the Go type of the values.
+
+In `NewEnum`, when `Value` is omitted, the value is the name itself, as a
+`string`:
 
 ```go
 sortOrderType := graphql.NewEnum(graphql.EnumConfig{

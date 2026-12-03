@@ -183,7 +183,8 @@ only then switch to strict. Custom scalars are not checked.
 - **Typed resolvers:** `TypedField` for a resolver that receives its source
   and arguments with their Go types, checked against the schema by
   `NewSchema`; `ArgsAs` and `SourceAs` for the same inside an ordinary
-  resolver, and `Optional` fields that tell `null` from omitted (see
+  resolver, `Optional` fields that tell `null` from omitted, and `TypedEnum`
+  for an enum whose values share one Go type (see
   [Typed fields](https://gql-go.github.io/graphql/docs/resolvers/resolve-functions/#typed-fields)).
 - **Extensions:** hooks around parsing, validation, execution and field
   resolution.
@@ -305,7 +306,7 @@ Divergences from the specification:
 
 - [x] `Result.ErrorsJoined`: the errors of a result as one `error`, for
       `errors.Is` and `errors.As`. ([#71](https://github.com/gql-go/graphql/issues/71))
-- [ ] Generic helpers: arguments decoded into a typed struct, typed sources,
+- [x] Generic helpers: arguments decoded into a typed struct, typed sources,
       enums bound to a Go type. ([#37](https://github.com/gql-go/graphql/issues/37))
 - [ ] Built-in `JSON` and `Int64` scalars, and a companion package with common
       ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
