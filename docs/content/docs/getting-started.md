@@ -1,5 +1,6 @@
 ---
 title: Getting started
+description: "Install gql-go/graphql, define a GraphQL schema in Go code and run your first query."
 weight: 1
 ---
 

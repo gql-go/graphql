@@ -1,5 +1,6 @@
 ---
 title: Validation
+description: "Validate GraphQL documents against a schema in Go with the rules of the specification, and write validation rules of your own."
 weight: 7
 ---
 

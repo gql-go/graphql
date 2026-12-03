@@ -1,5 +1,6 @@
 ---
 title: Subscriptions
+description: "Define GraphQL subscriptions in Go, run them with graphql.Subscribe and end the stream cleanly."
 weight: 6
 ---
 

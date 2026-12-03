@@ -1,5 +1,6 @@
 ---
 title: Concurrent resolvers
+description: "Run slow GraphQL resolvers concurrently in Go by returning a function that waits for work started in a goroutine."
 weight: 4
 ---
 
