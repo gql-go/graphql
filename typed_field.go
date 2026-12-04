@@ -184,6 +184,13 @@ func (c *typedArgCheck) fitsValue(t reflect.Type, declared Input) (bool, error) 
 	if t.Kind() == reflect.Interface && t.NumMethod() == 0 {
 		return true, nil
 	}
+	// What a Scan or UnmarshalText method accepts is only known when it runs.
+	switch nullableOf(declared).(type) {
+	case *Scalar, *Enum:
+		if pt := reflect.PointerTo(t); pt.Implements(scannerType) || pt.Implements(textUnmarshalerType) {
+			return true, nil
+		}
+	}
 	switch declared := nullableOf(declared).(type) {
 	case *List:
 		item, ok := declared.OfType.(Input)

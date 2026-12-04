@@ -1,6 +1,8 @@
 package graphql
 
 import (
+	"database/sql"
+	"encoding"
 	"fmt"
 	"reflect"
 	"slices"
@@ -582,7 +584,48 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			return nil
 		}
 	}
+	if decoded, err := d.decodeWithMethod(dst, value); decoded {
+		return err
+	}
 	return d.doesNotFit(value, dst.Type())
+}
+
+var (
+	scannerType         = reflect.TypeFor[sql.Scanner]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// decodeWithMethod decodes a value that fits neither by assignment nor by a
+// conversion of the same kind, through a method of the destination: Scan, as
+// for database wrapper types, or, for a string, UnmarshalText. decoded is
+// false when the destination has neither method for the value.
+func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (decoded bool, err error) {
+	// The decoder only writes to addressable values: fields of the target,
+	// slice items and new pointers.
+	target := dst.Addr()
+	var call func() error
+	switch {
+	case target.Type().Implements(scannerType):
+		call = func() error { return target.Interface().(sql.Scanner).Scan(value) }
+	case target.Type().Implements(textUnmarshalerType) && reflect.ValueOf(value).Kind() == reflect.String:
+		text := reflect.ValueOf(value).String()
+		call = func() error { return target.Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)) }
+	default:
+		return false, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			decoded, err = true, d.methodFailed(value, dst.Type(), fmt.Errorf("%v", r))
+		}
+	}()
+	if err := call(); err != nil {
+		return true, d.methodFailed(value, dst.Type(), err)
+	}
+	return true, nil
+}
+
+func (d *argDecoder) methodFailed(value interface{}, t reflect.Type, err error) error {
+	return fmt.Errorf("graphql: cannot decode argument %q: %v into %v: %w", argPathString(d.path), describeArg(reflect.ValueOf(value)), t, err)
 }
 
 // convertScalar sets dst from a src of the same kind of scalar and reports

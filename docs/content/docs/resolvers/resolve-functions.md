@@ -85,14 +85,15 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   string type. A number that overflows, or a value of another kind, is an
   error that names the value, such as `graphql: cannot decode argument
   "input.items[1].quantity": string does not fit int`.
-- No method is called to convert a value: unlike a round trip through JSON,
-  `ArgsAs` does not use `sql.Scanner`, `encoding.TextUnmarshaler` or
-  `json.Unmarshaler`. A value in `p.Args` decodes only by the rules above.
-  For a custom scalar, that value is what its `ParseValue` returns for a
-  variable and its `ParseLiteral` returns for a literal, so both must fit the
-  field: a scalar whose `ParseValue` returns a `null.String` and whose
-  `ParseLiteral` returns a `string` decodes into a `null.String` field from
-  variables and fails for literals with `string does not fit null.String`.
+- A value that fits neither way is decoded through a method of the field's
+  type (`v0.15.0`): `Scan` of a `sql.Scanner`, as for `sql.NullString` or a
+  soft-delete timestamp, and then, for a string, `UnmarshalText` of an
+  `encoding.TextUnmarshaler`, as for a UUID or a `time.Time`. An error or a
+  panic of the method is a decode error that names the argument, such as
+  `graphql: cannot decode argument "count": string into sql.NullInt64: ...`.
+  `json.Unmarshaler` is not used. For a custom scalar, the value is what its
+  `ParseValue` returns for a variable and its `ParseLiteral` returns for a
+  literal, so both must fit the field by one of these rules.
 - An argument without a field is ignored. An argument that `p.Args` does not
   hold, or holds as `nil`, leaves its field at the zero value: an omitted
   argument with a `DefaultValue` fills the field with the default. Use a
@@ -159,7 +160,9 @@ Query.book: field ID of main.BookArgs has type int, which cannot hold argument "
 ```
 
 An argument without a field in the struct is fine, and the value of a custom
-scalar is not checked, since the schema does not know its Go type. The type
+scalar is not checked, since the schema does not know its Go type. Neither is
+a field whose type has a `Scan` or `UnmarshalText` method, for a scalar or
+enum argument, since what the method accepts is only known when it runs. The type
 the resolver returns is checked by the compiler against the function only, not
 against the field's `Type`.
 
