@@ -3,6 +3,7 @@ package graphql_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -314,5 +315,40 @@ func TestDefaultResolver_EmbeddedDiamond(t *testing.T) {
 	got = embeddedResult(t, embeddedSchema(t, graphql.DefaultResolverConfig{EmbeddedFields: true}, single, "leaf"), `{ record { leaf } }`)
 	if want := `{"record":{"leaf":"leaf"}}`; got != want {
 		t.Errorf("single path: got %s, want %s", got, want)
+	}
+}
+
+// The hook does not reach the fields of the introspection types, whose
+// sources are the library's own.
+func TestDefaultResolver_ResolveSkipsIntrospection(t *testing.T) {
+	var mu sync.Mutex
+	var reached []string
+	config := graphql.DefaultResolverConfig{
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			mu.Lock()
+			reached = append(reached, p.Info.ParentType.Name()+"."+p.Info.FieldName)
+			mu.Unlock()
+			return nil, errors.New("denied")
+		},
+	}
+	schema := embeddedSchema(t, config, &embeddedRecord{Name: "Dune"}, "name")
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		__schema { queryType { name fields { name args { name } type { name kind } } } }
+		__type(name: "Record") { name fields { name } }
+	}`})
+	if len(result.Errors) > 0 {
+		t.Fatalf("introspection failed: %v", result.Errors)
+	}
+	if len(reached) != 0 {
+		t.Errorf("the hook was called for %v", reached)
+	}
+	out, _ := json.Marshal(result.Data)
+	if want := `"__type":{"fields":[{"name":"name"}],"name":"Record"}`; !strings.Contains(string(out), want) {
+		t.Errorf("got %s", out)
+	}
+
+	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ record { name } }`})
+	if len(result.Errors) != 1 || result.Errors[0].Message != "denied" || len(reached) != 1 || reached[0] != "Record.name" {
+		t.Errorf("errors %v, hook calls %v; want the hook for Record.name", result.Errors, reached)
 	}
 }

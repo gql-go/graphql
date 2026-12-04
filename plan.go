@@ -787,7 +787,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	returnType = fp.returnType
 	resolveFn := fieldDef.Resolve
 	if resolveFn == nil {
-		resolveFn = eCtx.Schema.defaultResolveFn()
+		resolveFn = eCtx.Schema.defaultResolveFn(parentType)
 	}
 
 	// Resolvers expect a non-nil Args map (the existing resolveField
