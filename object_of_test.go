@@ -428,6 +428,60 @@ func TestObjectOf_ConfigureLater(t *testing.T) {
 	}
 }
 
+// A refused configuration stays: building the fields and interfaces does not
+// clear it, and no later configuration applies.
+func TestObjectOf_RefusalStays(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	holder := graphql.ObjectOf[ofHolder](reg, graphql.ObjectOfConfig{})
+	node := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Name: "Renamed"})
+	node.Fields()
+	node.Interfaces()
+	if err := node.Error(); err == nil || err.Error() != "graphql: graphql_test.ofNode is already derived as ofNode, not Renamed" {
+		t.Errorf("after Fields and Interfaces: %v", err)
+	}
+	if got := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "Later."}); got != node || node.Description() != "" {
+		t.Errorf("a configuration after a refusal applied: %q", node.Description())
+	}
+	graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{Fields: graphql.Fields{"data": &graphql.Field{Type: graphql.String}}})
+	if _, err := ofSchema(holder); err == nil || !strings.Contains(err.Error(), "not Renamed") {
+		t.Errorf("NewSchema: %v", err)
+	}
+
+	reg = graphql.NewTypeRegistry()
+	graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "First."})
+	twice := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "Second."})
+	twice.Fields()
+	if _, err := ofSchema(twice); err == nil || !strings.Contains(err.Error(), "already configured") {
+		t.Errorf("NewSchema after a refused second configuration and Fields: %v", err)
+	}
+}
+
+type ofNilSlices struct {
+	Plain     []float64
+	Converted []ofLevel
+	Name      string
+}
+
+// Nil slices are null, whether or not their items are converted.
+func TestObjectOf_NilSlices(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"x": &graphql.Field{
+				Type:    graphql.ObjectOf[ofNilSlices](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return ofNilSlices{}, nil },
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { plain converted } }`}))
+	if want := `{"data":{"x":{"converted":null,"plain":null}}}`; string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 type ofEnabled bool
 
 type ofLevel int16
@@ -505,6 +559,23 @@ type ofOmittedBranch struct {
 	Other string
 }
 
+// OfCodeA is exported, so that it can be embedded as a field of its own.
+type OfCodeA struct{ Code string }
+
+// ofNamedBranch publishes an embedded struct as a field of its own, whose
+// Code still makes Code ambiguous in Go.
+type ofNamedBranch struct {
+	OfCodeA `json:"base"`
+	ofTagB
+	Other string
+}
+
+type ofOmittedNamedBranch struct {
+	ofTagA `gql:"-" json:"base"`
+	ofTagB
+	Other string
+}
+
 type ofGraphQLClash struct {
 	Name  string
 	Title string `json:"name"`
@@ -529,6 +600,14 @@ func TestObjectOf_GoPromotion(t *testing.T) {
 	branch := ofFields(t, graphql.ObjectOf[ofOmittedBranch](reg, graphql.ObjectOfConfig{}))
 	if len(branch) != 1 || branch["other"] == nil {
 		t.Errorf("leaving out an embedded struct keeps Code ambiguous: %v", branch)
+	}
+	named := ofFields(t, graphql.ObjectOf[ofNamedBranch](reg, graphql.ObjectOfConfig{}))
+	if len(named) != 2 || named["base"] == nil || named["other"] == nil {
+		t.Errorf("an embedded struct with a name of its own keeps Code ambiguous: %v", named)
+	}
+	omittedNamed := ofFields(t, graphql.ObjectOf[ofOmittedNamedBranch](reg, graphql.ObjectOfConfig{}))
+	if len(omittedNamed) != 1 || omittedNamed["other"] == nil {
+		t.Errorf("an embedded struct left out despite its name keeps Code ambiguous: %v", omittedNamed)
 	}
 
 	if err := graphql.ObjectOf[ofGraphQLClash](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||

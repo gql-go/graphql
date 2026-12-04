@@ -18,6 +18,8 @@ type TypeRegistry struct {
 	names   map[string]reflect.Type
 	// configured holds the types given an ObjectOfConfig, which applies once.
 	configured map[reflect.Type]bool
+	// refused holds the types invalidated by a refused configuration.
+	refused map[reflect.Type]bool
 }
 
 // NewTypeRegistry returns an empty TypeRegistry.
@@ -26,6 +28,7 @@ func NewTypeRegistry() *TypeRegistry {
 		objects:    map[reflect.Type]*Object{},
 		names:      map[string]reflect.Type{},
 		configured: map[reflect.Type]bool{},
+		refused:    map[reflect.Type]bool{},
 	}
 }
 
@@ -75,20 +78,25 @@ func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 		}
 		return object
 	}
-	// A refused configuration invalidates the derived type itself, so that
-	// NewSchema rejects every type that refers to it instead of using it
+	// A refused configuration invalidates the derived type itself for good, so
+	// that NewSchema rejects every type that refers to it instead of using it
 	// without the configuration.
+	var refusal error
 	switch {
-	case config.Name != "" && config.Name != existing.Name():
-		existing.err = fmt.Errorf("graphql: %v is already derived as %s, not %s", t, existing.Name(), config.Name)
+	case reg.refused[t]:
 		return existing
+	case config.Name != "" && config.Name != existing.Name():
+		refusal = fmt.Errorf("graphql: %v is already derived as %s, not %s", t, existing.Name(), config.Name)
 	case !configured:
 		return existing
 	case reg.configured[t]:
-		existing.err = fmt.Errorf("graphql: %v is already configured; give its ObjectOfConfig once", t)
-		return existing
+		refusal = fmt.Errorf("graphql: %v is already configured; give its ObjectOfConfig once", t)
 	case existing.initialisedFields:
-		existing.err = fmt.Errorf("graphql: %v is already in use by a schema; configure it before building the schema", t)
+		refusal = fmt.Errorf("graphql: %v is already in use by a schema; configure it before building the schema", t)
+	}
+	if refusal != nil {
+		reg.refused[t] = true
+		existing.err, existing.derivedErr = refusal, refusal
 		return existing
 	}
 	existing.PrivateDescription = config.Description
@@ -139,21 +147,19 @@ func (reg *TypeRegistry) object(t reflect.Type, config ObjectOfConfig) *Object {
 func (reg *TypeRegistry) fill(object *Object, t reflect.Type, given Fields) {
 	fields := object.typeConfig.Fields.(Fields)
 	clear(fields)
-	object.err = nil
 	derived, err := reg.deriveFields(t, given)
-	if err != nil {
-		object.err = err
-		return
+	if err == nil {
+		for fieldName, field := range derived {
+			fields[fieldName] = field
+		}
+		for fieldName, field := range given {
+			fields[fieldName] = field
+		}
+		if len(fields) == 0 {
+			err = fmt.Errorf("graphql: %v has no field to derive", t)
+		}
 	}
-	for fieldName, field := range derived {
-		fields[fieldName] = field
-	}
-	for fieldName, field := range given {
-		fields[fieldName] = field
-	}
-	if len(fields) == 0 {
-		object.err = fmt.Errorf("graphql: %v has no field to derive", t)
-	}
+	object.err, object.derivedErr = err, err
 }
 
 // structField is an exported field of a struct type or of the structs it
@@ -241,9 +247,12 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 					return nil, fmt.Errorf("graphql: field %s of %v: %w", field.Name, l.t, err)
 				}
 				omitted := l.omitted || options.skip || tagName(field, "graphql") == "-" || tagName(field, "json") == "-"
-				embedded, isFlattened := flattened(field, options)
-				if isFlattened {
-					next = append(next, level{t: embedded, index: index, throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer, omitted: omitted})
+				embedded, isEmbedded := embeddedStruct(field)
+				isFlattened := isEmbedded && !hasOwnName(field, options)
+				if isEmbedded {
+					// The fields of an embedded struct that is not flattened
+					// are not published, but they hide others as in Go.
+					next = append(next, level{t: embedded, index: index, throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer, omitted: omitted || !isFlattened})
 				}
 				if _, ok := found[field.Name]; !ok {
 					order = append(order, field.Name)
@@ -273,19 +282,26 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 	return result, nil
 }
 
-// flattened returns the struct type of an embedded field whose fields are
-// promoted: one without a name of its own in the gql, graphql or json tag.
-// A tag of "-" is not a name.
-func flattened(field reflect.StructField, options gqlTag) (reflect.Type, bool) {
-	named := func(name string) bool { return name != "" && name != "-" }
-	if !field.Anonymous || named(options.name) || named(tagName(field, "graphql")) || named(tagName(field, "json")) {
-		return nil, false
-	}
+// embeddedStruct returns the struct type of an embedded struct field, or of
+// an embedded pointer to a struct.
+func embeddedStruct(field reflect.StructField) (reflect.Type, bool) {
 	t := field.Type
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return t, t.Kind() == reflect.Struct
+	return t, field.Anonymous && t.Kind() == reflect.Struct
+}
+
+// hasOwnName reports whether a field has a name in its gql, graphql or json
+// tag, which makes an embedded struct a field instead of promoting its
+// fields. A tag of "-" is not a name.
+func hasOwnName(field reflect.StructField, options gqlTag) bool {
+	for _, name := range []string{options.name, tagName(field, "graphql"), tagName(field, "json")} {
+		if name != "" && name != "-" {
+			return true
+		}
+	}
+	return false
 }
 
 // derivedName is the GraphQL name of a struct field: the name in its gql
@@ -510,6 +526,10 @@ func readValue(v reflect.Value, plan *readPlan) (interface{}, error) {
 		}
 		v = v.Elem()
 	}
+	// A typed nil slice would complete as an empty list instead of null.
+	if v.Kind() == reflect.Slice && v.IsNil() {
+		return nil, nil
+	}
 	switch {
 	case plan == nil:
 		return v.Interface(), nil
@@ -517,9 +537,6 @@ func readValue(v reflect.Value, plan *readPlan) (interface{}, error) {
 		return v.Interface().(driver.Valuer).Value()
 	case plan.convert != nil:
 		return v.Convert(plan.convert).Interface(), nil
-	}
-	if v.Kind() == reflect.Slice && v.IsNil() {
-		return nil, nil
 	}
 	items := make([]interface{}, v.Len())
 	for i := range items {

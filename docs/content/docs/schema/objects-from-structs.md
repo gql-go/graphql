@@ -26,6 +26,11 @@ userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{})
 `id: Int!`, `name: String!`, `nickname: String` and `createdAt: DateTime!`.
 Each field has a resolver that reads the struct field directly, so the type
 works with a `User` or a `*User` as the source, without any schema option.
+Since every derived field has its own resolver, the
+[default resolver]({{< relref "../resolvers/default-resolver" >}}) of the
+schema, `SchemaConfig.DefaultResolver` included, does not apply to them: a
+field that needs authorization or redaction gets its own resolver through
+[`ObjectOfConfig.Fields`](#adding-fields).
 
 ## Names
 
@@ -122,7 +127,8 @@ out with a tag still hides the fields with its Go name deeper down, so
 `` Password string `json:"-"` `` never lets an embedded `Password` through, and
 the fields of an embedded struct left out hide those with their Go names too.
 An embedded struct with a name of its own in a tag, such as
-`` Base `json:"base"` ``, is a field with that name instead.
+`` Base `json:"base"` ``, is a field with that name instead; its fields are
+not promoted, but still hide those with their Go names, as in Go.
 
 ## Adding fields
 
@@ -151,10 +157,10 @@ A type already derived as the field of another one, such as a `Post` when
 `User` has a `Posts []Post` field, is configured by calling `ObjectOf` for it
 afterwards, before the schema is built. The configuration applies to the same
 object, so types that refer to each other can all be configured. A type is
-configured once: a second configuration, or one
-after `NewSchema` used the type, makes the type invalid, so `NewSchema` rejects
-every type that uses it. `ObjectOf` without a configuration returns the derived
-type.
+configured once: a second configuration, one after `NewSchema` used the type,
+or one with a different `Name` makes the type invalid for good, so `NewSchema`
+rejects every type that uses it. `ObjectOf` without a configuration returns the
+derived type.
 
 ## Errors
 
