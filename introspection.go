@@ -3,7 +3,9 @@ package graphql
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/printer"
@@ -426,6 +428,7 @@ func init() {
 						for _, ttype := range schema.TypeMap() {
 							results = append(results, ttype)
 						}
+						slices.SortFunc(results, func(a, b Type) int { return strings.Compare(a.Name(), b.Name()) })
 						return results, nil
 					}
 					return []Type{}, nil
@@ -558,6 +561,7 @@ func init() {
 					}
 					fields = append(fields, field)
 				}
+				slices.SortFunc(fields, func(a, b *FieldDefinition) int { return strings.Compare(a.Name, b.Name) })
 				return fields, nil
 			}
 			return nil, nil
@@ -577,7 +581,11 @@ func init() {
 		Resolve: func(p ResolveParams) (interface{}, error) {
 			switch ttype := p.Source.(type) {
 			case *Interface:
-				return p.Info.Schema.PossibleTypes(ttype), nil
+				// A sorted copy: the order of PossibleTypes decides default
+				// type resolution and depends on the AppendType calls.
+				possible := slices.Clone(p.Info.Schema.PossibleTypes(ttype))
+				slices.SortFunc(possible, func(a, b *Object) int { return strings.Compare(a.Name(), b.Name()) })
+				return possible, nil
 			case *Union:
 				return p.Info.Schema.PossibleTypes(ttype), nil
 			}
@@ -618,6 +626,7 @@ func init() {
 				for _, field := range ttype.Fields() {
 					fields = append(fields, field)
 				}
+				slices.SortFunc(fields, func(a, b *InputObjectField) int { return strings.Compare(a.PrivateName, b.PrivateName) })
 				return fields, nil
 			}
 			return nil, nil

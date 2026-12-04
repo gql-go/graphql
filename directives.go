@@ -1,5 +1,10 @@
 package graphql
 
+import (
+	"maps"
+	"slices"
+)
+
 const (
 	// Operations
 	DirectiveLocationQuery              = "QUERY"
@@ -80,7 +85,9 @@ func NewDirective(config DirectiveConfig) *Directive {
 
 	args := []*Argument{}
 
-	for argName, argConfig := range config.Args {
+	// Sorted, so that Args does not depend on map iteration.
+	for _, argName := range slices.Sorted(maps.Keys(config.Args)) {
+		argConfig := config.Args[argName]
 		if dir.err = assertValidName(argName); dir.err != nil {
 			return dir
 		}
