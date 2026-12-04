@@ -209,3 +209,19 @@ func TestDefinitions_ReportTheFirstInvalidNameSorted(t *testing.T) {
 		}
 	}
 }
+
+func TestEnum_SharedValueSerializesAsTheLastName(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		e := graphql.NewEnum(graphql.EnumConfig{Name: "E", Values: graphql.EnumValueConfigMap{
+			"C": {Value: 1}, "A": {Value: 1}, "B": {Value: 1}, "D": {Value: 2},
+		}})
+		if got := e.Serialize(1); got != "C" {
+			t.Fatalf("Serialize(1) = %v, want C", got)
+		}
+		for _, name := range []string{"A", "B", "C"} {
+			if got := e.ParseValue(name); got != 1 {
+				t.Fatalf("ParseValue(%s) = %v, want 1", name, got)
+			}
+		}
+	}
+}

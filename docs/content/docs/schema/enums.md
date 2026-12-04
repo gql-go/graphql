@@ -186,6 +186,10 @@ the same on every run, so snapshot tests of an introspection result are stable
 same holds for the other lists built from maps: arguments, input fields, the
 fields of an interface and the types of the schema.
 
+When several names share one internal value, a resolver that returns that
+value is serialized as the name that sorts last, as `graphql-js` returns the
+last one defined; all of them are accepted as input.
+
 ## Complete program
 
 {{% details title="main.go" closed="true" %}}
