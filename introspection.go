@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/printer"
@@ -427,7 +428,7 @@ func init() {
 						for _, ttype := range schema.TypeMap() {
 							results = append(results, ttype)
 						}
-						sort.Slice(results, func(i, j int) bool { return results[i].Name() < results[j].Name() })
+						slices.SortFunc(results, func(a, b Type) int { return strings.Compare(a.Name(), b.Name()) })
 						return results, nil
 					}
 					return []Type{}, nil
@@ -560,7 +561,7 @@ func init() {
 					}
 					fields = append(fields, field)
 				}
-				sort.Slice(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
+				slices.SortFunc(fields, func(a, b *FieldDefinition) int { return strings.Compare(a.Name, b.Name) })
 				return fields, nil
 			}
 			return nil, nil
@@ -583,7 +584,7 @@ func init() {
 				// A sorted copy: the order of PossibleTypes decides default
 				// type resolution and depends on the AppendType calls.
 				possible := slices.Clone(p.Info.Schema.PossibleTypes(ttype))
-				sort.Slice(possible, func(i, j int) bool { return possible[i].Name() < possible[j].Name() })
+				slices.SortFunc(possible, func(a, b *Object) int { return strings.Compare(a.Name(), b.Name()) })
 				return possible, nil
 			case *Union:
 				return p.Info.Schema.PossibleTypes(ttype), nil
@@ -625,7 +626,7 @@ func init() {
 				for _, field := range ttype.Fields() {
 					fields = append(fields, field)
 				}
-				sort.Slice(fields, func(i, j int) bool { return fields[i].PrivateName < fields[j].PrivateName })
+				slices.SortFunc(fields, func(a, b *InputObjectField) int { return strings.Compare(a.PrivateName, b.PrivateName) })
 				return fields, nil
 			}
 			return nil, nil
