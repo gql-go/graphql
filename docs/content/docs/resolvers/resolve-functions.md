@@ -18,7 +18,7 @@ field's value and an error. This page adds resolvers to a small catalogue; the
 
 | Field     | Content |
 |-----------|---------|
-| `Source`  | The value returned for the parent object. On a root field, the `RootObject` given to `graphql.Do`, or an empty `map[string]interface{}` when none is given. |
+| `Source`  | The value returned for the parent object. On a root field, the non-nil `Root` or the `RootObject` given to `graphql.Do`, or a nil `map[string]interface{}` when neither is given. |
 | `Args`    | The field's arguments, coerced to Go values. See [Arguments]({{< relref "../schema/objects-and-fields#arguments" >}}). |
 | `Info`    | A `graphql.ResolveInfo` describing where the field is in the request. |
 | `Context` | The `context.Context` given to `graphql.Do`, for cancellation and request-scoped values. |
