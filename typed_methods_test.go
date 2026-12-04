@@ -41,6 +41,26 @@ type panickyScanner struct{}
 
 func (*panickyScanner) Scan(interface{}) error { panic("scanner panicked") }
 
+var errScanSentinel = errors.New("sentinel")
+
+// errorPanicScanner panics with an error value.
+type errorPanicScanner struct{}
+
+func (*errorPanicScanner) Scan(interface{}) error { panic(errScanSentinel) }
+
+// csvList is a slice type that scans itself from comma separated bytes, as
+// database array types do.
+type csvList []string
+
+func (l *csvList) Scan(value interface{}) error {
+	b, ok := value.([]byte)
+	if !ok {
+		return errors.New("want bytes")
+	}
+	*l = strings.Split(string(b), ",")
+	return nil
+}
+
 func TestArgsAs_Methods(t *testing.T) {
 	type args struct {
 		Name     sql.NullString                   `graphql:"name"`
@@ -191,5 +211,37 @@ func TestTypedField_Methods(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "has no field") {
 		t.Errorf("a Scanner for an input object: got %v", err)
+	}
+}
+
+func TestArgsAs_MethodsWholeValue(t *testing.T) {
+	type args struct {
+		List   csvList           `graphql:"list"`
+		Plain  csvList           `graphql:"plain"`
+		Broken errorPanicScanner `graphql:"broken"`
+	}
+	// Bytes do not decode item by item into strings, so Scan takes them
+	// whole; a list of strings still decodes item by item.
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{
+		"list":  []byte("a,b"),
+		"plain": []interface{}{"c", "d"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.List, csvList{"a", "b"}) || !reflect.DeepEqual(got.Plain, csvList{"c", "d"}) {
+		t.Errorf("got %+v", got)
+	}
+
+	// An error a method panics with keeps its identity.
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"broken": "x"}))
+	if !errors.Is(err, errScanSentinel) {
+		t.Errorf("got %v, want an error that wraps the one Scan panicked with", err)
+	}
+
+	// A slice that fails item by item and whose Scan fails reports Scan.
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"list": []interface{}{1}}))
+	if err == nil || !strings.Contains(err.Error(), `cannot decode argument "list": []interface {} into graphql_test.csvList: want bytes`) {
+		t.Errorf("got %v", err)
 	}
 }

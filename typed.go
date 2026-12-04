@@ -573,6 +573,11 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 				err := d.decode(items.Index(i), src.Index(i).Interface())
 				d.path = d.path[:len(d.path)-1]
 				if err != nil {
+					// A slice type with its own Scan, such as a database
+					// array, may take the value whole.
+					if decoded, methodErr := d.decodeWithMethod(dst, value); decoded {
+						return methodErr
+					}
 					return err
 				}
 			}
@@ -615,7 +620,11 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			decoded, err = true, d.methodFailed(value, dst.Type(), fmt.Errorf("%v", r))
+			cause, isError := r.(error)
+			if !isError {
+				cause = fmt.Errorf("%v", r)
+			}
+			decoded, err = true, d.methodFailed(value, dst.Type(), cause)
 		}
 	}()
 	if err := call(); err != nil {
