@@ -10,7 +10,7 @@ code: each GraphQL type is a value created with a constructor, and
 
 | Kind         | Constructor             | Used for |
 |--------------|-------------------------|----------|
-| Object       | `graphql.NewObject`     | Named sets of fields, and the `Query`, `Mutation` and `Subscription` roots. |
+| Object       | `graphql.NewObject`, or `graphql.ObjectOf` from a struct | Named sets of fields, and the `Query`, `Mutation` and `Subscription` roots. |
 | Interface    | `graphql.NewInterface`  | Fields shared by several object types. |
 | Union        | `graphql.NewUnion`      | A value that is one of several object types. |
 | Enum         | `graphql.NewEnum`       | A fixed set of values. |
@@ -31,4 +31,5 @@ constructor and configuration option.
   {{< card link="custom-scalars" title="Custom scalars" icon="hashtag" subtitle="The built-in scalars, and defining your own with Serialize, ParseValue and ParseLiteral." >}}
   {{< card link="directives" title="Directives" icon="at-symbol" subtitle="@include, @skip and @deprecated, declaring custom directives, and acting on them in resolvers." >}}
   {{< card link="metadata" title="Metadata" icon="tag" subtitle="Values of your own on types, fields and arguments, for generic resolvers and middleware." >}}
+  {{< card link="objects-from-structs" title="Objects from structs" icon="duplicate" subtitle="Object types derived from Go structs, with names, descriptions and nullability from tags." >}}
 {{< /cards >}}

@@ -1,0 +1,248 @@
+---
+title: Objects from structs
+description: "Derive GraphQL object types from Go structs with ObjectOf: names, descriptions and nullability from struct tags, embedded and recursive structs, and database null types."
+weight: 8
+---
+
+`graphql.ObjectOf` (`v0.15.0`) derives an object type from a Go struct, with a
+field for each of its exported fields, so a model does not have to be written
+twice. This page shows how fields are named and typed and how to adjust them;
+the [complete program](#complete-program) is at the end.
+
+```go
+type User struct {
+	ID        uint           `gql:"description:Database identifier."`
+	Name      string         `gql:"description:Full name, as shown in the profile."`
+	Nickname  sql.NullString
+	CreatedAt time.Time
+	Password  string `json:"-"`
+}
+
+reg := graphql.NewTypeRegistry()
+userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{})
+```
+
+`userType` is an ordinary `*graphql.Object` named `User`, with the fields
+`id: Int!`, `name: String!`, `nickname: String` and `createdAt: DateTime!`.
+Each field has a resolver that reads the struct field directly, so the type
+works with a `User` or a `*User` as the source, without any schema option.
+
+## Names
+
+A field's GraphQL name is, in this order:
+
+1. the `name:` option of its `gql` tag;
+2. the name in its `graphql` tag, then in its `json` tag;
+3. its Go name in lower camel case: `CreatedAt` is `createdAt`, `ID` is `id`,
+   `URLPath` is `urlPath`.
+
+A field tagged `gql:"-"`, `graphql:"-"` or `json:"-"` is left out, so a
+password hidden from JSON is hidden from GraphQL too. Unexported fields are
+left out.
+
+## The gql tag
+
+The `gql` tag holds GraphQL options separated by semicolons, in the style of
+GORM's tag:
+
+```go
+type User struct {
+	ID       uint    `gql:"name:id;description:Database identifier."`
+	Username string  `gql:"deprecated:Use nickname, the username is no longer shown."`
+	Email    *string `gql:"description:Login e-mail, unique;nonnull"`
+}
+```
+
+| Option | Effect |
+|--------|--------|
+| `name:N` | The GraphQL name. |
+| `description:D` | The field's description. |
+| `deprecated:R` | Marks the field deprecated with that reason. |
+| `nonnull` | Makes the field non-null. |
+| `nullable` | Makes the field nullable. |
+| `-` | Leaves the field out. |
+
+A description can contain commas and colons, but not a semicolon. An unknown
+option, such as a misspelled `descripton:`, makes the type invalid instead of
+being ignored.
+
+## Types and nullability
+
+| Go type | GraphQL type |
+|---------|--------------|
+| `string` | `String` |
+| `bool` | `Boolean` |
+| any integer type, `int64` and `uint` included | `Int` |
+| `float32`, `float64` | `Float` |
+| `time.Time` | `DateTime` |
+| `sql.NullString`, `sql.NullInt64`, `sql.NullTime`, `sql.Null[T]` and the like | the type of their value |
+| a slice or an array | a list of its item type |
+| a struct | an object type derived the same way |
+
+A Go value always has a value, so a field is non-null unless its type can hold
+none: a pointer, a slice, or a database null type, that is a struct with a
+`Valid` field and `Scan` and `Value` methods. A field promoted from an embedded
+pointer is nullable too, since the pointer can be nil. The `nonnull` and
+`nullable` options override this.
+
+`Int` is 32 bits in GraphQL. An `int64` or `uint` larger than that has no
+valid serialization; the [strict serialization mode]({{< relref "../execution/serialization" >}})
+reports it.
+
+A Go type with no GraphQL counterpart, such as a map, makes the type invalid,
+with an error that names the field. Leave it out with `gql:"-"`, or give the
+field yourself, as described in [Adding fields](#adding-fields).
+
+## Nested, recursive and embedded structs
+
+A field of a struct type is derived through the registry, which returns the
+same object for a Go type it has already derived. So a type used in several
+places is one GraphQL type, and a struct that refers to itself works:
+
+```go
+type Category struct {
+	Name     string
+	Parent   *Category
+	Children []Category
+}
+```
+
+A nested struct's type is named after its Go type, and two Go types with the
+same name in one registry are an error.
+
+The fields of an embedded struct are promoted, as in Go, which is how a model
+embedding `gorm.Model` gets `id`, `createdAt`, `updatedAt` and `deletedAt`:
+the shallowest field wins, two fields with one name at the same depth are both
+left out, and an embedded struct with a name of its own in a tag, such as
+`` Base `json:"base"` ``, is a field with that name instead.
+
+## Adding fields
+
+`ObjectOfConfig.Fields` adds fields to the derived ones, or replaces a derived
+field with the same name, for values that need a resolver:
+
+```go
+userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
+	Name:        "User",
+	Description: "A registered user.",
+	Fields: graphql.Fields{
+		"posts": &graphql.Field{
+			Type:    graphql.NewList(postType),
+			Resolve: resolvePosts,
+		},
+	},
+})
+```
+
+The other fields of `ObjectOfConfig` are those of `graphql.ObjectConfig`:
+`Name`, which defaults to the Go type's name, `Description`, `Interfaces`,
+`IsTypeOf` and `Metadata`.
+
+## Errors
+
+A field that cannot be derived does not stop `ObjectOf`: the type it returns
+reports the error through `Error()`, and `graphql.NewSchema` rejects it, as it
+does a type built by hand with an invalid field:
+
+```text
+graphql: field Data of main.User: no GraphQL type for map[string]string; leave it out with gql:"-" or give the field in ObjectOfConfig.Fields
+```
+
+## Complete program
+
+{{% details title="main.go" closed="true" %}}
+
+```go
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/gql-go/graphql"
+)
+
+// Model is embedded in every model, as gorm.Model is.
+type Model struct {
+	ID        uint `gql:"description:Database identifier."`
+	CreatedAt time.Time
+	DeletedAt sql.NullTime
+}
+
+type User struct {
+	Model
+	Name     string `gql:"description:Full name, as shown in the profile."`
+	Nickname sql.NullString
+	Password string `json:"-"`
+	Posts    []Post
+}
+
+type Post struct {
+	Model
+	Title  string
+	Author *User
+}
+
+func main() {
+	reg := graphql.NewTypeRegistry()
+	userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{Description: "A registered user."})
+
+	user := &User{
+		Model:    Model{ID: 1, CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+		Name:     "Ursula",
+		Nickname: sql.NullString{String: "UKL", Valid: true},
+		Password: "secret",
+	}
+	user.Posts = []Post{{Model: Model{ID: 10}, Title: "Earthsea", Author: user}}
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"user": &graphql.Field{
+					Type:    userType,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return user, nil },
+				},
+			},
+		}),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		user { id name nickname createdAt deletedAt posts { title author { name } } }
+	}`})
+	out, _ := json.MarshalIndent(result, "", "  ")
+	fmt.Println(string(out))
+}
+```
+
+{{% /details %}}
+
+Running it prints:
+
+```json
+{
+  "data": {
+    "user": {
+      "createdAt": "2026-01-02T00:00:00Z",
+      "deletedAt": null,
+      "id": 1,
+      "name": "Ursula",
+      "nickname": "UKL",
+      "posts": [
+        {
+          "author": {
+            "name": "Ursula"
+          },
+          "title": "Earthsea"
+        }
+      ]
+    }
+  }
+}
+```

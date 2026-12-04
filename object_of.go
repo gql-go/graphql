@@ -1,0 +1,446 @@
+package graphql
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"reflect"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// TypeRegistry holds the GraphQL types derived from Go types by ObjectOf, so
+// that a Go type used in several places is one GraphQL type and recursive
+// types work. A registry is meant to be filled while the schema is built; it
+// is not safe for concurrent use.
+type TypeRegistry struct {
+	objects map[reflect.Type]*Object
+	names   map[string]reflect.Type
+}
+
+// NewTypeRegistry returns an empty TypeRegistry.
+func NewTypeRegistry() *TypeRegistry {
+	return &TypeRegistry{
+		objects: map[reflect.Type]*Object{},
+		names:   map[string]reflect.Type{},
+	}
+}
+
+// ObjectOfConfig configures an object type derived by ObjectOf. Its fields are
+// those of ObjectConfig; Fields adds fields to the derived ones, or replaces
+// those with the same name.
+type ObjectOfConfig struct {
+	// Name is the name of the type; the default is the name of the Go type.
+	Name        string
+	Description string
+	Interfaces  []*Interface
+	IsTypeOf    IsTypeOfFn
+	Fields      Fields
+	Metadata    Metadata
+}
+
+// ObjectOf returns the object type derived from the struct type T, or from
+// the struct T points to, with a field for each of its exported fields and
+// those promoted from its embedded structs. Struct fields of struct types are
+// derived through reg, which returns the same type for a Go type it has
+// already derived. A field that cannot be derived makes the type invalid:
+// Error returns it, and NewSchema rejects the type.
+//
+// The gql tag of a struct field holds options separated by semicolons:
+// name:N sets the GraphQL name, description:D and deprecated:R set the
+// description and the deprecation reason, nonnull and nullable override the
+// nullability, and a tag of "-" leaves the field out.
+func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
+	t := reflect.TypeFor[T]()
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return &Object{err: fmt.Errorf("graphql: ObjectOf needs a struct type, got %v", t)}
+	}
+	if existing, ok := reg.objects[t]; ok {
+		if config.Name != "" && config.Name != existing.Name() {
+			return &Object{err: fmt.Errorf("graphql: %v is already derived as %s, not %s", t, existing.Name(), config.Name)}
+		}
+		return existing
+	}
+	return reg.object(t, config)
+}
+
+// object derives the object type of a struct type that reg has not derived
+// yet. It registers the type before deriving its fields, so that a field of
+// the same type refers to it.
+func (reg *TypeRegistry) object(t reflect.Type, config ObjectOfConfig) *Object {
+	name := config.Name
+	if name == "" {
+		name = t.Name()
+	}
+	if name == "" {
+		return &Object{err: fmt.Errorf("graphql: %v has no name; give it a named type or a Name in ObjectOfConfig", t)}
+	}
+	if other, ok := reg.names[name]; ok {
+		return &Object{err: fmt.Errorf("graphql: %v and %v both derive a type named %s", other, t, name)}
+	}
+	fields := Fields{}
+	object := NewObject(ObjectConfig{
+		Name:        name,
+		Description: config.Description,
+		Interfaces:  config.Interfaces,
+		IsTypeOf:    config.IsTypeOf,
+		Fields:      fields,
+		Metadata:    config.Metadata,
+	})
+	if object.err != nil {
+		return object
+	}
+	reg.objects[t] = object
+	reg.names[name] = t
+
+	derived, err := reg.deriveFields(t)
+	if err != nil {
+		object.err = err
+		return object
+	}
+	for fieldName, field := range derived {
+		fields[fieldName] = field
+	}
+	for fieldName, field := range config.Fields {
+		fields[fieldName] = field
+	}
+	if len(fields) == 0 {
+		object.err = fmt.Errorf("graphql: %v has no field to derive", t)
+	}
+	return object
+}
+
+// structField is an exported field of a struct type or of the structs it
+// embeds, with the index path that reaches it.
+type structField struct {
+	field   reflect.StructField
+	index   []int
+	options gqlTag
+	name    string
+	// throughPointer means an embedded pointer is on the path, so the field
+	// has no value when that pointer is nil.
+	throughPointer bool
+}
+
+func (reg *TypeRegistry) deriveFields(t reflect.Type) (Fields, error) {
+	structFields, err := promotedFields(t)
+	if err != nil {
+		return nil, err
+	}
+	fields := Fields{}
+	for _, f := range structFields {
+		if err := assertValidName(f.name); err != nil {
+			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
+		}
+		options := f.options
+		if f.throughPointer && !options.nonNull {
+			options.nullable = true
+		}
+		output, plan, err := reg.outputType(f.field.Type, options)
+		if err != nil {
+			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
+		}
+		fields[f.name] = &Field{
+			Type:              output,
+			Description:       f.options.description,
+			DeprecationReason: f.options.deprecated,
+			Resolve:           fieldReader(t, f.index, plan),
+		}
+	}
+	return fields, nil
+}
+
+// promotedFields returns the fields of t and of the structs it embeds, by
+// depth as Go promotes them: a field hides those with its name deeper down,
+// and two fields with one name at the same depth are both left out.
+func promotedFields(t reflect.Type) ([]structField, error) {
+	type level struct {
+		t              reflect.Type
+		index          []int
+		throughPointer bool
+	}
+	var result []structField
+	taken := map[string]bool{}
+	seen := map[reflect.Type]bool{}
+	current := []level{{t: t}}
+	for len(current) > 0 {
+		found := map[string][]structField{}
+		var order []string
+		var next []level
+		for _, l := range current {
+			if seen[l.t] {
+				continue
+			}
+			for i := 0; i < l.t.NumField(); i++ {
+				field := l.t.Field(i)
+				index := append(append([]int(nil), l.index...), i)
+				options, err := parseGQLTag(field.Tag.Get("gql"))
+				if err != nil {
+					return nil, fmt.Errorf("graphql: field %s of %v: %w", field.Name, l.t, err)
+				}
+				if options.skip || tagName(field, "graphql") == "-" || tagName(field, "json") == "-" {
+					continue
+				}
+				if embedded, ok := flattened(field, options); ok {
+					next = append(next, level{t: embedded, index: index, throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer})
+					continue
+				}
+				if !field.IsExported() {
+					continue
+				}
+				name := derivedName(field, options)
+				if _, ok := found[name]; !ok {
+					order = append(order, name)
+				}
+				found[name] = append(found[name], structField{field: field, index: index, options: options, name: name, throughPointer: l.throughPointer})
+			}
+		}
+		for _, name := range order {
+			if taken[name] {
+				continue
+			}
+			taken[name] = true
+			if candidates := found[name]; len(candidates) == 1 {
+				result = append(result, candidates[0])
+			}
+		}
+		for _, l := range current {
+			seen[l.t] = true
+		}
+		current = next
+	}
+	return result, nil
+}
+
+// flattened returns the struct type of an embedded field whose fields are
+// promoted: one without a name of its own in the gql, graphql or json tag.
+func flattened(field reflect.StructField, options gqlTag) (reflect.Type, bool) {
+	if !field.Anonymous || options.name != "" || tagName(field, "graphql") != "" || tagName(field, "json") != "" {
+		return nil, false
+	}
+	t := field.Type
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t, t.Kind() == reflect.Struct
+}
+
+// derivedName is the GraphQL name of a struct field: the name in its gql
+// tag, else in its graphql or json tag, else its Go name in lower camel case.
+func derivedName(field reflect.StructField, options gqlTag) string {
+	for _, name := range []string{options.name, tagName(field, "graphql"), tagName(field, "json")} {
+		if name != "" {
+			return name
+		}
+	}
+	return lowerCamel(field.Name)
+}
+
+// lowerCamel lowers the leading upper case letters of a Go name, keeping the
+// last one of a run that starts a word: ID is id, URLPath is urlPath.
+func lowerCamel(name string) string {
+	runes := []rune(name)
+	for i := 0; i < len(runes) && unicode.IsUpper(runes[i]); i++ {
+		if i > 0 && i+1 < len(runes) && unicode.IsLower(runes[i+1]) {
+			break
+		}
+		runes[i] = unicode.ToLower(runes[i])
+	}
+	return string(runes)
+}
+
+// gqlTag is the parsed gql tag of a struct field.
+type gqlTag struct {
+	skip        bool
+	name        string
+	description string
+	deprecated  string
+	nonNull     bool
+	nullable    bool
+}
+
+func parseGQLTag(tag string) (gqlTag, error) {
+	var options gqlTag
+	if tag == "-" {
+		options.skip = true
+		return options, nil
+	}
+	for _, part := range strings.Split(tag, ";") {
+		part = strings.TrimSpace(part)
+		key, value, hasValue := strings.Cut(part, ":")
+		key = strings.TrimSpace(key)
+		switch {
+		case part == "":
+		case hasValue && key == "name":
+			options.name = strings.TrimSpace(value)
+		case hasValue && key == "description":
+			options.description = strings.TrimSpace(value)
+		case hasValue && key == "deprecated":
+			options.deprecated = strings.TrimSpace(value)
+		case !hasValue && key == "nonnull":
+			options.nonNull = true
+		case !hasValue && key == "nullable":
+			options.nullable = true
+		default:
+			return options, fmt.Errorf("unknown gql tag option %q", part)
+		}
+	}
+	if options.nonNull && options.nullable {
+		return options, fmt.Errorf("gql tag has both nonnull and nullable")
+	}
+	return options, nil
+}
+
+// readPlan says how a derived field turns its Go value into a result.
+type readPlan struct {
+	// valuer means the value is a driver.Valuer, such as sql.NullString,
+	// whose Value is the result.
+	valuer bool
+	// items is the plan for the items of a slice, when they need one.
+	items *readPlan
+}
+
+var (
+	timeType   = reflect.TypeFor[time.Time]()
+	valuerType = reflect.TypeFor[driver.Valuer]()
+)
+
+// outputType maps a Go type to a GraphQL output type, applying the
+// nullability of the Go type and the flags of the tag.
+func (reg *TypeRegistry) outputType(t reflect.Type, options gqlTag) (Output, *readPlan, error) {
+	base, nullable, plan, err := reg.baseType(t)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case options.nonNull:
+		nullable = false
+	case options.nullable:
+		nullable = true
+	}
+	if !nullable {
+		return NewNonNull(base), plan, nil
+	}
+	return base, plan, nil
+}
+
+// baseType returns the GraphQL type of a Go type without NonNull, and whether
+// the Go type can hold no value: a pointer, a slice or a sql.Null type.
+func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, error) {
+	nullable := false
+	for t.Kind() == reflect.Pointer {
+		t, nullable = t.Elem(), true
+	}
+	if base, ok := nullType(t); ok {
+		output, _, _, err := reg.baseType(base)
+		return output, true, &readPlan{valuer: true}, err
+	}
+	if t == timeType {
+		return DateTime, nullable, nil, nil
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return String, nullable, nil, nil
+	case reflect.Bool:
+		return Boolean, nullable, nil, nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return Int, nullable, nil, nil
+	case reflect.Float32, reflect.Float64:
+		return Float, nullable, nil, nil
+	case reflect.Slice, reflect.Array:
+		item, itemNullable, itemPlan, err := reg.baseType(t.Elem())
+		if err != nil {
+			return nil, false, nil, err
+		}
+		if !itemNullable {
+			item = NewNonNull(item)
+		}
+		var plan *readPlan
+		if itemPlan != nil {
+			plan = &readPlan{items: itemPlan}
+		}
+		return NewList(item), t.Kind() == reflect.Slice || nullable, plan, nil
+	case reflect.Struct:
+		object := reg.objects[t]
+		if object == nil {
+			object = reg.object(t, ObjectOfConfig{})
+		}
+		if object.err != nil {
+			return nil, false, nil, object.err
+		}
+		return object, nullable, nil, nil
+	}
+	return nil, false, nil, fmt.Errorf("no GraphQL type for %v; leave it out with gql:\"-\" or give the field in ObjectOfConfig.Fields", t)
+}
+
+// nullType returns the type of the value of a database null type, such as
+// string for sql.NullString: a struct with a Valid bool and one other field,
+// whose pointer has Scan and that has Value.
+func nullType(t reflect.Type) (reflect.Type, bool) {
+	if t.Kind() != reflect.Struct || t.NumField() != 2 || !t.Implements(valuerType) || !reflect.PointerTo(t).Implements(scannerType) {
+		return nil, false
+	}
+	valid, ok := t.FieldByName("Valid")
+	if !ok || valid.Type.Kind() != reflect.Bool {
+		return nil, false
+	}
+	other := t.Field(0)
+	if other.Name == "Valid" {
+		other = t.Field(1)
+	}
+	return other.Type, true
+}
+
+// fieldReader returns the resolver of a derived field: it reads the field of
+// a source of type t, or a pointer to one, by its index path.
+func fieldReader(t reflect.Type, index []int, plan *readPlan) FieldResolveFn {
+	return func(p ResolveParams) (interface{}, error) {
+		source := reflect.ValueOf(p.Source)
+		for source.Kind() == reflect.Pointer && !source.IsNil() {
+			source = source.Elem()
+		}
+		if !source.IsValid() || source.Kind() == reflect.Pointer {
+			return nil, nil
+		}
+		if source.Type() != t {
+			return nil, fmt.Errorf("graphql: source is %v, want %v", source.Type(), t)
+		}
+		field, err := source.FieldByIndexErr(index)
+		if err != nil {
+			// A nil embedded pointer on the way.
+			return nil, nil
+		}
+		return readValue(field, plan)
+	}
+}
+
+func readValue(v reflect.Value, plan *readPlan) (interface{}, error) {
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil, nil
+		}
+		v = v.Elem()
+	}
+	switch {
+	case plan == nil:
+		return v.Interface(), nil
+	case plan.valuer:
+		return v.Interface().(driver.Valuer).Value()
+	}
+	if v.Kind() == reflect.Slice && v.IsNil() {
+		return nil, nil
+	}
+	items := make([]interface{}, v.Len())
+	for i := range items {
+		item, err := readValue(v.Index(i), plan.items)
+		if err != nil {
+			return nil, err
+		}
+		items[i] = item
+	}
+	return items, nil
+}
