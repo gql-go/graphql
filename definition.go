@@ -356,6 +356,9 @@ type Object struct {
 	interfaces            []*Interface
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
+	// derivedErr is an error of ObjectOf, which building the fields and
+	// interfaces must not clear.
+	derivedErr error
 }
 
 // IsTypeOfParams Params for IsTypeOfFn()
@@ -456,6 +459,9 @@ func (gt *Object) Fields() FieldDefinitionMap {
 	}
 
 	gt.fields, gt.err = defineFieldMap(gt, configureFields)
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 	gt.initialisedFields = true
 	return gt.fields
 }
@@ -479,6 +485,9 @@ func (gt *Object) Interfaces() []*Interface {
 	}
 
 	gt.interfaces, gt.err = defineInterfaces(gt, configInterfaces)
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 	gt.initialisedInterfaces = true
 	return gt.interfaces
 }
