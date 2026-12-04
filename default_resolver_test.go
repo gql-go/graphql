@@ -285,11 +285,16 @@ type diamondR2 struct {
 // A type reached through many paths at one depth is searched once, and its
 // fields are ambiguous.
 func TestDefaultResolver_EmbeddedDiamond(t *testing.T) {
+	// Every path holds a leaf, so a lookup that picked one path instead of
+	// seeing the ambiguity would return a value.
+	leaf := &diamondLeaf{Leaf: "leaf"}
+	l1 := &diamondL1{&diamondL0{leaf}, &diamondR0{leaf}}
+	r1 := &diamondR1{&diamondL0{leaf}, &diamondR0{leaf}}
 	source := struct {
 		*diamondL2
 		*diamondR2
 		Own string
-	}{Own: "own"}
+	}{&diamondL2{l1, r1}, &diamondR2{l1, r1}, "own"}
 	got := embeddedResult(t, embeddedSchema(t, graphql.DefaultResolverConfig{EmbeddedFields: true}, source, "leaf", "own", "missing"), `{ record { leaf own missing } }`)
 	if want := `{"record":{"leaf":null,"missing":null,"own":"own"}}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
