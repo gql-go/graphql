@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 // textCode parses itself from text.
@@ -189,6 +190,42 @@ func TestTypedField_Methods(t *testing.T) {
 	}
 	if seen.Name != (sql.NullString{String: "Dune", Valid: true}) || seen.Code == nil || *seen.Code != (textCode{"AB", "1"}) {
 		t.Errorf("got %+v", seen)
+	}
+
+	// A type with UnmarshalText only takes strings: it is rejected for Int,
+	// Boolean and an enum with int values, and accepted for ID, a custom
+	// scalar and an enum with string values.
+	level := graphql.NewEnum(graphql.EnumConfig{Name: "Level", Values: graphql.EnumValueConfigMap{"HIGH": &graphql.EnumValueConfig{Value: 2}}})
+	kind := graphql.NewEnum(graphql.EnumConfig{Name: "Kind", Values: graphql.EnumValueConfigMap{"A": &graphql.EnumValueConfig{}}})
+	raw := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Raw",
+		Serialize:    func(value interface{}) interface{} { return value },
+		ParseValue:   func(value interface{}) interface{} { return value },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
+	})
+	for _, tc := range []struct {
+		typ graphql.Input
+		ok  bool
+	}{
+		{graphql.Int, false}, {graphql.Boolean, false}, {level, false}, {graphql.NewList(graphql.String), false},
+		{graphql.ID, true}, {raw, true}, {kind, true}, {graphql.NewNonNull(graphql.String), true},
+	} {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{
+				Name: "Query",
+				Fields: graphql.Fields{
+					"f": graphql.TypedField(graphql.TypedFieldConfig[any, struct {
+						Code textCode `graphql:"code"`
+					}, bool]{
+						Type: graphql.Boolean,
+						Args: graphql.FieldConfigArgument{"code": &graphql.ArgumentConfig{Type: tc.typ}},
+					}),
+				},
+			}),
+		})
+		if (err == nil) != tc.ok {
+			t.Errorf("textCode for %v: got %v, want accepted %v", tc.typ, err, tc.ok)
+		}
 	}
 
 	// For an input object, the struct is still checked field by field.
