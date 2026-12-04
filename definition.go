@@ -3,8 +3,10 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"sync/atomic"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -555,7 +557,10 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 		}
 
 		fieldDef.Args = []*Argument{}
-		for argName, arg := range field.Args {
+		// Sorted, so that the arguments and the first invalid one reported
+		// do not depend on map iteration.
+		for _, argName := range slices.Sorted(maps.Keys(field.Args)) {
+			arg := field.Args[argName]
 			if err = assertValidName(argName); err != nil {
 				return resultFieldMap, err
 			}
@@ -1129,7 +1134,10 @@ func (gt *Enum) defineEnumValues(valueMap EnumValueConfigMap) ([]*EnumValueDefin
 		return values, err
 	}
 
-	for valueName, valueConfig := range valueMap {
+	// Sorted, so that Values and the first invalid value reported do not
+	// depend on map iteration.
+	for _, valueName := range slices.Sorted(maps.Keys(valueMap)) {
+		valueConfig := valueMap[valueName]
 		if err = invariantf(
 			valueConfig != nil,
 			`%v.%v must refer to an object with a "value" key `+

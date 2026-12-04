@@ -180,10 +180,11 @@ it as deprecated.
 ## Order of values
 
 `Values` is a Go map, so the library does not know the order in which the
-values were written. Introspection currently lists them in an order that can
-change between runs of the program
-([#98](https://github.com/gql-go/graphql/issues/98)). Do not depend on that
-order, for example in snapshot tests of an introspection result.
+values were written. `Enum.Values` and introspection list them sorted by name,
+the same on every run, so snapshot tests of an introspection result are stable
+(`v0.15.0`; before, the order could change between runs of the program). The
+same holds for the other lists built from maps: arguments, input fields, the
+fields of an interface and the types of the schema.
 
 ## Complete program
 

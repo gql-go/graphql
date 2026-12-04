@@ -3,6 +3,7 @@ package graphql
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -426,6 +427,7 @@ func init() {
 						for _, ttype := range schema.TypeMap() {
 							results = append(results, ttype)
 						}
+						sort.Slice(results, func(i, j int) bool { return results[i].Name() < results[j].Name() })
 						return results, nil
 					}
 					return []Type{}, nil
@@ -558,6 +560,7 @@ func init() {
 					}
 					fields = append(fields, field)
 				}
+				sort.Slice(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
 				return fields, nil
 			}
 			return nil, nil
@@ -577,7 +580,11 @@ func init() {
 		Resolve: func(p ResolveParams) (interface{}, error) {
 			switch ttype := p.Source.(type) {
 			case *Interface:
-				return p.Info.Schema.PossibleTypes(ttype), nil
+				// A sorted copy: the order of PossibleTypes decides default
+				// type resolution and depends on the AppendType calls.
+				possible := slices.Clone(p.Info.Schema.PossibleTypes(ttype))
+				sort.Slice(possible, func(i, j int) bool { return possible[i].Name() < possible[j].Name() })
+				return possible, nil
 			case *Union:
 				return p.Info.Schema.PossibleTypes(ttype), nil
 			}
@@ -618,6 +625,7 @@ func init() {
 				for _, field := range ttype.Fields() {
 					fields = append(fields, field)
 				}
+				sort.Slice(fields, func(i, j int) bool { return fields[i].PrivateName < fields[j].PrivateName })
 				return fields, nil
 			}
 			return nil, nil
