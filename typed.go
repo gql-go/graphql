@@ -3,6 +3,7 @@ package graphql
 import (
 	"database/sql"
 	"encoding"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -247,7 +248,33 @@ func (d *argDecoder) enter(t reflect.Type) bool {
 }
 
 func (d *argDecoder) doesNotFit(value interface{}, t reflect.Type) error {
-	return fmt.Errorf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)
+	return notFitError{fmt.Sprintf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)}
+}
+
+// notFitError is a value whose shape does not fit its field, as opposed to
+// one that a Scan or UnmarshalText method rejected.
+type notFitError struct{ message string }
+
+func (e notFitError) Error() string { return e.message }
+
+// decodeWhole gives a value that did not fit a slice or struct type item by
+// item or field by field to the type's own Scan or UnmarshalText, on a new
+// value so that it sees no partial result. A rejection by a method of an item
+// or field stands.
+func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error) error {
+	var notFit notFitError
+	if !errors.As(err, &notFit) {
+		return err
+	}
+	fresh := reflect.New(dst.Type()).Elem()
+	decoded, methodErr := d.decodeWithMethod(fresh, value)
+	if !decoded {
+		return err
+	}
+	if methodErr == nil {
+		dst.Set(fresh)
+	}
+	return methodErr
 }
 
 func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
@@ -561,7 +588,10 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	case reflect.Struct:
 		// A custom scalar may return a named map type.
 		if src.Kind() == reflect.Map && src.Type().ConvertibleTo(objectMapType) {
-			return d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{}))
+			if err := d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{})); err != nil {
+				return d.decodeWhole(dst, value, err)
+			}
+			return nil
 		}
 	case reflect.Slice:
 		if src.Kind() == reflect.Slice {
@@ -575,10 +605,7 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 				if err != nil {
 					// A slice type with its own Scan, such as a database
 					// array, may take the value whole.
-					if decoded, methodErr := d.decodeWithMethod(dst, value); decoded {
-						return methodErr
-					}
-					return err
+					return d.decodeWhole(dst, value, err)
 				}
 			}
 			dst.Set(items)

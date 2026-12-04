@@ -282,3 +282,59 @@ func TestArgsAs_MethodsWholeValue(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// mapScanner is a struct whose Scan takes a map whole.
+type mapScanner struct {
+	N    int `graphql:"n"`
+	Seen interface{}
+}
+
+func (m *mapScanner) Scan(value interface{}) error {
+	if m.N != 0 {
+		return errors.New("Scan saw a partial result")
+	}
+	*m = mapScanner{Seen: value}
+	return nil
+}
+
+// codeList scans itself whole, and its items parse themselves from text.
+type codeList []textCode
+
+func (l *codeList) Scan(value interface{}) error {
+	*l = codeList{{"scanned", "whole"}}
+	return nil
+}
+
+func TestArgsAs_MethodsWholeStructAndItems(t *testing.T) {
+	type args struct {
+		Struct mapScanner `graphql:"struct"`
+		Codes  codeList   `graphql:"codes"`
+	}
+	// A map whose fields do not fit goes to Scan whole, on a fresh value.
+	value := map[string]interface{}{"n": "one", "extra": 2}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"struct": value}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Struct, mapScanner{Seen: value}) {
+		t.Errorf("struct: got %+v", got.Struct)
+	}
+	value = map[string]interface{}{"n": 1, "seen": "x"}
+	got, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"struct": value}))
+	if err != nil || got.Struct.N != 1 {
+		t.Errorf("a map that fits field by field: got %+v, %v", got.Struct, err)
+	}
+
+	// An item that its own UnmarshalText rejects is an error, even though the
+	// slice could Scan the value whole.
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"codes": []interface{}{"AB-1", "bad"}}))
+	want := `graphql: cannot decode argument "codes[1]": string into graphql_test.textCode: want PREFIX-NUMBER`
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	// Items of another shape go to Scan.
+	got, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"codes": []interface{}{1}}))
+	if err != nil || !reflect.DeepEqual(got.Codes, codeList{{"scanned", "whole"}}) {
+		t.Errorf("items of another shape: got %+v, %v", got.Codes, err)
+	}
+}
