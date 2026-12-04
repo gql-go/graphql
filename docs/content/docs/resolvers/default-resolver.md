@@ -110,8 +110,10 @@ matches, the embedded structs are searched as Go promotes their fields:
 - An embedded pointer that is nil gives `null` for its fields.
 - Exported fields of an unexported embedded struct are promoted, as in Go.
   A field with the tag `json:"-"` or `graphql:"-"` is not.
+- A promoted field holds a value like a direct one: a field of type
+  `func() (interface{}, error)` is called, as for a [concurrent resolver]({{< relref "concurrent-resolvers" >}}).
 
-The path to each field is computed once per Go type and field name. The
+The path to each field is cached per Go type and field name. The
 option applies to `graphql.DefaultResolveFn` during execution; called outside
 execution, on a `ResolveParams` without a schema, it looks at direct fields
 only.

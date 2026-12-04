@@ -47,7 +47,8 @@ type promotedKey struct {
 }
 
 // promotedPaths caches, for a promotedKey, the index path of the promoted
-// field, or nil when there is none or the name is ambiguous.
+// field, or nil when there is none or the name is ambiguous. Concurrent first
+// lookups may compute it more than once, with the same result.
 var promotedPaths sync.Map
 
 // promotedField returns the value of the field named name that the struct v
@@ -70,7 +71,7 @@ func promotedField(v reflect.Value, name string) (interface{}, bool) {
 	return field.Interface(), true
 }
 
-// findPromoted searches the embedded structs of t breadth first, as Go
+// findPromoted searches the embedded structs of t level by level, as Go
 // promotes fields: the shallowest match wins, and two matches at the same
 // depth, also through the same type embedded twice, are ambiguous. Direct
 // fields are not searched; DefaultResolveFn matches them first.
@@ -78,21 +79,23 @@ func findPromoted(t reflect.Type, name string) []int {
 	// Types met at a shallower depth hide their fields deeper down, which also
 	// ends a cycle of embedded pointers.
 	seen := map[reflect.Type]bool{t: true}
-	for level := embeddedStructs(t, nil); len(level) > 0; {
+	level := groupEmbedded(nil, embeddedStructs(t, nil), 1)
+	for len(level) > 0 {
 		var found []int
 		matches := 0
-		var next []embeddedCandidate
-		for _, c := range level {
-			if seen[c.t] {
+		var next []*embeddedGroup
+		for _, g := range level {
+			if seen[g.t] {
 				continue
 			}
-			for i := 0; i < c.t.NumField(); i++ {
-				if fieldMatches(c.t.Field(i), name) {
-					matches++
-					found = append(append([]int(nil), c.index...), i)
+			for i := 0; i < g.t.NumField(); i++ {
+				if fieldMatches(g.t.Field(i), name) {
+					// A type reached by two paths counts twice.
+					matches += g.count
+					found = append(append([]int(nil), g.index...), i)
 				}
 			}
-			next = append(next, embeddedStructs(c.t, c.index)...)
+			next = groupEmbedded(next, embeddedStructs(g.t, g.index), g.count)
 		}
 		switch {
 		case matches == 1:
@@ -100,12 +103,39 @@ func findPromoted(t reflect.Type, name string) []int {
 		case matches > 1:
 			return nil
 		}
-		for _, c := range level {
-			seen[c.t] = true
+		for _, g := range level {
+			seen[g.t] = true
 		}
 		level = next
 	}
 	return nil
+}
+
+// embeddedGroup is an embedded struct type at one depth, with the first index
+// path that reaches it and how many paths do, up to two, so that a type
+// embedded many times is searched once.
+type embeddedGroup struct {
+	t     reflect.Type
+	index []int
+	count int
+}
+
+func groupEmbedded(groups []*embeddedGroup, candidates []embeddedCandidate, count int) []*embeddedGroup {
+	for _, c := range candidates {
+		var group *embeddedGroup
+		for _, g := range groups {
+			if g.t == c.t {
+				group = g
+				break
+			}
+		}
+		if group == nil {
+			group = &embeddedGroup{t: c.t, index: c.index}
+			groups = append(groups, group)
+		}
+		group.count = min(group.count+count, 2)
+	}
+	return groups
 }
 
 // embeddedCandidate is an embedded struct to search, with the index path

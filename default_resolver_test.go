@@ -248,3 +248,57 @@ func TestDefaultResolver_Resolve(t *testing.T) {
 		t.Errorf("calls: %v; want the hook for fields without Resolve only", calls)
 	}
 }
+
+// A tagged embedded struct is a named field: its fields are not promoted.
+func TestDefaultResolver_TaggedEmbeddedStruct(t *testing.T) {
+	source := struct {
+		embeddedTagged `json:"tagged"`
+		EmbeddedMiddle `graphql:"middle"`
+	}{embeddedTagged{Inside: "inside"}, EmbeddedMiddle{embeddedDeep{Deep: "deep"}}}
+	got := embeddedResult(t, embeddedSchema(t, graphql.DefaultResolverConfig{EmbeddedFields: true}, source, "inside", "deep"), `{ record { inside deep } }`)
+	if want := `{"record":{"deep":null,"inside":null}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+type diamondLeaf struct{ Leaf string }
+
+type diamondL0 struct{ *diamondLeaf }
+type diamondR0 struct{ *diamondLeaf }
+type diamondL1 struct {
+	*diamondL0
+	*diamondR0
+}
+type diamondR1 struct {
+	*diamondL0
+	*diamondR0
+}
+type diamondL2 struct {
+	*diamondL1
+	*diamondR1
+}
+type diamondR2 struct {
+	*diamondL1
+	*diamondR1
+}
+
+// A type reached through many paths at one depth is searched once, and its
+// fields are ambiguous.
+func TestDefaultResolver_EmbeddedDiamond(t *testing.T) {
+	source := struct {
+		*diamondL2
+		*diamondR2
+		Own string
+	}{Own: "own"}
+	got := embeddedResult(t, embeddedSchema(t, graphql.DefaultResolverConfig{EmbeddedFields: true}, source, "leaf", "own", "missing"), `{ record { leaf own missing } }`)
+	if want := `{"record":{"leaf":null,"missing":null,"own":"own"}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+
+	// Reached through one path only, the same field is found.
+	single := struct{ diamondL0 }{diamondL0{&diamondLeaf{Leaf: "leaf"}}}
+	got = embeddedResult(t, embeddedSchema(t, graphql.DefaultResolverConfig{EmbeddedFields: true}, single, "leaf"), `{ record { leaf } }`)
+	if want := `{"record":{"leaf":"leaf"}}`; got != want {
+		t.Errorf("single path: got %s, want %s", got, want)
+	}
+}
