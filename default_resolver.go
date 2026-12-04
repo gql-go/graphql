@@ -15,9 +15,9 @@ type DefaultResolverConfig struct {
 	EmbeddedFields bool
 
 	// Resolve, when set, is called instead of DefaultResolveFn for every
-	// field without its own Resolve, except those of the introspection types,
-	// whose names start with "__". It may call DefaultResolveFn for the cases
-	// it does not handle. It is called concurrently.
+	// field without its own Resolve, except those of the built-in
+	// introspection types, such as __Type. It may call DefaultResolveFn for
+	// the cases it does not handle. It is called concurrently.
 	Resolve FieldResolveFn
 }
 
@@ -33,10 +33,21 @@ func (gq *Schema) defaultResolverConfig() *DefaultResolverConfig {
 // the library's own.
 func (gq *Schema) defaultResolveFn(parent *Object) FieldResolveFn {
 	config := gq.defaultResolverConfig()
-	if config == nil || config.Resolve == nil || strings.HasPrefix(parent.Name(), "__") {
+	if config == nil || config.Resolve == nil || isIntrospectionObject(parent) {
 		return DefaultResolveFn
 	}
 	return config.Resolve
+}
+
+// isIntrospectionObject reports whether o is one of the library's
+// introspection types, by identity, so that an application type with a name
+// that starts with "__" is not taken for one.
+func isIntrospectionObject(o *Object) bool {
+	switch o {
+	case SchemaType, TypeType, FieldType, InputValueType, EnumValueType, DirectiveType:
+		return true
+	}
+	return false
 }
 
 func (gq *Schema) embeddedFields() bool {

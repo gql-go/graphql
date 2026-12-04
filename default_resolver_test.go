@@ -347,6 +347,28 @@ func TestDefaultResolver_ResolveSkipsIntrospection(t *testing.T) {
 		t.Errorf("got %s", out)
 	}
 
+	// An application type whose name starts with "__" is not introspection.
+	reached = nil
+	underscored := graphql.NewObject(graphql.ObjectConfig{Name: "__Audit", Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}}})
+	auditSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"audit": &graphql.Field{
+				Type:    underscored,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return map[string]interface{}{"name": "a"}, nil },
+			}},
+		}),
+		DefaultResolver: config,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphql.Do(graphql.Params{Schema: auditSchema, RequestString: `{ audit { name } }`})
+	if len(reached) != 1 || reached[0] != "__Audit.name" {
+		t.Errorf("hook calls %v; want __Audit.name", reached)
+	}
+
+	reached = nil
 	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ record { name } }`})
 	if len(result.Errors) != 1 || result.Errors[0].Message != "denied" || len(reached) != 1 || reached[0] != "Record.name" {
 		t.Errorf("errors %v, hook calls %v; want the hook for Record.name", result.Errors, reached)

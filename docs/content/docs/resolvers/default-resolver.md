@@ -142,8 +142,8 @@ It runs for every such field of the schema, concurrently, so it should be
 cheap and safe for concurrent use. Calling `graphql.DefaultResolveFn` for the
 cases it does not handle keeps the behaviour described on this page,
 `EmbeddedFields` included. A field with its own `Resolve` does not use it,
-and neither do the fields of the introspection types, such as `__Type`, which
-keep the default resolver.
+and neither do the fields of the built-in introspection types, such as
+`__Type`, which keep the default resolver.
 
 ## Wrapper types
 
