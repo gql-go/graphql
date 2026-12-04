@@ -259,6 +259,15 @@ func TestDefaultResolver_TaggedEmbeddedStruct(t *testing.T) {
 	if want := `{"record":{"deep":null,"inside":null}}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
+
+	// A tag with options only gives no name, so the fields are promoted.
+	optionsOnly := struct {
+		embeddedTagged `json:",omitempty"`
+	}{embeddedTagged{Inside: "inside"}}
+	got = embeddedResult(t, embeddedSchema(t, graphql.DefaultResolverConfig{EmbeddedFields: true}, optionsOnly, "inside"), `{ record { inside } }`)
+	if want := `{"record":{"inside":"inside"}}`; got != want {
+		t.Errorf("options only: got %s, want %s", got, want)
+	}
 }
 
 type diamondLeaf struct{ Leaf string }

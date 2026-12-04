@@ -104,9 +104,11 @@ matches, the embedded structs are searched as Go promotes their fields:
   name in a struct that `Base` embeds.
 - Two matches at the same depth, such as `ID` in two embedded structs, are
   ambiguous, and the field is `null`.
-- An embedded struct with a `json` or `graphql` tag, such as
+- An embedded struct whose `json` or `graphql` tag gives a name, such as
   `` Base `json:"base"` ``, is a field with that name, as in `encoding/json`,
-  and its fields are not promoted.
+  and its fields are not promoted; one tagged `-` is skipped. A tag with
+  options only, such as `json:",omitempty"`, gives no name, and the fields
+  are promoted.
 - An embedded pointer that is nil gives `null` for its fields.
 - Exported fields of an unexported embedded struct are promoted, as in Go.
   A field with the tag `json:"-"` or `graphql:"-"` is not.
