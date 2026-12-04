@@ -75,15 +75,21 @@ func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 		}
 		return object
 	}
+	// A refused configuration invalidates the derived type itself, so that
+	// NewSchema rejects every type that refers to it instead of using it
+	// without the configuration.
 	switch {
 	case config.Name != "" && config.Name != existing.Name():
-		return &Object{err: fmt.Errorf("graphql: %v is already derived as %s, not %s", t, existing.Name(), config.Name)}
+		existing.err = fmt.Errorf("graphql: %v is already derived as %s, not %s", t, existing.Name(), config.Name)
+		return existing
 	case !configured:
 		return existing
 	case reg.configured[t]:
-		return &Object{err: fmt.Errorf("graphql: %v is already configured; give its ObjectOfConfig once", t)}
+		existing.err = fmt.Errorf("graphql: %v is already configured; give its ObjectOfConfig once", t)
+		return existing
 	case existing.initialisedFields:
-		return &Object{err: fmt.Errorf("graphql: %v is already in use by a schema; configure it before building the schema", t)}
+		existing.err = fmt.Errorf("graphql: %v is already in use by a schema; configure it before building the schema", t)
+		return existing
 	}
 	existing.PrivateDescription = config.Description
 	existing.IsTypeOf = config.IsTypeOf
@@ -202,12 +208,14 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 // promotedFields returns the fields of t and those promoted from the structs
 // it embeds, selected by Go name as Go selects them: a field hides those with
 // its name deeper down, two fields with one name at the same depth hide each
-// other, and a field left out by its tags still hides the deeper ones.
+// other, and a field left out by its tags still hides the deeper ones, as do
+// the fields of an embedded struct left out.
 func promotedFields(t reflect.Type) ([]structField, error) {
 	type level struct {
 		t              reflect.Type
 		index          []int
 		throughPointer bool
+		omitted        bool
 	}
 	type candidate struct {
 		structField
@@ -232,10 +240,10 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 				if err != nil {
 					return nil, fmt.Errorf("graphql: field %s of %v: %w", field.Name, l.t, err)
 				}
-				omitted := options.skip || tagName(field, "graphql") == "-" || tagName(field, "json") == "-"
+				omitted := l.omitted || options.skip || tagName(field, "graphql") == "-" || tagName(field, "json") == "-"
 				embedded, isFlattened := flattened(field, options)
-				if isFlattened && !omitted {
-					next = append(next, level{t: embedded, index: index, throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer})
+				if isFlattened {
+					next = append(next, level{t: embedded, index: index, throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer, omitted: omitted})
 				}
 				if _, ok := found[field.Name]; !ok {
 					order = append(order, field.Name)
@@ -267,8 +275,10 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 
 // flattened returns the struct type of an embedded field whose fields are
 // promoted: one without a name of its own in the gql, graphql or json tag.
+// A tag of "-" is not a name.
 func flattened(field reflect.StructField, options gqlTag) (reflect.Type, bool) {
-	if !field.Anonymous || options.name != "" || tagName(field, "graphql") != "" || tagName(field, "json") != "" {
+	named := func(name string) bool { return name != "" && name != "-" }
+	if !field.Anonymous || named(options.name) || named(tagName(field, "graphql")) || named(tagName(field, "json")) {
 		return nil, false
 	}
 	t := field.Type

@@ -403,13 +403,17 @@ func TestObjectOf_ConfigureLater(t *testing.T) {
 		t.Errorf("NewSchema: %v", err)
 	}
 
-	// A configuration applies once, and before the schema is built.
+	// A configuration applies once, and before the schema is built. A refused
+	// one invalidates the derived type, so the types using it fail too.
 	if got := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{}); got != inner {
 		t.Error("ObjectOf without a configuration must return the derived type")
 	}
-	if err := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{Description: "Again."}).Error(); err == nil ||
-		err.Error() != "graphql: graphql_test.ofUnsupported is already configured; give its ObjectOfConfig once" {
-		t.Errorf("configured twice: %v", err)
+	if got := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{Description: "Again."}); got != inner || got.Error() == nil ||
+		got.Error().Error() != "graphql: graphql_test.ofUnsupported is already configured; give its ObjectOfConfig once" {
+		t.Errorf("configured twice: %v, %v", got, got.Error())
+	}
+	if _, err := ofSchema(holder); err == nil || !strings.Contains(err.Error(), "already configured") {
+		t.Errorf("NewSchema with a type whose configuration was refused: %v", err)
 	}
 	if err := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "Late."}).Error(); err == nil ||
 		err.Error() != "graphql: graphql_test.ofNode is already in use by a schema; configure it before building the schema" {
@@ -439,13 +443,16 @@ type ofDefined struct {
 	Score    ofScore
 	Levels   []ofLevel
 	Label2   sql.Null[ofLabel]
+	Flag2    sql.Null[ofEnabled]
+	Level2   sql.Null[ofLevel]
 	Disabled ofEnabled `gql:"nullable"`
 }
 
 // Values of defined types reach the scalars as their predeclared types.
 func TestObjectOf_DefinedTypes(t *testing.T) {
 	level := ofLevel(3)
-	source := ofDefined{Enabled: true, Level: &level, Label: "l", Score: 1.5, Levels: []ofLevel{1, 2}, Label2: sql.Null[ofLabel]{V: "m", Valid: true}}
+	source := ofDefined{Enabled: true, Level: &level, Label: "l", Score: 1.5, Levels: []ofLevel{1, 2}, Label2: sql.Null[ofLabel]{V: "m", Valid: true},
+		Flag2: sql.Null[ofEnabled]{V: true, Valid: true}, Level2: sql.Null[ofLevel]{V: 7, Valid: true}}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
@@ -458,9 +465,9 @@ func TestObjectOf_DefinedTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { enabled level label score levels label2 disabled } }`})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { enabled level label score levels label2 flag2 level2 disabled } }`})
 	got, _ := json.Marshal(result)
-	want := `{"data":{"x":{"disabled":false,"enabled":true,"label":"l","label2":"m","level":3,"levels":[1,2],"score":1.5}}}`
+	want := `{"data":{"x":{"disabled":false,"enabled":true,"flag2":true,"label":"l","label2":"m","level":3,"level2":7,"levels":[1,2],"score":1.5}}}`
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -490,6 +497,14 @@ type ofGoAmbiguous struct {
 	ofTagB
 }
 
+// ofOmittedBranch leaves out an embedded struct whose Code makes Code
+// ambiguous in Go.
+type ofOmittedBranch struct {
+	ofTagA `json:"-"`
+	ofTagB
+	Other string
+}
+
 type ofGraphQLClash struct {
 	Name  string
 	Title string `json:"name"`
@@ -510,6 +525,10 @@ func TestObjectOf_GoPromotion(t *testing.T) {
 	if _, err := ofSchema(graphql.ObjectOf[ofGoAmbiguous](reg, graphql.ObjectOfConfig{})); err == nil ||
 		!strings.Contains(err.Error(), "has no field to derive") {
 		t.Errorf("Code is ambiguous in Go, so neither a nor b is a field: %v", err)
+	}
+	branch := ofFields(t, graphql.ObjectOf[ofOmittedBranch](reg, graphql.ObjectOfConfig{}))
+	if len(branch) != 1 || branch["other"] == nil {
+		t.Errorf("leaving out an embedded struct keeps Code ambiguous: %v", branch)
 	}
 
 	if err := graphql.ObjectOf[ofGraphQLClash](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||

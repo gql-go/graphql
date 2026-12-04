@@ -78,7 +78,7 @@ being ignored.
 | any integer type, `int64` and `uint` included | `Int` |
 | `float32`, `float64` | `Float` |
 | `time.Time` | `DateTime` |
-| a defined type of those, such as `type Status string` | the same type |
+| a defined type of a string, bool, integer or float type, such as `type Status string` | the same as that type |
 | `sql.NullString`, `sql.NullInt64`, `sql.NullTime`, `sql.Null[T]` and the like | the type of their value |
 | a slice or an array | a list of its item type |
 | a struct | an object type derived the same way |
@@ -119,7 +119,8 @@ embedding `gorm.Model` gets `id`, `createdAt`, `updatedAt` and `deletedAt`.
 The fields are those Go selects by their Go names: the shallowest field wins,
 and two fields with one name at the same depth are both left out. A field left
 out with a tag still hides the fields with its Go name deeper down, so
-`` Password string `json:"-"` `` never lets an embedded `Password` through.
+`` Password string `json:"-"` `` never lets an embedded `Password` through, and
+the fields of an embedded struct left out hide those with their Go names too.
 An embedded struct with a name of its own in a tag, such as
 `` Base `json:"base"` ``, is a field with that name instead.
 
@@ -150,8 +151,10 @@ A type already derived as the field of another one, such as a `Post` when
 `User` has a `Posts []Post` field, is configured by calling `ObjectOf` for it
 afterwards, before the schema is built. The configuration applies to the same
 object, so types that refer to each other can all be configured. A type is
-configured once: a second `ObjectOf` with a configuration returns an invalid
-type, and one without a configuration returns the derived type.
+configured once: a second configuration, or one
+after `NewSchema` used the type, makes the type invalid, so `NewSchema` rejects
+every type that uses it. `ObjectOf` without a configuration returns the derived
+type.
 
 ## Errors
 
