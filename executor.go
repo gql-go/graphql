@@ -531,6 +531,11 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 				continue
 			}
 		}
+		if p.Info.Schema.embeddedFields() {
+			if value, ok := promotedField(sourceVal, p.Info.FieldName); ok {
+				return value, nil
+			}
+		}
 		return nil, nil
 	}
 
