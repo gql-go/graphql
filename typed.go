@@ -3,7 +3,6 @@ package graphql
 import (
 	"database/sql"
 	"encoding"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -262,8 +261,9 @@ func (e notFitError) Error() string { return e.message }
 // value so that it sees no partial result. A rejection by a method of an item
 // or field stands.
 func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error) error {
-	var notFit notFitError
-	if !errors.As(err, &notFit) {
+	// Only the decoder's own error, not one a method wrapped: a method that
+	// rejects a value rejects it whatever it says.
+	if _, notFit := err.(notFitError); !notFit {
 		return err
 	}
 	fresh := reflect.New(dst.Type()).Elem()

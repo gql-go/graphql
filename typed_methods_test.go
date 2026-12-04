@@ -338,3 +338,38 @@ func TestArgsAs_MethodsWholeStructAndItems(t *testing.T) {
 		t.Errorf("items of another shape: got %+v, %v", got.Codes, err)
 	}
 }
+
+// delegatingItem decodes itself with ArgsAs, whose shape error it returns.
+type delegatingItem struct{ N int }
+
+func (d *delegatingItem) Scan(value interface{}) error {
+	decoded, err := graphql.ArgsAs[struct {
+		N int `graphql:"n"`
+	}](graphql.ResolveParams{Args: map[string]interface{}{"n": value}})
+	d.N = decoded.N
+	return err
+}
+
+// delegatingList scans itself whole.
+type delegatingList []delegatingItem
+
+func (l *delegatingList) Scan(interface{}) error {
+	*l = delegatingList{{N: 99}}
+	return nil
+}
+
+// An item method that returns a shape error from its own decoding rejects
+// the value; the list's Scan does not take it over.
+func TestArgsAs_MethodsKeepWrappedShapeErrors(t *testing.T) {
+	type args struct {
+		List delegatingList `graphql:"list"`
+	}
+	_, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"list": []interface{}{"one"}}))
+	if err == nil || !strings.Contains(err.Error(), `cannot decode argument "list[0]": string into graphql_test.delegatingItem`) {
+		t.Errorf("got %v, want the item's rejection", err)
+	}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"list": []interface{}{1}}))
+	if err != nil || !reflect.DeepEqual(got.List, delegatingList{{N: 1}}) {
+		t.Errorf("got %+v, %v", got.List, err)
+	}
+}
