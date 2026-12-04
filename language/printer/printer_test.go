@@ -1,6 +1,7 @@
 package printer_test
 
 import (
+	"fmt"
 	"io/ioutil"
 	"reflect"
 	"testing"
@@ -56,6 +57,28 @@ func TestPrinter_PrintsMinimalAST(t *testing.T) {
 	expected := "foo"
 	if !reflect.DeepEqual(results, expected) {
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, results))
+	}
+}
+
+func TestPrinter_PrintPanicFallback(t *testing.T) {
+	field := &ast.Field{}
+	got := printer.Print(field)
+	if got == nil {
+		t.Fatalf("Print returned nil; want fallback string")
+	}
+	s, ok := got.(string)
+	if !ok {
+		t.Fatalf("Print returned %T; want string fallback", got)
+	}
+	expected := fmt.Sprintf("%v", field)
+	if s != expected {
+		t.Fatalf("Unexpected fallback, Diff: %v", testutil.Diff(expected, s))
+	}
+
+	// Print(nil) panics inside Visit; keep the v0.8.1 default of returning nil.
+	gotNil := printer.Print(nil)
+	if gotNil != nil {
+		t.Fatalf("Print(nil) = %#v; want nil", gotNil)
 	}
 }
 

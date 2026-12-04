@@ -197,6 +197,40 @@ func TestPrint_PanicRecover(t *testing.T) {
 	_ = Print(doc)
 }
 
+func TestPrint_PanicRecoverReturnsNodeFallback(t *testing.T) {
+	// A panic while printing a non-nil node returns the fmt.Sprintf("%v", node)
+	// fallback through the named result. This is distinct from the Visit-nil path
+	// (Print(&ast.Field{})), and Print(nil) still returns nil.
+	originalFn := printDocASTReducer["Name"]
+	printDocASTReducer["Name"] = func(p visitor.VisitFuncParams) (string, interface{}) {
+		panic("simulated panic")
+	}
+	defer func() {
+		printDocASTReducer["Name"] = originalFn
+	}()
+
+	doc := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewOperationDefinition(&ast.OperationDefinition{
+				Operation: ast.OperationTypeQuery,
+				SelectionSet: ast.NewSelectionSet(&ast.SelectionSet{
+					Selections: []ast.Selection{
+						ast.NewField(&ast.Field{
+							Name: ast.NewName(&ast.Name{Value: "foo"}),
+						}),
+					},
+				}),
+			}),
+		},
+	})
+
+	got := Print(doc)
+	expected := fmt.Sprintf("%v", doc)
+	if got != expected {
+		t.Fatalf("Print panic fallback: got %#v, want %#v", got, expected)
+	}
+}
+
 func TestPrintDocASTReducer_Name(t *testing.T) {
 	fn := printDocASTReducer["Name"]
 

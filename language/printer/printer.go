@@ -955,11 +955,13 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 }
 
 func Print(astNode ast.Node) (printed interface{}) {
-	defer func() interface{} {
+	defer func() {
 		if r := recover(); r != nil {
-			return fmt.Sprintf("%v", astNode)
+			// Nil input stays nil; only non-nil nodes take the sprintf fallback.
+			if astNode != nil {
+				printed = fmt.Sprintf("%v", astNode)
+			}
 		}
-		return printed
 	}()
 	if value, ok := astNode.(ast.Value); ok {
 		if printedValue, ok := printValue(value); ok {
@@ -971,6 +973,10 @@ func Print(astNode ast.Node) (printed interface{}) {
 		// The reducer does not read the ancestors.
 		ShareAncestors: true,
 	}, nil)
+	// Visit can return nil without panicking (e.g. Field without a Name).
+	if printed == nil && astNode != nil {
+		printed = fmt.Sprintf("%v", astNode)
+	}
 	return printed
 }
 
