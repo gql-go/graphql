@@ -316,8 +316,6 @@ func TestObjectOf_Errors(t *testing.T) {
 			"gql tag has both nonnull and nullable"},
 		{"no field", func() *graphql.Object { return graphql.ObjectOf[ofEmpty](reg, graphql.ObjectOfConfig{}) },
 			"graphql: graphql_test.ofEmpty has no field to derive"},
-		{"nested error", func() *graphql.Object { return graphql.ObjectOf[ofNested](reg, graphql.ObjectOfConfig{}) },
-			"graphql: field Inner of graphql_test.ofNested: graphql: field Data of graphql_test.ofUnsupported: no GraphQL type"},
 		{"anonymous struct", func() *graphql.Object { return graphql.ObjectOf[ofAnonymous](reg, graphql.ObjectOfConfig{}) },
 			"has no name; give it a named type or a Name in ObjectOfConfig"},
 		{"invalid field name", func() *graphql.Object { return graphql.ObjectOf[ofBadName](reg, graphql.ObjectOfConfig{}) },
@@ -344,15 +342,184 @@ func TestObjectOf_Errors(t *testing.T) {
 		t.Errorf("rename: got %v", err)
 	}
 
-	// NewSchema rejects an invalid derived type.
-	_, err := graphql.NewSchema(graphql.SchemaConfig{
+	// NewSchema rejects an invalid derived type, and a valid one whose field
+	// has an invalid derived type.
+	for _, object := range []*graphql.Object{
+		graphql.ObjectOf[ofUnsupported](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}),
+		graphql.ObjectOf[ofNested](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}),
+	} {
+		_, err := ofSchema(object)
+		if err == nil || !strings.Contains(err.Error(), "graphql: field Data of graphql_test.ofUnsupported: no GraphQL type for map[string]string") {
+			t.Errorf("NewSchema with %s: got %v", object, err)
+		}
+	}
+}
+
+func ofSchema(object *graphql.Object) (graphql.Schema, error) {
+	return graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name:   "Query",
-			Fields: graphql.Fields{"x": &graphql.Field{Type: graphql.ObjectOf[ofUnsupported](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{})}},
+			Fields: graphql.Fields{"x": &graphql.Field{Type: object}},
 		}),
 	})
-	if err == nil || !strings.Contains(err.Error(), "no GraphQL type for map[string]string") {
-		t.Errorf("NewSchema: got %v", err)
+}
+
+// ofHolder holds a type derived as its field, configured afterwards.
+type ofHolder struct {
+	Inner ofUnsupported
+	Node  ofNode
+}
+
+func TestObjectOf_ConfigureLater(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	holder := graphql.ObjectOf[ofHolder](reg, graphql.ObjectOfConfig{})
+	if err := holder.Error(); err != nil {
+		t.Fatalf("an invalid field type is left to NewSchema: %v", err)
+	}
+	if _, err := ofSchema(holder); err == nil {
+		t.Fatal("NewSchema accepted ofUnsupported with a map field")
+	}
+
+	// Configuring the field's type replaces the field that could not be
+	// derived, and keeps the object the holder refers to.
+	reg = graphql.NewTypeRegistry()
+	holder = graphql.ObjectOf[ofHolder](reg, graphql.ObjectOfConfig{})
+	data := &graphql.Field{Type: graphql.String}
+	inner := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{
+		Description: "Configured later.",
+		Metadata:    graphql.NewMetadata(map[string]interface{}{"k": "v"}),
+		Fields:      graphql.Fields{"data": data},
+	})
+	if err := inner.Error(); err != nil {
+		t.Fatal(err)
+	}
+	if got := holder.Fields()["inner"].Type.(*graphql.NonNull).OfType; got != inner || inner.Description() != "Configured later." {
+		t.Errorf("inner is %v, %q", got, inner.Description())
+	}
+	if v, _ := inner.Metadata().Get("k"); v != "v" || inner.Fields()["data"].Type != graphql.String {
+		t.Errorf("metadata %v, fields %v", v, inner.Fields())
+	}
+	if _, err := ofSchema(holder); err != nil {
+		t.Errorf("NewSchema: %v", err)
+	}
+
+	// A configuration applies once, and before the schema is built.
+	if got := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{}); got != inner {
+		t.Error("ObjectOf without a configuration must return the derived type")
+	}
+	if err := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{Description: "Again."}).Error(); err == nil ||
+		err.Error() != "graphql: graphql_test.ofUnsupported is already configured; give its ObjectOfConfig once" {
+		t.Errorf("configured twice: %v", err)
+	}
+	if err := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "Late."}).Error(); err == nil ||
+		err.Error() != "graphql: graphql_test.ofNode is already in use by a schema; configure it before building the schema" {
+		t.Errorf("configured after NewSchema: %v", err)
+	}
+
+	// A type configured when it is first derived counts as configured.
+	reg = graphql.NewTypeRegistry()
+	graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "First."})
+	if err := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Description: "Second."}).Error(); err == nil {
+		t.Error("configured twice from the start")
+	}
+}
+
+type ofEnabled bool
+
+type ofLevel int16
+
+type ofLabel string
+
+type ofScore float32
+
+type ofDefined struct {
+	Enabled  ofEnabled
+	Level    *ofLevel
+	Label    ofLabel
+	Score    ofScore
+	Levels   []ofLevel
+	Label2   sql.Null[ofLabel]
+	Disabled ofEnabled `gql:"nullable"`
+}
+
+// Values of defined types reach the scalars as their predeclared types.
+func TestObjectOf_DefinedTypes(t *testing.T) {
+	level := ofLevel(3)
+	source := ofDefined{Enabled: true, Level: &level, Label: "l", Score: 1.5, Levels: []ofLevel{1, 2}, Label2: sql.Null[ofLabel]{V: "m", Valid: true}}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"x": &graphql.Field{
+				Type:    graphql.ObjectOf[ofDefined](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return source, nil },
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { enabled level label score levels label2 disabled } }`})
+	got, _ := json.Marshal(result)
+	want := `{"data":{"x":{"disabled":false,"enabled":true,"label":"l","label2":"m","level":3,"levels":[1,2],"score":1.5}}}`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+type ofShadowBase struct {
+	Password string
+	Secret   string
+}
+
+type ofShadow struct {
+	ofShadowBase
+	Password string `json:"-"`
+	Secret   string `gql:"-"`
+}
+
+type ofTagA struct {
+	Code string `gql:"name:a"`
+}
+
+type ofTagB struct {
+	Code string `gql:"name:b"`
+}
+
+type ofGoAmbiguous struct {
+	ofTagA
+	ofTagB
+}
+
+type ofGraphQLClash struct {
+	Name  string
+	Title string `json:"name"`
+}
+
+// Fields are selected by Go name, as Go selects them, before GraphQL names
+// apply.
+func TestObjectOf_GoPromotion(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	shadow := graphql.ObjectOf[ofShadow](reg, graphql.ObjectOfConfig{Fields: graphql.Fields{"extra": &graphql.Field{Type: graphql.Int}}})
+	fields := ofFields(t, shadow)
+	for _, name := range []string{"password", "secret"} {
+		if _, ok := fields[name]; ok {
+			t.Errorf("%s is hidden by a field left out at a shallower depth", name)
+		}
+	}
+
+	if _, err := ofSchema(graphql.ObjectOf[ofGoAmbiguous](reg, graphql.ObjectOfConfig{})); err == nil ||
+		!strings.Contains(err.Error(), "has no field to derive") {
+		t.Errorf("Code is ambiguous in Go, so neither a nor b is a field: %v", err)
+	}
+
+	if err := graphql.ObjectOf[ofGraphQLClash](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||
+		err.Error() != "graphql: fields Name and Title of graphql_test.ofGraphQLClash both have the GraphQL name name" {
+		t.Errorf("GraphQL name clash: %v", err)
+	}
+	reg = graphql.NewTypeRegistry()
+	clash := graphql.ObjectOf[ofGraphQLClash](reg, graphql.ObjectOfConfig{Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}}})
+	if err := clash.Error(); err != nil {
+		t.Errorf("a given field takes the place of the clashing ones: %v", err)
 	}
 }
 

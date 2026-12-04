@@ -40,6 +40,9 @@ A field tagged `gql:"-"`, `graphql:"-"` or `json:"-"` is left out, so a
 password hidden from JSON is hidden from GraphQL too. Unexported fields are
 left out.
 
+Two fields with one GraphQL name, such as `Name` and a `Title` tagged
+`json:"name"`, make the type invalid; rename or leave out one of them.
+
 ## The gql tag
 
 The `gql` tag holds GraphQL options separated by semicolons, in the style of
@@ -75,6 +78,7 @@ being ignored.
 | any integer type, `int64` and `uint` included | `Int` |
 | `float32`, `float64` | `Float` |
 | `time.Time` | `DateTime` |
+| a defined type of those, such as `type Status string` | the same type |
 | `sql.NullString`, `sql.NullInt64`, `sql.NullTime`, `sql.Null[T]` and the like | the type of their value |
 | a slice or an array | a list of its item type |
 | a struct | an object type derived the same way |
@@ -111,15 +115,19 @@ A nested struct's type is named after its Go type, and two Go types with the
 same name in one registry are an error.
 
 The fields of an embedded struct are promoted, as in Go, which is how a model
-embedding `gorm.Model` gets `id`, `createdAt`, `updatedAt` and `deletedAt`:
-the shallowest field wins, two fields with one name at the same depth are both
-left out, and an embedded struct with a name of its own in a tag, such as
+embedding `gorm.Model` gets `id`, `createdAt`, `updatedAt` and `deletedAt`.
+The fields are those Go selects by their Go names: the shallowest field wins,
+and two fields with one name at the same depth are both left out. A field left
+out with a tag still hides the fields with its Go name deeper down, so
+`` Password string `json:"-"` `` never lets an embedded `Password` through.
+An embedded struct with a name of its own in a tag, such as
 `` Base `json:"base"` ``, is a field with that name instead.
 
 ## Adding fields
 
-`ObjectOfConfig.Fields` adds fields to the derived ones, or replaces a derived
-field with the same name, for values that need a resolver:
+`ObjectOfConfig.Fields` adds fields to the derived ones, or takes the place of
+a derived field with the same name, for values that need a resolver or that
+have no GraphQL type to derive:
 
 ```go
 userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
@@ -138,11 +146,20 @@ The other fields of `ObjectOfConfig` are those of `graphql.ObjectConfig`:
 `Name`, which defaults to the Go type's name, `Description`, `Interfaces`,
 `IsTypeOf` and `Metadata`.
 
+A type already derived as the field of another one, such as a `Post` when
+`User` has a `Posts []Post` field, is configured by calling `ObjectOf` for it
+afterwards, before the schema is built. The configuration applies to the same
+object, so types that refer to each other can all be configured. A type is
+configured once: a second `ObjectOf` with a configuration returns an invalid
+type, and one without a configuration returns the derived type.
+
 ## Errors
 
 A field that cannot be derived does not stop `ObjectOf`: the type it returns
 reports the error through `Error()`, and `graphql.NewSchema` rejects it, as it
-does a type built by hand with an invalid field:
+does a type built by hand with an invalid field. A nested type with such a
+field reports the error itself, when `graphql.NewSchema` reaches it, so that
+configuring it can still fix it:
 
 ```text
 graphql: field Data of main.User: no GraphQL type for map[string]string; leave it out with gql:"-" or give the field in ObjectOfConfig.Fields
