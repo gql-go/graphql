@@ -779,7 +779,9 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 
 // stopIfCallerDone fails the field with the context's error, through the
 // caller's recover, once the context ExecutePlan waits on is done, so that a
-// cancelled request starts no new resolver. Resolvers already running finish.
+// cancelled request starts no new resolver. Resolvers already running finish,
+// and so do the functions concurrent resolvers returned, which continue work
+// already started and may be the only receiver its goroutine waits for.
 func (eCtx *executionContext) stopIfCallerDone() {
 	if eCtx.callerContext == nil {
 		return
@@ -861,6 +863,9 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
 	}
+	// Again after the hooks, which may take long enough for the context to
+	// end, or end it.
+	eCtx.stopIfCallerDone()
 
 	var resolveFnError error
 	result, resolveFnError = resolveFn(ResolveParams{
@@ -966,7 +971,6 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 	// concurrent one does; call them until a value comes back, as graphql-js
 	// flattens a promise that resolves to a promise.
 	for resultVal := reflect.ValueOf(result); resultVal.IsValid() && resultVal.Kind() == reflect.Func; resultVal = reflect.ValueOf(result) {
-		eCtx.stopIfCallerDone()
 		propertyFn, ok := result.(func() (interface{}, error))
 		if !ok {
 			err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")

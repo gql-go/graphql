@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 )
 
 // cancelSchema has a slow field that ignores its context, followed by fields
@@ -61,7 +62,7 @@ func TestExecution_ContextDoneBeforeTheCallRunsNoResolver(t *testing.T) {
 }
 
 func TestExecution_StopsCallingResolversOnceTheContextIsDone(t *testing.T) {
-	for _, query := range []string{`{ a b c }`, `mutation { a b c }`, `{ nested }`} {
+	for _, query := range []string{`{ a b c }`, `mutation { a b c }`} {
 		var calls int32
 		schema := cancelSchema(t, &calls, 150*time.Millisecond)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
@@ -88,5 +89,69 @@ func TestExecution_RunsEveryResolverWhileTheContextIsLive(t *testing.T) {
 	}
 	if n := atomic.LoadInt32(&calls); n != 3 {
 		t.Errorf("counted resolvers ran %d times, want 3", n)
+	}
+}
+
+// A function a concurrent resolver returned continues work its resolver
+// started, such as receiving from its goroutine, so it runs even after the
+// context is done; only new resolvers are skipped.
+func TestExecution_CallsReturnedFunctionsAfterTheContextIsDone(t *testing.T) {
+	var calls int32
+	schema := cancelSchema(t, &calls, 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ nested }`, Context: ctx})
+	time.Sleep(400 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Errorf("the inner function ran %d times, want 1", n)
+	}
+}
+
+type cancellingExtension struct {
+	cancel context.CancelFunc
+}
+
+func (e *cancellingExtension) Init(ctx context.Context, _ *graphql.Params) context.Context {
+	return ctx
+}
+func (e *cancellingExtension) Name() string { return "cancelling" }
+func (e *cancellingExtension) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+func (e *cancellingExtension) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) {}
+}
+func (e *cancellingExtension) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	return ctx, func(*graphql.Result) {}
+}
+func (e *cancellingExtension) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	e.cancel()
+	return ctx, func(interface{}, error) {}
+}
+func (e *cancellingExtension) HasResult() bool                       { return false }
+func (e *cancellingExtension) GetResult(context.Context) interface{} { return nil }
+
+// A context that ends while ResolveFieldDidStart runs stops the resolver it
+// precedes.
+func TestExecution_ContextEndingInResolveFieldDidStartSkipsTheResolver(t *testing.T) {
+	var calls int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Extensions: []graphql.Extension{&cancellingExtension{cancel: cancel}},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"b": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				atomic.AddInt32(&calls, 1)
+				return "ran", nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ b }`, Context: ctx})
+	time.Sleep(50 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Errorf("the resolver ran %d times after the hook ended the context, want 0", n)
 	}
 }

@@ -198,14 +198,20 @@ applied them again ([#135](https://github.com/gql-go/graphql/issues/135)).
 Resolvers that are running when the context ends still finish. The response is
 unchanged: `data` is `null` with the context's error.
 
-**How to adjust:** work that must complete even if the client goes away does
-not belong to the request's context; detach it from that context:
+Functions returned by concurrent resolvers that had already started still
+run, since they continue that work.
+
+**How to adjust:** when every field of an operation must run even if the client
+goes away, execute it with a context detached from the request's, with a
+deadline of its own if it needs one:
 
 ```go
-Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-	// Runs to completion even if the request is cancelled.
-	ctx := context.WithoutCancel(p.Context)
-	return store.Apply(ctx, p.Args)
-},
+// The mutation runs to completion even if the client disconnects.
+ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+defer cancel()
+result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: ctx})
 ```
+
+Execution then no longer ends when the request is cancelled, so the response
+waits for every field.
 
