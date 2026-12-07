@@ -275,6 +275,20 @@ type Book struct {
 }
 ```
 
+## The default resolver reads maps with a named string key type
+
+**Who is affected:** fields without a resolver whose source is a map whose key
+is a named string type, such as `map[TranslationKey]string`.
+
+**What changed:** the default resolver converts the field name to the map's key
+type before the lookup, so the value is found. Before, the lookup failed with
+`reflect.Value.MapIndex: value of type string is not assignable to type
+main.TranslationKey` as a field error
+([#58](https://github.com/gql-go/graphql/issues/58)).
+
+**How to adjust:** remove resolvers or conversions to `map[string]...` added to
+work around it.
+
 ## `BindFields` maps slices of every integer type to `[Int]`
 
 **Who is affected:** code that calls `BindFields` on a struct with a slice of
