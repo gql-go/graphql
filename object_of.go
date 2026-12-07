@@ -11,24 +11,27 @@ import (
 
 // TypeRegistry holds the GraphQL types derived from Go types by ObjectOf, so
 // that a Go type used in several places is one GraphQL type and recursive
-// types work. A registry is meant to be filled while the schema is built; it
+// types work, and the configurations given to ConfigureType for types not
+// derived yet. A registry is meant to be filled while the schema is built; it
 // is not safe for concurrent use.
 type TypeRegistry struct {
 	objects map[reflect.Type]*Object
 	names   map[string]reflect.Type
-	// configured holds the types given an ObjectOfConfig, which applies once.
-	configured map[reflect.Type]bool
-	// refused holds the types invalidated by a refused configuration.
-	refused map[reflect.Type]bool
+	// configs holds the configurations of the types configured, whether
+	// derived yet or not.
+	configs map[reflect.Type]ObjectOfConfig
+	// refused holds the error of a configuration refused for a type not
+	// derived yet, which deriving it returns.
+	refused map[reflect.Type]error
 }
 
 // NewTypeRegistry returns an empty TypeRegistry.
 func NewTypeRegistry() *TypeRegistry {
 	return &TypeRegistry{
-		objects:    map[reflect.Type]*Object{},
-		names:      map[string]reflect.Type{},
-		configured: map[reflect.Type]bool{},
-		refused:    map[reflect.Type]bool{},
+		objects: map[reflect.Type]*Object{},
+		names:   map[string]reflect.Type{},
+		configs: map[reflect.Type]ObjectOfConfig{},
+		refused: map[reflect.Type]error{},
 	}
 }
 
@@ -45,6 +48,24 @@ type ObjectOfConfig struct {
 	Metadata    Metadata
 }
 
+// ConfigureType records the configuration of the GraphQL type that reg
+// derives from the struct type T, or from the struct T points to, so that it
+// applies whenever T is derived: by ObjectOf, or as the field of another
+// type. A type that other types reach is configured before they are derived.
+//
+// ConfigureType returns an error if T is not a struct type, if reg has
+// already derived or configured it, or if its name is invalid or taken by
+// another Go type. The refused configuration also makes the type invalid, so
+// that NewSchema rejects the types that use it instead of using the type
+// without the configuration.
+func ConfigureType[T any, C ObjectOfConfig](reg *TypeRegistry, config C) error {
+	t, err := structType[T]()
+	if err != nil {
+		return err
+	}
+	return reg.configure(t, ObjectOfConfig(config))
+}
+
 // ObjectOf returns the object type derived from the struct type T, or from
 // the struct T points to, with a field for each of its exported fields and
 // those promoted from its embedded structs. Struct fields of struct types are
@@ -52,114 +73,153 @@ type ObjectOfConfig struct {
 // already derived. A field that cannot be derived makes the type invalid:
 // Error returns it, and NewSchema rejects the type.
 //
-// A type derived as the field of another one can be configured afterwards by
-// calling ObjectOf for it, before the schema is built. Configuring a type
-// twice is an error.
+// A configuration given to ObjectOf is recorded as ConfigureType records it,
+// and makes the type invalid in the same cases, such as a type already
+// derived as the field of another one.
 //
 // The gql tag of a struct field holds options separated by semicolons:
 // name:N sets the GraphQL name, description:D and deprecated:R set the
 // description and the deprecation reason, nonnull and nullable override the
 // nullability, and a tag of "-" leaves the field out.
 func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
+	t, err := structType[T]()
+	if err != nil {
+		return invalidObject(err)
+	}
+	configured := config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
+		config.Fields != nil || config.Metadata.values != nil
+	if configured || config.Name != "" && config.Name != reg.name(t) {
+		// The error is in the type ObjectOf returns.
+		_ = reg.configure(t, config)
+	}
+	if object, ok := reg.objects[t]; ok {
+		return object
+	}
+	return reg.object(t)
+}
+
+// invalidObject returns an object that fails with err.
+func invalidObject(err error) *Object {
+	// Building the fields resets err, so derivedErr keeps it.
+	return &Object{err: err, derivedErr: err}
+}
+
+// structType returns the struct type T is, or points to.
+func structType[T any]() (reflect.Type, error) {
 	t := reflect.TypeFor[T]()
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t.Kind() != reflect.Struct {
-		return &Object{err: fmt.Errorf("graphql: ObjectOf needs a struct type, got %v", t)}
+		return nil, fmt.Errorf("graphql: a derived type needs a struct type, got %v", t)
 	}
-	configured := config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
-		config.Fields != nil || config.Metadata.values != nil
-	existing, ok := reg.objects[t]
-	if !ok {
-		object := reg.object(t, config)
-		if configured && reg.objects[t] == object {
-			reg.configured[t] = true
-		}
-		return object
-	}
-	// A refused configuration invalidates the derived type itself for good, so
-	// that NewSchema rejects every type that refers to it instead of using it
-	// without the configuration.
-	var refusal error
-	switch {
-	case reg.refused[t]:
-		return existing
-	case config.Name != "" && config.Name != existing.Name():
-		refusal = fmt.Errorf("graphql: %v is already derived as %s, not %s", t, existing.Name(), config.Name)
-	case !configured:
-		return existing
-	case reg.configured[t]:
-		refusal = fmt.Errorf("graphql: %v is already configured; give its ObjectOfConfig once", t)
-	case existing.initialisedFields:
-		refusal = fmt.Errorf("graphql: %v is already in use by a schema; configure it before building the schema", t)
-	}
-	if refusal != nil {
-		reg.refused[t] = true
-		existing.err, existing.derivedErr = refusal, refusal
-		return existing
-	}
-	existing.PrivateDescription = config.Description
-	existing.IsTypeOf = config.IsTypeOf
-	existing.typeConfig.Description = config.Description
-	existing.typeConfig.Interfaces = config.Interfaces
-	existing.typeConfig.IsTypeOf = config.IsTypeOf
-	existing.typeConfig.Metadata = config.Metadata
-	existing.initialisedInterfaces = false
-	reg.fill(existing, t, config.Fields)
-	reg.configured[t] = true
-	return existing
+	return t, nil
 }
 
-// object derives the object type of a struct type that reg has not derived
-// yet. It registers the type before deriving its fields, so that a field of
-// the same type refers to it.
-func (reg *TypeRegistry) object(t reflect.Type, config ObjectOfConfig) *Object {
-	name := config.Name
+// name returns the name of the type derived from t: the one it was derived
+// or configured with, else the name of t.
+func (reg *TypeRegistry) name(t reflect.Type) string {
+	if object, ok := reg.objects[t]; ok {
+		return object.Name()
+	}
+	if config := reg.configs[t]; config.Name != "" {
+		return config.Name
+	}
+	return t.Name()
+}
+
+// configure records the configuration of t, or refuses it.
+func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error {
+	if err := reg.refused[t]; err != nil {
+		return err
+	}
+	if _, ok := reg.configs[t]; ok {
+		return reg.refuse(t, fmt.Errorf("graphql: %v is already configured", t))
+	}
+	if object, ok := reg.objects[t]; ok {
+		return reg.refuse(t, fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name()))
+	}
+	name, err := reg.claimName(t, config.Name)
+	if err == nil {
+		err = assertValidName(name)
+	}
+	if err != nil {
+		return reg.refuse(t, err)
+	}
+	reg.names[name] = t
+	reg.configs[t] = config
+	return nil
+}
+
+// refuse makes the type derived from t invalid with err, and returns err. A
+// type not derived yet fails with err when it is.
+func (reg *TypeRegistry) refuse(t reflect.Type, err error) error {
+	if object, ok := reg.objects[t]; ok {
+		object.err, object.derivedErr = err, err
+	} else if _, ok := reg.refused[t]; !ok {
+		reg.refused[t] = err
+	}
+	return err
+}
+
+// claimName returns the name of the type derived from t, which another Go
+// type must not have.
+func (reg *TypeRegistry) claimName(t reflect.Type, name string) (string, error) {
 	if name == "" {
 		name = t.Name()
 	}
 	if name == "" {
-		return &Object{err: fmt.Errorf("graphql: %v has no name; give it a named type or a Name in ObjectOfConfig", t)}
+		return "", fmt.Errorf("graphql: %v has no name; give it a named type or a Name in ObjectOfConfig", t)
 	}
-	if other, ok := reg.names[name]; ok {
-		return &Object{err: fmt.Errorf("graphql: %v and %v both derive a type named %s", other, t, name)}
+	if other, ok := reg.names[name]; ok && other != t {
+		return "", fmt.Errorf("graphql: %v and %v both derive a type named %s", other, t, name)
 	}
+	return name, nil
+}
+
+// object derives the object type of a struct type that reg has not derived
+// yet, with its configuration if it has one. It registers the type before
+// deriving its fields, so that a field of the same type refers to it.
+func (reg *TypeRegistry) object(t reflect.Type) *Object {
+	if err := reg.refused[t]; err != nil {
+		return invalidObject(err)
+	}
+	config := reg.configs[t]
+	name, err := reg.claimName(t, config.Name)
+	if err != nil {
+		return invalidObject(err)
+	}
+	fields := Fields{}
 	object := NewObject(ObjectConfig{
 		Name:        name,
 		Description: config.Description,
 		Interfaces:  config.Interfaces,
 		IsTypeOf:    config.IsTypeOf,
-		Fields:      Fields{},
+		Fields:      fields,
 		Metadata:    config.Metadata,
 	})
 	if object.err != nil {
-		return object
+		return invalidObject(object.err)
 	}
 	reg.objects[t] = object
 	reg.names[name] = t
-	reg.fill(object, t, config.Fields)
-	return object
-}
 
-// fill sets the fields of an object derived from t: the derived ones and the
-// given ones, which take the place of derived fields with their names.
-func (reg *TypeRegistry) fill(object *Object, t reflect.Type, given Fields) {
-	fields := object.typeConfig.Fields.(Fields)
-	clear(fields)
-	derived, err := reg.deriveFields(t, given)
+	derived, err := reg.deriveFields(t, config.Fields)
 	if err == nil {
 		for fieldName, field := range derived {
 			fields[fieldName] = field
 		}
-		for fieldName, field := range given {
+		for fieldName, field := range config.Fields {
 			fields[fieldName] = field
 		}
 		if len(fields) == 0 {
 			err = fmt.Errorf("graphql: %v has no field to derive", t)
 		}
 	}
-	object.err, object.derivedErr = err, err
+	if err != nil {
+		object.err, object.derivedErr = err, err
+	}
+	return object
 }
 
 // structField is an exported field of a struct type or of the structs it
@@ -466,11 +526,9 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	case reflect.Struct:
 		object := reg.objects[t]
 		if object == nil {
-			object = reg.object(t, ObjectOfConfig{})
+			object = reg.object(t)
 		}
-		// An error in the fields of a registered object is left to NewSchema,
-		// since configuring the object with ObjectOf can still fix it.
-		if object.err != nil && reg.objects[t] != object {
+		if object.err != nil {
 			return nil, false, nil, object.err
 		}
 		return object, nullable, nil, nil

@@ -153,22 +153,41 @@ The other fields of `ObjectOfConfig` are those of `graphql.ObjectConfig`:
 `Name`, which defaults to the Go type's name, `Description`, `Interfaces`,
 `IsTypeOf` and `Metadata`.
 
-A type already derived as the field of another one, such as a `Post` when
-`User` has a `Posts []Post` field, is configured by calling `ObjectOf` for it
-afterwards, before the schema is built. The configuration applies to the same
-object, so types that refer to each other can all be configured. A type is
-configured once: a second configuration, one after `NewSchema` used the type,
-or one with a different `Name` makes the type invalid for good, so `NewSchema`
-rejects every type that uses it. `ObjectOf` without a configuration returns the
-derived type.
+## Configuring nested types
+
+A struct type that other types reach, such as `Post` when `User` has a
+`Posts []Post` field, is derived along with them, so its configuration has to
+be given first, with `graphql.ConfigureType`. The registry applies it whenever
+it derives the type, which is how types that refer to each other are all
+configured:
+
+```go
+reg := graphql.NewTypeRegistry()
+if err := graphql.ConfigureType[Post](reg, graphql.ObjectOfConfig{
+	Description: "A blog post.",
+	Fields: graphql.Fields{
+		"comments": &graphql.Field{Type: graphql.NewList(commentType), Resolve: resolveComments},
+	},
+}); err != nil {
+	log.Fatal(err)
+}
+userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{Description: "A registered user."})
+```
+
+A configuration given to `ObjectOf` is recorded the same way. A type is
+configured once, before it is derived: `ConfigureType` returns an error for a
+type already derived or configured, or for a name that is invalid or taken by
+another Go type, and the refused configuration also makes the type invalid,
+so that `graphql.NewSchema` rejects every type that uses it instead of using
+the type without its configuration. `ObjectOf` without a configuration returns
+the derived type.
 
 ## Errors
 
 A field that cannot be derived does not stop `ObjectOf`: the type it returns
 reports the error through `Error()`, and `graphql.NewSchema` rejects it, as it
-does a type built by hand with an invalid field. A nested type with such a
-field reports the error itself, when `graphql.NewSchema` reaches it, so that
-configuring it can still fix it:
+does a type built by hand with an invalid field. The error of a nested type
+is reported by the types that use it too:
 
 ```text
 graphql: field Data of main.User: no GraphQL type for map[string]string; leave it out with gql:"-" or give the field in ObjectOfConfig.Fields
