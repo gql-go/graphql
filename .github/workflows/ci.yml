@@ -65,6 +65,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The merge base with the base branch needs the history.
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version: stable
@@ -72,8 +75,10 @@ jobs:
         with:
           version: v2.15.0
           # Inherited code has known issues; only lines changed by the pull
-          # request are checked.
-          only-new-issues: true
+          # request are checked. The changes are computed on the merge ref
+          # that is linted, so that commits that reached the base branch after
+          # the pull request started do not shift them.
+          args: --new-from-merge-base=origin/${{ github.base_ref }}
 
   api:
     name: API compatibility

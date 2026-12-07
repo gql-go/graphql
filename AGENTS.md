@@ -149,7 +149,8 @@ CI also runs:
 - [`golangci-lint`](https://golangci-lint.run/) with the configuration in
   `.golangci.yml`. Only issues on lines changed by the pull request fail the
   build; warnings in inherited code are left for dedicated clean-up pull
-  requests. Run it locally with `golangci-lint run`.
+  requests. Run it locally as CI does, with
+  `golangci-lint run --new-from-merge-base=origin/master`.
 - [`govulncheck`](https://go.dev/doc/tutorial/govulncheck) on every pull
   request and weekly: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`.
 - An exported API check against the base branch that fails if an exported
