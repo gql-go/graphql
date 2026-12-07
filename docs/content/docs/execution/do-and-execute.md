@@ -1,5 +1,6 @@
 ---
 title: Do and Execute
+description: "Run GraphQL requests in Go with graphql.Do, or parse and validate a document once and run it many times with graphql.Execute."
 weight: 1
 ---
 
@@ -135,7 +136,8 @@ variables and `Root` the root value.
 **`Execute` does not validate.** Validate the document before executing it, as
 `prepare` does. An invalid document is executed as far as possible, with
 results that depend on the error: a field that does not exist is left out of
-`data` without an error, and a required argument that is missing reaches the
+`data` without an error, as is a fragment on a type the schema does not have
+(`v0.14.0`), and a required argument that is missing reaches the
 resolver as `nil`, so `p.Args["id"].(string)` panics and the field fails with
 `interface conversion: interface {} is nil, not string`.
 

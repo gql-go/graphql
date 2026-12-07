@@ -189,6 +189,11 @@ how to use the library and link there instead of repeating signatures.
 - A change that adds or alters behaviour updates the guides in the same pull
   request. A feature added after `v0.9.0` is marked with the version that
   introduced it.
+- Features are documented in the guide of their topic, not in a list of
+  changes. A fix goes into the "Changes that may need action" section of the
+  migration guide only when code that worked before can observe it, or when it
+  is a security fix that changes a default; other fixes are described in their
+  pull request, which the release notes link.
 - Preview with `hugo server` from `docs/` (Hugo extended, the version in
   `.github/workflows/docs.yml`, and Go). The build fails on warnings and on
   broken `ref` and `relref` links; plain Markdown links are not checked, so
@@ -249,8 +254,9 @@ the tests again.
 
 ## Versions and tags
 
-- Releases follow [semantic versioning](https://semver.org/) within `v0`: a new
-  feature is a minor release (`v0.10.0`), fixes only are a patch (`v0.9.1`).
+- Releases follow [semantic versioning](https://semver.org/) within `v0`: a
+  release that adds to the exported API is a minor release (`v0.10.0`), even
+  when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
 - Maintainers cut releases with the `Release` workflow (Actions, Run
   workflow, enter the version). It runs the tests, checks that the exported API
   has no incompatible change against `graphql-go/graphql` `v0.8.1` (ignoring the

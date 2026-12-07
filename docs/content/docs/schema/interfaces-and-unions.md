@@ -1,5 +1,6 @@
 ---
 title: Interfaces and unions
+description: "Define GraphQL interfaces and unions in Go, choose the object type of each value and query them with fragments."
 weight: 2
 ---
 
@@ -101,7 +102,12 @@ type. It asks, in this order:
 1. The abstract type's `ResolveType`, if it has one. `p.Value` is the value the
    resolver returned; `p.Context` and `p.Info` are also available.
 2. Otherwise, the `IsTypeOf` function of each possible object type, until one
-   returns `true`:
+   returns `true`. They are tried in the order of `Schema.PossibleTypes`: the
+   members of a union as listed in `Types`, and the implementations of an
+   interface sorted by name, followed by those added later with
+   `AppendType`. Introspection lists `possibleTypes` in the same order
+   (`v0.15.0`; before, the order of an interface's implementations could
+   change between runs):
 
    ```go
    bookType := graphql.NewObject(graphql.ObjectConfig{

@@ -1,5 +1,6 @@
 ---
 title: Subscriptions
+description: "Define GraphQL subscriptions in Go, run them with graphql.Subscribe and end the stream cleanly."
 weight: 6
 ---
 
@@ -147,8 +148,24 @@ ending the subscription of a client that falls behind, fit the same place.
 
 ## Ending a subscription
 
-Cancel the context to end a subscription, then keep reading until the channel is
-closed:
+Cancel the context to end a subscription. Once the context is done, the
+executor no longer waits for a reader to take a result: it stops sending,
+closes the result channel and returns, whether or not anything still reads it
+(`v0.14.0`). Two things qualify this:
+
+- Cancellation competes with incoming events in the executor's `select`. While
+  a reader is still reading, events that were already waiting can still be
+  executed and delivered after the cancellation; once nothing reads, a result
+  computed around the cancellation is dropped instead.
+- The executor waits for your `Subscribe` function to return before it can
+  close the channel. A `Subscribe` function that blocks should watch
+  `p.Context` and return when it is done.
+
+Before `v0.14.0`, the executor sent each result without watching the context:
+if nothing read the channel after the context was done, the goroutine that
+executes the subscription could block forever on a result it had already
+computed. Code that has to support those versions keeps reading until the
+channel is closed:
 
 ```go
 cancel()
@@ -156,21 +173,13 @@ for range results {
 }
 ```
 
-The executor sends each result without watching the context. If nothing reads
-the channel after the context is done, the goroutine that executes the
-subscription can block forever on a result it already computed
-([#57](https://github.com/gql-go/graphql/issues/57)). Reading until the channel
-is closed avoids it; the results it reads, computed from events that were
-already waiting, are discarded.
-
 ## Errors
 
 | Error | Result |
 |-------|--------|
 | Syntax, validation or variable error | One result with the error; the stream ends. |
 | `Subscribe` returns an error, or `nil, nil` | One result with the error, without location or path ([#149](https://github.com/gql-go/graphql/issues/149)); the stream ends. |
-| `Subscribe` panics with an `error` | One result with the error; the stream ends. |
-| `Subscribe` panics with any other value | The stream ends without a result ([#148](https://github.com/gql-go/graphql/issues/148)). |
+| `Subscribe` panics | One result with the error; the stream ends. |
 | The field has no `Subscribe` function | `the subscription function "name" is not defined`. |
 | A field fails while executing an event | That event's result has the error, as in a query; the stream goes on. |
 

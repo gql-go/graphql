@@ -1,5 +1,5 @@
 ---
-title: gql-go/graphql
+title: "gql-go/graphql: code-first GraphQL for Go"
 layout: hextra-home
 params:
   width: wide

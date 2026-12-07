@@ -502,7 +502,12 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 	}
 	// All-literal: coerce once. Pass nil variableValues — guaranteed
 	// no variable refs.
-	static := getArgumentValues(argDefs, argASTs, nil)
+	var static map[string]interface{}
+	if err := catchPanic(func() { static = getArgumentValues(argDefs, argASTs, nil) }); err != nil {
+		// A custom scalar panicked: coerce per request instead, where the
+		// panic becomes an error on the field.
+		return argPlan{hasVariables: true, fieldDefArgs: argDefs, argASTs: argASTs}
+	}
 	if len(static) == 0 {
 		static = nil
 	}
@@ -615,7 +620,7 @@ func planFragmentMatches(schema Schema, typeConditionAST *ast.Named, runtime *Ob
 		return true
 	}
 	conditionalType, err := typeFromAST(schema, typeConditionAST)
-	if err != nil {
+	if err != nil || conditionalType == nil {
 		return false
 	}
 	if conditionalType == runtime {
@@ -646,17 +651,19 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if plan == nil {
 		return &Result{Errors: gqlerrors.FormatErrors(errors.New("graphql: ExecutePlan: plan is nil"))}
 	}
-	ctx := p.Context
-	if ctx == nil {
-		ctx = context.Background()
+	// Match resolvers and Do: unset Context becomes Background before
+	// ExecutionDidStart so extension hooks never see a nil parent.
+	if p.Context == nil {
+		p.Context = context.Background()
 	}
+	ctx := p.Context
 
 	extErrs, executionFinishFn := handleExtensionsExecutionDidStart(&p)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
 	// Resolvers get the context returned by the extensions; the wait below
-	// watches the caller's context.
+	// watches the caller's context (or Background when none was given).
 	execCtx := p.Context
 	if execCtx == nil {
 		execCtx = ctx
@@ -780,7 +787,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	returnType = fp.returnType
 	resolveFn := fieldDef.Resolve
 	if resolveFn == nil {
-		resolveFn = DefaultResolveFn
+		resolveFn = eCtx.Schema.defaultResolveFn(parentType)
 	}
 
 	// Resolvers expect a non-nil Args map (the existing resolveField
@@ -823,6 +830,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// saves ~22% of allocs per resolved field on hot paths.
 	var resolveFieldFinishFn resolveFieldFinishFuncHandler
 	if len(eCtx.Schema.extensions) > 0 {
+		if eCtx.Schema.fieldContextScoped() {
+			// Restored after the sub-fields are completed, so that they see
+			// this field's context and the next field sees the parent's.
+			parentCtx := eCtx.Context
+			defer func() { eCtx.Context = parentCtx }()
+		}
 		var extErrs []gqlerrors.FormattedError
 		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, &info)
 		if len(extErrs) != 0 {
@@ -868,7 +881,19 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
+		// The thunk is completed after its field returns, so in scoped mode it
+		// carries the field's context for its sub-fields.
+		var fieldCtx context.Context
+		scoped := eCtx.Schema.fieldContextScoped()
+		if scoped {
+			fieldCtx = eCtx.Context
+		}
 		return func() interface{} {
+			if scoped {
+				parentCtx := eCtx.Context
+				eCtx.Context = fieldCtx
+				defer func() { eCtx.Context = parentCtx }()
+			}
 			return completePlannedThunkValueCatchingError(eCtx, returnType, fp, info, path, result)
 		}
 	}

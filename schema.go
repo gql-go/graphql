@@ -1,6 +1,11 @@
 package graphql
 
-import "sync/atomic"
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+)
 
 type SchemaConfig struct {
 	Query        *Object
@@ -22,6 +27,15 @@ type SchemaConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata
+
+	// FieldContext selects whether the context returned by an extension's
+	// ResolveFieldDidStart is kept for the fields resolved after it or
+	// applies to that field only. The default keeps it.
+	FieldContext FieldContextMode
+
+	// DefaultResolver configures how fields without a Resolve function are
+	// resolved. The default is DefaultResolveFn as it is.
+	DefaultResolver DefaultResolverConfig
 }
 
 type TypeMap map[string]Type
@@ -67,6 +81,10 @@ type schemaOptions struct {
 	serialization *SerializationConfig
 	coercion      *CoercionConfig
 	metadata      Metadata
+	fieldContext  FieldContextMode
+	// defaultResolver is a pointer because the config holds a function, which
+	// would make schemaOptions incomparable.
+	defaultResolver *DefaultResolverConfig
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -81,6 +99,10 @@ func (gq *Schema) coercionConfig() *CoercionConfig {
 		return nil
 	}
 	return gq.options.coercion
+}
+
+func (gq *Schema) fieldContextScoped() bool {
+	return gq.options != nil && gq.options.fieldContext == FieldContextScoped
 }
 
 // Metadata returns the metadata given in SchemaConfig.
@@ -147,7 +169,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		if ttype.Error() != nil {
 			return schema, ttype.Error()
 		}
-		if typeMap, err = typeMapReducer(&schema, typeMap, ttype); err != nil {
+		if typeMap, err = typeMapReducer(&schema, typeMap, ttype, nil); err != nil {
 			return schema, err
 		}
 	}
@@ -175,7 +197,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata}
+	options := schemaOptions{metadata: config.Metadata, fieldContext: config.FieldContext}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
@@ -183,6 +205,10 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if config.Serialization.Mode != SerializationLenient {
 		serialization := config.Serialization
 		options.serialization = &serialization
+	}
+	if config.DefaultResolver.EmbeddedFields || config.DefaultResolver.Resolve != nil {
+		defaultResolver := config.DefaultResolver
+		options.defaultResolver = &defaultResolver
 	}
 	if options != (schemaOptions{}) {
 		schema.options = &options
@@ -240,7 +266,8 @@ func (gq *Schema) replaceImplementations(impls map[string][]*Object) {
 // collectImplementations returns the object types of typeMap that implement
 // each interface, keyed by interface name, each type once. Types listed in
 // previous keep their order and come first, since default type resolution
-// picks the first type whose IsTypeOf matches.
+// picks the first type whose IsTypeOf matches; the others follow, sorted by
+// name.
 func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[string][]*Object {
 	current := map[string][]*Object{}
 	isCurrent := map[string]map[*Object]bool{}
@@ -260,6 +287,7 @@ func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[
 	}
 	impls := make(map[string][]*Object, len(current))
 	for name, objects := range current {
+		slices.SortStableFunc(objects, func(a, b *Object) int { return strings.Compare(a.Name(), b.Name()) })
 		listed := map[*Object]bool{}
 		ordered := make([]*Object, 0, len(objects))
 		for _, object := range previous[name] {
@@ -278,19 +306,54 @@ func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[
 	return impls
 }
 
+// ErrAppendTypeInProgress is returned by Schema.AppendType when it is called
+// while another AppendType is in progress on the same schema, as from the
+// fields thunk of a type being appended. Append the type from outside type
+// definitions instead. It is not a lock: AppendType is still not safe to call
+// from several goroutines at once, or while queries run.
+var ErrAppendTypeInProgress = errors.New("graphql: AppendType called while another AppendType is in progress on the same schema")
+
 //Edited. To check add Types at RunTime..
 //Append Runtime schema to typeMap
 func (gq *Schema) AppendType(objectType Type) error {
+	if gq.possibleTypes == nil {
+		gq.possibleTypes = &possibleTypeIndex{}
+	}
+	// A definition callback, such as a fields thunk, runs while its type is
+	// being appended; an AppendType from there would see a schema in the
+	// middle of a change.
+	index := gq.possibleTypes
+	if index.appending {
+		return ErrAppendTypeInProgress
+	}
+	// The flag is cleared on the index it was set on, which a callback cannot
+	// swap out, and it covers Error too, which a Type may implement.
+	index.appending = true
+	defer func() { index.appending = false }()
 	if objectType.Error() != nil {
 		return objectType.Error()
 	}
-	var err error
-	gq.typeMap, err = typeMapReducer(gq, gq.typeMap, objectType)
-	if err != nil {
-		return err
+	// After Error, which may have changed the schema value.
+	if gq.typeMap == nil {
+		gq.typeMap = TypeMap{}
 	}
-	//Now Add interface implementation..
-	return gq.AddImplementation()
+
+	// The types added to the type map are taken out again when the type is
+	// rejected, so that the schema is left as it was.
+	var added []string
+	_, err := typeMapReducer(gq, gq.typeMap, objectType, &added)
+	if err == nil {
+		//Now Add interface implementation..
+		err = gq.AddImplementation()
+	}
+	if err != nil {
+		// By the name each type was added under, which a definition callback
+		// may have changed since.
+		for _, name := range added {
+			delete(gq.typeMap, name)
+		}
+	}
+	return err
 }
 
 func (gq *Schema) QueryType() *Object {
@@ -357,6 +420,9 @@ func (gq *Schema) IsPossibleType(abstractType Abstract, possibleType *Object) bo
 // nothing writes to a published map, so concurrent executions can read it.
 type possibleTypeIndex struct {
 	names atomic.Pointer[map[string]possibleTypeEntry]
+	// appending tells that an AppendType is in progress on the schema. It
+	// lives here because this struct is what the copies of a schema share.
+	appending bool
 }
 
 // possibleTypeEntry records the abstract type it was built from, so that a
@@ -410,7 +476,10 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 }
 
 // map-reduce
-func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, error) {
+//
+// The names it adds to typeMap are also appended to added, when not nil, so
+// that the caller can take them out again.
+func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
 	if objectType == nil || objectType.Name() == "" {
 		return typeMap, nil
@@ -420,11 +489,11 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 	switch objectType := objectType.(type) {
 	case *List:
 		if objectType.OfType != nil {
-			return typeMapReducer(schema, typeMap, objectType.OfType)
+			return typeMapReducer(schema, typeMap, objectType.OfType, added)
 		}
 	case *NonNull:
 		if objectType.OfType != nil {
-			return typeMapReducer(schema, typeMap, objectType.OfType)
+			return typeMapReducer(schema, typeMap, objectType.OfType, added)
 		}
 	case *Object:
 		if objectType.err != nil {
@@ -439,6 +508,9 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 		return typeMap, err
 	}
 	typeMap[objectType.Name()] = objectType
+	if added != nil {
+		*added = append(*added, objectType.Name())
+	}
 
 	// second:
 	switch objectType := objectType.(type) {
@@ -451,7 +523,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 			if innerObjectType.err != nil {
 				return typeMap, innerObjectType.err
 			}
-			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType); err != nil {
+			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType, added); err != nil {
 				return typeMap, err
 			}
 		}
@@ -464,7 +536,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 			if innerObjectType.err != nil {
 				return typeMap, innerObjectType.err
 			}
-			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType); err != nil {
+			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType, added); err != nil {
 				return typeMap, err
 			}
 		}
@@ -478,12 +550,12 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 		}
 		for _, field := range fieldMap {
 			for _, arg := range field.Args {
-				typeMap, err = typeMapReducer(schema, typeMap, arg.Type)
+				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
 					return typeMap, err
 				}
 			}
-			typeMap, err = typeMapReducer(schema, typeMap, field.Type)
+			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
 			}
@@ -495,12 +567,12 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 		}
 		for _, field := range fieldMap {
 			for _, arg := range field.Args {
-				typeMap, err = typeMapReducer(schema, typeMap, arg.Type)
+				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
 					return typeMap, err
 				}
 			}
-			typeMap, err = typeMapReducer(schema, typeMap, field.Type)
+			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
 			}
@@ -511,7 +583,7 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type) (TypeMap, 
 			return typeMap, objectType.err
 		}
 		for _, field := range fieldMap {
-			typeMap, err = typeMapReducer(schema, typeMap, field.Type)
+			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
 			}

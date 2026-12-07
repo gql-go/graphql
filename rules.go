@@ -1807,7 +1807,11 @@ func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
 		}
 		return (len(messagesReduce) == 0), messagesReduce
 	case *Scalar:
-		if isNullish(ttype.ParseLiteral(valueAST)) {
+		var parsed interface{}
+		if err := catchPanic(func() { parsed = ttype.ParseLiteral(valueAST) }); err != nil {
+			return false, []string{fmt.Sprintf(`Expected type "%v", found %v; %v`, ttype.Name(), printer.Print(valueAST), err)}
+		}
+		if isNullish(parsed) {
 			return false, []string{fmt.Sprintf(`Expected type "%v", found %v.`, ttype.Name(), printer.Print(valueAST))}
 		}
 	case *Enum:

@@ -348,6 +348,23 @@ func isIterable(src interface{}) bool {
  * | Int / Float          | Number        |
  *
  */
+// catchPanic runs f and returns a panic in it as an error. Validation,
+// planning and normalization call custom scalars' ParseLiteral outside field
+// execution, which has no recover of its own.
+func catchPanic(f func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(error); ok {
+				err = e
+			} else {
+				err = fmt.Errorf("%v", r)
+			}
+		}
+	}()
+	f()
+	return nil
+}
+
 func valueFromAST(valueAST ast.Value, ttype Input, variables map[string]interface{}) interface{} {
 	if valueAST == nil {
 		return nil

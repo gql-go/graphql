@@ -1,5 +1,6 @@
 ---
 title: Default resolver
+description: "How the default GraphQL resolver reads field values from Go structs and maps, and the cases where it does not find what you expect."
 weight: 2
 ---
 
@@ -54,9 +55,9 @@ few consequences:
   declared before `Name string`, the GraphQL field `name` returns `Title`.
 - **Methods are not called.** A `Summary()` method does not resolve a `summary`
   field; write a resolver, or implement `FieldResolver`.
-- **Fields promoted from an embedded struct are not found.** With `Base`
-  embedded in `Book` and `ID` declared in `Base`, `id` is `null`. Promoted
-  fields are tracked in [#68](https://github.com/gql-go/graphql/issues/68).
+- **Fields promoted from an embedded struct are not found** by default. With
+  `Base` embedded in `Book` and `ID` declared in `Base`, `id` is `null`; see
+  [Embedded structs](#embedded-structs) for the option that finds them.
 - **An unexported field that matches is an error**, `reflect.Value.Interface:
   cannot return value obtained from unexported field or method`, even when an
   exported field further down would match by tag
@@ -70,6 +71,79 @@ for `Boolean`. So `Subtitle *string` gives the string, or `null` for a nil
 pointer. Other combinations are not converted: in the default lenient mode a
 `String` field given an `*int` returns the pointer's address, such as
 `"0x154fe0a3e580"`.
+
+## Embedded structs
+
+Models often embed a common struct, such as one with an ID and timestamps.
+The `DefaultResolver` option of the schema (`v0.15.0`) makes the default
+resolver find the fields such a struct promotes:
+
+```go
+type Base struct {
+	ID        string `json:"id"`
+	CreatedAt time.Time
+}
+
+type Book struct {
+	Base
+	Title string `json:"title"`
+}
+
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:           queryType,
+	DefaultResolver: graphql.DefaultResolverConfig{EmbeddedFields: true},
+})
+```
+
+With it, `id` and `createdAt` of a `Book` come from `Base`. The direct fields
+of the source are still checked first, as described in [Structs](#structs),
+so nothing that resolves without the option changes. When no direct field
+matches, the embedded structs are searched as Go promotes their fields:
+
+- The shallowest match wins: a field of `Book.Base` hides one with the same
+  name in a struct that `Base` embeds.
+- Two matches at the same depth, such as `ID` in two embedded structs, are
+  ambiguous, and the field is `null`.
+- An embedded struct whose `json` or `graphql` tag gives a name, such as
+  `` Base `json:"base"` ``, is a field with that name, as in `encoding/json`,
+  and its fields are not promoted; one tagged `-` is skipped. A tag with
+  options only, such as `json:",omitempty"`, gives no name, and the fields
+  are promoted.
+- An embedded pointer that is nil gives `null` for its fields.
+- Exported fields of an unexported embedded struct are promoted, as in Go.
+  A field with the tag `json:"-"` or `graphql:"-"` is not.
+- A promoted field holds a value like a direct one: a field of type
+  `func() (interface{}, error)` is called, as for a [concurrent resolver]({{< relref "concurrent-resolvers" >}}).
+
+The path to each field is cached per Go type and field name. The
+option applies to `graphql.DefaultResolveFn` during execution; called outside
+execution, on a `ResolveParams` without a schema, it looks at direct fields
+only.
+
+## Replacing the default resolver
+
+The same option can replace the default resolver for every field without
+`Resolve` (`v0.15.0`), for example to read values from a model that keeps them
+behind a method:
+
+```go
+DefaultResolver: graphql.DefaultResolverConfig{
+	EmbeddedFields: true,
+	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		if record, ok := p.Source.(*Record); ok {
+			return record.Get(p.Info.FieldName), nil
+		}
+		return graphql.DefaultResolveFn(p)
+	},
+},
+```
+
+It runs for every such field of the schema, concurrently, so it should be
+cheap and safe for concurrent use. Calling `graphql.DefaultResolveFn` for the
+cases it does not handle keeps the behaviour described on this page,
+`EmbeddedFields` included. A field with its own `Resolve` does not use it,
+and neither do the fields of the built-in introspection types, such as
+`__Type`, which keep the default resolver.
 
 ## Wrapper types
 

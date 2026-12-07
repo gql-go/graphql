@@ -24,10 +24,16 @@ func TestDo_DeeplyNestedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested := strings.Repeat("[", 20000) + "1" + strings.Repeat("]", 20000)
+	// Each query takes about 0.1s, and the quadratic version took minutes;
+	// the race detector makes it many times slower.
+	limit := 3 * time.Second
+	if raceEnabled {
+		limit = 30 * time.Second
+	}
 	for _, query := range []string{`{ g(v: ` + nested + `) }`, `{ h(v: ` + nested + `) }`, `{ g @skip(if: ` + nested + `) }`} {
 		start := time.Now()
 		r := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
-		if elapsed := time.Since(start); elapsed > 3*time.Second {
+		if elapsed := time.Since(start); elapsed > limit {
 			t.Errorf("%s...: took %v", query[:10], elapsed)
 		}
 		if len(r.Errors) != 1 {

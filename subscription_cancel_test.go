@@ -1,0 +1,149 @@
+package graphql_test
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
+)
+
+// subscriptionProducers counts the goroutines running ExecuteSubscription's
+// producer, without reading from any result channel.
+func subscriptionProducers() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	count := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "graphql.ExecuteSubscription.func") {
+			count++
+		}
+	}
+	return count
+}
+
+// waitForProducers waits until no more than want producers are running.
+func waitForProducers(t *testing.T, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for subscriptionProducers() > want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d subscription producers still running, want at most %d", subscriptionProducers(), want)
+		}
+		runtime.Gosched()
+	}
+}
+
+// A caller that cancels the context and stops reading must not leave the
+// producer blocked on a send, whichever result it was sending.
+func TestExecuteSubscription_CancelWithoutReading(t *testing.T) {
+	errBoom := errors.New("boom")
+	cases := []struct {
+		name      string
+		subscribe graphql.FieldResolveFn
+		query     string
+		// event, when set, is sent to the subscription's source channel
+		// before the context is canceled.
+		event bool
+		// noSubscriptionType leaves the schema without a subscription root.
+		noSubscriptionType bool
+		// spec turns on spec coercion; args are the request's variables.
+		spec bool
+		args map[string]interface{}
+	}{
+		{name: "subscribe error", subscribe: func(p graphql.ResolveParams) (interface{}, error) { return nil, errBoom }},
+		{name: "nil result", subscribe: func(p graphql.ResolveParams) (interface{}, error) { return nil, nil }},
+		{name: "single value", subscribe: func(p graphql.ResolveParams) (interface{}, error) { return "value", nil }},
+		{name: "panic", subscribe: func(p graphql.ResolveParams) (interface{}, error) { panic(errBoom) }},
+		{name: "unknown field", query: `subscription { missing }`},
+		{name: "event", event: true},
+		{name: "no subscription type", noSubscriptionType: true},
+		{
+			name:  "argument coercion error",
+			query: `subscription($v: String = "d") { required(req: $v) }`,
+			spec:  true,
+			args:  map[string]interface{}{"v": nil},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			source := make(chan interface{})
+			subscribe := c.subscribe
+			if subscribe == nil {
+				subscribe = func(p graphql.ResolveParams) (interface{}, error) { return source, nil }
+			}
+			config := graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{
+					Name:   "Query",
+					Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.String}},
+				}),
+				Subscription: graphql.NewObject(graphql.ObjectConfig{
+					Name: "Subscription",
+					Fields: graphql.Fields{
+						"events": &graphql.Field{
+							Type:      graphql.String,
+							Subscribe: subscribe,
+							Resolve:   func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
+						},
+						"required": &graphql.Field{
+							Type:      graphql.String,
+							Args:      graphql.FieldConfigArgument{"req": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
+							Subscribe: subscribe,
+						},
+					},
+				}),
+			}
+			if c.noSubscriptionType {
+				config.Subscription = nil
+			}
+			if c.spec {
+				config.Coercion = graphql.CoercionConfig{Mode: graphql.CoercionSpec}
+			}
+			schema, err := graphql.NewSchema(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			query := c.query
+			if query == "" {
+				query = `subscription { events }`
+			}
+			doc, err := parser.Parse(parser.ParseParams{Source: query})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			before := subscriptionProducers()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if !c.event {
+				// Canceled before the producer starts: its only send must
+				// not block, since nobody reads.
+				cancel()
+			}
+			results := graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: doc, Args: c.args, Context: ctx})
+			if c.event {
+				// The producer takes the event and blocks sending its result,
+				// since nobody reads; canceling must release it.
+				source <- "event"
+				cancel()
+			}
+			waitForProducers(t, before)
+
+			// The producer has returned, so the channel is closed.
+			if _, ok := <-results; ok {
+				t.Error("the result channel delivered a result after the producer returned")
+			}
+		})
+	}
+}

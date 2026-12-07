@@ -1,5 +1,6 @@
 ---
 title: Resolve functions
+description: "Write GraphQL resolve functions in Go: what a resolver receives about the field and what it returns."
 weight: 1
 ---
 
@@ -38,6 +39,132 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 	return authorNames[p.Source.(*Book).AuthorID], nil
 }
 ```
+
+## Typed arguments and sources
+
+`graphql.ArgsAs` and `graphql.SourceAs` (`v0.14.0`) replace the type
+assertions on `p.Args` and `p.Source` with a struct and an error:
+
+```go
+type BookArgs struct {
+	ID string `graphql:"id"`
+}
+
+func resolveBook(p graphql.ResolveParams) (interface{}, error) {
+	args, err := graphql.ArgsAs[BookArgs](p)
+	if err != nil {
+		return nil, err
+	}
+	book, ok := books[args.ID]
+	if !ok {
+		return nil, fmt.Errorf("no book with ID %s", args.ID)
+	}
+	return book, nil
+}
+
+func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
+	book, err := graphql.SourceAs[*Book](p)
+	if err != nil {
+		return nil, err
+	}
+	return authorNames[book.AuthorID], nil
+}
+```
+
+`ArgsAs` fills a struct from `p.Args`:
+
+- A field takes the argument named by its `graphql` tag, else by its `json`
+  tag, else the one that matches its name without regard to case, which are the
+  names the default resolver reads, so one struct can serve as input and as
+  output. A tag of `-` skips the field, and the fields of embedded structs
+  count as fields of the struct. A field without a tag whose name matches more
+  than one argument, such as `id` and `ID`, is an error; give it a tag.
+- An input object decodes into a nested struct, and a list into a slice.
+- A value is converted to the field's type when it fits: an `Int` argument
+  fills an `int64` or a `uint8`, a `String` or an enum value fills a named
+  string type. A number that overflows, or a value of another kind, is an
+  error that names the value, such as `graphql: cannot decode argument
+  "input.items[1].quantity": string does not fit int`.
+- A value that fits neither way is decoded through a method of the field's
+  type (`v0.15.0`): `Scan` of a `sql.Scanner`, as for `sql.NullString` or a
+  soft-delete timestamp, and then, for a string, `UnmarshalText` of an
+  `encoding.TextUnmarshaler`, as for a UUID or a `time.Time`. An error or a
+  panic of the method is a decode error that names the argument, such as
+  `graphql: cannot decode argument "count": string into sql.NullInt64: ...`.
+  `json.Unmarshaler` is not used. For a custom scalar, the value is what its
+  `ParseValue` returns for a variable and its `ParseLiteral` returns for a
+  literal, so both must fit the field by one of these rules.
+- An argument without a field is ignored. An argument that `p.Args` does not
+  hold, or holds as `nil`, leaves its field at the zero value: an omitted
+  argument with a `DefaultValue` fills the field with the default. Use a
+  pointer when `nil` should mean "no value", or `graphql.Optional[T]` to tell
+  `null` from omitted, as in
+  [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
+
+`SourceAs` returns `p.Source` as the type asked for, and an error instead of a
+panic when it is something else, `nil` or a nil pointer. It accepts a `*Book`
+where a `Book` is asked for, and the other way around.
+
+Both work on a `ResolveParams` built by hand, so resolvers that use them are
+tested like any other; see [Testing resolvers](#testing-resolvers).
+
+## Typed fields
+
+`graphql.TypedField` (`v0.14.0`) builds a field whose resolver receives the
+source and the arguments already typed, and returns a Go type instead of
+`interface{}`:
+
+```go
+"book": graphql.TypedField(graphql.TypedFieldConfig[any, BookArgs, *Book]{
+	Type: bookType,
+	Args: graphql.FieldConfigArgument{
+		"id": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
+	},
+	Resolve: func(p graphql.TypedParams[any, BookArgs]) (*Book, error) {
+		book, ok := books[p.Args.ID]
+		if !ok {
+			return nil, fmt.Errorf("no book with ID %s", p.Args.ID)
+		}
+		return book, nil
+	},
+}),
+
+"author": graphql.TypedField(graphql.TypedFieldConfig[*Book, graphql.NoArgs, string]{
+	Type: graphql.String,
+	Resolve: func(p graphql.TypedParams[*Book, graphql.NoArgs]) (string, error) {
+		return authorNames[p.Source.AuthorID], nil
+	},
+}),
+```
+
+The three type parameters are the Go type of the source, the struct for the
+arguments and the type the resolver returns. `any` accepts every source, as on
+a root field, and `graphql.NoArgs` is for a field without arguments.
+`TypedField` returns an ordinary `*graphql.Field`, so typed and untyped fields
+live in the same `graphql.Fields`, and a codebase can move one field at a time.
+
+`TypedParams` has `Source` and `Args` with those types, `Context` and `Info` as
+in `ResolveParams`, and the original `ResolveParams` in `Params`, for
+`p.Params.ArgumentState` or a helper that takes one. The source is read as by
+`SourceAs` and the arguments as by `ArgsAs`: a source of another type is a
+field error, not a panic. When the resolver returns an error, the field is
+`null`, whatever value it returns with it.
+
+The arguments struct is checked against `Args` when the schema is built.
+`graphql.NewSchema` returns an error when a field of the struct has no
+argument, which catches a misspelled tag, or has a type that can never hold
+the argument's value, in nested input objects and lists too:
+
+```text
+Query.book: field ID of main.BookArgs has type int, which cannot hold argument "id" of type ID!
+```
+
+An argument without a field in the struct is fine, and the value of a custom
+scalar is not checked, since the schema does not know its Go type. Neither is
+a field whose type has a `Scan` or `UnmarshalText` method, for a scalar or
+enum argument, since what the method accepts is only known when it runs. The type
+the resolver returns is checked by the compiler against the function only, not
+against the field's `Type`.
 
 ## ResolveInfo
 

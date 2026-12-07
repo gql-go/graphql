@@ -165,6 +165,42 @@ func TestLexer_SkipsWhiteSpace(t *testing.T) {
 	}
 }
 
+// Multibyte UTF-8 in a comment must not shift later token byte offsets (#164).
+func TestLexer_MultibyteCommentKeepsByteOffsets(t *testing.T) {
+	body := "{ #é\n foo }"
+	lex := Lex(&source.Source{Body: []byte(body)})
+
+	brace, err := lex(0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if brace.Kind != BRACE_L || brace.Start != 0 || brace.End != 1 {
+		t.Fatalf("unexpected '{': %+v", brace)
+	}
+
+	name, err := lex(0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// "foo" begins at byte 7: "{ #é\n " is 7 bytes (é is two UTF-8 bytes).
+	want := Token{Kind: NAME, Start: 7, End: 10, Value: "foo"}
+	if !reflect.DeepEqual(name, want) {
+		t.Fatalf("unexpected name token, expected: %+v, got: %+v, slice=%q",
+			want, name, body[name.Start:name.End])
+	}
+	if got := body[name.Start:name.End]; got != "foo" {
+		t.Fatalf("source slice with Loc: got %q, want %q", got, "foo")
+	}
+
+	closeBrace, err := lex(0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if closeBrace.Kind != BRACE_R || closeBrace.Start != 11 || closeBrace.End != 12 {
+		t.Fatalf("unexpected '}': %+v", closeBrace)
+	}
+}
+
 func TestLexer_ErrorsRespectWhitespace(t *testing.T) {
 	body := `
 

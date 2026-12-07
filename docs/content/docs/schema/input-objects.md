@@ -1,5 +1,6 @@
 ---
 title: Input objects
+description: "Define GraphQL input objects in Go and use them as arguments, with a mutation that adds a book as the example."
 weight: 4
 ---
 
@@ -80,9 +81,8 @@ the map. The specification keeps both as `null`. `p.ArgumentState("input",
 option keeps the `null` in the map (`v0.12.0`); see
 [Null and omitted arguments]({{< relref "objects-and-fields.md#null-and-omitted-arguments" >}}).
 
-Reading many fields from the map is tedious. A small helper can copy the map
-into a struct through JSON, which works as long as the struct's field types
-match the coerced values:
+Reading many fields from the map is tedious. `graphql.ArgsAs` (`v0.14.0`)
+decodes the arguments of a field into a struct, input objects included:
 
 ```go
 type AddBookInput struct {
@@ -92,18 +92,17 @@ type AddBookInput struct {
 	Tags   []string `json:"tags"`
 }
 
-func decode(arg interface{}, target interface{}) error {
-	data, err := json.Marshal(arg)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, target)
+type AddBookArgs struct {
+	Input AddBookInput `json:"input"`
 }
+
+args, err := graphql.ArgsAs[AddBookArgs](p)
 ```
 
-`Format` is an `int` type, so the enum value survives the round trip as a
-number. A built-in way to decode arguments into typed structs is on the roadmap
-([#37](https://github.com/gql-go/graphql/issues/37)).
+When the struct does not match the schema, the error names the value, such as
+`graphql: cannot decode argument "input.pages": string does not fit int`. The
+rules are in
+[Typed arguments and sources]({{< relref "../resolvers/resolve-functions#typed-arguments-and-sources" >}}).
 
 ## Literals and variables
 
@@ -214,16 +213,12 @@ type AddBookInput struct {
 	Tags   []string `json:"tags"`
 }
 
-var books []*Book
-
-// decode copies an input object argument into a Go struct through JSON.
-func decode(arg interface{}, target interface{}) error {
-	data, err := json.Marshal(arg)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, target)
+// AddBookArgs mirrors the arguments of the addBook field.
+type AddBookArgs struct {
+	Input AddBookInput `json:"input"`
 }
+
+var books []*Book
 
 func newSchema() (graphql.Schema, error) {
 	formatType := graphql.NewEnum(graphql.EnumConfig{
@@ -281,10 +276,11 @@ func newSchema() (graphql.Schema, error) {
 					"input": &graphql.ArgumentConfig{Type: graphql.NewNonNull(addBookInputType)},
 				},
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					var in AddBookInput
-					if err := decode(p.Args["input"], &in); err != nil {
+					args, err := graphql.ArgsAs[AddBookArgs](p)
+					if err != nil {
 						return nil, err
 					}
+					in := args.Input
 					book := &Book{
 						ID:     fmt.Sprint(len(books) + 1),
 						Title:  in.Title,

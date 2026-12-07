@@ -3,6 +3,7 @@
 # graphql
 
 [![CI](https://github.com/gql-go/graphql/actions/workflows/ci.yml/badge.svg)](https://github.com/gql-go/graphql/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/gql-go/graphql?sort=semver)](https://github.com/gql-go/graphql/releases/latest)
 [![Coverage](https://codecov.io/gh/gql-go/graphql/graph/badge.svg)](https://codecov.io/gh/gql-go/graphql)
 [![Go Reference](https://pkg.go.dev/badge/github.com/gql-go/graphql.svg)](https://pkg.go.dev/github.com/gql-go/graphql)
 
@@ -180,6 +181,12 @@ only then switch to strict. Custom scalars are not checked.
   an explicit `null` from an omitted argument, and the opt-in `Coercion` option
   to receive explicit `null` values in `Args` as the specification does (see
   [Null and omitted arguments](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#null-and-omitted-arguments)).
+- **Typed resolvers:** `TypedField` for a resolver that receives its source
+  and arguments with their Go types, checked against the schema by
+  `NewSchema`; `ArgsAs` and `SourceAs` for the same inside an ordinary
+  resolver, `Optional` fields that tell `null` from omitted, and `TypedEnum`
+  for an enum whose values share one Go type (see
+  [Typed fields](https://gql-go.github.io/graphql/docs/resolvers/resolve-functions/#typed-fields)).
 - **Extensions:** hooks around parsing, validation, execution and field
   resolution.
 - **Query plans:** `PlanQuery`, `ExecutePlan` and `PlanCache`, to reuse the
@@ -194,7 +201,7 @@ work on it. The [Roadmap project](https://github.com/orgs/gql-go/projects/1)
 shows what is free to pick up and what is in progress. Bugs are not listed here:
 they are issues with the
 [`bug` label](https://github.com/gql-go/graphql/issues?q=is%3Aissue+is%3Aopen+label%3Abug),
-fixed in patch releases.
+fixed in the next release.
 
 ### 1. Correctness
 
@@ -209,7 +216,7 @@ fixed in patch releases.
 - [ ] Coercion of variables and default values aligned with the current
       specification, including a single value passed to a list argument through
       a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
-- [ ] Enum serialization that recognizes a value of another Go type with the
+- [x] Enum serialization that recognizes a value of another Go type with the
       same underlying value, in report and strict modes. ([#88](https://github.com/gql-go/graphql/issues/88))
 - [ ] Mutation fields whose resolvers return a function run serially, in
       document order, as the specification requires. ([#102](https://github.com/gql-go/graphql/issues/102))
@@ -300,13 +307,13 @@ Divergences from the specification:
 
 - [x] `Result.ErrorsJoined`: the errors of a result as one `error`, for
       `errors.Is` and `errors.As`. ([#71](https://github.com/gql-go/graphql/issues/71))
-- [ ] Generic helpers: arguments decoded into a typed struct, typed sources,
+- [x] Generic helpers: arguments decoded into a typed struct, typed sources,
       enums bound to a Go type. ([#37](https://github.com/gql-go/graphql/issues/37))
 - [ ] Built-in `JSON` and `Int64` scalars, and a companion package with common
       ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - [ ] Optional package to derive object and input types from Go structs and
       their tags. ([#39](https://github.com/gql-go/graphql/issues/39))
-- [ ] An option for the default resolver to find fields promoted from embedded
+- [x] An option for the default resolver to find fields promoted from embedded
       structs. ([#68](https://github.com/gql-go/graphql/issues/68))
 - [ ] An option to serialize values that implement `encoding.TextMarshaler`
       through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))

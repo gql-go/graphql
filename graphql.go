@@ -34,6 +34,12 @@ type Params struct {
 }
 
 func Do(p Params) *Result {
+	// Match resolvers: when no context is given, extension hooks receive
+	// Background so context.WithValue in Init and later hooks is safe.
+	if p.Context == nil {
+		p.Context = context.Background()
+	}
+
 	source := source.NewSource(&source.Source{
 		Body: []byte(p.RequestString),
 		Name: "GraphQL request",
