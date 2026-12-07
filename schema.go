@@ -28,11 +28,6 @@ type SchemaConfig struct {
 	// introspection.
 	Metadata Metadata
 
-	// FieldContext selects whether the context returned by an extension's
-	// ResolveFieldDidStart is kept for the fields resolved after it or
-	// applies to that field only. The default keeps it.
-	FieldContext FieldContextMode
-
 	// DefaultResolver configures how fields without a Resolve function are
 	// resolved. The default is DefaultResolveFn as it is.
 	DefaultResolver DefaultResolverConfig
@@ -81,7 +76,6 @@ type schemaOptions struct {
 	serialization *SerializationConfig
 	coercion      *CoercionConfig
 	metadata      Metadata
-	fieldContext  FieldContextMode
 	// defaultResolver is a pointer because the config holds a function, which
 	// would make schemaOptions incomparable.
 	defaultResolver *DefaultResolverConfig
@@ -99,10 +93,6 @@ func (gq *Schema) coercionConfig() *CoercionConfig {
 		return nil
 	}
 	return gq.options.coercion
-}
-
-func (gq *Schema) fieldContextScoped() bool {
-	return gq.options != nil && gq.options.fieldContext == FieldContextScoped
 }
 
 // Metadata returns the metadata given in SchemaConfig.
@@ -197,7 +187,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata, fieldContext: config.FieldContext}
+	options := schemaOptions{metadata: config.Metadata}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
