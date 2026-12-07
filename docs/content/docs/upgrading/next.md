@@ -275,3 +275,17 @@ type Book struct {
 }
 ```
 
+## `BindFields` maps slices of every integer type to `[Int]`
+
+**Who is affected:** code that calls `BindFields` on a struct with a slice of
+`int16` or of an unsigned integer type, such as `[]uint` or `[]uint32`.
+
+**What changed:** such a slice becomes a `[Int]` field, as slices of `int`,
+`int8`, `int32` and `int64` already did. Before, `BindFields` panicked with
+`reflect: NumField of non-struct type`
+([#65](https://github.com/gql-go/graphql/issues/65)). Fields of those types
+that are not slices still map to `String`, as before.
+
+**How to adjust:** nothing; a value of an unsigned type above the 32-bit range
+of `Int` is `null`, as for any `Int`.
+
