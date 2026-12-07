@@ -2,6 +2,8 @@ package graphql
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"sync/atomic"
 )
 
@@ -264,7 +266,8 @@ func (gq *Schema) replaceImplementations(impls map[string][]*Object) {
 // collectImplementations returns the object types of typeMap that implement
 // each interface, keyed by interface name, each type once. Types listed in
 // previous keep their order and come first, since default type resolution
-// picks the first type whose IsTypeOf matches.
+// picks the first type whose IsTypeOf matches; the others follow, sorted by
+// name.
 func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[string][]*Object {
 	current := map[string][]*Object{}
 	isCurrent := map[string]map[*Object]bool{}
@@ -284,6 +287,7 @@ func collectImplementations(typeMap TypeMap, previous map[string][]*Object) map[
 	}
 	impls := make(map[string][]*Object, len(current))
 	for name, objects := range current {
+		slices.SortStableFunc(objects, func(a, b *Object) int { return strings.Compare(a.Name(), b.Name()) })
 		listed := map[*Object]bool{}
 		ordered := make([]*Object, 0, len(objects))
 		for _, object := range previous[name] {
