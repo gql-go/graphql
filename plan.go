@@ -830,12 +830,11 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// saves ~22% of allocs per resolved field on hot paths.
 	var resolveFieldFinishFn resolveFieldFinishFuncHandler
 	if len(eCtx.Schema.extensions) > 0 {
-		if eCtx.Schema.fieldContextScoped() {
-			// Restored after the sub-fields are completed, so that they see
-			// this field's context and the next field sees the parent's.
-			parentCtx := eCtx.Context
-			defer func() { eCtx.Context = parentCtx }()
-		}
+		// The context ResolveFieldDidStart returns applies to this field:
+		// restored after the sub-fields are completed, so that they see it
+		// and the next field starts from the parent's.
+		parentCtx := eCtx.Context
+		defer func() { eCtx.Context = parentCtx }()
 		var extErrs []gqlerrors.FormattedError
 		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, &info)
 		if len(extErrs) != 0 {
@@ -881,15 +880,15 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
-		// The thunk is completed after its field returns, so in scoped mode it
-		// carries the field's context for its sub-fields.
+		// The thunk is completed after its field returns, so it carries the
+		// field's context, which extensions may have set, for its sub-fields.
 		var fieldCtx context.Context
-		scoped := eCtx.Schema.fieldContextScoped()
-		if scoped {
+		withExtensions := len(eCtx.Schema.extensions) > 0
+		if withExtensions {
 			fieldCtx = eCtx.Context
 		}
 		return func() interface{} {
-			if scoped {
+			if withExtensions {
 				parentCtx := eCtx.Context
 				eCtx.Context = fieldCtx
 				defer func() { eCtx.Context = parentCtx }()

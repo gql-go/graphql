@@ -136,27 +136,14 @@ rely on the finish function to release what `ResolveFieldDidStart` acquired.
 
 ## Per-field context
 
-By default, the context returned by `ResolveFieldDidStart` is not scoped to its
-field: every field resolved after it starts from that context, siblings and
-other branches included, and the chain of contexts grows by one layer per field
-([#145](https://github.com/gql-go/graphql/issues/145)). Set
-`SchemaConfig.FieldContext` to `graphql.FieldContextScoped` (`v0.15.0`) to apply
-it to that field only:
-
-```go
-schema, err := graphql.NewSchema(graphql.SchemaConfig{
-	Query:        queryType,
-	Extensions:   []graphql.Extension{Tracing{}},
-	FieldContext: graphql.FieldContextScoped,
-})
-```
-
-In that mode the field's resolver, the `ResolveType` or `IsTypeOf` of its
-value and its sub-fields, including those of a concurrent resolver, receive
-that context, and the next field starts from its parent's. That makes it the
-place for a per-field span or deadline, with each field's span the child of its
-parent field's. Without the option, do not put per-field values in that
-context.
+The context returned by `ResolveFieldDidStart` applies to its field: the
+field's resolver, the `ResolveType` or `IsTypeOf` of its value and its
+sub-fields, including those of a concurrent resolver, receive it, and the next
+field starts from its parent's context. That makes it the place for a per-field
+span or deadline, with each field's span the child of its parent field's
+(`v0.15.0`; before, every field resolved after it started from that context,
+siblings included; see
+[Upgrading]({{< relref "../upgrading/next#the-context-returned-by-resolvefielddidstart-applies-to-its-field" >}})).
 
 ## Hook failures
 

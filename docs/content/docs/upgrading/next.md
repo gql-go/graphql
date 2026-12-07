@@ -141,3 +141,30 @@ for _, arg := range schema.QueryType().Fields()["books"].Args {
 	}
 }
 ```
+
+## The context returned by `ResolveFieldDidStart` applies to its field
+
+**Who is affected:** extensions whose `ResolveFieldDidStart` returns a context
+with values, such as a span, a deadline or request data, and code that reads
+those values in other fields.
+
+**What changed:** the context applies to the field it was returned for: its
+resolver, the type resolution of its value and its sub-fields. The next field
+starts from its parent's context. Before, it was stored for the rest of the
+execution, so every field resolved after it, siblings and other branches
+included, saw the values added for earlier fields, a per-field span became the
+parent of the next field's, and the chain of contexts grew by one layer per
+resolved field ([#145](https://github.com/gql-go/graphql/issues/145)).
+
+**How to adjust:** a value that every field should see belongs in the context
+returned by `ExecutionDidStart`, which all fields receive:
+
+```go
+func (Tracing) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	return context.WithValue(ctx, requestKey{}, newRequestData()), func(*graphql.Result) {}
+}
+```
+
+To share data between fields, keep it in a structure created there and read it
+from each field, as the trace in the
+[Extensions guide]({{< relref "../execution/extensions" >}}) does.
