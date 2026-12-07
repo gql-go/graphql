@@ -37,7 +37,8 @@ An input object type is named after its Go type with an `Input` suffix, so the
 object type and the input object type of one struct do not clash: `Address`
 gives the object type `Address` and the input object type `AddressInput`. A Go
 type whose name already ends in `Input`, such as `UpdateUserInput`, keeps its
-name.
+name, so deriving both its object type and its input object type in one
+registry is a name clash; give one of them a `Name`.
 
 ## Required and optional fields
 
@@ -50,12 +51,13 @@ optional:
 | a pointer, a slice, `sql.NullString` and the like | optional |
 | `graphql.Optional[T]` | optional, and the resolver can tell a field left out from an explicit `null` |
 
-The `nonnull` and `nullable` options of the `gql` tag override this. Input
-fields and arguments cannot be deprecated, so the `deprecated:` option applies
-to object types only. A Go array has no GraphQL input type, since a list has
-no length; use a slice. An input object that reaches itself through non-null
+The `nonnull` and `nullable` options of the `gql` tag override this. `InputOf`
+and `ArgsOf` do not apply the `deprecated:` option, which applies to object
+types only. A Go array has no GraphQL input type, since a list has no length;
+use a slice. An input object that reaches itself through singular non-null
 fields only, such as ``Next *Node `gql:"nonnull"` ``, is an error, since no
-value could fill it. The fields of an unexported embedded pointer, which
+value could fill it; a list, such as `children: [NodeInput!]!`, ends with an
+empty one, so a recursive list is valid. The fields of an unexported embedded pointer, which
 `ArgsAs` cannot allocate, are left out of inputs.
 
 ## One struct, two roles
@@ -135,7 +137,7 @@ newUserInput := graphql.InputOf[User](reg, graphql.InputOfConfig{
 	Fields: graphql.InputObjectConfigFieldMap{
 		"role": &graphql.InputObjectFieldConfig{Type: graphql.String, DefaultValue: "reader"},
 	},
-	Omit: []string{"nickname"},
+	Omit: []string{"password"},
 })
 ```
 

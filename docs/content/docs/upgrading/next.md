@@ -42,8 +42,17 @@ they are in `ObjectOf`. The direct fields of the source are still matched
 first by the default resolver, by the rules it always had.
 
 **How to adjust:** nothing, unless a struct relied on a deeper field that a
-shallower one hides; then give it a name of its own, or resolve the field
-with a resolver of its own.
+shallower one hides. Fields are selected by Go name before their tags are
+read, so changing a tag does not bring the deeper field back; rename one of
+the Go fields and keep its GraphQL name with a tag, or decode into a struct
+of its own, and resolve an output field with a resolver of its own:
+
+```go
+type Args struct {
+	Base             // has Name `json:"inner"`
+	OuterName string `json:"outer"` // was Name, which hid Base.Name
+}
+```
 
 ## `ArgsAs` and the default resolver read the `gql` tag
 
@@ -76,8 +85,11 @@ its name deeper down and makes those at its depth ambiguous, as for
 `ObjectOf`.
 
 **How to adjust:** nothing, unless a field's `gql` name differs from its
-`graphql` or `json` name on purpose; then remove the `name:` option, or align
-the names, so that no two fields of a struct share a name. A field left out of
+`graphql` or `json` name on purpose, or equals the name of another field,
+including the Go name of a field without tags: with `Alternate` tagged
+`gql:"name:id"` declared before an untagged `ID`, `id` resolves to
+`Alternate`. Remove the `name:` option, or align the names, so that no two
+fields of a struct share a name. A field left out of
 object types that a schema still declares by hand gets its value from a
 resolver of its own:
 

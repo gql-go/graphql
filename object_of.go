@@ -300,6 +300,10 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 // withFields tells whether the configuration gives or omits fields.
 func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, record func()) error {
 	if err := reg.refused[k]; err != nil {
+		if withFields {
+			// The types that read k directly cannot get these fields either.
+			return reg.refuseWithReaders(k, err)
+		}
 		return err
 	}
 	_, scalar := nullType(k.t)
@@ -314,6 +318,9 @@ func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, reco
 		refusal = fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", k, derivedName)
 	case scalar:
 		refusal = fmt.Errorf("graphql: %v maps to a scalar, not to %s; give the fields that use it in %s.Fields", k, k.kind(), k.configName())
+	case isOptionalType(k.t):
+		// A field of an Optional maps to the type of its value.
+		refusal = fmt.Errorf("graphql: %v maps to the type of its value; configure that type instead", k)
 	case len(reg.readers[k]) > 0 && withFields:
 		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", k, reg.readers[k][0])
 	case k.input && reg.argsDerived[k.t] && withFields:
@@ -504,9 +511,21 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 		}
 		omitted[name] = true
 	}
+	if k.input {
+		// ArgsAs matches a field without a name in a tag by its Go name in any
+		// case, and it decodes every field, whatever the configuration omits
+		// or gives, so it could not tell such names apart.
+		for i, f := range structFields {
+			for _, other := range structFields[:i] {
+				if f.name != other.name && strings.EqualFold(f.name, other.name) &&
+					(!hasOwnName(f.field, f.options) || !hasOwnName(other.field, other.options)) {
+					return nil, fmt.Errorf("graphql: fields %s and %s of %v have the names %s and %s, which differ only in case; give them distinct names in a tag", other.field.Name, f.field.Name, k.t, other.name, f.name)
+				}
+			}
+		}
+	}
 	var selected []structField
 	goNames := map[string]string{}
-	named := map[string]bool{}
 	for _, f := range structFields {
 		if given(f.name) || omitted[f.name] {
 			continue
@@ -519,16 +538,6 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 		}
 		if other, ok := goNames[f.name]; ok {
 			return nil, fmt.Errorf("graphql: fields %s and %s of %v both have the GraphQL name %s", other, f.field.Name, k.t, f.name)
-		}
-		if k.input {
-			// ArgsAs matches a field without a name in a tag by its Go name in
-			// any case, so it could not tell such names apart.
-			for name, other := range goNames {
-				if strings.EqualFold(name, f.name) && (!hasOwnName(f.field, f.options) || !named[name]) {
-					return nil, fmt.Errorf("graphql: fields %s and %s of %v have the names %s and %s, which differ only in case; give them distinct names in a tag", other, f.field.Name, k.t, name, f.name)
-				}
-			}
-			named[f.name] = hasOwnName(f.field, f.options)
 		}
 		goNames[f.name] = f.field.Name
 		if f.throughPointer && !f.options.nonNull {
@@ -702,7 +711,11 @@ func hasOwnName(field reflect.StructField, options gqlTag) bool {
 // tag, else in its graphql or json tag, else its Go name in lower camel case.
 // A tag of "-" is not a name.
 func derivedName(field reflect.StructField, options gqlTag) string {
-	for _, name := range []string{options.name, tagName(field, "graphql"), tagName(field, "json")} {
+	if options.name != "" {
+		// Validated as any name: gql:"name:-" is an error, not a way out.
+		return options.name
+	}
+	for _, name := range []string{tagName(field, "graphql"), tagName(field, "json")} {
 		if name != "" && name != "-" {
 			return name
 		}

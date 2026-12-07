@@ -833,7 +833,9 @@ func TestPromotion_SameRules(t *testing.T) {
 			return graphql.ObjectOf[sameNamedEmbedded](reg, graphql.ObjectOfConfig{Omit: []string{"base"}})
 		},
 			func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
-				graphql.ConfigureType[sameNamedEmbedded](reg, graphql.InputOfConfig{Omit: []string{"base"}})
+				if err := graphql.ConfigureType[sameNamedEmbedded](reg, graphql.InputOfConfig{Omit: []string{"base"}}); err != nil {
+					t.Fatal(err)
+				}
 				return graphql.ArgsOf[sameNamedEmbedded](reg)
 			},
 			func(args map[string]interface{}) (interface{}, error) {
@@ -848,7 +850,11 @@ func TestPromotion_SameRules(t *testing.T) {
 			if _, ok := ofFields(t, tt.object(reg))[tt.field]; ok != (tt.want != nil) {
 				t.Errorf("ObjectOf has %s: %v", tt.field, ok)
 			}
-			if _, ok := tt.args(reg)[tt.field]; ok != (tt.want != nil) {
+			args := tt.args(reg)
+			if args["invalid"] != nil || args["name"] == nil {
+				t.Fatalf("ArgsOf: %v", args)
+			}
+			if _, ok := args[tt.field]; ok != (tt.want != nil) {
 				t.Errorf("ArgsOf has %s: %v", tt.field, ok)
 			}
 			decoded, err := tt.decode(map[string]interface{}{tt.field: "sent", "name": "n"})
@@ -868,6 +874,9 @@ func TestPromotion_SameRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x { " + tt.field + " } }"})
+			if len(result.Errors) > 0 {
+				t.Fatalf("default resolver: %v", result.Errors)
+			}
 			if got := result.Data.(map[string]interface{})["x"].(map[string]interface{})[tt.field]; got != tt.want {
 				t.Errorf("default resolver: got %v, want %v", got, tt.want)
 			}
@@ -996,5 +1005,48 @@ func TestPromotion_Diamond(t *testing.T) {
 	fields := ofFields(t, graphql.ObjectOf[inDiamond](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}))
 	if len(fields) != 1 || fields["name"] == nil {
 		t.Errorf("fields %v", fields)
+	}
+}
+
+// Configurations that could not apply are refused, and so is a gql name of
+// "-".
+func TestConfigureType_MoreRefusals(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[graphql.Optional[int]](reg, graphql.ObjectOfConfig{Description: "An int."}); err == nil ||
+		!strings.Contains(err.Error(), "maps to the type of its value; configure that type instead") {
+		t.Errorf("Optional: %v", err)
+	}
+	type dashName struct {
+		X string `gql:"name:-"`
+	}
+	if err := graphql.ObjectOf[dashName](reg, graphql.ObjectOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "Names must match") {
+		t.Errorf("gql name of -: %v", err)
+	}
+
+	// A refused configuration of an embedded struct, retried with fields,
+	// also invalidates the types its fields were promoted into.
+	reg = graphql.NewTypeRegistry()
+	account := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{})
+	graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Name: "1bad"})
+	if err := account.Error(); err != nil {
+		t.Fatalf("a refused name only: %v", err)
+	}
+	if err := graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Omit: []string{"id"}}); err == nil {
+		t.Fatal("the retry must be refused")
+	}
+	if err := account.Error(); err == nil || !strings.Contains(err.Error(), "Names must match") {
+		t.Errorf("the embedding type after a retry with fields: %v", err)
+	}
+
+	// ArgsAs decodes every field, so names that differ only in case are an
+	// error even when the configuration omits one of them.
+	type caseOmitted struct {
+		UserID int `json:"userID"`
+		UserId int
+	}
+	reg = graphql.NewTypeRegistry()
+	graphql.ConfigureType[caseOmitted](reg, graphql.InputOfConfig{Omit: []string{"userID"}})
+	if arg := graphql.ArgsOf[caseOmitted](reg)["invalid"]; arg == nil {
+		t.Error("the arguments must be invalid")
 	}
 }

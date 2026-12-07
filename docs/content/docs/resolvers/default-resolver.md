@@ -100,18 +100,24 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 With it, `id` and `createdAt` of a `Book` come from `Base`. The direct fields
 of the source are still checked first, as described in [Structs](#structs),
 so nothing that resolves without the option changes. When no direct field
-matches, the promoted fields are those that
+matches, the promoted fields are selected as
 [`ObjectOf`]({{< relref "../schema/objects-from-structs#nested-recursive-and-embedded-structs" >}})
-would publish for the source's type, selected by their Go names as Go selects
-them, so a struct resolves the same fields with the option as derived types,
-`ArgsOf` and `ArgsAs` do (`v0.15.0`):
+selects them for the source's type, by their Go names as Go selects them; the
+same selection serves `InputOf`, `ArgsOf` and `ArgsAs` (`v0.15.0`). Each then
+publishes what its role keeps: a field tagged `gql:"nooutput"` is left out
+here and stays in inputs. Among the selected fields, a GraphQL field's name is
+matched by Go name, `json`, `graphql` or `gql` name, as for direct fields, so
+a field declared by hand can also resolve by a `json` name that `ObjectOf`
+would not publish:
 
 - The shallowest field wins: a field of `Book.Base` hides one with the same
   Go name in a struct that `Base` embeds.
 - Two fields with one Go name at the same depth, such as `ID` in two embedded
   structs, hide each other, and the field is `null`.
 - A field left out by its tags, with `json:"-"`, `graphql:"-"` or a `gql`
-  option, still hides the fields with its Go name deeper down.
+  option, is not read, but still hides the fields with its Go name deeper down
+  and takes part in ambiguity; the same holds for the fields of an embedded
+  struct left out with such a tag.
 - An embedded struct whose `json` or `graphql` tag, or the `name:` option of
   its `gql` tag, gives a name, such as
   `` Base `json:"base"` ``, is a field with that name, as in `encoding/json`,
