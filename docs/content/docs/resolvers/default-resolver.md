@@ -34,7 +34,9 @@ A default resolver that reports a missing field as an error is on the roadmap
 
 A struct field matches when its name equals the GraphQL field's name ignoring
 case, or when its `json` or `graphql` tag gives exactly that name (the part
-before the first comma, so `json:"publisher,omitempty"` gives `publisher`):
+before the first comma, so `json:"publisher,omitempty"` gives `publisher`), or
+the `name:` option of its `gql` tag does (`v0.15.0`), as in
+`gql:"name:publisher"`; a `gql` tag in another format is ignored:
 
 ```go
 type Book struct {
@@ -96,20 +98,38 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 With it, `id` and `createdAt` of a `Book` come from `Base`. The direct fields
 of the source are still checked first, as described in [Structs](#structs),
 so nothing that resolves without the option changes. When no direct field
-matches, the embedded structs are searched as Go promotes their fields:
+matches, the promoted fields are selected as
+[`ObjectOf`]({{< relref "../schema/objects-from-structs#nested-recursive-and-embedded-structs" >}})
+selects them for the source's type, by their Go names as Go selects them; the
+same selection serves `InputOf`, `ArgsOf` and `ArgsAs` (`v0.15.0`). Each then
+publishes what its role keeps: a field tagged `gql:"nooutput"` is left out
+here and stays in inputs. Among the selected fields, a GraphQL field's name is
+matched by Go name, `json`, `graphql` or `gql` name, as for direct fields, so
+a field declared by hand can also resolve by a `json` name that `ObjectOf`
+would not publish:
 
-- The shallowest match wins: a field of `Book.Base` hides one with the same
-  name in a struct that `Base` embeds.
-- Two matches at the same depth, such as `ID` in two embedded structs, are
-  ambiguous, and the field is `null`.
-- An embedded struct whose `json` or `graphql` tag gives a name, such as
+- The shallowest field wins: a field of `Book.Base` hides one with the same
+  Go name in a struct that `Base` embeds.
+- Two fields with one Go name at the same depth, such as `ID` in two embedded
+  structs, hide each other, and the field is `null`.
+- A field left out by its tags, with `json:"-"`, `graphql:"-"` or a `gql`
+  option, is not read, but still hides the fields with its Go name deeper down
+  and takes part in ambiguity; the same holds for the fields of an embedded
+  struct left out with such a tag.
+- An embedded struct whose `json` or `graphql` tag, or the `name:` option of
+  its `gql` tag, gives a name, such as
   `` Base `json:"base"` ``, is a field with that name, as in `encoding/json`,
-  and its fields are not promoted; one tagged `-` is skipped. A tag with
-  options only, such as `json:",omitempty"`, gives no name, and the fields
-  are promoted.
+  and its fields are not promoted, but still hide those with their Go names;
+  one tagged `-` is skipped. A tag with options only, such as
+  `json:",omitempty"`, gives no name, and the fields are promoted.
+- When two promoted fields have different Go names but both match the
+  GraphQL field's name, such as `Title` tagged `json:"label"` and `Label`, the
+  field is `null`.
 - An embedded pointer that is nil gives `null` for its fields.
 - Exported fields of an unexported embedded struct are promoted, as in Go.
-  A field with the tag `json:"-"` or `graphql:"-"` is not.
+  A field with the tag `graphql:"-"`, or `json:"-"` without a name in a
+  `graphql` tag, is not, unless its `gql` tag has the `noinput` option, which
+  keeps it in object types only.
 - A promoted field holds a value like a direct one: a field of type
   `func() (interface{}, error)` is called, as for a [concurrent resolver]({{< relref "concurrent-resolvers" >}}).
 

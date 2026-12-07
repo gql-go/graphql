@@ -42,8 +42,9 @@ A field's GraphQL name is, in this order:
    `URLPath` is `urlPath`.
 
 A field tagged `gql:"-"`, `graphql:"-"` or `json:"-"` is left out, so a
-password hidden from JSON is hidden from GraphQL too. Unexported fields are
-left out.
+password hidden from JSON is hidden from GraphQL too, unless its `graphql` tag
+gives it a name: `` Token string `graphql:"token" json:"-"` `` is hidden from
+JSON only. Unexported fields are left out.
 
 Two fields with one GraphQL name, such as `Name` and a `Title` tagged
 `json:"name"`, make the type invalid; rename or leave out one of them.
@@ -68,6 +69,8 @@ type User struct {
 | `deprecated:R` | Marks the field deprecated with that reason. |
 | `nonnull` | Makes the field non-null. |
 | `nullable` | Makes the field nullable. |
+| `noinput` | Leaves the field out of [input object types and arguments]({{< relref "inputs-from-structs#one-struct-two-roles" >}}). |
+| `nooutput` | Leaves the field out of object types. |
 | `-` | Leaves the field out. |
 
 A description can contain commas and colons, but not a semicolon. An unknown
@@ -150,9 +153,14 @@ userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
 })
 ```
 
+`ObjectOfConfig.Omit` lists the GraphQL names of derived fields to leave
+out; a name the type does not derive, or that `Fields` also gives, is an error.
 The other fields of `ObjectOfConfig` are those of `graphql.ObjectConfig`:
 `Name`, which defaults to the Go type's name, `Description`, `Interfaces`,
 `IsTypeOf` and `Metadata`.
+
+The same struct can also be an input object type and the arguments of a
+field; see [Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
 
 ## Configuring nested types
 
@@ -202,8 +210,10 @@ userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
 })
 ```
 
-For the same reason, configuring the fields of an embedded struct after a type
-that embeds it was derived is refused, and makes that type invalid.
+The same holds for a field that the configuration of the embedded struct
+omits: the embedding type omits it too, or gives it. For the same reason,
+configuring the fields of an embedded struct after a type that embeds it was
+derived is refused, and makes that type invalid.
 
 ## Errors
 
