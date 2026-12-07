@@ -130,5 +130,14 @@ This gives the value the type maps the literal to, which is the configured
 default only when serialization can be reversed: an enum default configured by
 its name, `"BLUE"`, parses to its internal value, `2`, and a scalar that
 upper-cases strings cannot give back the lowercase original. When you need the
-configured value itself, read `DefaultValue` from the schema in Go, as
-`schema.QueryType().Fields()["books"].Args`, instead of from introspection.
+configured value itself, read the argument's `DefaultValue` from the schema in
+Go instead of from introspection:
+
+```go
+for _, arg := range schema.QueryType().Fields()["books"].Args {
+	if arg.Name() == "color" {
+		configured := arg.DefaultValue // "BLUE", as given in ArgumentConfig
+		_ = configured
+	}
+}
+```
