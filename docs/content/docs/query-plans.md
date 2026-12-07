@@ -81,10 +81,6 @@ Things to know:
   `graphql.SpecifiedRules`. To add [rules of your own]({{< relref "validation#adding-rules" >}}),
   validate and plan yourself, and keep the plans as described in
   [Plans you keep](#plans-you-keep).
-- **Pass the schema in `ExecuteParams`.** `ExecutePlan` executes against the
-  schema of the plan, but takes the extensions' `ExecutionDidStart` and
-  `GetResult` from `ExecuteParams.Schema`; without it, those hooks do not run
-  ([#157](https://github.com/gql-go/graphql/issues/157)).
 - **Extensions.** As with `graphql.Execute`, the `Init`, parse and validation
   hooks of [extensions]({{< relref "execution/extensions" >}}) do not run.
 - **A nil cache works**: `Get` on a nil `*PlanCache` parses, validates and plans
@@ -168,7 +164,10 @@ result := graphql.ExecutePlan(plan, graphql.ExecuteParams{
 ```
 
 A plan belongs to the schema it was built with, and executes against that
-schema whatever `ExecuteParams.Schema` holds. `PlanQuery` returns an error for
+schema, with its extensions, whatever `ExecuteParams.Schema` holds (`v0.15.0`;
+before, the extensions' `ExecutionDidStart`, `ExecutionFinishFunc` and
+`GetResult` came from `ExecuteParams.Schema`, so they did not run without
+it). `PlanQuery` returns an error for
 problems with the document as a whole, such as an unknown operation name; a
 document that was not validated can still produce a plan, which then executes
 what it can.
