@@ -32,6 +32,10 @@ type SchemaConfig struct {
 	// ResolveFieldDidStart is kept for the fields resolved after it or
 	// applies to that field only. The default keeps it.
 	FieldContext FieldContextMode
+
+	// DefaultResolver configures how fields without a Resolve function are
+	// resolved. The default is DefaultResolveFn as it is.
+	DefaultResolver DefaultResolverConfig
 }
 
 type TypeMap map[string]Type
@@ -78,6 +82,9 @@ type schemaOptions struct {
 	coercion      *CoercionConfig
 	metadata      Metadata
 	fieldContext  FieldContextMode
+	// defaultResolver is a pointer because the config holds a function, which
+	// would make schemaOptions incomparable.
+	defaultResolver *DefaultResolverConfig
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -198,6 +205,10 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if config.Serialization.Mode != SerializationLenient {
 		serialization := config.Serialization
 		options.serialization = &serialization
+	}
+	if config.DefaultResolver.EmbeddedFields || config.DefaultResolver.Resolve != nil {
+		defaultResolver := config.DefaultResolver
+		options.defaultResolver = &defaultResolver
 	}
 	if options != (schemaOptions{}) {
 		schema.options = &options

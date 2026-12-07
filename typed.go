@@ -1,6 +1,8 @@
 package graphql
 
 import (
+	"database/sql"
+	"encoding"
 	"fmt"
 	"reflect"
 	"slices"
@@ -245,7 +247,34 @@ func (d *argDecoder) enter(t reflect.Type) bool {
 }
 
 func (d *argDecoder) doesNotFit(value interface{}, t reflect.Type) error {
-	return fmt.Errorf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)
+	return notFitError{fmt.Sprintf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)}
+}
+
+// notFitError is a value whose shape does not fit its field, as opposed to
+// one that a Scan or UnmarshalText method rejected.
+type notFitError struct{ message string }
+
+func (e notFitError) Error() string { return e.message }
+
+// decodeWhole gives a value that did not fit a slice or struct type item by
+// item or field by field to the type's own Scan or UnmarshalText, on a new
+// value so that it sees no partial result. A rejection by a method of an item
+// or field stands.
+func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error) error {
+	// Only the decoder's own error, not one a method wrapped: a method that
+	// rejects a value rejects it whatever it says.
+	if _, notFit := err.(notFitError); !notFit {
+		return err
+	}
+	fresh := reflect.New(dst.Type()).Elem()
+	decoded, methodErr := d.decodeWithMethod(fresh, value)
+	if !decoded {
+		return err
+	}
+	if methodErr == nil {
+		dst.Set(fresh)
+	}
+	return methodErr
 }
 
 func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
@@ -559,7 +588,10 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	case reflect.Struct:
 		// A custom scalar may return a named map type.
 		if src.Kind() == reflect.Map && src.Type().ConvertibleTo(objectMapType) {
-			return d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{}))
+			if err := d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{})); err != nil {
+				return d.decodeWhole(dst, value, err)
+			}
+			return nil
 		}
 	case reflect.Slice:
 		if src.Kind() == reflect.Slice {
@@ -571,7 +603,9 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 				err := d.decode(items.Index(i), src.Index(i).Interface())
 				d.path = d.path[:len(d.path)-1]
 				if err != nil {
-					return err
+					// A slice type with its own Scan, such as a database
+					// array, may take the value whole.
+					return d.decodeWhole(dst, value, err)
 				}
 			}
 			dst.Set(items)
@@ -582,7 +616,52 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			return nil
 		}
 	}
+	if decoded, err := d.decodeWithMethod(dst, value); decoded {
+		return err
+	}
 	return d.doesNotFit(value, dst.Type())
+}
+
+var (
+	scannerType         = reflect.TypeFor[sql.Scanner]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// decodeWithMethod decodes a value that fits neither by assignment nor by a
+// conversion of the same kind, through a method of the destination: Scan, as
+// for database wrapper types, or, for a string, UnmarshalText. decoded is
+// false when the destination has neither method for the value.
+func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (decoded bool, err error) {
+	// The decoder only writes to addressable values: fields of the target,
+	// slice items and new pointers.
+	target := dst.Addr()
+	var call func() error
+	switch {
+	case target.Type().Implements(scannerType):
+		call = func() error { return target.Interface().(sql.Scanner).Scan(value) }
+	case target.Type().Implements(textUnmarshalerType) && reflect.ValueOf(value).Kind() == reflect.String:
+		text := reflect.ValueOf(value).String()
+		call = func() error { return target.Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)) }
+	default:
+		return false, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			cause, isError := r.(error)
+			if !isError {
+				cause = fmt.Errorf("%v", r)
+			}
+			decoded, err = true, d.methodFailed(value, dst.Type(), cause)
+		}
+	}()
+	if err := call(); err != nil {
+		return true, d.methodFailed(value, dst.Type(), err)
+	}
+	return true, nil
+}
+
+func (d *argDecoder) methodFailed(value interface{}, t reflect.Type, err error) error {
+	return fmt.Errorf("graphql: cannot decode argument %q: %v into %v: %w", argPathString(d.path), describeArg(reflect.ValueOf(value)), t, err)
 }
 
 // convertScalar sets dst from a src of the same kind of scalar and reports

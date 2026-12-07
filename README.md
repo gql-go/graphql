@@ -313,7 +313,7 @@ Divergences from the specification:
       ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - [ ] Optional package to derive object and input types from Go structs and
       their tags. ([#39](https://github.com/gql-go/graphql/issues/39))
-- [ ] An option for the default resolver to find fields promoted from embedded
+- [x] An option for the default resolver to find fields promoted from embedded
       structs. ([#68](https://github.com/gql-go/graphql/issues/68))
 - [ ] An option to serialize values that implement `encoding.TextMarshaler`
       through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
