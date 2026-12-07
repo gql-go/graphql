@@ -65,7 +65,11 @@ jobs:
             echo "::error::The \"Next release\" page of the Upgrading guide lists behaviour changes. Move them to the section for $VERSION in a pull request, then release."
             exit 1
           fi
-          for prepared in $(cat "$guide"/v*.md | sed -n 's/^## \(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p'); do
+          # A release-X.Y branch only checks its own line: sections of newer
+          # lines in its guide belong to releases made from master.
+          pages="$guide/v*.md"
+          [ "$GITHUB_REF" = refs/heads/master ] || pages="$guide/${VERSION%.*}.md"
+          for prepared in $(cat $pages 2>/dev/null | sed -n 's/^## \(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p'); do
             [ "$prepared" = "$VERSION" ] || [ "$prepared" = "$LATEST" ] && continue
             if [ "$(printf '%s\n%s\n' "$LATEST" "$prepared" | sort -V | tail -1)" = "$prepared" ]; then
               echo "::error::The Upgrading guide has a section for $prepared, which is not released yet. Release $prepared, or move its entries to $VERSION."
