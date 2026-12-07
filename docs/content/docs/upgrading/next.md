@@ -168,3 +168,18 @@ func (Tracing) ExecutionDidStart(ctx context.Context) (context.Context, graphql.
 To share data between fields, keep it in a structure created there and read it
 from each field, as the trace in the
 [Extensions guide]({{< relref "../execution/extensions" >}}) does.
+
+## A concurrent resolver's function can return another function
+
+**Who is affected:** resolvers whose returned `func() (interface{}, error)`
+returns another such function, such as a wrapper that adds caching or tracing
+around a concurrent resolver.
+
+**What changed:** the executor calls the returned functions until it gets a
+value, and completes it as the field's value. Before, the inner function was
+left in `Result.Data`, so encoding the result as JSON failed for the whole
+response ([#137](https://github.com/gql-go/graphql/issues/137)).
+
+**How to adjust:** remove any code that called the inner function to work
+around it.
+

@@ -942,16 +942,21 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 		}
 	}()
-	propertyFn, ok := result.(func() (interface{}, error))
-	if !ok {
-		err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")
-		panic(gqlerrors.FormatError(err))
+	// A function may return another function, as a resolver that wraps a
+	// concurrent one does; call them until a value comes back, as graphql-js
+	// flattens a promise that resolves to a promise.
+	for resultVal := reflect.ValueOf(result); resultVal.IsValid() && resultVal.Kind() == reflect.Func; resultVal = reflect.ValueOf(result) {
+		propertyFn, ok := result.(func() (interface{}, error))
+		if !ok {
+			err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")
+			panic(gqlerrors.FormatError(err))
+		}
+		fnResult, err := propertyFn()
+		if err != nil {
+			panic(gqlerrors.FormatError(err))
+		}
+		result = fnResult
 	}
-	fnResult, err := propertyFn()
-	if err != nil {
-		panic(gqlerrors.FormatError(err))
-	}
-	result = fnResult
 	if rt, ok := returnType.(*NonNull); ok {
 		return completePlannedValue(eCtx, rt, fp, info, path, result)
 	}
