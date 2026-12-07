@@ -462,11 +462,129 @@ func TestGQLTag_ArgsAsAndDefaultResolver(t *testing.T) {
 func TestInputOf_ZeroRegistryAndNilEmbedded(t *testing.T) {
 	var reg graphql.TypeRegistry
 	type withPointer struct {
-		*inAddress
+		*InModel
 		Zip string
 	}
 	fields := inputFields(t, graphql.InputOf[withPointer](&reg, graphql.InputOfConfig{Name: "WithPointer"}))
-	if got := fields["city"].Type.String(); got != "String" {
+	if got := fields["id"].Type.String(); got != "Int" {
 		t.Errorf("a field promoted through a pointer is optional: %s", got)
+	}
+
+	// ArgsAs cannot allocate an unexported embedded pointer, so an input
+	// does not publish the fields behind one.
+	type withUnexported struct {
+		*inAddress
+		Zip string
+	}
+	fields = inputFields(t, graphql.InputOf[withUnexported](&reg, graphql.InputOfConfig{Name: "WithUnexported"}))
+	if len(fields) != 1 || fields["zip"] == nil {
+		t.Errorf("fields %v", fields)
+	}
+}
+
+// ArgsOf uses the configuration of the input object type of its struct.
+func TestArgsOf_Config(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[inConfigured](reg, graphql.InputOfConfig{
+		Fields: graphql.InputObjectConfigFieldMap{"count": {Type: graphql.Int, DefaultValue: 10}},
+		Omit:   []string{"note"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	args := graphql.ArgsOf[*inConfigured](reg)
+	if len(args) != 2 || args["name"] == nil || args["count"].DefaultValue != 10 {
+		t.Errorf("args %v", args)
+	}
+
+	// A refused configuration of the input object type makes the arguments
+	// invalid.
+	graphql.ConfigureType[inConfigured](reg, graphql.InputOfConfig{Description: "Twice."})
+	if arg := graphql.ArgsOf[inConfigured](reg)["invalid"]; arg == nil {
+		t.Error("arguments of a refused input object type")
+	} else if arg.Type.(*graphql.InputObject).Fields(); arg.Type.Error() == nil || arg.Type.Error().Error() != "graphql: graphql_test.inConfigured as an input is already configured" {
+		t.Errorf("error %v", arg.Type.Error())
+	}
+}
+
+// The arguments and the input object type of one struct read an embedded
+// struct apart: an input object type that gives every promoted field is not
+// invalidated by a later configuration of the embedded struct, but the
+// arguments are.
+func TestArgsOf_ReadersApart(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	graphql.ArgsOf[inEmbedding](reg)
+	input := graphql.InputOf[inEmbedding](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{
+		"street": {Type: graphql.String}, "city": {Type: graphql.String},
+	}})
+	want := "graphql: the fields of graphql_test.inAddress as an input are already promoted into graphql_test.inEmbedding as arguments; configure it before deriving the types that embed it"
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"city": {Type: graphql.String}}}); err == nil || err.Error() != want {
+		t.Fatalf("got %v", err)
+	}
+	if input.Fields(); input.Error() != nil {
+		t.Errorf("the input object type giving every promoted field: %v", input.Error())
+	}
+	if arg := graphql.ArgsOf[inEmbedding](reg)["invalid"]; arg == nil {
+		t.Error("the arguments must be invalid")
+	}
+}
+
+type inLoop struct {
+	Next *inLoop `gql:"nonnull"`
+	Name string
+}
+
+type inLoopA struct {
+	B *inLoopB `gql:"nonnull"`
+}
+
+type inLoopB struct {
+	A *inLoopA `gql:"nonnull"`
+}
+
+type inArray struct{ Pair [2]int }
+
+func TestInputOf_InvalidShapes(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	tests := []struct {
+		name  string
+		input *graphql.InputObject
+		want  string
+	}{
+		{"non-null cycle", graphql.InputOf[inLoop](reg, graphql.InputOfConfig{}),
+			"graphql: cannot reference input object inLoopInput within itself through a series of non-null fields: next"},
+		{"non-null cycle through another type", graphql.InputOf[inLoopA](reg, graphql.InputOfConfig{}),
+			"graphql: cannot reference input object inLoopAInput within itself through a series of non-null fields: b.a"},
+		{"array", graphql.InputOf[inArray](reg, graphql.InputOfConfig{}),
+			"graphql: field Pair of graphql_test.inArray: no GraphQL input type for the array [2]int; use a slice"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.input.Fields()
+			if err := tt.input.Error(); err == nil || err.Error() != tt.want {
+				t.Errorf("got %v, want %s", err, tt.want)
+			}
+		})
+	}
+	// An array is a list in an object type.
+	if fields := ofFields(t, graphql.ObjectOf[inArray](reg, graphql.ObjectOfConfig{})); fields["pair"].Type.String() != "[Int!]!" {
+		t.Errorf("pair is %s", fields["pair"].Type)
+	}
+}
+
+// The default resolver reads the gql name as written for ObjectOf, and not
+// that of a field left out of object types.
+type inResolved struct {
+	Code   int    `gql:"name : publicCode" json:"identifier"`
+	Secret string `gql:"name:token;nooutput"`
+	Token  string `json:"token"`
+}
+
+func TestGQLTag_DefaultResolverNames(t *testing.T) {
+	source := inResolved{Code: 7, Secret: "s", Token: "t"}
+	for field, want := range map[string]interface{}{"publicCode": 7, "token": "t"} {
+		value, err := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: field}})
+		if err != nil || value != want {
+			t.Errorf("%s: got %v, %v, want %v", field, value, err, want)
+		}
 	}
 }

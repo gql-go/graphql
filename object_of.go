@@ -37,14 +37,19 @@ type TypeRegistry struct {
 }
 
 // typeKey is a Go type in one of the roles a registry derives it for: an
-// object type, or an input object type.
+// object type, an input object type, or the arguments of a field, which are
+// derived as an input object but are not one.
 type typeKey struct {
 	t     reflect.Type
 	input bool
+	args  bool
 }
 
 func (k typeKey) String() string {
-	if k.input {
+	switch {
+	case k.args:
+		return k.t.String() + " as arguments"
+	case k.input:
 		return k.t.String() + " as an input"
 	}
 	return k.t.String()
@@ -322,12 +327,17 @@ func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, reco
 // derived yet or not, and so the types derived afterwards that use it, and
 // returns err.
 func (reg *TypeRegistry) refuse(k typeKey, err error) error {
-	if k.input {
+	switch {
+	case k.args:
+		// Arguments are not a type: ArgsOf reports the refusal from now on.
+	case k.input:
 		if input, ok := reg.inputs[k.t]; ok {
 			input.err, input.derivedErr = err, err
 		}
-	} else if object, ok := reg.objects[k.t]; ok {
-		object.err, object.derivedErr = err, err
+	default:
+		if object, ok := reg.objects[k.t]; ok {
+			object.err, object.derivedErr = err, err
+		}
 	}
 	if _, ok := reg.refused[k]; !ok {
 		reg.refused[k] = err
@@ -584,9 +594,12 @@ func promotedFields(t reflect.Type, input bool) ([]structField, error) {
 				isFlattened := isEmbedded && !hasOwnName(field, options)
 				if isEmbedded {
 					// The fields of an embedded struct that is not flattened
-					// are not published, but they hide others as in Go.
+					// are not published, but they hide others as in Go. ArgsAs
+					// cannot allocate an unexported embedded pointer, so an
+					// input does not publish the fields behind one.
+					unreachable := input && !field.IsExported() && field.Type.Kind() == reflect.Pointer
 					next = append(next, level{
-						t: embedded, index: index, omitted: omitted || !isFlattened,
+						t: embedded, index: index, omitted: omitted || !isFlattened || unreachable,
 						throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer,
 						embedded:       append(slices.Clip(l.embedded), embedded),
 					})
@@ -728,16 +741,17 @@ func parseGQLTag(tag string) (gqlTag, error) {
 	return options, nil
 }
 
-// gqlName returns the name in the gql tag of a field, or "" when it has none
-// or when the tag is not in the format of this package.
+// gqlName returns the name in the gql tag of a field, for the default
+// resolver: "" when it has none, when the tag is not in the format of this
+// package, or when the tags leave the field out of object types.
 func gqlName(field reflect.StructField) string {
 	tag := field.Tag.Get("gql")
-	if !strings.Contains(tag, "name:") {
+	if !strings.Contains(tag, "name") {
 		// The default resolver calls it for every field it looks at.
 		return ""
 	}
 	options, err := parseGQLTag(tag)
-	if err != nil {
+	if err != nil || options.omitted(field, false) {
 		return ""
 	}
 	return options.name

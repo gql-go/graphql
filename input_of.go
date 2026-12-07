@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // InputOfConfig configures an input object type derived by InputOf. Its
@@ -52,24 +53,44 @@ func InputOf[T any](reg *TypeRegistry, config InputOfConfig) *InputObject {
 
 // ArgsOf returns the arguments derived from the struct type T, or from the
 // struct T points to, by the rules of InputOf: an argument for each field
-// that an input object type derived from T would have, which ArgsAs decodes
-// back into a T. The result is a new map, which the caller may change. When
-// the arguments cannot be derived, the map holds a single argument named
-// invalid whose type reports the error, so that NewSchema rejects the field.
+// that an input object type derived from T would have, with the Fields and
+// Omit of its InputOfConfig, which ArgsAs decodes back into the struct, as
+// ArgsAs[S] when T is *S. The result is a new map, which the caller may
+// change. When the arguments cannot be derived, the map holds a single
+// argument named invalid whose type reports the error, so that NewSchema
+// rejects the field.
 func ArgsOf[T any](reg *TypeRegistry) FieldConfigArgument {
 	reg.init()
 	t, err := structType[T]()
 	if err == nil {
-		var fields InputObjectConfigFieldMap
-		if fields, err = reg.deriveInputFields(t, nil, nil); err == nil {
-			args := FieldConfigArgument{}
-			for name, field := range fields {
-				args[name] = &ArgumentConfig{Type: field.Type, Description: field.Description}
-			}
+		var args FieldConfigArgument
+		if args, err = reg.args(t); err == nil {
 			return args
 		}
 	}
 	return FieldConfigArgument{"invalid": &ArgumentConfig{Type: invalidInput(reflect.TypeFor[T](), err)}}
+}
+
+// args derives the arguments of the struct type t, with the configuration of
+// its input object type.
+func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
+	k := typeKey{t: t, input: true, args: true}
+	for _, refused := range []typeKey{{t: t, input: true}, k} {
+		if err := reg.refused[refused]; err != nil {
+			return nil, err
+		}
+	}
+	config := reg.inputConfigs[t]
+	fields, err := reg.deriveInputFields(k, config.Fields, config.Omit)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(fields, config.Fields)
+	args := FieldConfigArgument{}
+	for name, field := range fields {
+		args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description}
+	}
+	return args, nil
 }
 
 // invalidInput returns an input object that fails with err, named after t:
@@ -109,12 +130,14 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 	reg.inputs[t] = input
 	reg.names[name] = k
 
-	derived, err := reg.deriveInputFields(t, config.Fields, config.Omit)
+	derived, err := reg.deriveInputFields(k, config.Fields, config.Omit)
 	if err == nil {
 		maps.Copy(fields, derived)
 		maps.Copy(fields, config.Fields)
 		if len(fields) == 0 {
 			err = fmt.Errorf("graphql: %v has no field to derive", k)
+		} else {
+			err = nonNullCycle(input)
 		}
 	}
 	if err != nil {
@@ -123,10 +146,11 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 	return input
 }
 
-// deriveInputFields derives the fields of the input object type of t, except
-// those named in given or in omit.
-func (reg *TypeRegistry) deriveInputFields(t reflect.Type, given InputObjectConfigFieldMap, omit []string) (InputObjectConfigFieldMap, error) {
-	selected, err := reg.selectFields(typeKey{t: t, input: true}, func(name string) bool {
+// deriveInputFields derives the input fields that k, an input object type or
+// arguments, has for the fields of its struct type, except those named in
+// given or in omit.
+func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFieldMap, omit []string) (InputObjectConfigFieldMap, error) {
+	selected, err := reg.selectFields(k, func(name string) bool {
 		_, ok := given[name]
 		return ok
 	}, omit)
@@ -137,12 +161,44 @@ func (reg *TypeRegistry) deriveInputFields(t reflect.Type, given InputObjectConf
 	for _, f := range selected {
 		input, err := reg.inputType(f.field.Type, f.options)
 		if err != nil {
-			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
+			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}
-		reg.addScalarReaders(typeKey{t: t, input: true}, f.field.Type)
+		reg.addScalarReaders(k, f.field.Type)
 		fields[f.name] = &InputObjectFieldConfig{Type: input, Description: f.options.description}
 	}
 	return fields, nil
+}
+
+// nonNullCycle reports an input object that reaches itself through non-null
+// input object fields only, which no finite value can fill.
+func nonNullCycle(start *InputObject) error {
+	seen := map[*InputObject]bool{start: true}
+	var walk func(input *InputObject, path []string) error
+	walk = func(input *InputObject, path []string) error {
+		fields, _ := input.typeConfig.Fields.(InputObjectConfigFieldMap)
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			nonNull, ok := fields[name].Type.(*NonNull)
+			if !ok {
+				continue
+			}
+			next, ok := nonNull.OfType.(*InputObject)
+			if !ok {
+				continue
+			}
+			path := append(slices.Clip(path), name)
+			if next == start {
+				return fmt.Errorf("graphql: cannot reference input object %s within itself through a series of non-null fields: %s", start.Name(), strings.Join(path, "."))
+			}
+			if !seen[next] {
+				seen[next] = true
+				if err := walk(next, path); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(start, nil)
 }
 
 // inputType maps a Go type to a GraphQL input type, applying the nullability
@@ -197,7 +253,10 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 		return scalar, nullable, nil
 	}
 	switch t.Kind() {
-	case reflect.Slice, reflect.Array:
+	case reflect.Array:
+		// A GraphQL list has no length, so a value would not fit the array.
+		return nil, false, fmt.Errorf("no GraphQL input type for the array %v; use a slice", t)
+	case reflect.Slice:
 		reg.expanding[t] = true
 		item, itemNullable, err := reg.inputBase(t.Elem())
 		delete(reg.expanding, t)
@@ -207,7 +266,7 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 		if !itemNullable {
 			item = NewNonNull(item)
 		}
-		return NewList(item), t.Kind() == reflect.Slice || nullable, nil
+		return NewList(item), true, nil
 	case reflect.Struct:
 		input := reg.inputs[t]
 		if input == nil {

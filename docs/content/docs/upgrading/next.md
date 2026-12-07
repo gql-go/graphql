@@ -22,9 +22,17 @@ tagged `json:"-"`. A struct with ``UserID int `gql:"name:id"` `` decodes the
 `id` argument into `UserID`, where it looked for `userID` before
 ([#39](https://github.com/gql-go/graphql/issues/39)).
 
+The default resolver, which looks at the fields of a struct in order, takes
+the `gql` name as one more name of the field, and returns the first field that
+has the GraphQL field's name in any of its names, so with `First` tagged
+`gql:"name:first" json:"id"` and a later `Second` tagged `gql:"name:id"`, `id`
+resolves to `First`, where `ArgsAs` decodes `id` into `Second`. The default
+resolver does not take the `gql` name of a field that the `gql` tag leaves out
+of object types, with `-` or `nooutput`.
+
 **How to adjust:** nothing, unless a field's `gql` name differs from its
 `graphql` or `json` name on purpose; then remove the `name:` option, or align
-the names.
+the names, so that no two fields of a struct share a name.
 
 ## Lists built from maps are sorted by name
 

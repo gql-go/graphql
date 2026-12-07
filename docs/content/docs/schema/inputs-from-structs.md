@@ -52,7 +52,11 @@ optional:
 
 The `nonnull` and `nullable` options of the `gql` tag override this. Input
 fields and arguments cannot be deprecated, so the `deprecated:` option applies
-to object types only.
+to object types only. A Go array has no GraphQL input type, since a list has
+no length; use a slice. An input object that reaches itself through non-null
+fields only, such as ``Next *Node `gql:"nonnull"` ``, is an error, since no
+value could fill it. The fields of an unexported embedded pointer, which
+`ArgsAs` cannot allocate, are left out of inputs.
 
 ## One struct, two roles
 
@@ -105,8 +109,12 @@ type UpdateUserArgs struct {
 },
 ```
 
-The result is a new map, so an argument can be added or replaced in it, for
-instance to give a default value. With a
+The arguments follow the configuration of the input object type of the
+struct, given with `graphql.ConfigureType` and an `InputOfConfig`: its `Fields`
+add or replace arguments, with their default values, and `Omit` leaves
+arguments out. The result is a new map, so an argument can also be added or
+replaced in it directly. For `ArgsOf[*T]`, decode with `ArgsAs[T]`, since
+`ArgsAs` takes a struct type. With a
 [`TypedField`]({{< relref "../resolvers/resolve-functions#typed-fields" >}}),
 the same struct is the arguments type parameter.
 
