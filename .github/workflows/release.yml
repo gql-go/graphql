@@ -65,6 +65,13 @@ jobs:
             echo "::error::The \"Next release\" page of the Upgrading guide lists behaviour changes. Move them to the section for $VERSION in a pull request, then release."
             exit 1
           fi
+          # The release notes look for the section in the page of its minor
+          # version, so a section anywhere else would be reported as none.
+          misplaced=$(grep -lx "## $VERSION" "$guide"/v*.md | grep -vx "$guide/${VERSION%.*}.md" || true)
+          if [ -n "$misplaced" ]; then
+            echo "::error::The section for $VERSION is in $misplaced; move it to $guide/${VERSION%.*}.md."
+            exit 1
+          fi
           # A release-X.Y branch only checks its own line: sections of newer
           # lines in its guide belong to releases made from master.
           pages="$guide/v*.md"
