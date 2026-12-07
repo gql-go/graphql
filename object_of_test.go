@@ -1024,6 +1024,63 @@ func TestConfigureType_Promoted(t *testing.T) {
 	}
 }
 
+// A refused configuration with fields fails the types that the fields of the
+// configured type were promoted into, whatever the reason for the refusal.
+func TestConfigureType_RefusedReaders(t *testing.T) {
+	hidden := graphql.Fields{"token": &graphql.Field{Type: graphql.String}}
+	tests := []struct {
+		name  string
+		setup func(reg *graphql.TypeRegistry)
+		want  string
+	}{
+		{"configured before", func(reg *graphql.TypeRegistry) {
+			graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Description: "No fields."})
+		}, "graphql: graphql_test.OfAccountModel is already configured"},
+		{"derived before", func(reg *graphql.TypeRegistry) {
+			graphql.ObjectOf[OfAccountModel](reg, graphql.ObjectOfConfig{})
+		}, "graphql: graphql_test.OfAccountModel is already derived as OfAccountModel"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := graphql.NewTypeRegistry()
+			tt.setup(reg)
+			account := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{})
+			if err := account.Error(); err != nil {
+				t.Fatal(err)
+			}
+			if err := graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Fields: hidden}); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("got %v, want an error with %q", err, tt.want)
+			}
+			if _, err := ofSchema(account); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("NewSchema: got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+
+	// A refused configuration without fields leaves the embedding types valid.
+	reg := graphql.NewTypeRegistry()
+	graphql.ObjectOf[OfAccountModel](reg, graphql.ObjectOfConfig{})
+	account := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{})
+	if err := graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Description: "Late."}); err == nil {
+		t.Error("a configuration after the type was derived was accepted")
+	}
+	if err := account.Error(); err != nil {
+		t.Errorf("an embedding type of a refused configuration without fields: %v", err)
+	}
+
+	// A type that gives every promoted field itself does not read the
+	// embedded struct, so configuring that struct later leaves it valid.
+	reg = graphql.NewTypeRegistry()
+	own := graphql.Fields{"token": &graphql.Field{Type: graphql.String}, "id": &graphql.Field{Type: graphql.Int}}
+	account = graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{Fields: own})
+	if err := graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Fields: hidden}); err != nil {
+		t.Errorf("configuring a struct whose promoted fields are all given: %v", err)
+	}
+	if err := account.Error(); err != nil {
+		t.Errorf("the type giving every promoted field: %v", err)
+	}
+}
+
 // A refused configuration of a type that maps to a scalar fails the types
 // with a field of that type, whether derived before or after the refusal.
 func TestConfigureType_RefusedScalarReaders(t *testing.T) {

@@ -186,17 +186,28 @@ func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error 
 	if err := reg.refused[t]; err != nil {
 		return err
 	}
-	if _, ok := reg.configs[t]; ok {
-		return reg.refuse(t, fmt.Errorf("graphql: %v is already configured", t))
+	_, scalar := nullType(t)
+	scalar = scalar || t == timeType
+	_, configured := reg.configs[t]
+	object, derived := reg.objects[t]
+	var refusal error
+	switch {
+	case configured:
+		refusal = fmt.Errorf("graphql: %v is already configured", t)
+	case derived:
+		refusal = fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name())
+	case scalar:
+		refusal = fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t)
+	case len(reg.readers[t]) > 0 && len(config.Fields) > 0:
+		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", t, reg.readers[t][0])
 	}
-	if object, ok := reg.objects[t]; ok {
-		return reg.refuse(t, fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name()))
-	}
-	if _, ok := nullType(t); ok || t == timeType {
-		return reg.refuseWithReaders(t, fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t))
-	}
-	if readers := reg.readers[t]; len(readers) > 0 && len(config.Fields) > 0 {
-		return reg.refuseWithReaders(t, fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", t, readers[0]))
+	if refusal != nil {
+		// The types that read t directly cannot get fields given for it, nor
+		// any configuration of a scalar type.
+		if scalar || len(config.Fields) > 0 {
+			return reg.refuseWithReaders(t, refusal)
+		}
+		return reg.refuse(t, refusal)
 	}
 	name, err := reg.claimName(t, config.Name)
 	if err != nil {
@@ -338,11 +349,11 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 	fields := Fields{}
 	goNames := map[string]string{}
 	for _, f := range structFields {
-		for _, embedded := range f.embedded {
-			reg.addReader(embedded, t)
-		}
 		if _, ok := given[f.name]; ok {
 			continue
+		}
+		for _, embedded := range f.embedded {
+			reg.addReader(embedded, t)
 		}
 		if err := reg.checkPromoted(t, f); err != nil {
 			return nil, err
