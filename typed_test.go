@@ -261,6 +261,29 @@ func TestArgsAs_RecursiveEmbedding(t *testing.T) {
 	}
 }
 
+// A field hides the fields for the same argument in the structs it embeds,
+// as Go hides them.
+func TestArgsAs_EmbeddedHidden(t *testing.T) {
+	type args struct {
+		DecodeBase
+		ID   string `graphql:"id"`
+		Name string
+	}
+	type base struct{ Name string }
+	type outer struct {
+		base
+		Name string
+	}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"id": "outer", "Name": "n"}))
+	if err != nil || got.ID != "outer" || got.DecodeBase.ID != "" || got.Name != "n" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	other, err := graphql.ArgsAs[outer](decodeParams(map[string]interface{}{"name": "x"}))
+	if err != nil || other.Name != "x" || other.base.Name != "" {
+		t.Errorf("got %+v, %v", other, err)
+	}
+}
+
 func TestArgsAs_InvalidTargets(t *testing.T) {
 	type dupTags struct {
 		A string `graphql:"x"`
@@ -274,9 +297,12 @@ func TestArgsAs_InvalidTargets(t *testing.T) {
 		Name  string
 		Other string `graphql:"name"`
 	}
+	type otherBase struct {
+		ID string `graphql:"id"`
+	}
 	type dupEmbedded struct {
 		DecodeBase
-		ID string `graphql:"id"`
+		otherBase
 	}
 	type nested struct {
 		Input dupTags `graphql:"input"`

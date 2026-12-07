@@ -7,6 +7,22 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `ArgsAs` lets a field hide those of its embedded structs
+
+**Who is affected:** code that decodes with `ArgsAs`, or declares a
+`TypedField`, with a struct where a field and a field of an embedded struct
+take the same argument, such as `Name` beside an embedded `Base` with its own
+`Name`.
+
+**What changed:** such a struct failed with
+`has more than one field for argument "Name"`. The shallower field takes the
+argument and the deeper one is left as it is, as Go hides the fields of
+embedded structs and as `ArgsOf` derives the arguments. Two fields for one
+argument at the same depth, as in two embedded structs, are still an error.
+Every struct that decoded before decodes the same way.
+
+**How to adjust:** nothing, unless you relied on the error.
+
 ## `ArgsAs` and the default resolver read the `gql` tag
 
 **Who is affected:** code with struct fields whose `gql` tag is in the format

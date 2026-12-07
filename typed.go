@@ -223,19 +223,38 @@ func argFieldName(field reflect.StructField) (name string, tagged bool, skip boo
 	return field.Name, false, false
 }
 
+// duplicate leaves out the fields hidden by a shallower field for the same
+// argument, as Go hides the fields of embedded structs, and reports two
+// fields for one argument at the same depth.
 func (s *argStruct) duplicate(t reflect.Type) error {
+	var kept []argField
 	for i, field := range s.fields {
-		for _, other := range s.fields[:i] {
-			same := field.name == other.name
-			if field.fold || other.fold {
-				same = strings.EqualFold(field.name, other.name)
+		hidden := false
+		for j, other := range s.fields {
+			if i == j || !sameArgument(field, other) {
+				continue
 			}
-			if same {
+			switch {
+			case len(other.index) < len(field.index):
+				hidden = true
+			case len(other.index) == len(field.index) && j < i:
 				return fmt.Errorf("graphql: %v has more than one field for argument %q", t, other.name)
 			}
 		}
+		if !hidden {
+			kept = append(kept, field)
+		}
 	}
+	s.fields = kept
 	return nil
+}
+
+// sameArgument reports whether two fields take the same argument.
+func sameArgument(a, b argField) bool {
+	if a.fold || b.fold {
+		return strings.EqualFold(a.name, b.name)
+	}
+	return a.name == b.name
 }
 
 // argDecoder decodes the arguments of one field; path is the position of the

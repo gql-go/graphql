@@ -725,3 +725,24 @@ func TestInputOf_AddFieldKeepsError(t *testing.T) {
 		t.Errorf("object: %v", err)
 	}
 }
+
+// ArgsOf and ArgsAs hide the fields of an embedded struct the same way.
+func TestArgsOf_EmbeddedHidden(t *testing.T) {
+	type base struct {
+		ID   int
+		Name string
+	}
+	type args struct {
+		base
+		Name string
+	}
+	reg := graphql.NewTypeRegistry()
+	declared := graphql.ArgsOf[args](reg)
+	if len(declared) != 2 || declared["id"] == nil || declared["name"] == nil {
+		t.Fatalf("args %v", declared)
+	}
+	got, err := graphql.ArgsAs[args](graphql.ResolveParams{Args: map[string]interface{}{"id": 1, "name": "outer"}})
+	if err != nil || got.ID != 1 || got.Name != "outer" || got.base.Name != "" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
