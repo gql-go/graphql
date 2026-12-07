@@ -506,6 +506,7 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 	}
 	var selected []structField
 	goNames := map[string]string{}
+	named := map[string]bool{}
 	for _, f := range structFields {
 		if given(f.name) || omitted[f.name] {
 			continue
@@ -518,6 +519,16 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 		}
 		if other, ok := goNames[f.name]; ok {
 			return nil, fmt.Errorf("graphql: fields %s and %s of %v both have the GraphQL name %s", other, f.field.Name, k.t, f.name)
+		}
+		if k.input {
+			// ArgsAs matches a field without a name in a tag by its Go name in
+			// any case, so it could not tell such names apart.
+			for name, other := range goNames {
+				if strings.EqualFold(name, f.name) && (!hasOwnName(f.field, f.options) || !named[name]) {
+					return nil, fmt.Errorf("graphql: fields %s and %s of %v have the names %s and %s, which differ only in case; give them distinct names in a tag", other, f.field.Name, k.t, name, f.name)
+				}
+			}
+			named[f.name] = hasOwnName(f.field, f.options)
 		}
 		goNames[f.name] = f.field.Name
 		if f.throughPointer && !f.options.nonNull {
@@ -603,6 +614,7 @@ func promotedFields(t reflect.Type, input, lenient bool) ([]structField, error) 
 		found := map[string][]candidate{}
 		var order []string
 		var next []level
+		paths := map[reflect.Type]int{}
 		for _, l := range current {
 			if seen[l.t] {
 				continue
@@ -620,7 +632,11 @@ func promotedFields(t reflect.Type, input, lenient bool) ([]structField, error) 
 				omitted := l.omitted || options.omitted(field, input)
 				embedded, isEmbedded := embeddedStruct(field)
 				isFlattened := isEmbedded && !hasOwnName(field, options)
-				if isEmbedded {
+				// Two paths to a type at one depth are enough to make its
+				// fields ambiguous, so further ones are not walked: a
+				// diamond of embedded structs would multiply them.
+				if isEmbedded && paths[embedded] < 2 {
+					paths[embedded]++
 					// The fields of an embedded struct that is not flattened
 					// are not published, but they hide others as in Go. ArgsAs
 					// cannot allocate an unexported embedded pointer, so an
@@ -720,10 +736,14 @@ type gqlTag struct {
 }
 
 // omitted reports whether the tags of field leave it out of input or of
-// object types. A role flag of the gql tag wins over a graphql or json tag
-// of "-" for the other role.
+// object types: a gql tag of "-" or with the option of that role, a graphql
+// tag of "-", or a json tag of "-" without a graphql name. A role option of
+// the gql tag wins over a graphql or json tag of "-" for the other role.
 func (options gqlTag) omitted(field reflect.StructField, input bool) bool {
-	dash := tagName(field, "graphql") == "-" || tagName(field, "json") == "-"
+	// A graphql tag names the field for GraphQL, so json:"-" hides it from
+	// JSON only.
+	graphqlName := tagName(field, "graphql")
+	dash := graphqlName == "-" || graphqlName == "" && tagName(field, "json") == "-"
 	if input {
 		return options.skip || options.noInput || dash && !options.noOutput
 	}

@@ -899,3 +899,102 @@ func TestPromotion_SameRules(t *testing.T) {
 		t.Errorf("default resolver: %s", out)
 	}
 }
+
+// A graphql name keeps a field tagged json:"-" in GraphQL, everywhere.
+type inGraphQLNamed struct {
+	Password string `graphql:"password" json:"-"`
+	Hidden   string `json:"-"`
+	Name     string
+}
+
+func TestGraphQLNameWinsOverJSONDash(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if fields := ofFields(t, graphql.ObjectOf[inGraphQLNamed](reg, graphql.ObjectOfConfig{})); fields["password"] == nil || fields["hidden"] != nil {
+		t.Errorf("object fields %v", fields)
+	}
+	if args := graphql.ArgsOf[inGraphQLNamed](reg); args["password"] == nil || args["hidden"] != nil {
+		t.Errorf("args %v", args)
+	}
+	got, err := graphql.ArgsAs[inGraphQLNamed](graphql.ResolveParams{Args: map[string]interface{}{"password": "p", "Hidden": "h"}})
+	if err != nil || got.Password != "p" || got.Hidden != "" {
+		t.Errorf("ArgsAs: %+v, %v", got, err)
+	}
+}
+
+// Input names that differ only in case cannot be told apart by ArgsAs.
+type inCase struct {
+	UserID int
+	UserId int
+}
+
+type inCaseTagged struct {
+	UserID int `json:"userID"`
+	UserId int `json:"userId"`
+}
+
+func TestInputOf_NamesDifferingInCase(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if arg := graphql.ArgsOf[inCase](reg)["invalid"]; arg == nil {
+		t.Fatal("the arguments must be invalid")
+	} else if arg.Type.(*graphql.InputObject).Fields(); arg.Type.Error() == nil || !strings.Contains(arg.Type.Error().Error(), "which differ only in case; give them distinct names in a tag") {
+		t.Errorf("got %v", arg.Type.Error())
+	}
+	if args := graphql.ArgsOf[inCaseTagged](reg); len(args) != 2 {
+		t.Errorf("tagged names: %v", args)
+	}
+	if _, err := graphql.ArgsAs[inCaseTagged](graphql.ResolveParams{Args: map[string]interface{}{"userID": 1}}); err != nil {
+		t.Errorf("ArgsAs: %v", err)
+	}
+	// Object types have no such limit.
+	if fields := ofFields(t, graphql.ObjectOf[inCase](reg, graphql.ObjectOfConfig{})); len(fields) != 2 {
+		t.Errorf("object fields %v", fields)
+	}
+}
+
+// The default resolver does not read an unexported field by its gql name.
+func TestGQLTag_UnexportedField(t *testing.T) {
+	type source struct {
+		value string `gql:"name:public"`
+	}
+	got, err := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source{value: "v"}, Info: graphql.ResolveInfo{FieldName: "public"}})
+	if err != nil || got != nil {
+		t.Errorf("got %v, %v", got, err)
+	}
+	_ = source{}.value
+}
+
+// A diamond of embedded structs is searched once per type and depth.
+type inD0 struct{ Leaf string }
+type inD1A struct{ inD0 }
+type inD1B struct{ inD0 }
+type inD1 struct {
+	inD1A
+	inD1B
+	Leaf string
+}
+type inD2A struct{ inD1 }
+type inD2B struct{ inD1 }
+type inD2 struct {
+	inD2A
+	inD2B
+}
+type inD3A struct{ inD2 }
+type inD3B struct{ inD2 }
+type inD3 struct {
+	inD3A
+	inD3B
+}
+type inD4A struct{ inD3 }
+type inD4B struct{ inD3 }
+type inDiamond struct {
+	inD4A
+	inD4B
+	Name string
+}
+
+func TestPromotion_Diamond(t *testing.T) {
+	fields := ofFields(t, graphql.ObjectOf[inDiamond](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}))
+	if len(fields) != 1 || fields["name"] == nil {
+		t.Errorf("fields %v", fields)
+	}
+}

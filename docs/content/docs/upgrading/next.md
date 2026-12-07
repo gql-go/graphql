@@ -26,7 +26,9 @@ selects them, so one struct gives the same fields everywhere:
   `ArgsOf` declares no argument for them.
 - A field left out by its tags, such as ``Password string `json:"-"` ``, still
   hides the fields with its Go name deeper down, in `ArgsAs` and with the
-  embedded fields option, where the deeper field was read before.
+  embedded fields option, where the deeper field was read before. A field
+  with a name in its `graphql` tag is not left out by `json:"-"`: `ArgsAs`
+  always read it, and the embedded fields option, which skipped it, reads it.
 - The fields of an embedded struct with a name of its own in a tag still hide
   those with their Go names, with the embedded fields option.
 - With the embedded fields option, two promoted fields with different Go

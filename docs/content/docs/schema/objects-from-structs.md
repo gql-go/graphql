@@ -42,8 +42,9 @@ A field's GraphQL name is, in this order:
    `URLPath` is `urlPath`.
 
 A field tagged `gql:"-"`, `graphql:"-"` or `json:"-"` is left out, so a
-password hidden from JSON is hidden from GraphQL too. Unexported fields are
-left out.
+password hidden from JSON is hidden from GraphQL too, unless its `graphql` tag
+gives it a name: `` Token string `graphql:"token" json:"-"` `` is hidden from
+JSON only. Unexported fields are left out.
 
 Two fields with one GraphQL name, such as `Name` and a `Title` tagged
 `json:"name"`, make the type invalid; rename or leave out one of them.
