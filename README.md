@@ -46,13 +46,21 @@ reference for behaviour. Where the library differs from the specification today,
 that is a bug or a roadmap item, not a design choice.
 
 **Backward compatibility.** Code written against `graphql-go/graphql` `v0.8.1`
-must keep compiling and behaving the same way:
+keeps compiling, and keeps behaving the same way wherever its behaviour was
+correct:
 
-- changes are additive: new fields on config structs, new functions next to the
-  existing ones;
-- a change in behaviour is opt-in, enabled through configuration;
-- the upstream test suite keeps passing unmodified, and CI rejects the removal of
-  an exported symbol.
+- the API only grows: new fields on config structs, new functions next to the
+  existing ones, and CI rejects the removal or change of an exported symbol;
+- bugs inherited from upstream, such as panics, races, results that change
+  between runs and behaviour that departs from the specification, are fixed in
+  the default behaviour;
+- a change to behaviour that is valid today is opt-in, enabled through
+  configuration;
+- every behaviour change is listed by release, with how to adjust the code, in
+  [Upgrading between releases](https://gql-go.github.io/graphql/docs/upgrading/).
+
+[Why some behaviour changes](https://gql-go.github.io/graphql/docs/migrating/#why-some-behaviour-changes)
+explains where the line is drawn and why.
 
 ## Getting started
 
@@ -287,6 +295,8 @@ Divergences from the specification:
       location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - [ ] Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 - [ ] Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
+- [ ] `v1.0.0` switches the opt-in behaviours, such as the specification's
+      coercion of `null`, to the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
       protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))

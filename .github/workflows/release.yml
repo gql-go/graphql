@@ -54,6 +54,16 @@ jobs:
             fail "$VERSION is not greater than the latest tag $latest."
           echo "LATEST=$latest" >>"$GITHUB_ENV"
 
+      - name: Check the Upgrading guide
+        run: |
+          # Behaviour changes listed under "Next release" must move under the
+          # version being released, so that none ships undocumented.
+          pending=$(awk '/^## /{sec=($0=="## Next release")} sec && /^### /' docs/content/docs/upgrading.md)
+          if [ -n "$pending" ]; then
+            echo "::error::The Upgrading guide lists behaviour changes under \"Next release\". Rename that section to $VERSION in a pull request, then release."
+            exit 1
+          fi
+
       - name: Test
         run: |
           go vet ./...
@@ -90,6 +100,12 @@ jobs:
     needs: tag
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version }}
+          sparse-checkout: docs/content/docs/upgrading.md
+          sparse-checkout-cone-mode: false
+
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +113,15 @@ jobs:
           if gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $VERSION already exists."
           else
-            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$VERSION"
+            # Points to the version's section of the Upgrading guide, or says
+            # there is none; the generated notes follow.
+            if grep -qx "## $VERSION" docs/content/docs/upgrading.md; then
+              anchor=$(echo "$VERSION" | tr -d '.')
+              notes="**Behaviour changes:** see [Upgrading to $VERSION](https://gql-go.github.io/graphql/docs/upgrading/#$anchor) for who is affected and how to adjust."
+            else
+              notes="**Behaviour changes:** none; code that works with the previous release works the same way."
+            fi
+            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" --title "$VERSION"
           fi
 
       - name: Remind to announce a minor release

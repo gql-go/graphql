@@ -27,8 +27,9 @@ must keep working.
 
 ### 1. Backward compatibility with `v0.8.1`
 
-Code written against `graphql-go/graphql` `v0.8.1` must keep compiling and
-behaving the same way.
+Code written against `graphql-go/graphql` `v0.8.1` must keep compiling, and keep
+behaving the same way wherever its behaviour was correct. The reasoning is in
+the migration guide, under "Why some behaviour changes".
 
 - Changes are additive: a new field on a config struct, a new function next to
   the existing one. Never remove or change the signature of an exported symbol.
@@ -39,16 +40,29 @@ behaving the same way.
   compatible as long as a comparable struct stays comparable (no slice, map or
   func field), since callers may compare it or use it as a map key; the API
   check reports lost comparability.
-- **A change in behaviour is opt-in.** It is enabled through explicit
-  configuration (a new config field, option or function); the default stays as
-  it was. This applies to bug fixes too when existing users may depend on the
-  current behaviour: fix it behind an option, and propose the new default for a
-  future major version instead.
-- **Security fixes are the exception.** When a vulnerability cannot be fixed
-  safely behind an option, the maintainers may change the default behaviour,
-  even in a patch release. The security advisory and the release notes state
-  what changed and what users must do. See the
-  [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md).
+- **A behaviour change is a fix or an opt-in.**
+  - *Fixes change the default.* A panic, a data race, a hang or leak, an order
+    or result that changes between runs, output that is not valid GraphQL for
+    its type, and behaviour that contradicts the specification and
+    `graphql-js` with no valid use are fixed directly, without an option.
+  - *Valid behaviour is kept, and the new one is opt-in.* When the current
+    behaviour is valid and code may reasonably depend on it, the new behaviour
+    is enabled through explicit configuration (a new config field, option or
+    function) and the default stays as it was. Propose the new default for
+    `v1.0.0` in [#233](https://github.com/gql-go/graphql/issues/233).
+  - *Security fixes* change the default when a vulnerability cannot be fixed
+    safely behind an option, even in a patch release. The security advisory
+    and the release notes state what changed and what users must do. See the
+    [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md).
+
+  When it is unclear whether the current behaviour is valid, the change is
+  opt-in, unless a maintainer decides otherwise in the pull request.
+- **Every behaviour change is documented in the same pull request.** A change
+  that code which worked before can observe, a fix included, adds an entry to
+  the Upgrading guide (`docs/content/docs/upgrading.md`) under "Next release":
+  who is affected, what changed, and how to adjust the code, with an example
+  when code has to change. An opt-in feature changes nothing until it is
+  enabled, so it is documented in the guide of its topic instead.
 - The inherited test suite keeps passing, and its existing cases and assertions
   stay as they are: never change or remove one to make a change pass.
   Extending an inherited table-driven test with new cases is fine as long as
@@ -64,8 +78,9 @@ behaving the same way.
 The library follows the [GraphQL specification](https://spec.graphql.org/) and
 uses [`graphql-js`](https://github.com/graphql/graphql-js) as the reference for
 behaviour. A difference from the specification is a bug or a roadmap item, not a
-design choice. When the specification and `v0.8.1` disagree, rule 1 wins: the
-compliant behaviour is added as an opt-in.
+design choice. When the specification and `v0.8.1` disagree, rule 1 decides:
+the compliant behaviour replaces the old one when the old one has no valid use,
+and is added as an opt-in otherwise.
 
 ### 3. Usage patterns that must keep working
 
@@ -190,10 +205,10 @@ how to use the library and link there instead of repeating signatures.
   request. A feature added after `v0.9.0` is marked with the version that
   introduced it.
 - Features are documented in the guide of their topic, not in a list of
-  changes. A fix goes into the "Changes that may need action" section of the
-  migration guide only when code that worked before can observe it, or when it
-  is a security fix that changes a default; other fixes are described in their
-  pull request, which the release notes link.
+  changes. Behaviour changes, fixes included, are listed in the Upgrading guide
+  under the release that contains them, as rule 1 requires; a fix that working
+  code cannot observe, such as one for a panic or a slow path, is described
+  only in its pull request, which the release notes link.
 - Preview with `hugo server` from `docs/` (Hugo extended, the version in
   `.github/workflows/docs.yml`, and Go). The build fails on warnings and on
   broken `ref` and `relref` links; plain Markdown links are not checked, so
@@ -257,6 +272,9 @@ the tests again.
 - Releases follow [semantic versioning](https://semver.org/) within `v0`: a
   release that adds to the exported API is a minor release (`v0.10.0`), even
   when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
+- Before a release, a pull request renames the "Next release" section of the
+  Upgrading guide to the version being released. The `Release` workflow fails
+  while that section still lists changes, so that none ships undocumented.
 - Maintainers cut releases with the `Release` workflow (Actions, Run
   workflow, enter the version). It runs the tests, checks that the exported API
   has no incompatible change against `graphql-go/graphql` `v0.8.1` (ignoring the
