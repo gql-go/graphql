@@ -94,16 +94,28 @@ were printed correctly
 | `int64(5)` | `"5"` | `5` |
 | `time.Time` on a custom scalar | `"2026-12-07 00:00:00 +0000 UTC"` | what its `Serialize` returns, such as `"2026-12-07"` |
 
-Defaults that were printed correctly do not change. An `ID` default is printed
-as given, `7` or `"7"`, and a value its type cannot serialize is printed as
-before.
+A custom scalar's default prints what its `Serialize` returns, so it can
+change even when the old text was a valid literal: a scalar whose `Serialize`
+upper-cases a string prints `"abc"` as `"ABC"`. An `ID` default is printed as
+given, `7` or `"7"`. A value its type cannot serialize keeps its Go value and is
+printed from it: an integer type other than `int` prints as a number, `5`
+rather than `"5"`, and an enum value that matches no name, such as `99`, prints
+as `99`, which is not a valid enum literal. Check such a default before copying
+it into generated schema code.
 
 **How to adjust:** update introspection snapshots. Code that parsed the old
-text to recover the value, such as an enum's internal value, can read the
-literal as GraphQL syntax instead:
+text to recover the value, such as an enum's internal value, can parse the
+literal and let the type convert it:
 
 ```go
 // Before: "1", the internal value, looked up in the enum by hand.
 // After: "RED", a GraphQL enum literal.
-value, err := parser.ParseValue(parser.ParseParams{Source: defaultValue})
+valueAST, err := parser.ParseValue(parser.ParseParams{Source: defaultValue})
+if err != nil {
+	return err
+}
+value := colorEnum.ParseLiteral(valueAST) // 1
+if value == nil {
+	return fmt.Errorf("default %s is not a value of %s", defaultValue, colorEnum.Name())
+}
 ```
