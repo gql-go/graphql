@@ -10,9 +10,12 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 )
 
-// cancelSchema has a slow field that ignores its context, followed by fields
-// that count their calls, on both the query and the mutation root.
-func cancelSchema(t *testing.T, calls *int32, slow time.Duration) graphql.Schema {
+// cancelSchema has fields that count their calls, a field a that ends the
+// request's context from its resolver, and a field nested whose concurrent
+// function ends it before returning another function, on both the query and
+// the mutation root. Ending the context from a resolver makes the order of
+// events independent of timing.
+func cancelSchema(t *testing.T, calls *int32, cancel context.CancelFunc) graphql.Schema {
 	t.Helper()
 	count := func(graphql.ResolveParams) (interface{}, error) {
 		atomic.AddInt32(calls, 1)
@@ -21,14 +24,14 @@ func cancelSchema(t *testing.T, calls *int32, slow time.Duration) graphql.Schema
 	fields := func() graphql.Fields {
 		return graphql.Fields{
 			"a": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
-				time.Sleep(slow)
+				cancel()
 				return "a", nil
 			}},
 			"b": &graphql.Field{Type: graphql.String, Resolve: count},
 			"c": &graphql.Field{Type: graphql.String, Resolve: count},
 			"nested": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
 				return func() (interface{}, error) {
-					time.Sleep(slow)
+					cancel()
 					return func() (interface{}, error) { return count(graphql.ResolveParams{}) }, nil
 				}, nil
 			}},
@@ -44,11 +47,34 @@ func cancelSchema(t *testing.T, calls *int32, slow time.Duration) graphql.Schema
 	return schema
 }
 
+// checkCancelledResult accepts the two results ExecutePlan can return once the
+// context is done: the context's error alone, or, when the execution result
+// wins the race, the fields that ran and the context's error on each field it
+// skipped.
+func checkCancelledResult(t *testing.T, query string, result *graphql.Result, skipped ...string) {
+	t.Helper()
+	if result.Data == nil {
+		if len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() {
+			t.Errorf("%s: errors = %v, want the context's error", query, result.Errors)
+		}
+		return
+	}
+	if len(result.Errors) != len(skipped) {
+		t.Errorf("%s: errors = %v, want one per skipped field %v", query, result.Errors, skipped)
+		return
+	}
+	for i, e := range result.Errors {
+		if e.Message != context.Canceled.Error() || len(e.Path) != 1 || e.Path[0] != skipped[i] {
+			t.Errorf("%s: error %d = %+v, want the context's error at %s", query, i, e, skipped[i])
+		}
+	}
+}
+
 func TestExecution_ContextDoneBeforeTheCallRunsNoResolver(t *testing.T) {
 	var calls int32
-	schema := cancelSchema(t, &calls, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	schema := cancelSchema(t, &calls, cancel)
 	for i := 0; i < 20; i++ {
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ b c }`, Context: ctx})
 		if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() {
@@ -64,16 +90,13 @@ func TestExecution_ContextDoneBeforeTheCallRunsNoResolver(t *testing.T) {
 func TestExecution_StopsCallingResolversOnceTheContextIsDone(t *testing.T) {
 	for _, query := range []string{`{ a b c }`, `mutation { a b c }`} {
 		var calls int32
-		schema := cancelSchema(t, &calls, 150*time.Millisecond)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
+		schema := cancelSchema(t, &calls, cancel)
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: ctx})
-		cancel()
-		if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != context.DeadlineExceeded.Error() {
-			t.Errorf("%s: result = %+v, want no data and the deadline error", query, result)
-		}
-		// Let the running resolver finish, and anything after it run if it
-		// were going to.
-		time.Sleep(400 * time.Millisecond)
+		checkCancelledResult(t, query, result, "b", "c")
+		// Fields are skipped right after a returns; give a field that would
+		// still run the time to do it.
+		time.Sleep(50 * time.Millisecond)
 		if n := atomic.LoadInt32(&calls); n != 0 {
 			t.Errorf("%s: %d resolvers ran after the context was done, want 0", query, n)
 		}
@@ -82,7 +105,7 @@ func TestExecution_StopsCallingResolversOnceTheContextIsDone(t *testing.T) {
 
 func TestExecution_RunsEveryResolverWhileTheContextIsLive(t *testing.T) {
 	var calls int32
-	schema := cancelSchema(t, &calls, time.Millisecond)
+	schema := cancelSchema(t, &calls, func() {})
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a b c nested }`, Context: context.Background()})
 	if len(result.Errors) != 0 {
 		t.Fatalf("errors: %v", result.Errors)
@@ -97,11 +120,13 @@ func TestExecution_RunsEveryResolverWhileTheContextIsLive(t *testing.T) {
 // context is done; only new resolvers are skipped.
 func TestExecution_CallsReturnedFunctionsAfterTheContextIsDone(t *testing.T) {
 	var calls int32
-	schema := cancelSchema(t, &calls, 150*time.Millisecond)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(context.Background())
+	schema := cancelSchema(t, &calls, cancel)
 	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ nested }`, Context: ctx})
-	time.Sleep(400 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for atomic.LoadInt32(&calls) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if n := atomic.LoadInt32(&calls); n != 1 {
 		t.Errorf("the inner function ran %d times, want 1", n)
 	}

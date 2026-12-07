@@ -196,7 +196,9 @@ ran after `graphql.Do` had returned the context's error, so a cancelled
 mutation could still apply every field, and a client retrying on the error
 applied them again ([#135](https://github.com/gql-go/graphql/issues/135)).
 Resolvers that are running when the context ends still finish. The response is
-unchanged: `data` is `null` with the context's error.
+unchanged: `data` is `null` with the context's error, unless the result of
+execution wins the race with the cancellation, as it already could; it then
+holds the fields that ran and the context's error on each skipped field.
 
 Functions returned by concurrent resolvers that had already started still
 run, since they continue that work.
@@ -212,6 +214,7 @@ defer cancel()
 result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: ctx})
 ```
 
-Execution then no longer ends when the request is cancelled, so the response
-waits for every field.
+Execution then no longer ends when the request is cancelled: it runs every
+field, unless its own deadline, one minute here, passes first, which ends it as
+a cancellation does.
 
