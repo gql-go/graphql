@@ -514,6 +514,51 @@ func TestConfigureType_Refused(t *testing.T) {
 	}
 }
 
+// ofSelfNull is a database null type whose value is itself.
+type ofSelfNull struct {
+	V     *ofSelfNull
+	Valid bool
+}
+
+func (n ofSelfNull) Value() (driver.Value, error) { return nil, nil }
+
+func (n *ofSelfNull) Scan(interface{}) error { return nil }
+
+// ofChildren is a list of objects that hold it, which is a finite shape.
+type ofChildren []ofTreeNode
+
+type ofTreeNode struct {
+	Name     string
+	Children ofChildren
+}
+
+type ofTree struct{ Roots ofChildren }
+
+// A list type of objects that use it is valid, whichever is derived first.
+func TestObjectOf_RecursiveList(t *testing.T) {
+	tree := ofFields(t, graphql.ObjectOf[ofTree](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}))
+	if got := typeString(tree["roots"].Type); got != "[ofTreeNode!]" {
+		t.Errorf("roots is %s", got)
+	}
+	node := ofFields(t, graphql.ObjectOf[ofTreeNode](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}))
+	if got := typeString(node["children"].Type); got != "[ofTreeNode!]" {
+		t.Errorf("children is %s", got)
+	}
+}
+
+// A refused configuration of a type that maps to a scalar fails the types
+// that use it too.
+func TestConfigureType_RefusedScalar(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[time.Time](reg, graphql.ObjectOfConfig{Description: "A time."}); err == nil {
+		t.Fatal("ConfigureType accepted time.Time")
+	}
+	if err := graphql.ObjectOf[ofBase](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "field CreatedAt of graphql_test.ofBase: graphql: time.Time maps to a scalar") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // ofSelfPointer points to itself.
 type ofSelfPointer *ofSelfPointer
 
@@ -540,9 +585,11 @@ func TestObjectOf_Unsupported(t *testing.T) {
 		{"field pointing to itself", graphql.ObjectOf[struct{ P ofSelfPointer }](reg, graphql.ObjectOfConfig{Name: "WithPointer"}),
 			"graphql: field P of struct { P graphql_test.ofSelfPointer }: graphql: graphql_test.ofSelfPointer points to itself"},
 		{"list of itself", graphql.ObjectOf[struct{ C ofChain }](reg, graphql.ObjectOfConfig{Name: "WithChain"}),
-			"graphql_test.ofChain contains itself, so it has no GraphQL list type"},
+			"graphql_test.ofChain contains itself, so it has no GraphQL type"},
 		{"list of pointers to itself", graphql.ObjectOf[struct{ C ofChainPointer }](reg, graphql.ObjectOfConfig{Name: "WithChainPointer"}),
-			"graphql_test.ofChainPointer contains itself, so it has no GraphQL list type"},
+			"graphql_test.ofChainPointer contains itself, so it has no GraphQL type"},
+		{"database null type of itself", graphql.ObjectOf[struct{ N ofSelfNull }](reg, graphql.ObjectOfConfig{Name: "WithSelfNull"}),
+			"graphql_test.ofSelfNull contains itself, so it has no GraphQL type"},
 		{"reserved field name", graphql.ObjectOf[ofReservedField](reg, graphql.ObjectOfConfig{}),
 			`graphql: field Name of graphql_test.ofReservedField: name "__name" must not begin with "__", which is reserved by GraphQL introspection`},
 		{"reserved type name", graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Name: "__Node"}),

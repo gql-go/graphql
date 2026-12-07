@@ -25,9 +25,9 @@ type TypeRegistry struct {
 	// refused holds the error of a configuration refused for a type not
 	// derived yet, which deriving it returns.
 	refused map[reflect.Type]error
-	// listing holds the list types being mapped, to reject a list type that
-	// contains itself.
-	listing map[reflect.Type]bool
+	// expanding holds the list and database null types being mapped into
+	// one field's type, to reject one that contains itself.
+	expanding map[reflect.Type]bool
 }
 
 // NewTypeRegistry returns an empty TypeRegistry. The zero TypeRegistry is
@@ -44,7 +44,7 @@ func (reg *TypeRegistry) init() {
 		reg.names = map[string]reflect.Type{}
 		reg.configs = map[reflect.Type]ObjectOfConfig{}
 		reg.refused = map[reflect.Type]error{}
-		reg.listing = map[reflect.Type]bool{}
+		reg.expanding = map[reflect.Type]bool{}
 	}
 }
 
@@ -537,8 +537,16 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	if err != nil {
 		return nil, false, nil, err
 	}
+	if err := reg.refused[t]; err != nil {
+		return nil, false, nil, err
+	}
+	if reg.expanding[t] {
+		return nil, false, nil, fmt.Errorf("%v contains itself, so it has no GraphQL type", t)
+	}
 	if base, ok := nullType(t); ok {
+		reg.expanding[t] = true
 		output, _, _, err := reg.baseType(base)
+		delete(reg.expanding, t)
 		return output, true, &readPlan{valuer: true}, err
 	}
 	if t == timeType {
@@ -559,12 +567,9 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	case reflect.Float32, reflect.Float64:
 		return Float, nullable, plan, nil
 	case reflect.Slice, reflect.Array:
-		if reg.listing[t] {
-			return nil, false, nil, fmt.Errorf("%v contains itself, so it has no GraphQL list type", t)
-		}
-		reg.listing[t] = true
+		reg.expanding[t] = true
 		item, itemNullable, itemPlan, err := reg.baseType(t.Elem())
-		delete(reg.listing, t)
+		delete(reg.expanding, t)
 		if err != nil {
 			return nil, false, nil, err
 		}
@@ -580,7 +585,12 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	case reflect.Struct:
 		object := reg.objects[t]
 		if object == nil {
+			// An object type ends the expansion of a field's type: its own
+			// fields start new ones, and the registry handles its recursion.
+			outer := reg.expanding
+			reg.expanding = map[reflect.Type]bool{}
 			object = reg.object(t)
+			reg.expanding = outer
 		}
 		if object.err != nil {
 			return nil, false, nil, object.err
