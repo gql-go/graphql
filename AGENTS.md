@@ -48,8 +48,10 @@ the migration guide, under "Why some behaviour changes".
   - *Valid behaviour is kept, and the new one is opt-in.* When the current
     behaviour is valid and code may reasonably depend on it, the new behaviour
     is enabled through explicit configuration (a new config field, option or
-    function) and the default stays as it was. Propose the new default for
-    `v1.0.0` in [#233](https://github.com/gql-go/graphql/issues/233).
+    function) and the default stays as it was. Propose making it the default
+    in [#233](https://github.com/gql-go/graphql/issues/233); a default
+    changes only by a decision recorded there, in a minor release, with an
+    Upgrading entry that shows how to keep the old behaviour.
   - *Security fixes* change the default when a vulnerability cannot be fixed
     safely behind an option, even in a patch release. The security advisory
     and the release notes state what changed and what users must do. See the

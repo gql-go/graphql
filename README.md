@@ -295,8 +295,8 @@ Divergences from the specification:
       location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - [ ] Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 - [ ] Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
-- [ ] `v1.0.0` switches the opt-in behaviours, such as the specification's
-      coercion of `null`, to the default. ([#233](https://github.com/gql-go/graphql/issues/233))
+- [ ] Decide which opt-in behaviours, such as the specification's coercion of
+      `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
       protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
