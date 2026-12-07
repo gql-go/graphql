@@ -2,9 +2,11 @@ package graphql
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -264,14 +266,14 @@ func init() {
 						if isNullish(inputVal.DefaultValue) {
 							return nil, nil
 						}
-						astVal := astFromValue(inputVal.DefaultValue, inputVal)
+						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
 						return printer.Print(astVal), nil
 					}
 					if inputVal, ok := p.Source.(*InputObjectField); ok {
 						if inputVal.DefaultValue == nil {
 							return nil, nil
 						}
-						astVal := astFromValue(inputVal.DefaultValue, inputVal)
+						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
 						return printer.Print(astVal), nil
 					}
 					return nil, nil
@@ -719,9 +721,11 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
 				itemAST := astFromValue(item, itemType)
-				if itemAST != nil {
-					values = append(values, itemAST)
+				if itemAST == nil {
+					// Keeps the position of a nil item.
+					itemAST = ast.NewNullValue(&ast.NullValue{})
 				}
+				values = append(values, itemAST)
 			}
 			return ast.NewListValue(&ast.ListValue{
 				Values: values,
@@ -734,8 +738,39 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 		return val
 	}
 
-	if valueVal.Type().Kind() == reflect.Map {
-		// TODO: implement astFromValue from Map to Value
+	if ttype, ok := ttype.(*InputObject); ok && valueVal.Kind() == reflect.Map && valueVal.Type().Key().Kind() == reflect.String {
+		fields := ttype.Fields()
+		var objectFields []*ast.ObjectField
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			fieldValue := valueVal.MapIndex(reflect.ValueOf(name).Convert(valueVal.Type().Key()))
+			if !fieldValue.IsValid() {
+				continue
+			}
+			fieldAST := astFromValue(fieldValue.Interface(), fields[name].Type)
+			if fieldAST == nil {
+				// A key present with a nil value is an explicit null, unlike
+				// a missing key.
+				fieldAST = ast.NewNullValue(&ast.NullValue{})
+			}
+			objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
+				Name:  ast.NewName(&ast.Name{Value: name}),
+				Value: fieldAST,
+			}))
+		}
+		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
+	}
+
+	// ID is printed as given: its Serialize turns an int into a string, and
+	// both 123 and "123" are valid ID literals that were printed as such.
+	if ttype, ok := ttype.(Leaf); ok && ttype != ID {
+		if serialized := serializeDefault(ttype, value); serialized != nil {
+			if _, isEnum := ttype.(*Enum); isEnum {
+				if name, ok := serialized.(string); ok {
+					return ast.NewEnumValue(&ast.EnumValue{Value: name})
+				}
+			}
+			value = serialized
+		}
 	}
 
 	if value, ok := value.(bool); ok {
@@ -743,15 +778,13 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			Value: value,
 		})
 	}
-	if value, ok := value.(int); ok {
-		if ttype == Float {
-			return ast.NewIntValue(&ast.IntValue{
-				Value: fmt.Sprintf("%v.0", value),
-			})
-		}
-		return ast.NewIntValue(&ast.IntValue{
-			Value: fmt.Sprintf("%v", value),
-		})
+	// Through reflect, so that a named integer type with a String method
+	// still prints as a number.
+	switch rv := reflect.ValueOf(value); rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return ast.NewIntValue(&ast.IntValue{Value: strconv.FormatInt(rv.Int(), 10)})
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return ast.NewIntValue(&ast.IntValue{Value: strconv.FormatUint(rv.Uint(), 10)})
 	}
 	if value, ok := value.(float32); ok {
 		return ast.NewFloatValue(&ast.FloatValue{
@@ -765,7 +798,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 	}
 
 	if value, ok := value.(string); ok {
-		if _, ok := ttype.(*Enum); ok {
+		if enum, ok := ttype.(*Enum); ok && enum.getNameLookup()[value] != nil {
 			return ast.NewEnumValue(&ast.EnumValue{
 				Value: fmt.Sprintf("%v", value),
 			})
@@ -779,4 +812,14 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 	return ast.NewStringValue(&ast.StringValue{
 		Value: fmt.Sprintf("%v", value),
 	})
+}
+
+// serializeDefault serializes a default value with its type, as graphql-js
+// does before printing it. It returns nil when the type cannot serialize the
+// value, so that the caller keeps the value as given instead of dropping it.
+func serializeDefault(t Leaf, value interface{}) (serialized interface{}) {
+	if catchPanic(func() { serialized = t.Serialize(value) }) != nil {
+		return nil
+	}
+	return serialized
 }

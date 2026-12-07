@@ -127,6 +127,13 @@ it the Go type from this table: `DefaultValue: 10` on a `Float` argument arrives
 as `int` when the query omits the argument, and `p.Args["rate"].(float64)`
 panics. Write `10.0` instead.
 
+Introspection shows the default as GraphQL syntax for the argument's type, as
+`graphql-js` does: an enum's `Value` as the enum value's name, a list as a list,
+a `map[string]interface{}` as an input object, and a custom scalar through its
+`Serialize` (`v0.15.0`; before, only `int`, `float64`, `bool` and `string`
+defaults were shown correctly). An `ID` default is shown as given: `7` for an
+`int`, `"7"` for a `string`.
+
 An argument that the query omits and that has no `DefaultValue` is absent from
 `p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`.
 
