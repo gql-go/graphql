@@ -512,13 +512,16 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 		omitted[name] = true
 	}
 	if k.input {
-		// ArgsAs matches a field without a name in a tag by its Go name in any
-		// case, and it decodes every field, whatever the configuration omits
-		// or gives, so it could not tell such names apart.
+		// ArgsAs decodes every field, whatever the configuration omits or
+		// gives, so two fields it could not tell apart are an error here too:
+		// one name, or names that differ only in case when one of them comes
+		// from no tag, since ArgsAs matches such a field in any case.
 		for i, f := range structFields {
 			for _, other := range structFields[:i] {
-				if f.name != other.name && strings.EqualFold(f.name, other.name) &&
-					(!hasOwnName(f.field, f.options) || !hasOwnName(other.field, other.options)) {
+				switch {
+				case f.name == other.name:
+					return nil, fmt.Errorf("graphql: fields %s and %s of %v both have the GraphQL name %s", other.field.Name, f.field.Name, k.t, f.name)
+				case strings.EqualFold(f.name, other.name) && (!hasOwnName(f.field, f.options) || !hasOwnName(other.field, other.options)):
 					return nil, fmt.Errorf("graphql: fields %s and %s of %v have the names %s and %s, which differ only in case; give them distinct names in a tag", other.field.Name, f.field.Name, k.t, other.name, f.name)
 				}
 			}

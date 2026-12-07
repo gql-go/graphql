@@ -1050,3 +1050,25 @@ func TestConfigureType_MoreRefusals(t *testing.T) {
 		t.Error("the arguments must be invalid")
 	}
 }
+
+// Two fields with one name are an error for inputs and arguments even when
+// the configuration gives or omits that name, since ArgsAs decodes both.
+func TestArgsOf_SameNameConfigured(t *testing.T) {
+	for _, config := range []graphql.InputOfConfig{
+		{Omit: []string{"label"}},
+		{Fields: graphql.InputObjectConfigFieldMap{"label": {Type: graphql.String}}},
+	} {
+		reg := graphql.NewTypeRegistry()
+		if err := graphql.ConfigureType[sameTagClash](reg, config); err != nil {
+			t.Fatal(err)
+		}
+		arg := graphql.ArgsOf[sameTagClash](reg)["invalid"]
+		if arg == nil {
+			t.Fatalf("%+v: the arguments must be invalid", config)
+		}
+		arg.Type.(*graphql.InputObject).Fields()
+		if err := arg.Type.Error(); err == nil || !strings.Contains(err.Error(), "both have the GraphQL name label") {
+			t.Errorf("%+v: %v", config, err)
+		}
+	}
+}

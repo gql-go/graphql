@@ -534,9 +534,7 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 				}
 				return true
 			}
-			// An unexported field cannot be read, and the gql tag is new, so its
-			// name does not reach one.
-			if gqlName(typeField) == p.Info.FieldName && typeField.IsExported() || checkTag("json") || checkTag("graphql") {
+			if gqlName(typeField) == p.Info.FieldName || checkTag("json") || checkTag("graphql") {
 				return valueField.Interface(), nil
 			} else {
 				continue
