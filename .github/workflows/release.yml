@@ -57,12 +57,22 @@ jobs:
       - name: Check the Upgrading guide
         run: |
           # Behaviour changes listed under "Next release" must move under the
-          # version being released, so that none ships undocumented.
-          pending=$(awk '/^## /{sec=($0=="## Next release")} sec && /^### /' docs/content/docs/upgrading.md)
+          # version being released, so that none ships undocumented. A section
+          # for another unreleased version means the guide was prepared for a
+          # different version than this one.
+          guide=docs/content/docs/upgrading.md
+          pending=$(awk '/^## /{sec=($0=="## Next release")} sec && /^### /' "$guide")
           if [ -n "$pending" ]; then
             echo "::error::The Upgrading guide lists behaviour changes under \"Next release\". Rename that section to $VERSION in a pull request, then release."
             exit 1
           fi
+          for prepared in $(sed -n 's/^## \(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' "$guide"); do
+            [ "$prepared" = "$VERSION" ] || [ "$prepared" = "$LATEST" ] && continue
+            if [ "$(printf '%s\n%s\n' "$LATEST" "$prepared" | sort -V | tail -1)" = "$prepared" ]; then
+              echo "::error::The Upgrading guide has a section for $prepared, which is not released yet. Release $prepared, or move its entries to $VERSION."
+              exit 1
+            fi
+          done
 
       - name: Test
         run: |
@@ -117,7 +127,14 @@ jobs:
             # there is none; the generated notes follow.
             if grep -qx "## $VERSION" docs/content/docs/upgrading.md; then
               anchor=$(echo "$VERSION" | tr -d '.')
-              notes="**Behaviour changes:** see [Upgrading to $VERSION](https://gql-go.github.io/graphql/docs/upgrading/#$anchor) for who is affected and how to adjust."
+              # The site is published from master; a patch released from a
+              # release-X.Y branch links to the guide at its tag instead.
+              if [ "$GITHUB_REF" = refs/heads/master ]; then
+                url="https://gql-go.github.io/graphql/docs/upgrading/#$anchor"
+              else
+                url="https://github.com/$GITHUB_REPOSITORY/blob/$VERSION/docs/content/docs/upgrading.md#$anchor"
+              fi
+              notes="**Behaviour changes:** see [Upgrading to $VERSION]($url) for who is affected and how to adjust."
             else
               notes="**Behaviour changes:** none; code that works with the previous release works the same way."
             fi

@@ -276,7 +276,10 @@ the tests again.
   when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
 - Before a release, a pull request renames the "Next release" section of the
   Upgrading guide to the version being released. The `Release` workflow fails
-  while that section still lists changes, so that none ships undocumented.
+  while that section still lists changes, or when the guide has a section for
+  another unreleased version, so that none ships undocumented. A patch from a
+  `release-X.Y` branch adds its section on that branch, and the same section
+  is added on `master` so that the published guide lists it.
 - Maintainers cut releases with the `Release` workflow (Actions, Run
   workflow, enter the version). It runs the tests, checks that the exported API
   has no incompatible change against `graphql-go/graphql` `v0.8.1` (ignoring the

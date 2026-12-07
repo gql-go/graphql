@@ -66,7 +66,7 @@ the line and column of syntax errors, for documents with a comment that
 contains non-ASCII characters, such as `# ação`.
 
 **What changed:** such a comment shifted every location after it, because the
-lexer counted its characters instead of its bytes. In `{ # é\n foo }`, `foo`
+lexer counted its characters instead of its bytes. In `{ #é\n foo }`, `foo`
 was at `6-9`, and slicing the source with it gave `" fo"`; it is at `7-10`.
 A syntax error right after such a comment is reported at its line and column,
 where it could be on the wrong column or line before
@@ -264,8 +264,9 @@ matches, and is reported as `corrected`; strict mode returns its name. Before,
 it was `invalid`, and strict mode failed the field. The lenient default does
 not change ([#211](https://github.com/gql-go/graphql/pull/211)).
 
-**How to adjust:** expect `corrected` instead of `invalid` in `OnDifference`
-for these values.
+**How to adjust:** in `SerializationConfig.OnInvalidValue`, expect these
+values with the kind `SerializationCorrected` instead of
+`SerializationInvalid`.
 
 ### Names after a byte order mark are lexed once
 
