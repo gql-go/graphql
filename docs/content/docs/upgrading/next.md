@@ -299,3 +299,20 @@ Cancelling the request then no longer stops execution; its own deadline, one
 minute here, does, and a field error stops it as before, such as an error in a
 non-null mutation field, which skips the fields after it.
 
+## `ExecutePlan` runs every extension hook from the plan's schema
+
+**Who is affected:** code that calls `ExecutePlan` without
+`ExecuteParams.Schema`, or with a schema other than the one the plan was built
+with, on a schema that has extensions.
+
+**What changed:** `ExecutionDidStart`, `ExecutionFinishFunc` and `GetResult`
+come from the schema the plan was built with, as `ResolveFieldDidStart` and
+execution already did. Before, they came from `ExecuteParams.Schema`, so without
+it they did not run and the result had no `extensions`, and with another schema
+the two halves came from different extension lists
+([#157](https://github.com/gql-go/graphql/issues/157)). `Do` and `Execute`
+are not affected.
+
+**How to adjust:** nothing, unless you passed another schema on purpose to
+change which extensions run; build the plan with that schema instead.
+

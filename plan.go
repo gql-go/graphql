@@ -651,6 +651,9 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if plan == nil {
 		return &Result{Errors: gqlerrors.FormatErrors(errors.New("graphql: ExecutePlan: plan is nil"))}
 	}
+	// Execution uses the plan's schema, so the extension hooks come from it
+	// too, whatever ExecuteParams.Schema holds.
+	p.Schema = *plan.schema
 	// Match resolvers and Do: unset Context becomes Background before
 	// ExecutionDidStart so extension hooks never see a nil parent.
 	if p.Context == nil {
