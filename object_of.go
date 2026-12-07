@@ -28,9 +28,10 @@ type TypeRegistry struct {
 	// expanding holds the list and database null types being mapped into
 	// one field's type, to reject one that contains itself.
 	expanding map[reflect.Type]bool
-	// embedders holds, for each embedded struct type whose fields were
-	// promoted, the derived types they were promoted into.
-	embedders map[reflect.Type][]reflect.Type
+	// readers holds, for each struct type, the derived types that read it
+	// directly, without its object type: those its fields were promoted
+	// into, and those with a field it maps to a scalar.
+	readers map[reflect.Type][]reflect.Type
 }
 
 // NewTypeRegistry returns an empty TypeRegistry. The zero TypeRegistry is
@@ -48,7 +49,7 @@ func (reg *TypeRegistry) init() {
 		reg.configs = map[reflect.Type]ObjectOfConfig{}
 		reg.refused = map[reflect.Type]error{}
 		reg.expanding = map[reflect.Type]bool{}
-		reg.embedders = map[reflect.Type][]reflect.Type{}
+		reg.readers = map[reflect.Type][]reflect.Type{}
 	}
 }
 
@@ -191,17 +192,11 @@ func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error 
 	if object, ok := reg.objects[t]; ok {
 		return reg.refuse(t, fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name()))
 	}
-	if embedders := reg.embedders[t]; len(embedders) > 0 && len(config.Fields) > 0 {
-		// The fields promoted from t before it was configured read the struct
-		// directly, so the types they went into are invalid too.
-		err := fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", t, embedders[0])
-		for _, embedder := range embedders {
-			_ = reg.refuse(embedder, err)
-		}
-		return reg.refuse(t, err)
-	}
 	if _, ok := nullType(t); ok || t == timeType {
-		return reg.refuse(t, fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t))
+		return reg.refuseWithReaders(t, fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t))
+	}
+	if readers := reg.readers[t]; len(readers) > 0 && len(config.Fields) > 0 {
+		return reg.refuseWithReaders(t, fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", t, readers[0]))
 	}
 	name, err := reg.claimName(t, config.Name)
 	if err != nil {
@@ -214,15 +209,50 @@ func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error 
 	return nil
 }
 
-// refuse makes the type derived from t invalid with err, and returns err. A
-// type not derived yet fails with err when it is.
+// refuse makes the type derived from t invalid with err, whether it is
+// derived yet or not, and so the types derived afterwards that use it, and
+// returns err.
 func (reg *TypeRegistry) refuse(t reflect.Type, err error) error {
 	if object, ok := reg.objects[t]; ok {
 		object.err, object.derivedErr = err, err
-	} else if _, ok := reg.refused[t]; !ok {
+	}
+	if _, ok := reg.refused[t]; !ok {
 		reg.refused[t] = err
 	}
 	return err
+}
+
+// refuseWithReaders refuses t and the derived types that read it directly,
+// which the configuration of t cannot reach.
+func (reg *TypeRegistry) refuseWithReaders(t reflect.Type, err error) error {
+	for _, reader := range reg.readers[t] {
+		_ = reg.refuse(reader, err)
+	}
+	return reg.refuse(t, err)
+}
+
+// addReader records that the derived type reader reads the struct type t
+// directly.
+func (reg *TypeRegistry) addReader(t, reader reflect.Type) {
+	if !slices.Contains(reg.readers[t], reader) {
+		reg.readers[t] = append(reg.readers[t], reader)
+	}
+}
+
+// scalarStructs returns the struct types that a field of type t maps to a
+// scalar: time.Time and database null types, also in lists and in the value
+// of a null type.
+func scalarStructs(t reflect.Type) []reflect.Type {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+		t = t.Elem()
+	}
+	if base, ok := nullType(t); ok {
+		return append([]reflect.Type{t}, scalarStructs(base)...)
+	}
+	if t == timeType {
+		return []reflect.Type{t}
+	}
+	return nil
 }
 
 // claimName returns the name of the type derived from t, which another Go
@@ -309,9 +339,7 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 	goNames := map[string]string{}
 	for _, f := range structFields {
 		for _, embedded := range f.embedded {
-			if !slices.Contains(reg.embedders[embedded], t) {
-				reg.embedders[embedded] = append(reg.embedders[embedded], t)
-			}
+			reg.addReader(embedded, t)
 		}
 		if _, ok := given[f.name]; ok {
 			continue
@@ -333,6 +361,9 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 		output, plan, err := reg.outputType(f.field.Type, options)
 		if err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
+		}
+		for _, scalar := range scalarStructs(f.field.Type) {
+			reg.addReader(scalar, t)
 		}
 		fields[f.name] = &Field{
 			Type:              output,

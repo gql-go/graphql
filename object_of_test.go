@@ -1009,4 +1009,43 @@ func TestConfigureType_Promoted(t *testing.T) {
 	if err := account.Error(); err == nil || err.Error() != want {
 		t.Errorf("the embedding type: %v", err)
 	}
+
+	// A configuration refused after the embedded struct was derived as an
+	// object fails the types that embed it, derived afterwards.
+	reg = graphql.NewTypeRegistry()
+	graphql.ObjectOf[OfAccountModel](reg, graphql.ObjectOfConfig{})
+	want = "graphql: graphql_test.OfAccountModel is already derived as OfAccountModel; configure it before deriving the types that use it"
+	if err := graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Fields: hidden}); err == nil || err.Error() != want {
+		t.Fatalf("configured after it was derived: %v", err)
+	}
+	account = graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{})
+	if _, err := ofSchema(account); err == nil || !strings.Contains(err.Error(), "is promoted from graphql_test.OfAccountModel: "+want) {
+		t.Errorf("an embedding type derived after the refusal: %v", err)
+	}
+}
+
+// A refused configuration of a type that maps to a scalar fails the types
+// with a field of that type, whether derived before or after the refusal.
+func TestConfigureType_RefusedScalarReaders(t *testing.T) {
+	for _, configure := range []func(*graphql.TypeRegistry) error{
+		func(reg *graphql.TypeRegistry) error {
+			return graphql.ConfigureType[time.Time](reg, graphql.ObjectOfConfig{Description: "A time."})
+		},
+		func(reg *graphql.TypeRegistry) error {
+			return graphql.ConfigureType[sql.NullTime](reg, graphql.ObjectOfConfig{Description: "A time."})
+		},
+	} {
+		reg := graphql.NewTypeRegistry()
+		base := graphql.ObjectOf[ofBase](reg, graphql.ObjectOfConfig{})
+		if err := base.Error(); err != nil {
+			t.Fatal(err)
+		}
+		err := configure(reg)
+		if err == nil || !strings.Contains(err.Error(), "maps to a scalar") {
+			t.Fatalf("got %v", err)
+		}
+		if _, schemaErr := ofSchema(base); schemaErr == nil || schemaErr.Error() != err.Error() {
+			t.Errorf("a type derived before the refusal: %v, want %v", schemaErr, err)
+		}
+	}
 }
