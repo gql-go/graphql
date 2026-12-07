@@ -21,7 +21,7 @@ It tries the source in this order and stops at the first that applies:
    that matches the GraphQL field (see [Structs](#structs)).
 3. **A `map[string]interface{}`**: the value under the field's name.
 4. **Any other map with `string` keys**, through reflection, such as
-   `map[string]string`.
+   `map[string]string` or `map[Key]string` with a named string key type.
 
 When nothing matches, the value is `nil`: a nullable field is `null` without an
 error, and a non-null field reports `Cannot return null for non-nullable field`
@@ -60,11 +60,9 @@ few consequences:
 - **Fields promoted from an embedded struct are not found** by default. With
   `Base` embedded in `Book` and `ID` declared in `Base`, `id` is `null`; see
   [Embedded structs](#embedded-structs) for the option that finds them.
-- **An unexported field that matches is an error**, `reflect.Value.Interface:
-  cannot return value obtained from unexported field or method`, even when an
-  exported field further down would match by tag
-  ([#133](https://github.com/gql-go/graphql/issues/133)). Rename the field or
-  write a resolver.
+- **Unexported fields are skipped**, as `encoding/json` does: an exported field
+  further down can still match by its tag, and without one the field is `null`
+  (`v0.15.0`; before, a matching unexported field was an error).
 
 A source that is a pointer to a struct is dereferenced. A pointer value is
 dereferenced when the built-in scalar expects that Go type: `*string` for
@@ -192,9 +190,8 @@ used. A value that is a function is treated specially:
 | any other function               | a field error: ``Error resolving func. Expected `func() (interface{}, error)` signature`` |
 
 Maps with other value types, such as `map[string]string`, are read through
-reflection. A map whose key is a named string type, such as
-`map[Key]string`, fails today
-([#58](https://github.com/gql-go/graphql/issues/58)).
+reflection, as are maps whose key is a named string type, such as
+`map[Key]string` (`v0.15.0`; before, such a map failed with a field error).
 
 ## FieldResolver
 

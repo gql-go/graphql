@@ -348,3 +348,53 @@ two field types with the same name do.
 **How to adjust:** remove `SchemaConfig.Types` entries added only to work
 around this, and give distinct names to different types that shared one.
 
+## The default resolver skips unexported struct fields
+
+**Who is affected:** fields without a resolver whose source is a struct with an
+unexported field that matches the GraphQL field's name, such as `isbn string`
+for a field `isbn`.
+
+**What changed:** the default resolver skips unexported fields, as
+`encoding/json` does. Before, it tried to read the matching unexported field,
+which failed with `reflect.Value.Interface: cannot return value obtained from
+unexported field or method` as a field error, even when a later exported field
+matched by its tag ([#133](https://github.com/gql-go/graphql/issues/133)). The
+field now resolves from the exported field that matches, or is `null` when none
+does.
+
+**How to adjust:** export the field, or give an exported field the tag:
+
+```go
+type Book struct {
+	ISBN string `json:"isbn"`
+}
+```
+
+## The default resolver reads maps with a named string key type
+
+**Who is affected:** fields without a resolver whose source is a map whose key
+is a named string type, such as `map[TranslationKey]string`.
+
+**What changed:** the default resolver converts the field name to the map's key
+type before the lookup, so the value is found. Before, the lookup failed with
+`reflect.Value.MapIndex: value of type string is not assignable to type
+main.TranslationKey` as a field error
+([#58](https://github.com/gql-go/graphql/issues/58)).
+
+**How to adjust:** remove resolvers or conversions to `map[string]...` added to
+work around it.
+
+## `BindFields` maps slices of `int16` and unsigned integers to `[Int]`
+
+**Who is affected:** code that calls `BindFields` on a struct with a slice of
+`int16`, `uint`, `uint8`, `uint16`, `uint32` or `uint64`.
+
+**What changed:** such a slice becomes a `[Int]` field, as slices of `int`,
+`int8`, `int32` and `int64` already did. Before, `BindFields` panicked with
+`reflect: NumField of non-struct type`
+([#65](https://github.com/gql-go/graphql/issues/65)). Fields of those types
+that are not slices still map to `String`, as before.
+
+**How to adjust:** nothing; a value of an unsigned type above the 32-bit range
+of `Int` is `null`, as for any `Int`.
+
