@@ -96,3 +96,48 @@ func ExampleConfigureType() {
 	// Output:
 	// {"data":{"post":{"author":{"email":"hidden","name":"Ursula"},"title":"Earthsea"}}}
 }
+
+type exampleNewAccount struct {
+	Name     string
+	Password string `json:"-" gql:"nooutput"`
+}
+
+type exampleCreateArgs struct {
+	Account exampleNewAccount `gql:"name:account"`
+}
+
+// The arguments of createAccount are derived from exampleCreateArgs, whose
+// account is an input object derived from exampleNewAccount, and ArgsAs
+// decodes them back. The password is an input field only.
+func ExampleArgsOf() {
+	reg := graphql.NewTypeRegistry()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Mutation",
+			Fields: graphql.Fields{
+				"createAccount": &graphql.Field{
+					Type: graphql.ObjectOf[exampleNewAccount](reg, graphql.ObjectOfConfig{Name: "Account"}),
+					Args: graphql.ArgsOf[exampleCreateArgs](reg),
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						args, err := graphql.ArgsAs[exampleCreateArgs](p)
+						fmt.Println("password:", args.Account.Password)
+						return args.Account, err
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation {
+		createAccount(account: {name: "Ursula", password: "secret"}) { name }
+	}`})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// password: secret
+	// {"data":{"createAccount":{"name":"Ursula"}}}
+}

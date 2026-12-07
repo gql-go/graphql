@@ -194,11 +194,26 @@ func (s *argStruct) collect(t reflect.Type, index []int, embedded map[reflect.Ty
 }
 
 // argFieldName returns the argument name a struct field asks for, and whether
-// it comes from a tag.
+// it comes from a tag. A gql tag in the format of this package comes first,
+// and decides whether the field is left out of inputs, as for InputOf.
 func argFieldName(field reflect.StructField) (name string, tagged bool, skip bool) {
+	options, err := parseGQLTag(field.Tag.Get("gql"))
+	ours := field.Tag.Get("gql") != "" && err == nil
+	if ours {
+		if options.omitted(field, true) {
+			return "", false, true
+		}
+		if options.name != "" {
+			return options.name, true, false
+		}
+	}
 	for _, key := range []string{"graphql", "json"} {
 		tag, _, _ := strings.Cut(field.Tag.Get(key), ",")
 		if tag == "-" {
+			if ours {
+				// The gql tag keeps the field in inputs: gql:"nooutput".
+				continue
+			}
 			return "", false, true
 		}
 		if tag != "" {

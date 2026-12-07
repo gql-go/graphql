@@ -1,0 +1,472 @@
+package graphql_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gql-go/graphql"
+)
+
+type InModel struct {
+	ID        uint
+	CreatedAt time.Time
+}
+
+type inAddress struct {
+	Street string
+	City   string `gql:"description:City name."`
+}
+
+type inUser struct {
+	InModel  `gql:"noinput"`
+	Name     string
+	Password string `json:"-" gql:"nooutput"`
+	Hidden   string `json:"-"`
+	Login    string `gql:"name:login"`
+	Nickname *string
+	Age      graphql.Optional[int]
+	Note     sql.NullString
+	Born     time.Time
+	Level    ofLevel
+	Tags     []string
+	Address  inAddress
+	Previous []inAddress
+}
+
+func inputFields(t *testing.T, input *graphql.InputObject) graphql.InputObjectFieldMap {
+	t.Helper()
+	fields := input.Fields()
+	if err := input.Error(); err != nil {
+		t.Fatal(err)
+	}
+	return fields
+}
+
+func TestInputOf_Fields(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	input := graphql.InputOf[inUser](reg, graphql.InputOfConfig{})
+	if input.Name() != "inUserInput" {
+		t.Errorf("name %s", input.Name())
+	}
+	fields := inputFields(t, input)
+	want := map[string]string{
+		"name":     "String!",
+		"password": "String!",
+		"login":    "String!",
+		"nickname": "String",
+		"age":      "Int",
+		"note":     "String",
+		"born":     "DateTime!",
+		"level":    "Int!",
+		"tags":     "[String!]",
+		"address":  "inAddressInput!",
+		"previous": "[inAddressInput!]",
+	}
+	if len(fields) != len(want) {
+		t.Errorf("fields %v, want %v", fields, want)
+	}
+	for name, typ := range want {
+		if field, ok := fields[name]; !ok || field.Type.String() != typ {
+			t.Errorf("%s: got %v, want %s", name, field, typ)
+		}
+	}
+	address := fields["address"].Type.(*graphql.NonNull).OfType.(*graphql.InputObject)
+	if address.Fields()["city"].Description() != "City name." {
+		t.Errorf("city description %q", address.Fields()["city"].Description())
+	}
+
+	// The same struct as an object has its own fields.
+	object := ofFields(t, graphql.ObjectOf[inUser](reg, graphql.ObjectOfConfig{}))
+	for _, name := range []string{"id", "createdAt", "name", "address"} {
+		if _, ok := object[name]; !ok {
+			t.Errorf("object field %s is missing", name)
+		}
+	}
+	for _, name := range []string{"password", "hidden"} {
+		if _, ok := object[name]; ok {
+			t.Errorf("object field %s must be left out", name)
+		}
+	}
+	if got := graphql.InputOf[inUser](reg, graphql.InputOfConfig{}); got != input {
+		t.Error("InputOf must return the derived type")
+	}
+	if got := graphql.InputOf[*inUser](reg, graphql.InputOfConfig{Name: "inUserInput"}); got != input || got.Error() != nil {
+		t.Errorf("InputOf with the derived name: %v", got.Error())
+	}
+}
+
+type UpdateUserInput struct{ Name string }
+
+func TestInputOf_Names(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if got := graphql.InputOf[UpdateUserInput](reg, graphql.InputOfConfig{}).Name(); got != "UpdateUserInput" {
+		t.Errorf("a name ending in Input: %s", got)
+	}
+	if err := graphql.InputOf[ofNode](reg, graphql.InputOfConfig{Name: "UpdateUserInput"}).Error(); err == nil ||
+		err.Error() != "graphql: graphql_test.UpdateUserInput as an input and graphql_test.ofNode as an input both derive a type named UpdateUserInput" {
+		t.Errorf("name clash: %v", err)
+	}
+	graphql.ObjectOf[ofTag](reg, graphql.ObjectOfConfig{Name: "Tag"})
+	if err := graphql.InputOf[ofTag](reg, graphql.InputOfConfig{Name: "Tag"}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "graphql_test.ofTag and graphql_test.ofTag as an input both derive a type named Tag") {
+		t.Errorf("an input named as the object of its struct: %v", err)
+	}
+	if err := graphql.InputOf[struct{ X int }](reg, graphql.InputOfConfig{}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "has no name; give it a named type or a Name in InputOfConfig") {
+		t.Errorf("anonymous: %v", err)
+	}
+}
+
+// A struct is decoded by ArgsAs from the input object derived from it, and
+// read back through the object derived from it.
+func TestInputOf_RoundTrip(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	type args struct {
+		User inUser `gql:"name:user"`
+	}
+	var got inUser
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Mutation",
+			Fields: graphql.Fields{"save": &graphql.Field{
+				Type: graphql.ObjectOf[inUser](reg, graphql.ObjectOfConfig{}),
+				Args: graphql.ArgsOf[args](reg),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					a, err := graphql.ArgsAs[args](p)
+					got = a.User
+					return &a.User, err
+				},
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation {
+		save(user: {name: "Ursula", password: "secret", login: "ukl", age: 80, note: "n", born: "1929-10-21T00:00:00Z",
+			level: 3, tags: ["a"], address: {street: "S", city: "C"}}) {
+			name login nickname age note born level tags address { city }
+		}
+	}`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	out, _ := json.Marshal(result.Data)
+	want := `{"save":{"address":{"city":"C"},"age":80,"born":"1929-10-21T00:00:00Z","level":3,"login":"ukl","name":"Ursula","nickname":null,"note":"n","tags":["a"]}}`
+	if string(out) != want {
+		t.Errorf("got  %s\nwant %s", out, want)
+	}
+	if got.Password != "secret" || got.Age.Value() != 80 || !got.Note.Valid || got.Hidden != "" {
+		t.Errorf("decoded %+v", got)
+	}
+
+	// An Optional left out reads as null.
+	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation {
+		save(user: {name: "N", password: "p", login: "l", born: "2000-01-01T00:00:00Z", level: 1, address: {street: "S", city: "C"}}) { age }
+	}`})
+	if out, _ := json.Marshal(result); string(out) != `{"data":{"save":{"age":null}}}` {
+		t.Errorf("an Optional left out: %s", out)
+	}
+}
+
+type inArgs struct {
+	ID     int `gql:"name:id;description:The user."`
+	Filter *string
+	Limit  graphql.Optional[int]
+	Must   *string `gql:"nonnull"`
+}
+
+type inBadArgs struct{ Data map[string]int }
+
+func TestArgsOf(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	args := graphql.ArgsOf[inArgs](reg)
+	want := map[string]string{"id": "Int!", "filter": "String", "limit": "Int", "must": "String!"}
+	if len(args) != len(want) {
+		t.Errorf("args %v", args)
+	}
+	for name, typ := range want {
+		if arg, ok := args[name]; !ok || arg.Type.String() != typ {
+			t.Errorf("%s: got %v, want %s", name, arg, typ)
+		}
+	}
+	if args["id"].Description != "The user." {
+		t.Errorf("description %q", args["id"].Description)
+	}
+	if len(graphql.ArgsOf[struct{}](reg)) != 0 {
+		t.Error("a struct with no field has no arguments")
+	}
+
+	for _, invalid := range []graphql.FieldConfigArgument{graphql.ArgsOf[inBadArgs](reg), graphql.ArgsOf[int](reg)} {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"x": &graphql.Field{Type: graphql.String, Args: invalid},
+			}}),
+		})
+		if err == nil || !strings.Contains(err.Error(), "no GraphQL type for map[string]int") && !strings.Contains(err.Error(), "needs a struct type, got int") {
+			t.Errorf("NewSchema with invalid arguments: %v", err)
+		}
+	}
+}
+
+type inConfigured struct {
+	Name  string
+	Count int
+	Note  string
+}
+
+func TestInputOf_Config(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	input := graphql.InputOf[inConfigured](reg, graphql.InputOfConfig{
+		Name:        "NewThing",
+		Description: "A new thing.",
+		Fields:      graphql.InputObjectConfigFieldMap{"count": {Type: graphql.Int, DefaultValue: 10}},
+		Omit:        []string{"note"},
+	})
+	fields := inputFields(t, input)
+	if input.Name() != "NewThing" || input.Description() != "A new thing." || len(fields) != 2 || fields["count"].DefaultValue != 10 {
+		t.Errorf("got %s %q %v", input.Name(), input.Description(), fields)
+	}
+	if err := graphql.InputOf[inConfigured](reg, graphql.InputOfConfig{Description: "Again."}).Error(); err == nil ||
+		err.Error() != "graphql: graphql_test.inConfigured as an input is already configured" {
+		t.Errorf("configured twice: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		config graphql.InputOfConfig
+		want   string
+	}{
+		{"unknown omitted field", graphql.InputOfConfig{Omit: []string{"nope"}},
+			"graphql: graphql_test.inConfigured as an input has no field nope to omit"},
+		{"omitted and given", graphql.InputOfConfig{Omit: []string{"note"}, Fields: graphql.InputObjectConfigFieldMap{"note": {Type: graphql.String}}},
+			"graphql: graphql_test.inConfigured as an input both gives and omits the field note"},
+		{"everything omitted", graphql.InputOfConfig{Omit: []string{"name", "count", "note"}},
+			"graphql: graphql_test.inConfigured as an input has no field to derive"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := graphql.InputOf[inConfigured](graphql.NewTypeRegistry(), tt.config).Error(); err == nil || err.Error() != tt.want {
+				t.Errorf("got %v, want %s", err, tt.want)
+			}
+		})
+	}
+
+	// Omit applies to objects too.
+	object := ofFields(t, graphql.ObjectOf[inConfigured](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Omit: []string{"note"}}))
+	if _, ok := object["note"]; ok || len(object) != 2 {
+		t.Errorf("object fields %v", object)
+	}
+	if err := graphql.ObjectOf[inConfigured](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Omit: []string{"nope"}}).Error(); err == nil ||
+		err.Error() != "graphql: graphql_test.inConfigured has no field nope to omit" {
+		t.Errorf("object with an unknown omitted field: %v", err)
+	}
+}
+
+type inHolder struct {
+	Address inAddress
+}
+
+type inEmbedding struct {
+	inAddress
+	Zip string
+}
+
+func TestConfigureType_Input(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Name: "Addr", Omit: []string{"street"}}); err != nil {
+		t.Fatal(err)
+	}
+	holder := inputFields(t, graphql.InputOf[inHolder](reg, graphql.InputOfConfig{}))
+	address := holder["address"].Type.(*graphql.NonNull).OfType.(*graphql.InputObject)
+	if address.Name() != "Addr" || len(address.Fields()) != 1 {
+		t.Errorf("address %s %v", address.Name(), address.Fields())
+	}
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Description: "Late."}); err == nil ||
+		err.Error() != "graphql: graphql_test.inAddress as an input is already configured" {
+		t.Errorf("configured twice: %v", err)
+	}
+	if err := address.Error(); err == nil {
+		t.Error("a refused configuration must invalidate the input")
+	}
+
+	// The object and the input of one struct are configured apart.
+	reg = graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[inAddress](reg, graphql.ObjectOfConfig{Description: "Object."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Description: "Input."}); err != nil {
+		t.Errorf("the input of a struct whose object is configured: %v", err)
+	}
+
+	// Inputs follow the rules of objects for scalar types, already derived
+	// types and promoted fields.
+	reg = graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[time.Time](reg, graphql.InputOfConfig{Description: "A time."}); err == nil ||
+		err.Error() != "graphql: time.Time as an input maps to a scalar, not to an input object type; give the fields that use it in InputOfConfig.Fields" {
+		t.Errorf("scalar: %v", err)
+	}
+	if err := graphql.InputOf[struct{ T time.Time }](reg, graphql.InputOfConfig{Name: "WithTime"}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "time.Time as an input maps to a scalar") {
+		t.Errorf("an input with a field of a refused scalar type: %v", err)
+	}
+	graphql.InputOf[inHolder](reg, graphql.InputOfConfig{})
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Description: "Late."}); err == nil ||
+		err.Error() != "graphql: graphql_test.inAddress as an input is already derived as inAddressInput; configure it before deriving the types that use it" {
+		t.Errorf("already derived: %v", err)
+	}
+	reg = graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"city": {Type: graphql.String}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graphql.InputOf[inEmbedding](reg, graphql.InputOfConfig{}).Error(); err == nil ||
+		err.Error() != "graphql: field City of graphql_test.inEmbedding as an input is promoted from graphql_test.inAddress as an input, whose configuration gives the field city; give it in the InputOfConfig.Fields of graphql_test.inEmbedding as an input too, or leave it out" {
+		t.Errorf("promoted: %v", err)
+	}
+}
+
+type inSelf struct {
+	Next *inSelf
+	Name string
+}
+
+type inChain []inChain
+
+func TestInputOf_Unsupported(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	self := inputFields(t, graphql.InputOf[inSelf](reg, graphql.InputOfConfig{}))
+	if got := self["next"].Type.String(); got != "inSelfInput" {
+		t.Errorf("a recursive input: %s", got)
+	}
+	tests := []struct {
+		name  string
+		input *graphql.InputObject
+		want  string
+	}{
+		{"map", graphql.InputOf[inBadArgs](reg, graphql.InputOfConfig{}),
+			`graphql: field Data of graphql_test.inBadArgs: no GraphQL type for map[string]int; leave it out with gql:"-" or give the field in InputOfConfig.Fields`},
+		{"list of itself", graphql.InputOf[struct{ C inChain }](reg, graphql.InputOfConfig{Name: "WithChain"}),
+			"graphql_test.inChain contains itself, so it has no GraphQL type"},
+		{"type pointing to itself", graphql.InputOf[struct{ P ofSelfPointer }](reg, graphql.InputOfConfig{Name: "WithPointer"}),
+			"points to itself"},
+		{"database null type of itself", graphql.InputOf[struct{ N ofSelfNull }](reg, graphql.InputOfConfig{Name: "WithSelfNull"}),
+			"graphql_test.ofSelfNull contains itself"},
+		{"invalid nested input", graphql.InputOf[struct{ B inBadArgs }](reg, graphql.InputOfConfig{Name: "WithBad"}),
+			"no GraphQL type for map[string]int"},
+		{"not a struct", graphql.InputOf[int](reg, graphql.InputOfConfig{}),
+			"graphql: a derived type needs a struct type, got int"},
+		{"refused configuration", func() *graphql.InputObject {
+			graphql.ConfigureType[ofNode](reg, graphql.InputOfConfig{Name: "1bad"})
+			return graphql.InputOf[ofNode](reg, graphql.InputOfConfig{})
+		}(), "Names must match"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.input.Fields()
+			if err := tt.input.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}
+
+type inRoles struct {
+	Both    string
+	Out     string `gql:"noinput"`
+	In      string `json:"-" gql:"nooutput"`
+	OutDash string `graphql:"-" gql:"noinput"`
+}
+
+type inBothRoles struct {
+	X string `gql:"noinput;nooutput"`
+}
+
+func TestRoleFlags(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	input := inputFields(t, graphql.InputOf[inRoles](reg, graphql.InputOfConfig{}))
+	object := ofFields(t, graphql.ObjectOf[inRoles](reg, graphql.ObjectOfConfig{}))
+	if len(input) != 2 || input["both"] == nil || input["in"] == nil {
+		t.Errorf("input fields %v", input)
+	}
+	if len(object) != 3 || object["both"] == nil || object["out"] == nil || object["outDash"] == nil {
+		t.Errorf("object fields %v", object)
+	}
+	if err := graphql.ObjectOf[inBothRoles](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||
+		!strings.Contains(err.Error(), `gql tag has both noinput and nooutput; leave the field out with gql:"-"`) {
+		t.Errorf("both role flags: %v", err)
+	}
+}
+
+// ArgsAs and the default resolver read the name in a gql tag first, and
+// ignore a gql tag in another format.
+type inTagged struct {
+	ID      int    `gql:"name:id" json:"identifier"`
+	Other   string `gql:"foreign,omitempty" json:"foreign"`
+	Secret  string `json:"-" gql:"nooutput"`
+	Skipped string `gql:"noinput"`
+	Odd     string `gql:"name:other;bogus" json:"weird"`
+}
+
+func TestGQLTag_ArgsAsAndDefaultResolver(t *testing.T) {
+	p := graphql.ResolveParams{Args: map[string]interface{}{"id": 1, "identifier": 2, "foreign": "f", "Secret": "s", "skipped": "x", "weird": "w", "other": "o"}}
+	got, err := graphql.ArgsAs[inTagged](p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != 1 || got.Other != "f" || got.Secret != "s" || got.Skipped != "" || got.Odd != "w" {
+		t.Errorf("ArgsAs: %+v", got)
+	}
+
+	for field, want := range map[string]interface{}{"id": 7, "foreign": "f", "weird": "w"} {
+		value, err := graphql.DefaultResolveFn(graphql.ResolveParams{
+			Source: inTagged{ID: 7, Other: "f", Odd: "w"},
+			Info:   graphql.ResolveInfo{FieldName: field},
+		})
+		if err != nil || value != want {
+			t.Errorf("DefaultResolveFn %s: got %v, %v", field, value, err)
+		}
+	}
+
+	// The embedded fields option reads it too.
+	type inner struct {
+		Code string `gql:"name:code2"`
+	}
+	type outer struct {
+		inner
+		Named inner `gql:"name:named"`
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"x": &graphql.Field{
+			Type: graphql.NewObject(graphql.ObjectConfig{Name: "Outer", Fields: graphql.Fields{
+				"code2": &graphql.Field{Type: graphql.String},
+			}}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return outer{inner: inner{Code: "c"}, Named: inner{Code: "n"}}, nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, DefaultResolver: graphql.DefaultResolverConfig{EmbeddedFields: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { code2 } }`})
+	if out, _ := json.Marshal(result); string(out) != `{"data":{"x":{"code2":"c"}}}` {
+		t.Errorf("embedded: %s", out)
+	}
+}
+
+func TestInputOf_ZeroRegistryAndNilEmbedded(t *testing.T) {
+	var reg graphql.TypeRegistry
+	type withPointer struct {
+		*inAddress
+		Zip string
+	}
+	fields := inputFields(t, graphql.InputOf[withPointer](&reg, graphql.InputOfConfig{Name: "WithPointer"}))
+	if got := fields["city"].Type.String(); got != "String" {
+		t.Errorf("a field promoted through a pointer is optional: %s", got)
+	}
+}

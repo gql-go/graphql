@@ -11,27 +11,59 @@ import (
 	"unicode"
 )
 
-// TypeRegistry holds the GraphQL types derived from Go types by ObjectOf, so
-// that a Go type used in several places is one GraphQL type and recursive
-// types work, and the configurations given to ConfigureType for types not
-// derived yet. A registry is meant to be filled while the schema is built; it
-// is not safe for concurrent use.
+// TypeRegistry holds the GraphQL types derived from Go types by ObjectOf,
+// InputOf and ArgsOf, so that a Go type used in several places is one GraphQL
+// type and recursive types work, and the configurations given to
+// ConfigureType for types not derived yet. A registry is meant to be filled
+// while the schema is built; it is not safe for concurrent use.
 type TypeRegistry struct {
 	objects map[reflect.Type]*Object
-	names   map[string]reflect.Type
-	// configs holds the configurations of the types configured, whether
-	// derived yet or not.
-	configs map[reflect.Type]ObjectOfConfig
-	// refused holds the error of a configuration refused for a type not
-	// derived yet, which deriving it returns.
-	refused map[reflect.Type]error
+	inputs  map[reflect.Type]*InputObject
+	names   map[string]typeKey
+	// configs and inputConfigs hold the configurations of the types
+	// configured, whether derived yet or not.
+	configs      map[reflect.Type]ObjectOfConfig
+	inputConfigs map[reflect.Type]InputOfConfig
+	// refused holds the error of a configuration refused for a type, which
+	// deriving it, or a type that uses it, returns.
+	refused map[typeKey]error
 	// expanding holds the list and database null types being mapped into
 	// one field's type, to reject one that contains itself.
 	expanding map[reflect.Type]bool
 	// readers holds, for each struct type, the derived types that read it
-	// directly, without its object type: those its fields were promoted
+	// directly, without its own derived type: those its fields were promoted
 	// into, and those with a field it maps to a scalar.
-	readers map[reflect.Type][]reflect.Type
+	readers map[typeKey][]typeKey
+}
+
+// typeKey is a Go type in one of the roles a registry derives it for: an
+// object type, or an input object type.
+type typeKey struct {
+	t     reflect.Type
+	input bool
+}
+
+func (k typeKey) String() string {
+	if k.input {
+		return k.t.String() + " as an input"
+	}
+	return k.t.String()
+}
+
+// kind names the GraphQL type derived for k.
+func (k typeKey) kind() string {
+	if k.input {
+		return "an input object type"
+	}
+	return "an object type"
+}
+
+// configName is the name of the configuration type of the role of k.
+func (k typeKey) configName() string {
+	if k.input {
+		return "InputOfConfig"
+	}
+	return "ObjectOfConfig"
 }
 
 // NewTypeRegistry returns an empty TypeRegistry. The zero TypeRegistry is
@@ -45,17 +77,20 @@ func NewTypeRegistry() *TypeRegistry {
 func (reg *TypeRegistry) init() {
 	if reg.objects == nil {
 		reg.objects = map[reflect.Type]*Object{}
-		reg.names = map[string]reflect.Type{}
+		reg.inputs = map[reflect.Type]*InputObject{}
+		reg.names = map[string]typeKey{}
 		reg.configs = map[reflect.Type]ObjectOfConfig{}
-		reg.refused = map[reflect.Type]error{}
+		reg.inputConfigs = map[reflect.Type]InputOfConfig{}
+		reg.refused = map[typeKey]error{}
 		reg.expanding = map[reflect.Type]bool{}
-		reg.readers = map[reflect.Type][]reflect.Type{}
+		reg.readers = map[typeKey][]typeKey{}
 	}
 }
 
 // ObjectOfConfig configures an object type derived by ObjectOf. Its fields are
 // those of ObjectConfig; Fields adds fields to the derived ones, or replaces
-// those with the same name.
+// those with the same name, and Omit lists the GraphQL names of derived
+// fields to leave out.
 type ObjectOfConfig struct {
 	// Name is the name of the type; the default is the name of the Go type.
 	Name        string
@@ -63,31 +98,39 @@ type ObjectOfConfig struct {
 	Interfaces  []*Interface
 	IsTypeOf    IsTypeOfFn
 	Fields      Fields
+	Omit        []string
 	Metadata    Metadata
 }
 
 // ConfigureType records the configuration of the GraphQL type that reg
 // derives from the struct type T, or from the struct T points to, so that it
-// applies whenever T is derived: by ObjectOf, or as the field of another
-// type. A type that other types reach is configured before they are derived.
-// A field given for an embedded struct does not apply to the fields promoted
-// from it: a type that promotes a field with its name must give that field
-// too, or it is invalid.
+// applies whenever T is derived: an ObjectOfConfig to the object type derived
+// by ObjectOf or for a field of another object, an InputOfConfig to the input
+// object type derived by InputOf, ArgsOf or for a field of another input. A
+// type that other types reach is configured before they are derived. A field
+// given for an embedded struct does not apply to the fields promoted from it:
+// a type that promotes a field with its name must give that field too, or it
+// is invalid.
 //
 // ConfigureType returns an error if T is not a struct type, if it maps to a
 // scalar, such as time.Time and sql.NullString, if reg has already derived or
-// configured it, or if its name is invalid or taken by another Go type. The
-// refused configuration also makes the type invalid, so that NewSchema
-// rejects the types that use it instead of using the type without the
-// configuration. The registry keeps a copy of config.Fields and
-// config.Interfaces, so changing them afterwards has no effect.
-func ConfigureType[T any, C ObjectOfConfig](reg *TypeRegistry, config C) error {
+// configured it in that role, or if its name is invalid or taken by another
+// type. The refused configuration also makes the type invalid, so that
+// NewSchema rejects the types that use it instead of using the type without
+// the configuration. The registry keeps a copy of the slices and maps of
+// config, so changing them afterwards has no effect.
+func ConfigureType[T any, C ObjectOfConfig | InputOfConfig](reg *TypeRegistry, config C) error {
 	reg.init()
 	t, err := structType[T]()
 	if err != nil {
 		return err
 	}
-	return reg.configure(t, ObjectOfConfig(config))
+	switch config := any(config).(type) {
+	case ObjectOfConfig:
+		return reg.configureObject(t, config)
+	default:
+		return reg.configureInput(t, config.(InputOfConfig))
+	}
 }
 
 // ObjectOf returns the object type derived from the struct type T, or from
@@ -104,18 +147,20 @@ func ConfigureType[T any, C ObjectOfConfig](reg *TypeRegistry, config C) error {
 // The gql tag of a struct field holds options separated by semicolons:
 // name:N sets the GraphQL name, description:D and deprecated:R set the
 // description and the deprecation reason, nonnull and nullable override the
-// nullability, and a tag of "-" leaves the field out.
+// nullability, noinput and nooutput leave the field out of input and of
+// object types, and a tag of "-" leaves it out of both.
 func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 	reg.init()
 	t, err := structType[T]()
 	if err != nil {
 		return invalidObject(reflect.TypeFor[T](), err)
 	}
+	k := typeKey{t: t}
 	configured := config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
-		config.Fields != nil || config.Metadata.values != nil
-	if configured || config.Name != "" && config.Name != reg.name(t) {
+		config.Fields != nil || config.Omit != nil || config.Metadata.values != nil
+	if configured || config.Name != "" && config.Name != reg.name(k) {
 		// The error is in the type ObjectOf returns.
-		_ = reg.configure(t, config)
+		_ = reg.configureObject(t, config)
 	}
 	if object, ok := reg.objects[t]; ok {
 		return object
@@ -169,93 +214,162 @@ func assertDerivedName(name string) error {
 	return assertValidName(name)
 }
 
-// name returns the name of the type derived from t: the one it was derived
-// or configured with, else the name of t.
-func (reg *TypeRegistry) name(t reflect.Type) string {
-	if object, ok := reg.objects[t]; ok {
-		return object.Name()
+// derived returns the name of the type derived for k, if reg has derived it.
+func (reg *TypeRegistry) derived(k typeKey) (string, bool) {
+	if k.input {
+		if input, ok := reg.inputs[k.t]; ok {
+			return input.Name(), true
+		}
+		return "", false
 	}
-	if config := reg.configs[t]; config.Name != "" {
-		return config.Name
+	if object, ok := reg.objects[k.t]; ok {
+		return object.Name(), true
 	}
-	return t.Name()
+	return "", false
 }
 
-// configure records the configuration of t, or refuses it.
-func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error {
-	if err := reg.refused[t]; err != nil {
+// configured reports whether k has a configuration, and its name.
+func (reg *TypeRegistry) configured(k typeKey) (string, bool) {
+	if k.input {
+		config, ok := reg.inputConfigs[k.t]
+		return config.Name, ok
+	}
+	config, ok := reg.configs[k.t]
+	return config.Name, ok
+}
+
+// gives reports whether the configuration of k gives a field named name.
+func (reg *TypeRegistry) gives(k typeKey, name string) bool {
+	if k.input {
+		_, ok := reg.inputConfigs[k.t].Fields[name]
+		return ok
+	}
+	_, ok := reg.configs[k.t].Fields[name]
+	return ok
+}
+
+// name returns the name of the type derived for k: the one it was derived or
+// configured with, else the default name.
+func (reg *TypeRegistry) name(k typeKey) string {
+	if name, ok := reg.derived(k); ok {
+		return name
+	}
+	if name, _ := reg.configured(k); name != "" {
+		return name
+	}
+	return defaultName(k)
+}
+
+// defaultName is the name of the type derived for k without a configured
+// name: the name of the Go type, with an Input suffix for an input type
+// unless it ends with one.
+func defaultName(k typeKey) string {
+	name := k.t.Name()
+	if k.input && name != "" && !strings.HasSuffix(name, "Input") {
+		name += "Input"
+	}
+	return name
+}
+
+func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) error {
+	return reg.configure(typeKey{t: t}, config.Name, len(config.Fields) > 0, func() {
+		config.Fields = maps.Clone(config.Fields)
+		config.Interfaces = slices.Clone(config.Interfaces)
+		config.Omit = slices.Clone(config.Omit)
+		reg.configs[t] = config
+	})
+}
+
+// configure records the configuration of k, through record, or refuses it.
+// withFields tells whether the configuration gives fields.
+func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, record func()) error {
+	if err := reg.refused[k]; err != nil {
 		return err
 	}
-	_, scalar := nullType(t)
-	scalar = scalar || t == timeType
-	_, configured := reg.configs[t]
-	object, derived := reg.objects[t]
+	_, scalar := nullType(k.t)
+	scalar = scalar || k.t == timeType
+	_, configured := reg.configured(k)
+	derivedName, derived := reg.derived(k)
 	var refusal error
 	switch {
 	case configured:
-		refusal = fmt.Errorf("graphql: %v is already configured", t)
+		refusal = fmt.Errorf("graphql: %v is already configured", k)
 	case derived:
-		refusal = fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name())
+		refusal = fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", k, derivedName)
 	case scalar:
-		refusal = fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t)
-	case len(reg.readers[t]) > 0 && len(config.Fields) > 0:
-		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", t, reg.readers[t][0])
+		refusal = fmt.Errorf("graphql: %v maps to a scalar, not to %s; give the fields that use it in %s.Fields", k, k.kind(), k.configName())
+	case len(reg.readers[k]) > 0 && withFields:
+		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", k, reg.readers[k][0])
 	}
 	if refusal != nil {
-		// The types that read t directly cannot get fields given for it, nor
+		// The types that read k directly cannot get fields given for it, nor
 		// any configuration of a scalar type.
-		if scalar || len(config.Fields) > 0 {
-			return reg.refuseWithReaders(t, refusal)
+		if scalar || withFields {
+			return reg.refuseWithReaders(k, refusal)
 		}
-		return reg.refuse(t, refusal)
+		return reg.refuse(k, refusal)
 	}
-	name, err := reg.claimName(t, config.Name)
+	name, err := reg.claimName(k, name)
 	if err != nil {
-		return reg.refuse(t, err)
+		return reg.refuse(k, err)
 	}
-	reg.names[name] = t
-	config.Fields = maps.Clone(config.Fields)
-	config.Interfaces = slices.Clone(config.Interfaces)
-	reg.configs[t] = config
+	reg.names[name] = k
+	record()
 	return nil
 }
 
-// refuse makes the type derived from t invalid with err, whether it is
+// refuse makes the type derived for k invalid with err, whether it is
 // derived yet or not, and so the types derived afterwards that use it, and
 // returns err.
-func (reg *TypeRegistry) refuse(t reflect.Type, err error) error {
-	if object, ok := reg.objects[t]; ok {
+func (reg *TypeRegistry) refuse(k typeKey, err error) error {
+	if k.input {
+		if input, ok := reg.inputs[k.t]; ok {
+			input.err, input.derivedErr = err, err
+		}
+	} else if object, ok := reg.objects[k.t]; ok {
 		object.err, object.derivedErr = err, err
 	}
-	if _, ok := reg.refused[t]; !ok {
-		reg.refused[t] = err
+	if _, ok := reg.refused[k]; !ok {
+		reg.refused[k] = err
 	}
 	return err
 }
 
-// refuseWithReaders refuses t and the derived types that read it directly,
-// which the configuration of t cannot reach.
-func (reg *TypeRegistry) refuseWithReaders(t reflect.Type, err error) error {
-	for _, reader := range reg.readers[t] {
+// refuseWithReaders refuses k and the derived types that read it directly,
+// which the configuration of k cannot reach.
+func (reg *TypeRegistry) refuseWithReaders(k typeKey, err error) error {
+	for _, reader := range reg.readers[k] {
 		_ = reg.refuse(reader, err)
 	}
-	return reg.refuse(t, err)
+	return reg.refuse(k, err)
 }
 
-// addReader records that the derived type reader reads the struct type t
-// directly.
-func (reg *TypeRegistry) addReader(t, reader reflect.Type) {
-	if !slices.Contains(reg.readers[t], reader) {
-		reg.readers[t] = append(reg.readers[t], reader)
+// addReader records that the derived type reader reads k directly.
+func (reg *TypeRegistry) addReader(k, reader typeKey) {
+	if !slices.Contains(reg.readers[k], reader) {
+		reg.readers[k] = append(reg.readers[k], reader)
+	}
+}
+
+// addScalarReaders records that reader reads directly the struct types that
+// a field of type t maps to a scalar. The type is mapped already, so it has
+// no cycle.
+func (reg *TypeRegistry) addScalarReaders(reader typeKey, t reflect.Type) {
+	for _, scalar := range scalarStructs(t) {
+		reg.addReader(typeKey{t: scalar, input: reader.input}, reader)
 	}
 }
 
 // scalarStructs returns the struct types that a field of type t maps to a
-// scalar: time.Time and database null types, also in lists and in the value
-// of a null type.
+// scalar: time.Time and database null types, also in lists, in Optional and
+// in the value of a null type.
 func scalarStructs(t reflect.Type) []reflect.Type {
-	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
-		t = t.Elem()
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || isOptionalType(t) {
+		if isOptionalType(t) {
+			t = t.Field(0).Type
+		} else {
+			t = t.Elem()
+		}
 	}
 	if base, ok := nullType(t); ok {
 		return append([]reflect.Type{t}, scalarStructs(base)...)
@@ -266,20 +380,20 @@ func scalarStructs(t reflect.Type) []reflect.Type {
 	return nil
 }
 
-// claimName returns the name of the type derived from t, which another Go
-// type must not have.
-func (reg *TypeRegistry) claimName(t reflect.Type, name string) (string, error) {
+// claimName returns the name of the type derived for k, which another type
+// must not have.
+func (reg *TypeRegistry) claimName(k typeKey, name string) (string, error) {
 	if name == "" {
-		name = t.Name()
+		name = defaultName(k)
 	}
 	if name == "" {
-		return "", fmt.Errorf("graphql: %v has no name; give it a named type or a Name in ObjectOfConfig", t)
+		return "", fmt.Errorf("graphql: %v has no name; give it a named type or a Name in %s", k, k.configName())
 	}
-	if other, ok := reg.names[name]; ok && other != t {
-		return "", fmt.Errorf("graphql: %v and %v both derive a type named %s", other, t, name)
+	if other, ok := reg.names[name]; ok && other != k {
+		return "", fmt.Errorf("graphql: %v and %v both derive a type named %s", other, k, name)
 	}
 	if err := assertDerivedName(name); err != nil {
-		return "", fmt.Errorf("graphql: %v: %w", t, err)
+		return "", fmt.Errorf("graphql: %v: %w", k, err)
 	}
 	return name, nil
 }
@@ -288,11 +402,12 @@ func (reg *TypeRegistry) claimName(t reflect.Type, name string) (string, error) 
 // yet, with its configuration if it has one. It registers the type before
 // deriving its fields, so that a field of the same type refers to it.
 func (reg *TypeRegistry) object(t reflect.Type) *Object {
-	if err := reg.refused[t]; err != nil {
+	k := typeKey{t: t}
+	if err := reg.refused[k]; err != nil {
 		return invalidObject(t, err)
 	}
 	config := reg.configs[t]
-	name, err := reg.claimName(t, config.Name)
+	name, err := reg.claimName(k, config.Name)
 	if err != nil {
 		return invalidObject(t, err)
 	}
@@ -306,9 +421,9 @@ func (reg *TypeRegistry) object(t reflect.Type) *Object {
 		Metadata:    config.Metadata,
 	})
 	reg.objects[t] = object
-	reg.names[name] = t
+	reg.names[name] = k
 
-	derived, err := reg.deriveFields(t, config.Fields)
+	derived, err := reg.deriveFields(t, config.Fields, config.Omit)
 	if err == nil {
 		for fieldName, field := range derived {
 			fields[fieldName] = field
@@ -340,42 +455,67 @@ type structField struct {
 	embedded []reflect.Type
 }
 
-// deriveFields derives the fields of t, except those named in given.
-func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, error) {
-	structFields, err := promotedFields(t)
+// selectFields returns the fields that k derives from its struct type: those
+// promoted for its role, except those named given or in omit.
+func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit []string) ([]structField, error) {
+	structFields, err := promotedFields(k.t, k.input)
+	if err != nil {
+		return nil, err
+	}
+	omitted := map[string]bool{}
+	for _, name := range omit {
+		if given(name) {
+			return nil, fmt.Errorf("graphql: %v both gives and omits the field %s", k, name)
+		}
+		if !slices.ContainsFunc(structFields, func(f structField) bool { return f.name == name }) {
+			return nil, fmt.Errorf("graphql: %v has no field %s to omit", k, name)
+		}
+		omitted[name] = true
+	}
+	var selected []structField
+	goNames := map[string]string{}
+	for _, f := range structFields {
+		if given(f.name) || omitted[f.name] {
+			continue
+		}
+		for _, embedded := range f.embedded {
+			reg.addReader(typeKey{t: embedded, input: k.input}, k)
+		}
+		if err := reg.checkPromoted(k, f); err != nil {
+			return nil, err
+		}
+		if err := assertDerivedName(f.name); err != nil {
+			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
+		}
+		if other, ok := goNames[f.name]; ok {
+			return nil, fmt.Errorf("graphql: fields %s and %s of %v both have the GraphQL name %s", other, f.field.Name, k.t, f.name)
+		}
+		goNames[f.name] = f.field.Name
+		if f.throughPointer && !f.options.nonNull {
+			f.options.nullable = true
+		}
+		selected = append(selected, f)
+	}
+	return selected, nil
+}
+
+// deriveFields derives the fields of the object type of t, except those
+// named in given or in omit.
+func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []string) (Fields, error) {
+	selected, err := reg.selectFields(typeKey{t: t}, func(name string) bool {
+		_, ok := given[name]
+		return ok
+	}, omit)
 	if err != nil {
 		return nil, err
 	}
 	fields := Fields{}
-	goNames := map[string]string{}
-	for _, f := range structFields {
-		if _, ok := given[f.name]; ok {
-			continue
-		}
-		for _, embedded := range f.embedded {
-			reg.addReader(embedded, t)
-		}
-		if err := reg.checkPromoted(t, f); err != nil {
-			return nil, err
-		}
-		if err := assertDerivedName(f.name); err != nil {
-			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
-		}
-		if other, ok := goNames[f.name]; ok {
-			return nil, fmt.Errorf("graphql: fields %s and %s of %v both have the GraphQL name %s", other, f.field.Name, t, f.name)
-		}
-		goNames[f.name] = f.field.Name
-		options := f.options
-		if f.throughPointer && !options.nonNull {
-			options.nullable = true
-		}
-		output, plan, err := reg.outputType(f.field.Type, options)
+	for _, f := range selected {
+		output, plan, err := reg.outputType(f.field.Type, f.options)
 		if err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
 		}
-		for _, scalar := range scalarStructs(f.field.Type) {
-			reg.addReader(scalar, t)
-		}
+		reg.addScalarReaders(typeKey{t: t}, f.field.Type)
 		fields[f.name] = &Field{
 			Type:              output,
 			Description:       f.options.description,
@@ -389,24 +529,26 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 // checkPromoted rejects a field promoted from an embedded struct whose
 // configuration gives a field with its name: that field would not apply to
 // the promoted one, which reads the struct directly.
-func (reg *TypeRegistry) checkPromoted(t reflect.Type, f structField) error {
+func (reg *TypeRegistry) checkPromoted(k typeKey, f structField) error {
 	for _, embedded := range f.embedded {
-		if err := reg.refused[embedded]; err != nil {
-			return fmt.Errorf("graphql: field %s of %v is promoted from %v: %w", f.field.Name, t, embedded, err)
+		ek := typeKey{t: embedded, input: k.input}
+		if err := reg.refused[ek]; err != nil {
+			return fmt.Errorf("graphql: field %s of %v is promoted from %v: %w", f.field.Name, k, ek, err)
 		}
-		if _, ok := reg.configs[embedded].Fields[f.name]; ok {
-			return fmt.Errorf("graphql: field %s of %v is promoted from %v, whose configuration gives the field %s; give it in the ObjectOfConfig.Fields of %v too, or leave it out", f.field.Name, t, embedded, f.name, t)
+		if reg.gives(ek, f.name) {
+			return fmt.Errorf("graphql: field %s of %v is promoted from %v, whose configuration gives the field %s; give it in the %s.Fields of %v too, or leave it out", f.field.Name, k, ek, f.name, k.configName(), k)
 		}
 	}
 	return nil
 }
 
 // promotedFields returns the fields of t and those promoted from the structs
-// it embeds, selected by Go name as Go selects them: a field hides those with
-// its name deeper down, two fields with one name at the same depth hide each
-// other, and a field left out by its tags still hides the deeper ones, as do
-// the fields of an embedded struct left out.
-func promotedFields(t reflect.Type) ([]structField, error) {
+// it embeds, for input or object types, selected by Go name as Go selects
+// them: a field hides those with its name deeper down, two fields with one
+// name at the same depth hide each other, and a field left out by its tags
+// still hides the deeper ones, as do the fields of an embedded struct left
+// out.
+func promotedFields(t reflect.Type, input bool) ([]structField, error) {
 	type level struct {
 		t              reflect.Type
 		index          []int
@@ -437,7 +579,7 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 				if err != nil {
 					return nil, fmt.Errorf("graphql: field %s of %v: %w", field.Name, l.t, err)
 				}
-				omitted := l.omitted || options.skip || tagName(field, "graphql") == "-" || tagName(field, "json") == "-"
+				omitted := l.omitted || options.omitted(field, input)
 				embedded, isEmbedded := embeddedStruct(field)
 				isFlattened := isEmbedded && !hasOwnName(field, options)
 				if isEmbedded {
@@ -501,9 +643,10 @@ func hasOwnName(field reflect.StructField, options gqlTag) bool {
 
 // derivedName is the GraphQL name of a struct field: the name in its gql
 // tag, else in its graphql or json tag, else its Go name in lower camel case.
+// A tag of "-" is not a name.
 func derivedName(field reflect.StructField, options gqlTag) string {
 	for _, name := range []string{options.name, tagName(field, "graphql"), tagName(field, "json")} {
-		if name != "" {
+		if name != "" && name != "-" {
 			return name
 		}
 	}
@@ -531,6 +674,19 @@ type gqlTag struct {
 	deprecated  string
 	nonNull     bool
 	nullable    bool
+	noInput     bool
+	noOutput    bool
+}
+
+// omitted reports whether the tags of field leave it out of input or of
+// object types. A role flag of the gql tag wins over a graphql or json tag
+// of "-" for the other role.
+func (options gqlTag) omitted(field reflect.StructField, input bool) bool {
+	dash := tagName(field, "graphql") == "-" || tagName(field, "json") == "-"
+	if input {
+		return options.skip || options.noInput || dash && !options.noOutput
+	}
+	return options.skip || options.noOutput || dash && !options.noInput
 }
 
 func parseGQLTag(tag string) (gqlTag, error) {
@@ -555,6 +711,10 @@ func parseGQLTag(tag string) (gqlTag, error) {
 			options.nonNull = true
 		case !hasValue && key == "nullable":
 			options.nullable = true
+		case !hasValue && key == "noinput":
+			options.noInput = true
+		case !hasValue && key == "nooutput":
+			options.noOutput = true
 		default:
 			return options, fmt.Errorf("unknown gql tag option %q", part)
 		}
@@ -562,7 +722,25 @@ func parseGQLTag(tag string) (gqlTag, error) {
 	if options.nonNull && options.nullable {
 		return options, fmt.Errorf("gql tag has both nonnull and nullable")
 	}
+	if options.noInput && options.noOutput {
+		return options, fmt.Errorf(`gql tag has both noinput and nooutput; leave the field out with gql:"-"`)
+	}
 	return options, nil
+}
+
+// gqlName returns the name in the gql tag of a field, or "" when it has none
+// or when the tag is not in the format of this package.
+func gqlName(field reflect.StructField) string {
+	tag := field.Tag.Get("gql")
+	if !strings.Contains(tag, "name:") {
+		// The default resolver calls it for every field it looks at.
+		return ""
+	}
+	options, err := parseGQLTag(tag)
+	if err != nil {
+		return ""
+	}
+	return options.name
 }
 
 // readPlan says how a derived field turns its Go value into a result.
@@ -575,6 +753,10 @@ type readPlan struct {
 	convert reflect.Type
 	// items is the plan for the items of a slice, when they need one.
 	items *readPlan
+	// optional means the value is an Optional, whose value is the result
+	// when it is set, read by the plan inner.
+	optional bool
+	inner    *readPlan
 }
 
 var (
@@ -598,6 +780,22 @@ var (
 		reflect.Float64: reflect.TypeFor[float64](),
 	}
 )
+
+// scalarOf returns the scalar a Go type of a predeclared kind maps to.
+func scalarOf(t reflect.Type) (*Scalar, bool) {
+	switch t.Kind() {
+	case reflect.String:
+		return String, true
+	case reflect.Bool:
+		return Boolean, true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return Int, true
+	case reflect.Float32, reflect.Float64:
+		return Float, true
+	}
+	return nil, false
+}
 
 // outputType maps a Go type to a GraphQL output type, applying the
 // nullability of the Go type and the flags of the tag.
@@ -625,7 +823,7 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	if err != nil {
 		return nil, false, nil, err
 	}
-	if err := reg.refused[t]; err != nil {
+	if err := reg.refused[typeKey{t: t}]; err != nil {
 		return nil, false, nil, err
 	}
 	if reg.expanding[t] {
@@ -637,23 +835,23 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 		delete(reg.expanding, t)
 		return output, true, &readPlan{valuer: true}, err
 	}
+	if isOptionalType(t) {
+		reg.expanding[t] = true
+		output, _, inner, err := reg.baseType(t.Field(0).Type)
+		delete(reg.expanding, t)
+		return output, true, &readPlan{optional: true, inner: inner}, err
+	}
 	if t == timeType {
 		return DateTime, nullable, nil, nil
 	}
-	var plan *readPlan
-	if predeclared, ok := predeclaredTypes[t.Kind()]; ok && t != predeclared {
-		plan = &readPlan{convert: predeclared}
+	if scalar, ok := scalarOf(t); ok {
+		var plan *readPlan
+		if predeclared := predeclaredTypes[t.Kind()]; t != predeclared {
+			plan = &readPlan{convert: predeclared}
+		}
+		return scalar, nullable, plan, nil
 	}
 	switch t.Kind() {
-	case reflect.String:
-		return String, nullable, plan, nil
-	case reflect.Bool:
-		return Boolean, nullable, plan, nil
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return Int, nullable, plan, nil
-	case reflect.Float32, reflect.Float64:
-		return Float, nullable, plan, nil
 	case reflect.Slice, reflect.Array:
 		reg.expanding[t] = true
 		item, itemNullable, itemPlan, err := reg.baseType(t.Elem())
@@ -663,6 +861,7 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 		}
 		// A nil slice in a list reads as null only when the list is read item
 		// by item.
+		var plan *readPlan
 		if _, nested := item.(*List); itemPlan != nil || nested {
 			plan = &readPlan{items: itemPlan}
 		}
@@ -747,6 +946,12 @@ func readValue(v reflect.Value, plan *readPlan) (interface{}, error) {
 		return v.Interface().(driver.Valuer).Value()
 	case plan.convert != nil:
 		return v.Convert(plan.convert).Interface(), nil
+	case plan.optional:
+		got := v.MethodByName("Get").Call(nil)
+		if !got[1].Bool() {
+			return nil, nil
+		}
+		return readValue(got[0], plan.inner)
 	}
 	items := make([]interface{}, v.Len())
 	for i := range items {

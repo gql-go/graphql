@@ -7,6 +7,25 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `ArgsAs` and the default resolver read the `gql` tag
+
+**Who is affected:** code with struct fields whose `gql` tag is in the format
+of this package, such as `gql:"name:id"`, decoded by `ArgsAs` or a
+`TypedField`, or read by the default resolver. A `gql` tag in another format,
+such as one used by another library, is ignored and changes nothing.
+
+**What changed:** the `name:` option of the `gql` tag comes before the
+`graphql` and `json` tags, as for the types derived by `ObjectOf`, `InputOf`
+and `ArgsOf`, so one struct gives the same names everywhere. For `ArgsAs`, the
+`gql` options `-` and `noinput` skip a field, and `nooutput` keeps a field
+tagged `json:"-"`. A struct with ``UserID int `gql:"name:id"` `` decodes the
+`id` argument into `UserID`, where it looked for `userID` before
+([#39](https://github.com/gql-go/graphql/issues/39)).
+
+**How to adjust:** nothing, unless a field's `gql` name differs from its
+`graphql` or `json` name on purpose; then remove the `name:` option, or align
+the names.
+
 ## Lists built from maps are sorted by name
 
 **Who is affected:** code that depends on the order of `Enum.Values`,

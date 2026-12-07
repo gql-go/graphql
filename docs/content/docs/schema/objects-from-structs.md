@@ -68,6 +68,8 @@ type User struct {
 | `deprecated:R` | Marks the field deprecated with that reason. |
 | `nonnull` | Makes the field non-null. |
 | `nullable` | Makes the field nullable. |
+| `noinput` | Leaves the field out of [input object types and arguments]({{< relref "inputs-from-structs#one-struct-two-roles" >}}). |
+| `nooutput` | Leaves the field out of object types. |
 | `-` | Leaves the field out. |
 
 A description can contain commas and colons, but not a semicolon. An unknown
@@ -150,9 +152,14 @@ userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
 })
 ```
 
+`ObjectOfConfig.Omit` lists the GraphQL names of derived fields to leave
+out; a name the type does not derive, or that `Fields` also gives, is an error.
 The other fields of `ObjectOfConfig` are those of `graphql.ObjectConfig`:
 `Name`, which defaults to the Go type's name, `Description`, `Interfaces`,
 `IsTypeOf` and `Metadata`.
+
+The same struct can also be an input object type and the arguments of a
+field; see [Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
 
 ## Configuring nested types
 

@@ -34,7 +34,9 @@ A default resolver that reports a missing field as an error is on the roadmap
 
 A struct field matches when its name equals the GraphQL field's name ignoring
 case, or when its `json` or `graphql` tag gives exactly that name (the part
-before the first comma, so `json:"publisher,omitempty"` gives `publisher`):
+before the first comma, so `json:"publisher,omitempty"` gives `publisher`), or
+the `name:` option of its `gql` tag does (`v0.15.0`), as in
+`gql:"name:publisher"`; a `gql` tag in another format is ignored:
 
 ```go
 type Book struct {
@@ -104,7 +106,8 @@ matches, the embedded structs are searched as Go promotes their fields:
   name in a struct that `Base` embeds.
 - Two matches at the same depth, such as `ID` in two embedded structs, are
   ambiguous, and the field is `null`.
-- An embedded struct whose `json` or `graphql` tag gives a name, such as
+- An embedded struct whose `json` or `graphql` tag, or the `name:` option of
+  its `gql` tag, gives a name, such as
   `` Base `json:"base"` ``, is a field with that name, as in `encoding/json`,
   and its fields are not promoted; one tagged `-` is skipped. A tag with
   options only, such as `json:",omitempty"`, gives no name, and the fields

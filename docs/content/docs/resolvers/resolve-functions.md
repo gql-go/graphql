@@ -73,10 +73,14 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 
 `ArgsAs` fills a struct from `p.Args`:
 
-- A field takes the argument named by its `graphql` tag, else by its `json`
-  tag, else the one that matches its name without regard to case, which are the
-  names the default resolver reads, so one struct can serve as input and as
-  output. A tag of `-` skips the field, and the fields of embedded structs
+- A field takes the argument named by the `name:` option of its `gql` tag
+  (`v0.15.0`), else by its `graphql` tag, else by its `json` tag, else the one
+  that matches its name without regard to case, which are the names the
+  default resolver reads, so one struct can serve as input and as output. A
+  tag of `-` skips the field, as do the `gql` options `-` and `noinput`, and
+  the `gql` option `nooutput` keeps a field tagged `json:"-"`, as for
+  [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
+  A `gql` tag in another format is ignored. The fields of embedded structs
   count as fields of the struct. A field without a tag whose name matches more
   than one argument, such as `id` and `ID`, is an error; give it a tag.
 - An input object decodes into a nested struct, and a list into a slice.

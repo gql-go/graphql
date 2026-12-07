@@ -167,7 +167,7 @@ func embeddedStructs(t reflect.Type, index []int) []embeddedCandidate {
 	var out []embeddedCandidate
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		if !field.Anonymous || tagName(field, "json") != "" || tagName(field, "graphql") != "" {
+		if !field.Anonymous || gqlName(field) != "" || tagName(field, "json") != "" || tagName(field, "graphql") != "" {
 			continue
 		}
 		ft := field.Type
@@ -192,7 +192,7 @@ func fieldMatches(field reflect.StructField, name string) bool {
 	if tagName(field, "json") == "-" || tagName(field, "graphql") == "-" {
 		return false
 	}
-	return strings.EqualFold(field.Name, name) || tagName(field, "json") == name || tagName(field, "graphql") == name
+	return strings.EqualFold(field.Name, name) || gqlName(field) == name || tagName(field, "json") == name || tagName(field, "graphql") == name
 }
 
 func tagName(field reflect.StructField, key string) string {

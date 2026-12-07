@@ -7,7 +7,9 @@ weight: 4
 An input object groups several values into one argument, such as the data of a
 new book passed to a mutation. Its fields can be scalars, enums, lists and other
 input objects, but not object types. This page adds an `addBook` mutation to the
-catalogue; the [complete program](#complete-program) is at the end.
+catalogue; the [complete program](#complete-program) is at the end. An input
+object can also be derived from a Go struct; see
+[Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
 
 ## Defining an input object
 
