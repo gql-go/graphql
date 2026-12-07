@@ -651,3 +651,38 @@ func TestGQLTag_DefaultResolverNames(t *testing.T) {
 		}
 	}
 }
+
+// A field promoted through an embedded struct left out of object types still
+// hides others and makes them ambiguous, as for ObjectOf, and resolves to
+// null.
+func TestDefaultResolver_EmbeddedLeftOutHides(t *testing.T) {
+	type hidden struct{ Code string }
+	type visible struct{ Code string }
+	type leaf struct {
+		Secret string `gql:"-"`
+	}
+	type outer struct {
+		hidden `gql:"nooutput"`
+		visible
+		leaf
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"x": &graphql.Field{
+			Type: graphql.NewObject(graphql.ObjectConfig{Name: "Outer", Fields: graphql.Fields{
+				"code":   &graphql.Field{Type: graphql.String},
+				"secret": &graphql.Field{Type: graphql.String},
+			}}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return outer{hidden{"h"}, visible{"v"}, leaf{"s"}}, nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, DefaultResolver: graphql.DefaultResolverConfig{EmbeddedFields: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { code secret } }`})
+	if out, _ := json.Marshal(result); string(out) != `{"data":{"x":{"code":null,"secret":null}}}` {
+		t.Errorf("got %s", out)
+	}
+}

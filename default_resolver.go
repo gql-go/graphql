@@ -114,6 +114,10 @@ func findPromoted(t reflect.Type, name string) []int {
 		}
 		switch {
 		case matches == 1:
+			if leftOut(t, found) {
+				// It still hides the fields deeper down, as for ObjectOf.
+				return nil
+			}
 			return found
 		case matches > 1:
 			return nil
@@ -170,13 +174,6 @@ func embeddedStructs(t reflect.Type, index []int) []embeddedCandidate {
 		if !field.Anonymous || gqlName(field) != "" || tagName(field, "json") != "" || tagName(field, "graphql") != "" {
 			continue
 		}
-		// An embedded struct that a gql tag leaves out of object types
-		// promotes nothing, as for ObjectOf.
-		if tag := field.Tag.Get("gql"); tag != "" {
-			if options, err := parseGQLTag(tag); err == nil && options.omitted(field, false) {
-				continue
-			}
-		}
 		ft := field.Type
 		if ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
@@ -200,6 +197,24 @@ func fieldMatches(field reflect.StructField, name string) bool {
 		return false
 	}
 	return strings.EqualFold(field.Name, name) || gqlName(field) == name || tagName(field, "json") == name || tagName(field, "graphql") == name
+}
+
+// leftOut reports whether a gql tag on the way to the field at path, on an
+// embedded struct or on the field itself, leaves it out of object types.
+func leftOut(t reflect.Type, path []int) bool {
+	for _, i := range path {
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		field := t.Field(i)
+		if tag := field.Tag.Get("gql"); tag != "" {
+			if options, err := parseGQLTag(tag); err == nil && options.omitted(field, false) {
+				return true
+			}
+		}
+		t = field.Type
+	}
+	return false
 }
 
 func tagName(field reflect.StructField, key string) string {
