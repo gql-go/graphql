@@ -1296,6 +1296,9 @@ type InputObject struct {
 	fields     InputObjectFieldMap
 	init       bool
 	err        error
+	// derivedErr is an error of InputOf, which building the fields must not
+	// clear.
+	derivedErr error
 }
 type InputObjectFieldConfig struct {
 	Type         Input       `json:"type"`
@@ -1419,11 +1422,17 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	}
 	fieldMap[fieldName] = fieldConfig
 	gt.fields = gt.defineFieldMap()
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 }
 
 func (gt *InputObject) Fields() InputObjectFieldMap {
 	if !gt.init {
 		gt.fields = gt.defineFieldMap()
+		if gt.derivedErr != nil {
+			gt.err = gt.derivedErr
+		}
 	}
 	return gt.fields
 }

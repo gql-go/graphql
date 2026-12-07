@@ -152,62 +152,23 @@ func argStructOf(t reflect.Type) *argStruct {
 		return cached.(*argStruct)
 	}
 	info := &argStruct{}
-	info.collect(t, nil, map[reflect.Type]bool{})
-	if info.err == nil {
-		info.err = info.duplicate(t)
+	// The fields are those an input object derived from t has, selected by
+	// the same rules; a gql tag in another format is ignored.
+	fields, _ := promotedFields(t, true, true)
+	for _, f := range fields {
+		if hasOwnName(f.field, f.options) {
+			info.fields = append(info.fields, argField{name: f.name, index: f.index})
+		} else {
+			info.fields = append(info.fields, argField{name: f.field.Name, fold: true, index: f.index})
+		}
 	}
+	info.err = info.duplicate(t)
 	cached, _ := argStructs.LoadOrStore(t, info)
 	return cached.(*argStruct)
 }
 
-func (s *argStruct) collect(t reflect.Type, index []int, embedded map[reflect.Type]bool) {
-	if embedded[t] {
-		return
-	}
-	embedded[t] = true
-	defer delete(embedded, t)
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		name, tagged, skip := argFieldName(field)
-		if skip {
-			continue
-		}
-		fieldIndex := append(append([]int(nil), index...), i)
-		if field.Anonymous && !tagged {
-			inner := field.Type
-			if inner.Kind() == reflect.Pointer {
-				inner = inner.Elem()
-			}
-			if inner.Kind() == reflect.Struct && !isOptionalType(inner) {
-				// A pointer to an unexported embedded struct cannot be allocated.
-				if field.IsExported() || field.Type.Kind() != reflect.Pointer {
-					s.collect(inner, fieldIndex, embedded)
-				}
-				continue
-			}
-		}
-		if !field.IsExported() {
-			continue
-		}
-		s.fields = append(s.fields, argField{name: name, fold: !tagged, index: fieldIndex})
-	}
-}
-
-// argFieldName returns the argument name a struct field asks for, and whether
-// it comes from a tag.
-func argFieldName(field reflect.StructField) (name string, tagged bool, skip bool) {
-	for _, key := range []string{"graphql", "json"} {
-		tag, _, _ := strings.Cut(field.Tag.Get(key), ",")
-		if tag == "-" {
-			return "", false, true
-		}
-		if tag != "" {
-			return tag, true, false
-		}
-	}
-	return field.Name, false, false
-}
-
+// duplicate reports two fields for one argument, which derivation reports as
+// two fields with one GraphQL name.
 func (s *argStruct) duplicate(t reflect.Type) error {
 	for i, field := range s.fields {
 		for _, other := range s.fields[:i] {

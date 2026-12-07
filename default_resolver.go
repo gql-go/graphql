@@ -86,113 +86,34 @@ func promotedField(v reflect.Value, name string) (interface{}, bool) {
 	return field.Interface(), true
 }
 
-// findPromoted searches the embedded structs of t level by level, as Go
-// promotes fields: the shallowest match wins, and two matches at the same
-// depth, also through the same type embedded twice, are ambiguous. Direct
-// fields are not searched; DefaultResolveFn matches them first.
+// findPromoted returns the index path of the field promoted from the embedded
+// structs of t that stands for the GraphQL field name, among the fields that
+// ObjectOf selects for t: a field hides those with its Go name deeper down,
+// two fields with one Go name at the same depth hide each other, and a field
+// left out by its tags still hides. It returns nil when no promoted field
+// matches, or more than one does. Direct fields are not searched;
+// DefaultResolveFn matches them first.
 func findPromoted(t reflect.Type, name string) []int {
-	// Types met at a shallower depth hide their fields deeper down, which also
-	// ends a cycle of embedded pointers.
-	seen := map[reflect.Type]bool{t: true}
-	level := groupEmbedded(nil, embeddedStructs(t, nil), 1)
-	for len(level) > 0 {
-		var found []int
-		matches := 0
-		var next []*embeddedGroup
-		for _, g := range level {
-			if seen[g.t] {
-				continue
-			}
-			for i := 0; i < g.t.NumField(); i++ {
-				if fieldMatches(g.t.Field(i), name) {
-					// A type reached by two paths counts twice.
-					matches += g.count
-					found = append(append([]int(nil), g.index...), i)
-				}
-			}
-			next = groupEmbedded(next, embeddedStructs(g.t, g.index), g.count)
+	// A gql tag in another format is ignored, so there is no error.
+	fields, _ := promotedFields(t, false, true)
+	var found []int
+	for _, f := range fields {
+		if len(f.index) < 2 || !fieldMatches(f.field, name) {
+			continue
 		}
-		switch {
-		case matches == 1:
-			return found
-		case matches > 1:
+		if found != nil {
 			return nil
 		}
-		for _, g := range level {
-			seen[g.t] = true
-		}
-		level = next
+		found = f.index
 	}
-	return nil
+	return found
 }
 
-// embeddedGroup is an embedded struct type at one depth, with the first index
-// path that reaches it and how many paths do, up to two, so that a type
-// embedded many times is searched once.
-type embeddedGroup struct {
-	t     reflect.Type
-	index []int
-	count int
-}
-
-func groupEmbedded(groups []*embeddedGroup, candidates []embeddedCandidate, count int) []*embeddedGroup {
-	for _, c := range candidates {
-		var group *embeddedGroup
-		for _, g := range groups {
-			if g.t == c.t {
-				group = g
-				break
-			}
-		}
-		if group == nil {
-			group = &embeddedGroup{t: c.t, index: c.index}
-			groups = append(groups, group)
-		}
-		group.count = min(group.count+count, 2)
-	}
-	return groups
-}
-
-// embeddedCandidate is an embedded struct to search, with the index path
-// that reaches it.
-type embeddedCandidate struct {
-	t     reflect.Type
-	index []int
-}
-
-// embeddedStructs returns the embedded structs of t that promote their
-// fields: those without a json or graphql name, as in encoding/json, where a
-// tagged embedded struct is a named field.
-func embeddedStructs(t reflect.Type, index []int) []embeddedCandidate {
-	var out []embeddedCandidate
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		if !field.Anonymous || tagName(field, "json") != "" || tagName(field, "graphql") != "" {
-			continue
-		}
-		ft := field.Type
-		if ft.Kind() == reflect.Pointer {
-			ft = ft.Elem()
-		}
-		if ft.Kind() != reflect.Struct {
-			continue
-		}
-		out = append(out, embeddedCandidate{t: ft, index: append(append([]int(nil), index...), i)})
-	}
-	return out
-}
-
-// fieldMatches tells whether a field of an embedded struct stands for the
-// GraphQL field name, by the rules DefaultResolveFn uses for direct fields.
-// Unexported fields, which cannot be read, do not match.
+// fieldMatches tells whether a field promoted from an embedded struct stands
+// for the GraphQL field name, by the rules DefaultResolveFn uses for direct
+// fields.
 func fieldMatches(field reflect.StructField, name string) bool {
-	if !field.IsExported() {
-		return false
-	}
-	if tagName(field, "json") == "-" || tagName(field, "graphql") == "-" {
-		return false
-	}
-	return strings.EqualFold(field.Name, name) || tagName(field, "json") == name || tagName(field, "graphql") == name
+	return strings.EqualFold(field.Name, name) || gqlName(field) == name || tagName(field, "json") == name || tagName(field, "graphql") == name
 }
 
 func tagName(field reflect.StructField, key string) string {

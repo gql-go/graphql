@@ -7,6 +7,101 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Embedded structs follow the rules of `ObjectOf` everywhere
+
+**Who is affected:** code that decodes with `ArgsAs`, or declares a
+`TypedField`, with a struct whose embedded structs have fields with the Go
+names of other fields; and schemas with the embedded fields option of
+`DefaultResolverConfig` whose sources are such structs.
+
+**What changed:** `ArgsAs` and the embedded fields option select the fields
+of a struct as `ObjectOf`, `InputOf` and `ArgsOf` do, by their Go names as Go
+selects them, so one struct gives the same fields everywhere:
+
+- A field hides the fields with its Go name in the structs it embeds. `ArgsAs`
+  failed with `has more than one field for argument "Name"` for `Name` beside
+  an embedded `Base` with its own `Name`; the outer `Name` takes the argument.
+- Two fields with one Go name at the same depth, as in two embedded structs,
+  hide each other. `ArgsAs` failed for them; it leaves them as they are, as
+  `ArgsOf` declares no argument for them.
+- A field left out by its tags, such as ``Password string `json:"-"` ``, still
+  hides the fields with its Go name deeper down, in `ArgsAs` and with the
+  embedded fields option, where the deeper field was read before. A field
+  with a name in its `graphql` tag is not left out by `json:"-"`: `ArgsAs`
+  always read it, and the embedded fields option, which skipped it, reads it.
+- The fields of an embedded struct with a name of its own in a tag still hide
+  those with their Go names, with the embedded fields option.
+- With the embedded fields option, two promoted fields with different Go
+  names that both match a GraphQL field's name, such as `Title` tagged
+  `json:"label"` and `Label` at different depths, resolve to `null`, where
+  the shallower one was read before.
+
+Two fields for one argument after this selection, such as `A` tagged
+`graphql:"x"` and `B` tagged `json:"x"`, are still an error in `ArgsAs`, as
+they are in `ObjectOf`. The direct fields of the source are still matched
+first by the default resolver, by the rules it always had.
+
+**How to adjust:** nothing, unless a struct relied on a deeper field that a
+shallower one hides. Fields are selected by Go name before their tags are
+read, so changing a tag does not bring the deeper field back; rename one of
+the Go fields and keep its GraphQL name with a tag, or decode into a struct
+of its own, and resolve an output field with a resolver of its own:
+
+```go
+type Args struct {
+	Base             // has Name `json:"inner"`
+	OuterName string `json:"outer"` // was Name, which hid Base.Name
+}
+```
+
+## `ArgsAs` and the default resolver read the `gql` tag
+
+**Who is affected:** code with struct fields whose `gql` tag is in the format
+of this package, such as `gql:"name:id"`, decoded by `ArgsAs` or a
+`TypedField`, or read by the default resolver. A `gql` tag in another format,
+such as one used by another library, is ignored and changes nothing.
+
+**What changed:** the `name:` option of the `gql` tag comes before the
+`graphql` and `json` tags, as for the types derived by `ObjectOf`, `InputOf`
+and `ArgsOf`, so one struct gives the same names everywhere. For `ArgsAs`, the
+`gql` options `-` and `noinput` skip a field, and `nooutput` keeps a field
+tagged `json:"-"`. A struct with ``UserID int `gql:"name:id"` `` decodes the
+`id` argument into `UserID`, where it looked for `userID` before
+([#39](https://github.com/gql-go/graphql/issues/39)).
+
+The default resolver, which looks at the fields of a struct in order, takes
+the `gql` name as one more name of the field, and returns the first field that
+has the GraphQL field's name in any of its names, so with `First` tagged
+`gql:"name:first" json:"id"` and a later `Second` tagged `gql:"name:id"`, `id`
+resolves to `First`, where `ArgsAs` decodes `id` into `Second`. The default
+resolver does not take the `gql` name of a field that the `gql` tag leaves out
+of object types, with `-` or `nooutput`.
+
+With the embedded fields option of `DefaultResolverConfig`, a field promoted
+through an embedded struct that the `gql` tag leaves out of object types, with
+`-` or `nooutput` on the embedded struct or on the field, resolves to `null`,
+whatever name it matched, its Go name included; it still hides the fields with
+its name deeper down and makes those at its depth ambiguous, as for
+`ObjectOf`.
+
+**How to adjust:** nothing, unless a field's `gql` name differs from its
+`graphql` or `json` name on purpose, or equals the name of another field,
+including the Go name of a field without tags: with `Alternate` tagged
+`gql:"name:id"` declared before an untagged `ID`, `id` resolves to
+`Alternate`. Remove the `name:` option, or align the names, so that no two
+fields of a struct share a name. A field left out of
+object types that a schema still declares by hand gets its value from a
+resolver of its own:
+
+```go
+"token": &graphql.Field{
+	Type: graphql.String,
+	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		return p.Source.(*Account).Token, nil
+	},
+},
+```
+
 ## Lists built from maps are sorted by name
 
 **Who is affected:** code that depends on the order of `Enum.Values`,
