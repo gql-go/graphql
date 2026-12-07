@@ -318,3 +318,21 @@ are not affected.
 **How to adjust:** nothing, unless you passed another schema on purpose to
 change which extensions run; build the plan with that schema instead.
 
+## The types of directive arguments are part of the schema
+
+**Who is affected:** schemas with a custom directive whose arguments use a type
+that no field or `SchemaConfig.Types` uses, such as `Int` or an enum; code that
+reads the types of the schema, through `Schema.TypeMap`, `Schema.Type` or
+introspection.
+
+**What changed:** `NewSchema` adds the types of directive arguments to the
+schema, as `graphql-js` does. Before, they were left out, so a variable of such
+a type failed validation with `Unknown type "Int".`, and introspection did not
+list the type ([#105](https://github.com/gql-go/graphql/issues/105)). Those
+types now appear in `__schema { types }`, and a directive argument type whose
+name is already used by a different type makes `NewSchema` return an error, as
+two field types with the same name do.
+
+**How to adjust:** remove `SchemaConfig.Types` entries added only to work
+around this, and give distinct names to different types that shared one.
+

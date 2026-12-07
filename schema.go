@@ -163,6 +163,15 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			return schema, err
 		}
 	}
+	// The types of directive arguments belong to the schema too, as in
+	// graphql-js, so that variables of those types validate.
+	for _, dir := range schema.directives {
+		for _, arg := range dir.Args {
+			if typeMap, err = typeMapReducer(&schema, typeMap, arg.Type, nil); err != nil {
+				return schema, err
+			}
+		}
+	}
 
 	schema.typeMap = typeMap
 
