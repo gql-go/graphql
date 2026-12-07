@@ -1422,6 +1422,9 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	}
 	fieldMap[fieldName] = fieldConfig
 	gt.fields = gt.defineFieldMap()
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 }
 
 func (gt *InputObject) Fields() InputObjectFieldMap {

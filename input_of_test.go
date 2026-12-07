@@ -709,3 +709,19 @@ func TestConfigureType_PromotedOmitted(t *testing.T) {
 		t.Errorf("object: %v", err)
 	}
 }
+
+// Adding a field to an invalid derived type does not clear its error.
+func TestInputOf_AddFieldKeepsError(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	input := graphql.InputOf[inBadArgs](reg, graphql.InputOfConfig{})
+	input.AddFieldConfig("extra", &graphql.InputObjectFieldConfig{Type: graphql.String})
+	if err := input.Error(); err == nil || !strings.Contains(err.Error(), "no GraphQL type for map[string]int") {
+		t.Errorf("input: %v", err)
+	}
+	object := graphql.ObjectOf[ofUnsupported](reg, graphql.ObjectOfConfig{})
+	object.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
+	object.Fields()
+	if err := object.Error(); err == nil || !strings.Contains(err.Error(), "no GraphQL type for map[string]string") {
+		t.Errorf("object: %v", err)
+	}
+}
