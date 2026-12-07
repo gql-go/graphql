@@ -111,7 +111,12 @@ Fields that had already resolved are discarded. A few details:
   their time, and an invalid document returns its syntax or validation error
   instead of the context's.
 - If execution completes at the moment the context is done, the result can be
-  returned instead of the error.
+  returned instead of the error. Skipped fields then fail with the context's
+  error, with the usual propagation of `null`: a skipped nullable field is
+  `null` next to the fields that ran, while a skipped non-null field makes its
+  nearest nullable parent `null`, or `data` itself at the root, and then not
+  every skipped field has an error of its own. Neither shape is a record of
+  which side effects of a mutation happened.
 - Execution stops calling resolvers once the context is done: a request whose
   context was done before the call runs none, and fields not yet resolved are
   not resolved (`v0.15.0`; before, they still ran after `graphql.Do` had
