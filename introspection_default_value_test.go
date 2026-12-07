@@ -65,6 +65,10 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 			"tags":  []string{"a", "b"},
 		}, `{color: RED, inner: {n: 4}, name: "x", tags: ["a", "b"]}`},
 		{"inputObjectTypedMap", inner, map[string]int{"n": 4}, "{n: 4}"},
+		{"inputObjectExplicitNull", filter, map[string]interface{}{"name": nil}, "{name: null}"},
+		{"listWithNull", graphql.NewList(graphql.Int), []interface{}{1, nil, 2}, "[1, null, 2]"},
+		{"enumUnknownNameQuoted", color, "not a color", `"not a color"`},
+		{"namedIntWithStringer", graphql.Int, stringerInt(5), "5"},
 	}
 
 	args := graphql.FieldConfigArgument{}
@@ -114,3 +118,8 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 		t.Errorf("input field defaults = %v, want color BLUE and name null", inputFields)
 	}
 }
+
+// stringerInt is a named integer whose String method is not its number.
+type stringerInt int
+
+func (stringerInt) String() string { return "five" }

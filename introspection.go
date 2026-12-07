@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -720,9 +721,11 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
 				itemAST := astFromValue(item, itemType)
-				if itemAST != nil {
-					values = append(values, itemAST)
+				if itemAST == nil {
+					// Keeps the position of a nil item.
+					itemAST = ast.NewNullValue(&ast.NullValue{})
 				}
+				values = append(values, itemAST)
 			}
 			return ast.NewListValue(&ast.ListValue{
 				Values: values,
@@ -743,12 +746,16 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			if !fieldValue.IsValid() {
 				continue
 			}
-			if fieldAST := astFromValue(fieldValue.Interface(), fields[name].Type); fieldAST != nil {
-				objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
-					Name:  ast.NewName(&ast.Name{Value: name}),
-					Value: fieldAST,
-				}))
+			fieldAST := astFromValue(fieldValue.Interface(), fields[name].Type)
+			if fieldAST == nil {
+				// A key present with a nil value is an explicit null, unlike
+				// a missing key.
+				fieldAST = ast.NewNullValue(&ast.NullValue{})
 			}
+			objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
+				Name:  ast.NewName(&ast.Name{Value: name}),
+				Value: fieldAST,
+			}))
 		}
 		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
 	}
@@ -769,12 +776,13 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			Value: value,
 		})
 	}
-	switch reflect.ValueOf(value).Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return ast.NewIntValue(&ast.IntValue{
-			Value: fmt.Sprintf("%v", value),
-		})
+	// Through reflect, so that a named integer type with a String method
+	// still prints as a number.
+	switch rv := reflect.ValueOf(value); rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return ast.NewIntValue(&ast.IntValue{Value: strconv.FormatInt(rv.Int(), 10)})
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return ast.NewIntValue(&ast.IntValue{Value: strconv.FormatUint(rv.Uint(), 10)})
 	}
 	if value, ok := value.(float32); ok {
 		return ast.NewFloatValue(&ast.FloatValue{
@@ -788,7 +796,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 	}
 
 	if value, ok := value.(string); ok {
-		if _, ok := ttype.(*Enum); ok {
+		if enum, ok := ttype.(*Enum); ok && enum.getNameLookup()[value] != nil {
 			return ast.NewEnumValue(&ast.EnumValue{
 				Value: fmt.Sprintf("%v", value),
 			})
