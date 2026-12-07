@@ -72,3 +72,38 @@ where it could be on the wrong column or line before
 
 **How to adjust:** nothing, unless you relied on the error; see
 [Resolve functions]({{< relref "../resolvers/resolve-functions" >}}).
+
+## Introspection prints default values with their type
+
+**Who is affected:** code that reads `__InputValue.defaultValue` from
+introspection, such as schema exporters, code generators and snapshot tests,
+for arguments or input fields whose default is an enum value, a list, an input
+object, a custom scalar or an integer type other than `int`.
+
+**What changed:** `defaultValue` is GraphQL syntax for the argument's type, as
+in `graphql-js`. Before, only `int`, `float64`, `bool` and `string` defaults
+were printed correctly
+([#232](https://github.com/gql-go/graphql/pull/232)):
+
+| Default | Before | After |
+|---|---|---|
+| Enum value `1` (the `Value` of `RED`) | `1` | `RED` |
+| Enum name `"BLUE"` | `"BLUE"` | `BLUE` |
+| `[]int{1, 2}` | `"[1 2]"` | `[1, 2]` |
+| `map[string]interface{}{"color": 1}` on an input object | `"map[color:1]"` | `{color: RED}` |
+| `int64(5)` | `"5"` | `5` |
+| `time.Time` on a custom scalar | `"2026-12-07 00:00:00 +0000 UTC"` | what its `Serialize` returns, such as `"2026-12-07"` |
+
+Defaults that were printed correctly do not change. An `ID` default is printed
+as given, `7` or `"7"`, and a value its type cannot serialize is printed as
+before.
+
+**How to adjust:** update introspection snapshots. Code that parsed the old
+text to recover the value, such as an enum's internal value, can read the
+literal as GraphQL syntax instead:
+
+```go
+// Before: "1", the internal value, looked up in the enum by hand.
+// After: "RED", a GraphQL enum literal.
+value, err := parser.ParseValue(parser.ParseParams{Source: defaultValue})
+```
