@@ -30,9 +30,27 @@ resolves to `First`, where `ArgsAs` decodes `id` into `Second`. The default
 resolver does not take the `gql` name of a field that the `gql` tag leaves out
 of object types, with `-` or `nooutput`.
 
+With the embedded fields option of `DefaultResolverConfig`, a field promoted
+through an embedded struct that the `gql` tag leaves out of object types, with
+`-` or `nooutput` on the embedded struct or on the field, resolves to `null`,
+whatever name it matched, its Go name included; it still hides the fields with
+its name deeper down and makes those at its depth ambiguous, as for
+`ObjectOf`.
+
 **How to adjust:** nothing, unless a field's `gql` name differs from its
 `graphql` or `json` name on purpose; then remove the `name:` option, or align
-the names, so that no two fields of a struct share a name.
+the names, so that no two fields of a struct share a name. A field left out of
+object types that a schema still declares by hand gets its value from a
+resolver of its own:
+
+```go
+"token": &graphql.Field{
+	Type: graphql.String,
+	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		return p.Source.(*Account).Token, nil
+	},
+},
+```
 
 ## Lists built from maps are sorted by name
 

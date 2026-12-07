@@ -256,6 +256,14 @@ func (reg *TypeRegistry) gives(k typeKey, name string) bool {
 	return ok
 }
 
+// omits reports whether the configuration of k omits a field named name.
+func (reg *TypeRegistry) omits(k typeKey, name string) bool {
+	if k.input {
+		return slices.Contains(reg.inputConfigs[k.t].Omit, name)
+	}
+	return slices.Contains(reg.configs[k.t].Omit, name)
+}
+
 // name returns the name of the type derived for k: the one it was derived or
 // configured with, else the default name.
 func (reg *TypeRegistry) name(k typeKey) string {
@@ -548,8 +556,8 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []strin
 }
 
 // checkPromoted rejects a field promoted from an embedded struct whose
-// configuration gives a field with its name: that field would not apply to
-// the promoted one, which reads the struct directly.
+// configuration gives or omits a field with its name: that configuration
+// would not apply to the promoted one, which reads the struct directly.
 func (reg *TypeRegistry) checkPromoted(k typeKey, f structField) error {
 	for _, embedded := range f.embedded {
 		ek := typeKey{t: embedded, input: k.input}
@@ -558,6 +566,9 @@ func (reg *TypeRegistry) checkPromoted(k typeKey, f structField) error {
 		}
 		if reg.gives(ek, f.name) {
 			return fmt.Errorf("graphql: field %s of %v is promoted from %v, whose configuration gives the field %s; give it in the %s.Fields of %v too, or leave it out", f.field.Name, k, ek, f.name, k.configName(), k)
+		}
+		if reg.omits(ek, f.name) {
+			return fmt.Errorf("graphql: field %s of %v is promoted from %v, whose configuration omits the field %s; omit it in the %s.Omit of %v too, or give it", f.field.Name, k, ek, f.name, k.configName(), k)
 		}
 	}
 	return nil

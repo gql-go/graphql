@@ -686,3 +686,26 @@ func TestDefaultResolver_EmbeddedLeftOutHides(t *testing.T) {
 		t.Errorf("got %s", out)
 	}
 }
+
+// A field promoted from an embedded struct whose configuration omits it must
+// be omitted, or given, by the embedding type too.
+func TestConfigureType_PromotedOmitted(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Omit: []string{"city"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := "graphql: field City of graphql_test.inEmbedding as arguments is promoted from graphql_test.inAddress as an input, whose configuration omits the field city; omit it in the InputOfConfig.Omit of graphql_test.inEmbedding as arguments too, or give it"
+	if arg := graphql.ArgsOf[inEmbedding](reg)["invalid"]; arg == nil {
+		t.Fatal("the arguments must be invalid")
+	} else if arg.Type.(*graphql.InputObject).Fields(); arg.Type.Error() == nil || arg.Type.Error().Error() != want {
+		t.Errorf("got %v", arg.Type.Error())
+	}
+	if fields := inputFields(t, graphql.InputOf[inEmbedding](reg, graphql.InputOfConfig{Omit: []string{"city"}})); len(fields) != 2 || fields["city"] != nil {
+		t.Errorf("fields %v", fields)
+	}
+	object := graphql.NewTypeRegistry()
+	graphql.ConfigureType[OfAccountModel](object, graphql.ObjectOfConfig{Omit: []string{"id"}})
+	if err := graphql.ObjectOf[ofAccount](object, graphql.ObjectOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "whose configuration omits the field id") {
+		t.Errorf("object: %v", err)
+	}
+}

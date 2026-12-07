@@ -209,8 +209,10 @@ userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
 })
 ```
 
-For the same reason, configuring the fields of an embedded struct after a type
-that embeds it was derived is refused, and makes that type invalid.
+The same holds for a field that the configuration of the embedded struct
+omits: the embedding type omits it too, or gives it. For the same reason,
+configuring the fields of an embedded struct after a type that embeds it was
+derived is refused, and makes that type invalid.
 
 ## Errors
 
