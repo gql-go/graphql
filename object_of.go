@@ -28,6 +28,9 @@ type TypeRegistry struct {
 	// expanding holds the list and database null types being mapped into
 	// one field's type, to reject one that contains itself.
 	expanding map[reflect.Type]bool
+	// embedders holds, for each embedded struct type whose fields were
+	// promoted, the derived types they were promoted into.
+	embedders map[reflect.Type][]reflect.Type
 }
 
 // NewTypeRegistry returns an empty TypeRegistry. The zero TypeRegistry is
@@ -45,6 +48,7 @@ func (reg *TypeRegistry) init() {
 		reg.configs = map[reflect.Type]ObjectOfConfig{}
 		reg.refused = map[reflect.Type]error{}
 		reg.expanding = map[reflect.Type]bool{}
+		reg.embedders = map[reflect.Type][]reflect.Type{}
 	}
 }
 
@@ -65,6 +69,9 @@ type ObjectOfConfig struct {
 // derives from the struct type T, or from the struct T points to, so that it
 // applies whenever T is derived: by ObjectOf, or as the field of another
 // type. A type that other types reach is configured before they are derived.
+// A field given for an embedded struct does not apply to the fields promoted
+// from it: a type that promotes a field with its name must give that field
+// too, or it is invalid.
 //
 // ConfigureType returns an error if T is not a struct type, if it maps to a
 // scalar, such as time.Time and sql.NullString, if reg has already derived or
@@ -184,6 +191,15 @@ func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error 
 	if object, ok := reg.objects[t]; ok {
 		return reg.refuse(t, fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name()))
 	}
+	if embedders := reg.embedders[t]; len(embedders) > 0 && len(config.Fields) > 0 {
+		// The fields promoted from t before it was configured read the struct
+		// directly, so the types they went into are invalid too.
+		err := fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", t, embedders[0])
+		for _, embedder := range embedders {
+			_ = reg.refuse(embedder, err)
+		}
+		return reg.refuse(t, err)
+	}
 	if _, ok := nullType(t); ok || t == timeType {
 		return reg.refuse(t, fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t))
 	}
@@ -279,6 +295,8 @@ type structField struct {
 	// throughPointer means an embedded pointer is on the path, so the field
 	// has no value when that pointer is nil.
 	throughPointer bool
+	// embedded holds the embedded struct types on the path, outermost first.
+	embedded []reflect.Type
 }
 
 // deriveFields derives the fields of t, except those named in given.
@@ -290,8 +308,16 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 	fields := Fields{}
 	goNames := map[string]string{}
 	for _, f := range structFields {
+		for _, embedded := range f.embedded {
+			if !slices.Contains(reg.embedders[embedded], t) {
+				reg.embedders[embedded] = append(reg.embedders[embedded], t)
+			}
+		}
 		if _, ok := given[f.name]; ok {
 			continue
+		}
+		if err := reg.checkPromoted(t, f); err != nil {
+			return nil, err
 		}
 		if err := assertDerivedName(f.name); err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
@@ -318,6 +344,21 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 	return fields, nil
 }
 
+// checkPromoted rejects a field promoted from an embedded struct whose
+// configuration gives a field with its name: that field would not apply to
+// the promoted one, which reads the struct directly.
+func (reg *TypeRegistry) checkPromoted(t reflect.Type, f structField) error {
+	for _, embedded := range f.embedded {
+		if err := reg.refused[embedded]; err != nil {
+			return fmt.Errorf("graphql: field %s of %v is promoted from %v: %w", f.field.Name, t, embedded, err)
+		}
+		if _, ok := reg.configs[embedded].Fields[f.name]; ok {
+			return fmt.Errorf("graphql: field %s of %v is promoted from %v, whose configuration gives the field %s; give it in the ObjectOfConfig.Fields of %v too, or leave it out", f.field.Name, t, embedded, f.name, t)
+		}
+	}
+	return nil
+}
+
 // promotedFields returns the fields of t and those promoted from the structs
 // it embeds, selected by Go name as Go selects them: a field hides those with
 // its name deeper down, two fields with one name at the same depth hide each
@@ -329,6 +370,7 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 		index          []int
 		throughPointer bool
 		omitted        bool
+		embedded       []reflect.Type
 	}
 	type candidate struct {
 		structField
@@ -359,13 +401,17 @@ func promotedFields(t reflect.Type) ([]structField, error) {
 				if isEmbedded {
 					// The fields of an embedded struct that is not flattened
 					// are not published, but they hide others as in Go.
-					next = append(next, level{t: embedded, index: index, throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer, omitted: omitted || !isFlattened})
+					next = append(next, level{
+						t: embedded, index: index, omitted: omitted || !isFlattened,
+						throughPointer: l.throughPointer || field.Type.Kind() == reflect.Pointer,
+						embedded:       append(slices.Clip(l.embedded), embedded),
+					})
 				}
 				if _, ok := found[field.Name]; !ok {
 					order = append(order, field.Name)
 				}
 				found[field.Name] = append(found[field.Name], candidate{
-					structField: structField{field: field, index: index, options: options, throughPointer: l.throughPointer},
+					structField: structField{field: field, index: index, options: options, throughPointer: l.throughPointer, embedded: l.embedded},
 					published:   !omitted && !isFlattened && field.IsExported(),
 				})
 			}

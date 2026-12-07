@@ -932,3 +932,81 @@ func TestObjectOf_NullTypeFieldOrder(t *testing.T) {
 
 // The unexported fields and the embedded loop exist to be left out.
 var _ = []interface{}{ofAuthor{}.internal, ofEmpty{}.hidden, ofLoop{}.ofLoop}
+
+type OfSecretBase struct {
+	Token string
+}
+
+type OfAccountModel struct {
+	OfSecretBase
+	ID uint
+}
+
+type ofAccount struct {
+	OfAccountModel
+	Name string
+}
+
+type ofAccountWithout struct {
+	OfAccountModel `gql:"-"`
+	Name           string
+}
+
+// A field promoted from an embedded struct whose configuration gives a field
+// with its name must be given by the embedding type too, since the configured
+// field does not apply to it.
+func TestConfigureType_Promoted(t *testing.T) {
+	hidden := graphql.Fields{"token": &graphql.Field{Type: graphql.String}}
+	configured := func(t *testing.T, config graphql.ObjectOfConfig) *graphql.TypeRegistry {
+		t.Helper()
+		reg := graphql.NewTypeRegistry()
+		if err := graphql.ConfigureType[OfAccountModel](reg, config); err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+
+	reg := configured(t, graphql.ObjectOfConfig{Fields: hidden})
+	want := "graphql: field Token of graphql_test.ofAccount is promoted from graphql_test.OfAccountModel, whose configuration gives the field token; give it in the ObjectOfConfig.Fields of graphql_test.ofAccount too, or leave it out"
+	if err := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{}).Error(); err == nil || err.Error() != want {
+		t.Errorf("promoted through the configured type: %v", err)
+	}
+	if err := graphql.ObjectOf[ofAccountWithout](reg, graphql.ObjectOfConfig{}).Error(); err != nil {
+		t.Errorf("an embedded struct left out promotes nothing: %v", err)
+	}
+	reg = configured(t, graphql.ObjectOfConfig{Fields: hidden})
+	if err := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{Fields: hidden}).Error(); err != nil {
+		t.Errorf("the embedding type gives the field: %v", err)
+	}
+	reg = configured(t, graphql.ObjectOfConfig{Fields: graphql.Fields{"other": &graphql.Field{Type: graphql.String}}})
+	if err := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{}).Error(); err != nil {
+		t.Errorf("a configured field that is not promoted: %v", err)
+	}
+	reg = configured(t, graphql.ObjectOfConfig{Description: "No fields."})
+	if err := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{}).Error(); err != nil {
+		t.Errorf("a configuration without fields: %v", err)
+	}
+
+	// A refused configuration of an embedded type fails the embedding types.
+	reg = configured(t, graphql.ObjectOfConfig{})
+	graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Description: "Twice."})
+	if err := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||
+		err.Error() != "graphql: field ID of graphql_test.ofAccount is promoted from graphql_test.OfAccountModel: graphql: graphql_test.OfAccountModel is already configured" {
+		t.Errorf("promoted from a refused type: %v", err)
+	}
+
+	// Configuring the fields of an embedded type after its fields were
+	// promoted is refused, and invalidates the types they went into.
+	reg = graphql.NewTypeRegistry()
+	account := graphql.ObjectOf[ofAccount](reg, graphql.ObjectOfConfig{})
+	if err := graphql.ConfigureType[OfSecretBase](reg, graphql.ObjectOfConfig{Description: "Only a description."}); err != nil {
+		t.Errorf("a configuration without fields is not refused: %v", err)
+	}
+	want = "graphql: the fields of graphql_test.OfAccountModel are already promoted into graphql_test.ofAccount; configure it before deriving the types that embed it"
+	if err := graphql.ConfigureType[OfAccountModel](reg, graphql.ObjectOfConfig{Fields: hidden}); err == nil || err.Error() != want {
+		t.Errorf("configured after promotion: %v", err)
+	}
+	if err := account.Error(); err == nil || err.Error() != want {
+		t.Errorf("the embedding type: %v", err)
+	}
+}

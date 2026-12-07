@@ -185,6 +185,26 @@ the type without its configuration. `ObjectOf` without a configuration returns
 the derived type. The registry keeps its own copy of the configuration's
 `Fields` and `Interfaces`, and the zero `TypeRegistry` is ready to use.
 
+The fields promoted from an embedded struct belong to the type that embeds
+it, as in Go, and read its struct directly, so a field given in the
+configuration of the embedded struct does not apply to them. A promoted field
+with the name of such a field makes the embedding type invalid until that type
+gives the field in its own `ObjectOfConfig.Fields`, or leaves the embedded
+struct out:
+
+```go
+graphql.ConfigureType[Model](reg, graphql.ObjectOfConfig{
+	Fields: graphql.Fields{"token": hiddenToken},
+})
+// User embeds Model, so it gives token too.
+userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{
+	Fields: graphql.Fields{"token": hiddenToken},
+})
+```
+
+For the same reason, configuring the fields of an embedded struct after a type
+that embeds it was derived is refused, and makes that type invalid.
+
 ## Errors
 
 A field that cannot be derived does not stop `ObjectOf`: the type it returns
