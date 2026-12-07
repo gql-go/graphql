@@ -24,9 +24,9 @@ reviews:
         that contradicts the specification and graphql-js with no valid use
         changes the default; a change to behaviour that is valid and that code
         may depend on must be opt-in. Any behaviour change that working code
-        can observe, a fix included, needs an entry under "Next release" in
-        docs/content/docs/upgrading.md in the same pull request: flag it when
-        missing. Compare behaviour with the GraphQL specification and
+        can observe, a fix included, needs an entry in
+        docs/content/docs/upgrading/next.md in the same pull request: flag it
+        when missing. Compare behaviour with the GraphQL specification and
         graphql-js. Flag comments that narrate code, record history, or run
         longer than a few lines.
     - path: "**/*_test.go"

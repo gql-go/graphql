@@ -61,9 +61,9 @@ the migration guide, under "Why some behaviour changes".
   opt-in, unless a maintainer decides otherwise in the pull request.
 - **Every behaviour change is documented in the same pull request.** A change
   that code which worked before can observe, a fix included, adds an entry to
-  the Upgrading guide (`docs/content/docs/upgrading.md`) under "Next release":
-  who is affected, what changed, and how to adjust the code, with an example
-  when code has to change. An opt-in feature changes nothing until it is
+  the "Next release" page of the Upgrading guide
+  (`docs/content/docs/upgrading/next.md`): who is affected, what changed, and
+  how to adjust the code, with an example when code has to change. An opt-in feature changes nothing until it is
   enabled, so it is documented in the guide of its topic instead.
 - The inherited test suite keeps passing, and its existing cases and assertions
   stay as they are: never change or remove one to make a change pass.
@@ -274,12 +274,16 @@ the tests again.
 - Releases follow [semantic versioning](https://semver.org/) within `v0`: a
   release that adds to the exported API is a minor release (`v0.10.0`), even
   when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
-- Before a release, a pull request renames the "Next release" section of the
-  Upgrading guide to the version being released. The `Release` workflow fails
-  while that section still lists changes, or when the guide has a section for
-  another unreleased version, so that none ships undocumented. A patch from a
-  `release-X.Y` branch adds its section on that branch, and the same section
-  is added on `master` so that the published guide lists it.
+- Before a release that has behaviour changes, a pull request moves the
+  entries of the "Next release" page of the Upgrading guide to a `## vX.Y.Z`
+  section, as `###` entries, in the page of its minor version
+  (`docs/content/docs/upgrading/vX.Y.md`, created for a new minor version
+  with `weight: 100` minus the minor number, so that newer versions come
+  first). The `Release` workflow fails while "Next release" still lists
+  changes, or when the guide has a section for another unreleased version, so
+  that none ships undocumented. A patch from a `release-X.Y` branch adds its
+  section on that branch, and the same section is added on `master` so that
+  the published guide lists it.
 - Maintainers cut releases with the `Release` workflow (Actions, Run
   workflow, enter the version). It runs the tests, checks that the exported API
   has no incompatible change against `graphql-go/graphql` `v0.8.1` (ignoring the

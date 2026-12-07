@@ -56,17 +56,16 @@ jobs:
 
       - name: Check the Upgrading guide
         run: |
-          # Behaviour changes listed under "Next release" must move under the
-          # version being released, so that none ships undocumented. A section
-          # for another unreleased version means the guide was prepared for a
-          # different version than this one.
-          guide=docs/content/docs/upgrading.md
-          pending=$(awk '/^## /{sec=($0=="## Next release")} sec && /^### /' "$guide")
-          if [ -n "$pending" ]; then
-            echo "::error::The Upgrading guide lists behaviour changes under \"Next release\". Rename that section to $VERSION in a pull request, then release."
+          # Behaviour changes on the "Next release" page must move to the page
+          # of the version being released, so that none ships undocumented. A
+          # section for another unreleased version means the guide was
+          # prepared for a different version than this one.
+          guide=docs/content/docs/upgrading
+          if grep -q '^## ' "$guide/next.md"; then
+            echo "::error::The \"Next release\" page of the Upgrading guide lists behaviour changes. Move them to the section for $VERSION in a pull request, then release."
             exit 1
           fi
-          for prepared in $(sed -n 's/^## \(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' "$guide"); do
+          for prepared in $(cat "$guide"/v*.md | sed -n 's/^## \(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p'); do
             [ "$prepared" = "$VERSION" ] || [ "$prepared" = "$LATEST" ] && continue
             if [ "$(printf '%s\n%s\n' "$LATEST" "$prepared" | sort -V | tail -1)" = "$prepared" ]; then
               echo "::error::The Upgrading guide has a section for $prepared, which is not released yet. Release $prepared, or move its entries to $VERSION."
@@ -113,7 +112,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.version }}
-          sparse-checkout: docs/content/docs/upgrading.md
+          sparse-checkout: docs/content/docs/upgrading
           sparse-checkout-cone-mode: false
 
       - name: Publish the GitHub release
@@ -125,14 +124,15 @@ jobs:
           else
             # Points to the version's section of the Upgrading guide, or says
             # there is none; the generated notes follow.
-            if grep -qx "## $VERSION" docs/content/docs/upgrading.md; then
+            page="${VERSION%.*}"
+            if grep -qsx "## $VERSION" "docs/content/docs/upgrading/$page.md"; then
               anchor=$(echo "$VERSION" | tr -d '.')
               # The site is published from master; a patch released from a
               # release-X.Y branch links to the guide at its tag instead.
               if [ "$GITHUB_REF" = refs/heads/master ]; then
-                url="https://gql-go.github.io/graphql/docs/upgrading/#$anchor"
+                url="https://gql-go.github.io/graphql/docs/upgrading/$page/#$anchor"
               else
-                url="https://github.com/$GITHUB_REPOSITORY/blob/$VERSION/docs/content/docs/upgrading.md#$anchor"
+                url="https://github.com/$GITHUB_REPOSITORY/blob/$VERSION/docs/content/docs/upgrading/$page.md#$anchor"
               fi
               notes="**Behaviour changes:** see [Upgrading to $VERSION]($url) for who is affected and how to adjust."
             else
