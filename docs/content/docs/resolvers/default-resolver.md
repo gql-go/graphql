@@ -21,7 +21,7 @@ It tries the source in this order and stops at the first that applies:
    that matches the GraphQL field (see [Structs](#structs)).
 3. **A `map[string]interface{}`**: the value under the field's name.
 4. **Any other map with `string` keys**, through reflection, such as
-   `map[string]string`.
+   `map[string]string` or `map[Key]string` with a named string key type.
 
 When nothing matches, the value is `nil`: a nullable field is `null` without an
 error, and a non-null field reports `Cannot return null for non-nullable field`
@@ -171,9 +171,8 @@ used. A value that is a function is treated specially:
 | any other function               | a field error: ``Error resolving func. Expected `func() (interface{}, error)` signature`` |
 
 Maps with other value types, such as `map[string]string`, are read through
-reflection. A map whose key is a named string type, such as
-`map[Key]string`, fails today
-([#58](https://github.com/gql-go/graphql/issues/58)).
+reflection, as are maps whose key is a named string type, such as
+`map[Key]string` (`v0.15.0`; before, such a map failed with a field error).
 
 ## FieldResolver
 
