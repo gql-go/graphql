@@ -70,7 +70,7 @@ func TestInputOf_Fields(t *testing.T) {
 	}
 	for name, typ := range want {
 		if field, ok := fields[name]; !ok || field.Type.String() != typ {
-			t.Errorf("%s: got %v, want %s", name, field, typ)
+			t.Fatalf("%s: got %v, want %s", name, field, typ)
 		}
 	}
 	address := fields["address"].Type.(*graphql.NonNull).OfType.(*graphql.InputObject)
@@ -945,7 +945,7 @@ func TestInputOf_NamesDifferingInCase(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	if arg := graphql.ArgsOf[inCase](reg)["invalid"]; arg == nil {
 		t.Fatal("the arguments must be invalid")
-	} else if arg.Type.(*graphql.InputObject).Fields(); arg.Type.Error() == nil || !strings.Contains(arg.Type.Error().Error(), "which differ only in case; give them distinct names in a tag") {
+	} else if arg.Type.(*graphql.InputObject).Fields(); arg.Type.Error() == nil || !strings.Contains(arg.Type.Error().Error(), `has more than one field for argument "UserID"`) {
 		t.Errorf("got %v", arg.Type.Error())
 	}
 	if args := graphql.ArgsOf[inCaseTagged](reg); len(args) != 2 {
@@ -1067,8 +1067,67 @@ func TestArgsOf_SameNameConfigured(t *testing.T) {
 			t.Fatalf("%+v: the arguments must be invalid", config)
 		}
 		arg.Type.(*graphql.InputObject).Fields()
-		if err := arg.Type.Error(); err == nil || !strings.Contains(err.Error(), "both have the GraphQL name label") {
+		if err := arg.Type.Error(); err == nil || !strings.Contains(err.Error(), `has more than one field for argument "label"`) {
 			t.Errorf("%+v: %v", config, err)
 		}
+	}
+}
+
+// A declaration that ArgsAs could not decode back is an error where it is
+// derived, with the matching of ArgsAs itself.
+func TestArgsOf_Decodable(t *testing.T) {
+	type dotted struct {
+		İD   int
+		Name string
+	}
+	type withName struct{ Name string }
+	type nested struct{ Inner withName }
+	type dashOmitted struct {
+		Code  string `gql:"name:-"`
+		Other string `json:"code"`
+	}
+	tests := []struct {
+		name string
+		args func(*graphql.TypeRegistry) graphql.FieldConfigArgument
+		want string
+	}{
+		{"a derived name ArgsAs does not match", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			return graphql.ArgsOf[dotted](reg)
+		}, "is declared as id, which ArgsAs would not decode into it; give it a name in a tag"},
+		{"a configured name in another case", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			graphql.ConfigureType[withName](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"NAME": {Type: graphql.String}}})
+			return graphql.ArgsOf[withName](reg)
+		}, "matches the names NAME, name, which ArgsAs cannot tell apart"},
+		{"a configured name in another case, nested", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			graphql.ConfigureType[withName](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"NAME": {Type: graphql.String}}})
+			return graphql.ArgsOf[nested](reg)
+		}, "matches the names NAME, name"},
+		{"a configured name equal to the Go name", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			graphql.ConfigureType[withName](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"Name": {Type: graphql.String}}})
+			return graphql.ArgsOf[withName](reg)
+		}, "is declared as name, which ArgsAs would not decode into it"},
+		{"an invalid gql name, omitted", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			graphql.ConfigureType[dashOmitted](reg, graphql.InputOfConfig{Omit: []string{"-"}})
+			return graphql.ArgsOf[dashOmitted](reg)
+		}, "Names must match"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			arg := tt.args(graphql.NewTypeRegistry())["invalid"]
+			if arg == nil {
+				t.Fatal("the arguments must be invalid")
+			}
+			arg.Type.(*graphql.InputObject).Fields()
+			if err := arg.Type.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+
+	// A configured name that no field takes is decodable.
+	reg := graphql.NewTypeRegistry()
+	graphql.ConfigureType[withName](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"role": {Type: graphql.String}}})
+	if args := graphql.ArgsOf[withName](reg); len(args) != 2 || args["invalid"] != nil {
+		t.Errorf("args %v", args)
 	}
 }

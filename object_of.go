@@ -501,6 +501,15 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 	if err != nil {
 		return nil, err
 	}
+	for _, f := range structFields {
+		// A name given in a gql tag is checked even when the configuration
+		// leaves the field out.
+		if f.options.name != "" {
+			if err := assertDerivedName(f.options.name); err != nil {
+				return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
+			}
+		}
+	}
 	omitted := map[string]bool{}
 	for _, name := range omit {
 		if given(name) {
@@ -510,22 +519,6 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 			return nil, fmt.Errorf("graphql: %v has no field %s to omit", k, name)
 		}
 		omitted[name] = true
-	}
-	if k.input {
-		// ArgsAs decodes every field, whatever the configuration omits or
-		// gives, so two fields it could not tell apart are an error here too:
-		// one name, or names that differ only in case when one of them comes
-		// from no tag, since ArgsAs matches such a field in any case.
-		for i, f := range structFields {
-			for _, other := range structFields[:i] {
-				switch {
-				case f.name == other.name:
-					return nil, fmt.Errorf("graphql: fields %s and %s of %v both have the GraphQL name %s", other.field.Name, f.field.Name, k.t, f.name)
-				case strings.EqualFold(f.name, other.name) && (!hasOwnName(f.field, f.options) || !hasOwnName(other.field, other.options)):
-					return nil, fmt.Errorf("graphql: fields %s and %s of %v have the names %s and %s, which differ only in case; give them distinct names in a tag", other.field.Name, f.field.Name, k.t, other.name, f.name)
-				}
-			}
-		}
 	}
 	var selected []structField
 	goNames := map[string]string{}

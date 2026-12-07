@@ -81,7 +81,7 @@ func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
 		}
 	}
 	config := reg.inputConfigs[t]
-	fields, err := reg.deriveInputFields(k, config.Fields, config.Omit)
+	fields, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +93,10 @@ func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
 			args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description}
 		}
 	}
+	if err := checkDecodable(k, slices.Collect(maps.Keys(args)), selected); err != nil {
+		return nil, err
+	}
+	reg.addReaders(k, selected)
 	reg.argsDerived[t] = true
 	return args, nil
 }
@@ -134,14 +138,26 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 	reg.inputs[t] = input
 	reg.names[name] = k
 
-	derived, err := reg.deriveInputFields(k, config.Fields, config.Omit)
+	derived, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
 	if err == nil {
 		maps.Copy(fields, derived)
 		maps.Copy(fields, config.Fields)
-		if len(fields) == 0 {
+		var declared []string
+		for name, field := range fields {
+			if field != nil {
+				declared = append(declared, name)
+			}
+		}
+		switch {
+		case len(fields) == 0:
 			err = fmt.Errorf("graphql: %v has no field to derive", k)
-		} else {
-			err = nonNullCycle(input)
+		default:
+			if err = checkDecodable(k, declared, selected); err == nil {
+				err = nonNullCycle(input)
+			}
+		}
+		if err == nil {
+			reg.addReaders(k, selected)
 		}
 	}
 	if err != nil {
@@ -152,25 +168,64 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 
 // deriveInputFields derives the input fields that k, an input object type or
 // arguments, has for the fields of its struct type, except those named in
-// given or in omit.
-func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFieldMap, omit []string) (InputObjectConfigFieldMap, error) {
+// given or in omit, and returns the struct fields they come from.
+func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFieldMap, omit []string) (InputObjectConfigFieldMap, []structField, error) {
 	selected, err := reg.selectFields(k, func(name string) bool {
 		_, ok := given[name]
 		return ok
 	}, omit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	fields := InputObjectConfigFieldMap{}
 	for _, f := range selected {
 		input, err := reg.inputType(f.field.Type, f.options)
 		if err != nil {
-			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
+			return nil, nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}
 		fields[f.name] = &InputObjectFieldConfig{Type: input, Description: f.options.description}
 	}
-	reg.addReaders(k, selected)
-	return fields, nil
+	return fields, selected, nil
+}
+
+// checkDecodable reports a declaration of input fields or arguments that
+// ArgsAs could not decode back into the struct type of k: a struct it rejects,
+// such as one with two fields for one name, a struct field that matches more
+// than one declared name, or one that would not receive the name derived for
+// it. It uses the matching of ArgsAs itself, which decodes every field,
+// whatever the configuration omits or gives.
+func checkDecodable(k typeKey, declared []string, selected []structField) error {
+	info := argStructOf(k.t)
+	if info.err != nil {
+		return info.err
+	}
+	derivedFor := map[string][]int{}
+	for _, f := range selected {
+		derivedFor[f.name] = f.index
+	}
+	slices.Sort(declared)
+	for _, field := range info.fields {
+		goName := k.t.FieldByIndex(field.index).Name
+		var matches []string
+		for _, name := range declared {
+			if name == field.name || field.fold && strings.EqualFold(name, field.name) {
+				matches = append(matches, name)
+			}
+		}
+		if field.fold && slices.Contains(matches, field.name) {
+			// ArgsAs prefers the exact name when the schema declares it.
+			matches = []string{field.name}
+		}
+		if len(matches) > 1 {
+			return fmt.Errorf("graphql: field %s of %v matches the names %s, which ArgsAs cannot tell apart; give it a name in a tag", goName, k, strings.Join(matches, ", "))
+		}
+		for name, index := range derivedFor {
+			if slices.Equal(index, field.index) && (len(matches) == 0 || matches[0] != name) {
+				return fmt.Errorf("graphql: field %s of %v is declared as %s, which ArgsAs would not decode into it; give it a name in a tag", goName, k, name)
+			}
+		}
+	}
+	return nil
 }
 
 // nonNullCycle reports an input object that reaches itself through non-null
