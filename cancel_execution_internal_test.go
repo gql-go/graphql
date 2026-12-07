@@ -53,3 +53,14 @@ func TestExecution_SkippedFieldsReportTheContextError(t *testing.T) {
 		t.Errorf("errors = %+v, want the context's error at [nullable]", eCtx.Errors)
 	}
 }
+
+// An execution context built outside ExecutePlan has no caller context, and
+// its fields run as before.
+func TestExecution_NoCallerContextDoesNotStop(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("stopIfCallerDone panicked without a caller context: %v", r)
+		}
+	}()
+	(&executionContext{}).stopIfCallerDone()
+}
