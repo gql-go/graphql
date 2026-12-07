@@ -581,11 +581,7 @@ func init() {
 		Resolve: func(p ResolveParams) (interface{}, error) {
 			switch ttype := p.Source.(type) {
 			case *Interface:
-				// A sorted copy: the order of PossibleTypes decides default
-				// type resolution and depends on the AppendType calls.
-				possible := slices.Clone(p.Info.Schema.PossibleTypes(ttype))
-				slices.SortFunc(possible, func(a, b *Object) int { return strings.Compare(a.Name(), b.Name()) })
-				return possible, nil
+				return p.Info.Schema.PossibleTypes(ttype), nil
 			case *Union:
 				return p.Info.Schema.PossibleTypes(ttype), nil
 			}

@@ -158,8 +158,8 @@ func TestDefinitions_AreSortedByName(t *testing.T) {
 }
 
 // Types appended later follow the earlier implementations in PossibleTypes,
-// which decides default type resolution, but introspection lists them all
-// sorted.
+// which decides default type resolution, and introspection lists them in the
+// same order.
 func TestPossibleTypes_AppendTypeKeepsEarlierOrder(t *testing.T) {
 	schema := orderSchema(t)
 	iface := schema.Type("Node").(*graphql.Interface)
@@ -185,8 +185,8 @@ func TestPossibleTypes_AppendTypeKeepsEarlierOrder(t *testing.T) {
 	for _, item := range result.Data.(map[string]interface{})["__type"].(map[string]interface{})["possibleTypes"].([]interface{}) {
 		names = append(names, item.(map[string]interface{})["name"].(string))
 	}
-	if len(names) != 9 || names[0] != "AAA" || !sort.StringsAreSorted(names) {
-		t.Errorf("introspected possibleTypes = %v, want 9 sorted, starting with AAA", names)
+	if len(names) != 9 || names[8] != "AAA" || !sort.StringsAreSorted(names[:8]) {
+		t.Errorf("introspected possibleTypes = %v, want the 8 earlier ones sorted, then AAA", names)
 	}
 }
 
