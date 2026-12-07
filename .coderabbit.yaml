@@ -17,10 +17,16 @@ reviews:
   path_instructions:
     - path: "**/*.go"
       instructions: |
-        Code written against graphql-go/graphql v0.8.1 must keep compiling and
-        behaving the same way. Flag any removed or changed exported symbol,
-        and any behaviour change that is not opt-in through explicit
-        configuration. Compare behaviour with the GraphQL specification and
+        Code written against graphql-go/graphql v0.8.1 must keep compiling.
+        Flag any removed or changed exported symbol. Apply rule 1 of AGENTS.md
+        to behaviour changes: a fix of a panic, race, hang, nondeterministic
+        result, output that is not valid GraphQL for its type, or behaviour
+        that contradicts the specification and graphql-js with no valid use
+        changes the default; a change to behaviour that is valid and that code
+        may depend on must be opt-in. Any behaviour change that working code
+        can observe, a fix included, needs an entry in
+        docs/content/docs/upgrading/next.md in the same pull request: flag it
+        when missing. Compare behaviour with the GraphQL specification and
         graphql-js. Flag comments that narrate code, record history, or run
         longer than a few lines.
     - path: "**/*_test.go"

@@ -1,6 +1,6 @@
 ---
 title: Migrating from graphql-go
-description: "Move from graphql-go/graphql to gql-go/graphql by changing the module path: the steps, what stays the same and the few changes that may need action."
+description: "Move from graphql-go/graphql to gql-go/graphql by changing the module path: the steps, what stays the same, why some behaviour changes and where each change is listed."
 linkTitle: Migrating from graphql-go
 weight: 2
 ---
@@ -8,8 +8,9 @@ weight: 2
 `github.com/gql-go/graphql` continues
 [`github.com/graphql-go/graphql`](https://github.com/graphql-go/graphql) from its
 last release, `v0.8.1`. The package name and the API are the same: migrating is a
-change of module path, and code written for `v0.8.1` keeps compiling and behaving
-the same way.
+change of module path, and code written for `v0.8.1` keeps compiling. Behaviour
+stays the same except where a release fixed a bug; each such change is listed,
+with how to adjust, in [Upgrading between releases]({{< relref "upgrading" >}}).
 
 ## Before you start
 
@@ -83,41 +84,45 @@ not formally documented but that production code depends on, such as
 and `ResolveInfo` built by hand, `Schema.AppendType` after `NewSchema`, and
 panics in resolvers turned into field errors.
 
-New behaviour is opt-in: it is enabled through configuration, and the default
-stays as it was. Fixes change output only where it was broken before, such as a
-panic, a race or a wrong result.
+New features are opt-in: they are enabled through configuration, and the
+default stays as it was.
 
-## Changes that may need action
+## Why some behaviour changes
 
-Rarely, a fix or a security fix changes something that working code can
-observe. These are all of them:
+`graphql-go/graphql` has had no release since `v0.8.1`, in 2023, and its code base had
+accumulated bugs: panics, data races, results that changed between runs of the
+same program, output that was not valid GraphQL, and behaviour that departed
+from the GraphQL specification. Fixing them is the reason this project exists.
 
-- **`gql-go/handler` `v0.4.1` and `v0.3.2`**: mutations run only from a `POST`
-  with an `application/json` or `application/graphql` body. `graphql-go/handler`
-  ran them from `GET` requests and form bodies too, which allowed cross-site
-  request forgery with cookie authentication
-  ([GHSA-4gfj-j6mf-x2mh](https://github.com/gql-go/handler/security/advisories/GHSA-4gfj-j6mf-x2mh)).
-  Clients that send mutations that way must send them as `POST` with JSON; see
-  [Serving over HTTP]({{< relref "http/serving-over-http#gql-gohandler" >}}).
-- **`v0.14.0`**: an input object field whose name is not a valid GraphQL name,
-  such as `first-name`, makes `NewSchema` and `AppendType` return an error.
-  Before, the field was dropped without an error, so no client could use it;
-  rename the field
-  ([#209](https://github.com/gql-go/graphql/pull/209)).
-- **`v0.14.0`**: a `Schema.AppendType` that returns an error leaves the schema as
-  it was. Code that ignored the error and used the rejected type no longer finds
-  it; check the error
-  ([#204](https://github.com/gql-go/graphql/pull/204)).
-- **`v0.14.0`**: `Schema.AppendType` called while another `AppendType` is in
-  progress on the same schema, as from a fields thunk, returns
-  `ErrAppendTypeInProgress`. It could succeed before for types without
-  interfaces; append the type after the outer call returns
-  ([#210](https://github.com/gql-go/graphql/pull/210)).
+Keeping every one of those behaviours as the default, behind an option to turn
+the fix on, has a cost that grows with each fix: the broken default stays for
+everyone who does not opt in, the code carries two paths for the same thing,
+and the library drifts further from the specification and from `graphql-js`,
+which it follows. Some fixes would also need workarounds around code that was
+never designed for the correct behaviour, which makes the next fix harder.
+
+So the line is drawn this way:
+
+- **The API does not change.** No exported symbol is removed or changed, and
+  CI checks it on every pull request. Code that compiles keeps compiling.
+- **Bugs are fixed in the default behaviour.** A panic, a race, a hang, an order
+  or result that changes between runs, output that is not valid GraphQL for its
+  type, and behaviour that contradicts the specification with no valid use are
+  fixed directly.
+- **Valid behaviour stays, and the new one is opt-in.** When the current
+  behaviour is valid and code may reasonably depend on it, the new behaviour is
+  enabled through configuration and the default stays as it was.
+- **Every change is documented, by release.** Each fix that working code can
+  observe is listed in [Upgrading between releases]({{< relref "upgrading" >}})
+  under the release that contains it, with who is affected and how to adjust
+  the code. Before you upgrade, read the sections of the releases you skip.
 
 ## Following new releases
 
 The guides describe the latest release, and mark each feature added after
-`v0.9.0` with the version that introduced it. The
+`v0.9.0` with the version that introduced it.
+[Upgrading between releases]({{< relref "upgrading" >}}) lists the behaviour
+changes of each release. The
 [release notes](https://github.com/gql-go/graphql/releases) list every change,
 grouped by type, with a link to the pull request that explains it, and
 [Announcements](https://github.com/orgs/gql-go/discussions/categories/announcements)
