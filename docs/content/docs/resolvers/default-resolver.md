@@ -58,11 +58,9 @@ few consequences:
 - **Fields promoted from an embedded struct are not found** by default. With
   `Base` embedded in `Book` and `ID` declared in `Base`, `id` is `null`; see
   [Embedded structs](#embedded-structs) for the option that finds them.
-- **An unexported field that matches is an error**, `reflect.Value.Interface:
-  cannot return value obtained from unexported field or method`, even when an
-  exported field further down would match by tag
-  ([#133](https://github.com/gql-go/graphql/issues/133)). Rename the field or
-  write a resolver.
+- **Unexported fields are skipped**, as `encoding/json` does: an exported field
+  further down can still match by its tag, and without one the field is `null`
+  (`v0.15.0`; before, a matching unexported field was an error).
 
 A source that is a pointer to a struct is dereferenced. A pointer value is
 dereferenced when the built-in scalar expects that Go type: `*string` for

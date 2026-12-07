@@ -516,6 +516,11 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 		for i := 0; i < sourceVal.NumField(); i++ {
 			valueField := sourceVal.Field(i)
 			typeField := sourceVal.Type().Field(i)
+			// An unexported field cannot be read; skip it, as encoding/json
+			// does, so that a later field can still match.
+			if !typeField.IsExported() {
+				continue
+			}
 			// try matching the field name first
 			if strings.EqualFold(typeField.Name, p.Info.FieldName) {
 				return valueField.Interface(), nil
