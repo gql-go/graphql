@@ -253,3 +253,25 @@ two field types with the same name do.
 **How to adjust:** remove `SchemaConfig.Types` entries added only to work
 around this, and give distinct names to different types that shared one.
 
+## The default resolver skips unexported struct fields
+
+**Who is affected:** fields without a resolver whose source is a struct with an
+unexported field that matches the GraphQL field's name, such as `isbn string`
+for a field `isbn`.
+
+**What changed:** the default resolver skips unexported fields, as
+`encoding/json` does. Before, it tried to read the matching unexported field,
+which failed with `reflect.Value.Interface: cannot return value obtained from
+unexported field or method` as a field error, even when a later exported field
+matched by its tag ([#133](https://github.com/gql-go/graphql/issues/133)). The
+field now resolves from the exported field that matches, or is `null` when none
+does.
+
+**How to adjust:** export the field, or give an exported field the tag:
+
+```go
+type Book struct {
+	ISBN string `json:"isbn"`
+}
+```
+
