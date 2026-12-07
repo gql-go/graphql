@@ -103,6 +103,12 @@ rather than `"5"`, and an enum value that matches no name, such as `99`, prints
 as `99`, which is not a valid enum literal. Check such a default before copying
 it into generated schema code.
 
+Introspection calls a custom scalar's `Serialize` to print each of its
+defaults, where it was only called for values returned by resolvers. Keep
+`Serialize` free of side effects and slow work, as it already had to be for
+execution; a panic in it is recovered and the default printed from its Go
+value.
+
 **How to adjust:** update introspection snapshots. Code that parsed the old
 text to recover the value, such as an enum's internal value, can parse the
 literal and let the type convert it:
@@ -119,3 +125,10 @@ if value == nil {
 	return fmt.Errorf("default %s is not a value of %s", defaultValue, colorEnum.Name())
 }
 ```
+
+This gives the value the type maps the literal to, which is the configured
+default only when serialization can be reversed: an enum default configured by
+its name, `"BLUE"`, parses to its internal value, `2`, and a scalar that
+upper-cases strings cannot give back the lowercase original. When you need the
+configured value itself, read `DefaultValue` from the schema in Go, as
+`schema.QueryType().Fields()["books"].Args`, instead of from introspection.
