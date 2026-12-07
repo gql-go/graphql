@@ -506,25 +506,88 @@ func TestArgsOf_Config(t *testing.T) {
 	}
 }
 
-// The arguments and the input object type of one struct read an embedded
-// struct apart: an input object type that gives every promoted field is not
-// invalidated by a later configuration of the embedded struct, but the
-// arguments are.
-func TestArgsOf_ReadersApart(t *testing.T) {
+// ArgsOf derives the arguments with the configuration the struct has then,
+// so configuring their fields afterwards is refused, as is configuring an
+// embedded struct whose fields they promote; the arguments are invalid from
+// then on.
+func TestArgsOf_ConfiguredAfter(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	graphql.ArgsOf[inEmbedding](reg)
-	input := graphql.InputOf[inEmbedding](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{
-		"street": {Type: graphql.String}, "city": {Type: graphql.String},
-	}})
-	want := "graphql: the fields of graphql_test.inAddress as an input are already promoted into graphql_test.inEmbedding as arguments; configure it before deriving the types that embed it"
+	if err := graphql.ConfigureType[inEmbedding](reg, graphql.InputOfConfig{Description: "Only a description."}); err != nil {
+		t.Errorf("a configuration without fields: %v", err)
+	}
+	reg = graphql.NewTypeRegistry()
+	graphql.ArgsOf[inEmbedding](reg)
+	want := "graphql: graphql_test.inEmbedding as an input is already derived as arguments; configure it before ArgsOf"
+	if err := graphql.InputOf[inEmbedding](reg, graphql.InputOfConfig{Omit: []string{"zip"}}).Error(); err == nil || err.Error() != want {
+		t.Errorf("configured after ArgsOf: %v", err)
+	}
+	if arg := graphql.ArgsOf[inEmbedding](reg)["invalid"]; arg == nil {
+		t.Error("the arguments must be invalid after a refused configuration")
+	}
+
+	reg = graphql.NewTypeRegistry()
+	graphql.ArgsOf[inEmbedding](reg)
+	want = "graphql: the fields of graphql_test.inAddress as an input are already promoted into graphql_test.inEmbedding as arguments; configure it before deriving the types that embed it"
 	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"city": {Type: graphql.String}}}); err == nil || err.Error() != want {
 		t.Fatalf("got %v", err)
 	}
-	if input.Fields(); input.Error() != nil {
-		t.Errorf("the input object type giving every promoted field: %v", input.Error())
-	}
 	if arg := graphql.ArgsOf[inEmbedding](reg)["invalid"]; arg == nil {
 		t.Error("the arguments must be invalid")
+	}
+
+	// A failed derivation records nothing it read.
+	type failing struct {
+		inAddress
+		Data map[string]int
+	}
+	reg = graphql.NewTypeRegistry()
+	if arg := graphql.ArgsOf[failing](reg)["invalid"]; arg == nil {
+		t.Fatal("the arguments must be invalid")
+	}
+	if err := graphql.ConfigureType[inAddress](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"city": {Type: graphql.String}}}); err != nil {
+		t.Errorf("configuring a struct read by a failed derivation: %v", err)
+	}
+
+	// A nil configured field is left out of the arguments.
+	reg = graphql.NewTypeRegistry()
+	graphql.ConfigureType[inConfigured](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{"note": nil}})
+	if args := graphql.ArgsOf[inConfigured](reg); len(args) != 2 || args["note"] != nil {
+		t.Errorf("args %v", args)
+	}
+	if fields := inputFields(t, graphql.InputOf[inConfigured](reg, graphql.InputOfConfig{})); len(fields) != 2 {
+		t.Errorf("input fields %v", fields)
+	}
+}
+
+// With the embedded fields option, the default resolver does not promote
+// the fields of an embedded struct that a gql tag leaves out of object types.
+func TestDefaultResolver_EmbeddedLeftOut(t *testing.T) {
+	type secret struct {
+		Token string `gql:"name:code"`
+	}
+	type outer struct {
+		secret `gql:"nooutput"`
+		Name   string
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"x": &graphql.Field{
+			Type: graphql.NewObject(graphql.ObjectConfig{Name: "Outer", Fields: graphql.Fields{
+				"code":  &graphql.Field{Type: graphql.String},
+				"token": &graphql.Field{Type: graphql.String},
+			}}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return outer{secret: secret{Token: "t"}, Name: "n"}, nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, DefaultResolver: graphql.DefaultResolverConfig{EmbeddedFields: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { code token } }`})
+	if out, _ := json.Marshal(result); string(out) != `{"data":{"x":{"code":null,"token":null}}}` {
+		t.Errorf("got %s", out)
 	}
 }
 

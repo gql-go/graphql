@@ -170,6 +170,13 @@ func embeddedStructs(t reflect.Type, index []int) []embeddedCandidate {
 		if !field.Anonymous || gqlName(field) != "" || tagName(field, "json") != "" || tagName(field, "graphql") != "" {
 			continue
 		}
+		// An embedded struct that a gql tag leaves out of object types
+		// promotes nothing, as for ObjectOf.
+		if tag := field.Tag.Get("gql"); tag != "" {
+			if options, err := parseGQLTag(tag); err == nil && options.omitted(field, false) {
+				continue
+			}
+		}
 		ft := field.Type
 		if ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()

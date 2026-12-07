@@ -88,8 +88,12 @@ func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
 	maps.Copy(fields, config.Fields)
 	args := FieldConfigArgument{}
 	for name, field := range fields {
-		args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description}
+		// A nil field is left out, as NewInputObject leaves it out.
+		if field != nil {
+			args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description}
+		}
 	}
+	reg.argsDerived[t] = true
 	return args, nil
 }
 
@@ -101,7 +105,7 @@ func invalidInput(t reflect.Type, err error) *InputObject {
 }
 
 func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) error {
-	return reg.configure(typeKey{t: t, input: true}, config.Name, len(config.Fields) > 0, func() {
+	return reg.configure(typeKey{t: t, input: true}, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
 		config.Fields = maps.Clone(config.Fields)
 		config.Omit = slices.Clone(config.Omit)
 		reg.inputConfigs[t] = config
@@ -163,9 +167,9 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 		if err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}
-		reg.addScalarReaders(k, f.field.Type)
 		fields[f.name] = &InputObjectFieldConfig{Type: input, Description: f.options.description}
 	}
+	reg.addReaders(k, selected)
 	return fields, nil
 }
 
@@ -177,6 +181,9 @@ func nonNullCycle(start *InputObject) error {
 	walk = func(input *InputObject, path []string) error {
 		fields, _ := input.typeConfig.Fields.(InputObjectConfigFieldMap)
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			if fields[name] == nil {
+				continue
+			}
 			nonNull, ok := fields[name].Type.(*NonNull)
 			if !ok {
 				continue

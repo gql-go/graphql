@@ -112,8 +112,10 @@ type UpdateUserArgs struct {
 The arguments follow the configuration of the input object type of the
 struct, given with `graphql.ConfigureType` and an `InputOfConfig`: its `Fields`
 add or replace arguments, with their default values, and `Omit` leaves
-arguments out. The result is a new map, so an argument can also be added or
-replaced in it directly. For `ArgsOf[*T]`, decode with `ArgsAs[T]`, since
+arguments out. That configuration is given before `ArgsOf` derives the
+arguments: one that gives or omits fields afterwards is refused, and the
+arguments of that struct are invalid from then on. The result is a new map,
+so an argument can also be added or replaced in it directly. For `ArgsOf[*T]`, decode with `ArgsAs[T]`, since
 `ArgsAs` takes a struct type. With a
 [`TypedField`]({{< relref "../resolvers/resolve-functions#typed-fields" >}}),
 the same struct is the arguments type parameter.

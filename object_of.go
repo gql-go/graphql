@@ -30,6 +30,8 @@ type TypeRegistry struct {
 	// expanding holds the list and database null types being mapped into
 	// one field's type, to reject one that contains itself.
 	expanding map[reflect.Type]bool
+	// argsDerived holds the struct types that ArgsOf derived arguments from.
+	argsDerived map[reflect.Type]bool
 	// readers holds, for each struct type, the derived types that read it
 	// directly, without its own derived type: those its fields were promoted
 	// into, and those with a field it maps to a scalar.
@@ -89,6 +91,7 @@ func (reg *TypeRegistry) init() {
 		reg.refused = map[typeKey]error{}
 		reg.expanding = map[reflect.Type]bool{}
 		reg.readers = map[typeKey][]typeKey{}
+		reg.argsDerived = map[reflect.Type]bool{}
 	}
 }
 
@@ -277,7 +280,7 @@ func defaultName(k typeKey) string {
 }
 
 func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) error {
-	return reg.configure(typeKey{t: t}, config.Name, len(config.Fields) > 0, func() {
+	return reg.configure(typeKey{t: t}, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
 		config.Fields = maps.Clone(config.Fields)
 		config.Interfaces = slices.Clone(config.Interfaces)
 		config.Omit = slices.Clone(config.Omit)
@@ -286,7 +289,7 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 }
 
 // configure records the configuration of k, through record, or refuses it.
-// withFields tells whether the configuration gives fields.
+// withFields tells whether the configuration gives or omits fields.
 func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, record func()) error {
 	if err := reg.refused[k]; err != nil {
 		return err
@@ -305,6 +308,11 @@ func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, reco
 		refusal = fmt.Errorf("graphql: %v maps to a scalar, not to %s; give the fields that use it in %s.Fields", k, k.kind(), k.configName())
 	case len(reg.readers[k]) > 0 && withFields:
 		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", k, reg.readers[k][0])
+	case k.input && reg.argsDerived[k.t] && withFields:
+		// The arguments ArgsOf returned have the fields without this
+		// configuration, and are the caller's: they cannot be invalidated.
+		refusal = fmt.Errorf("graphql: %v is already derived as arguments; configure it before ArgsOf", k)
+		_ = reg.refuse(typeKey{t: k.t, input: true, args: true}, refusal)
 	}
 	if refusal != nil {
 		// The types that read k directly cannot get fields given for it, nor
@@ -361,12 +369,18 @@ func (reg *TypeRegistry) addReader(k, reader typeKey) {
 	}
 }
 
-// addScalarReaders records that reader reads directly the struct types that
-// a field of type t maps to a scalar. The type is mapped already, so it has
-// no cycle.
-func (reg *TypeRegistry) addScalarReaders(reader typeKey, t reflect.Type) {
-	for _, scalar := range scalarStructs(t) {
-		reg.addReader(typeKey{t: scalar, input: reader.input}, reader)
+// addReaders records what the derived type k reads directly through the
+// fields it derived: the embedded structs they are promoted from, and the
+// struct types they map to scalars. It runs once the fields are derived, so
+// a failed derivation records nothing, and their types have no cycle.
+func (reg *TypeRegistry) addReaders(k typeKey, selected []structField) {
+	for _, f := range selected {
+		for _, embedded := range f.embedded {
+			reg.addReader(typeKey{t: embedded, input: k.input}, k)
+		}
+		for _, scalar := range scalarStructs(f.field.Type) {
+			reg.addReader(typeKey{t: scalar, input: k.input}, k)
+		}
 	}
 }
 
@@ -488,9 +502,6 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 		if given(f.name) || omitted[f.name] {
 			continue
 		}
-		for _, embedded := range f.embedded {
-			reg.addReader(typeKey{t: embedded, input: k.input}, k)
-		}
 		if err := reg.checkPromoted(k, f); err != nil {
 			return nil, err
 		}
@@ -525,7 +536,6 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []strin
 		if err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
 		}
-		reg.addScalarReaders(typeKey{t: t}, f.field.Type)
 		fields[f.name] = &Field{
 			Type:              output,
 			Description:       f.options.description,
@@ -533,6 +543,7 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []strin
 			Resolve:           fieldReader(t, f.index, plan),
 		}
 	}
+	reg.addReaders(typeKey{t: t}, selected)
 	return fields, nil
 }
 
