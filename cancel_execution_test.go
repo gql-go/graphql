@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"context"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,6 +59,13 @@ func checkCancelledResult(t *testing.T, query string, result *graphql.Result, sk
 			t.Errorf("%s: errors = %v, want the context's error", query, result.Errors)
 		}
 		return
+	}
+	want := map[string]interface{}{"a": "a"}
+	for _, name := range skipped {
+		want[name] = nil
+	}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("%s: data = %v, want %v", query, result.Data, want)
 	}
 	if len(result.Errors) != len(skipped) {
 		t.Errorf("%s: errors = %v, want one per skipped field %v", query, result.Errors, skipped)
