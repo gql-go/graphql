@@ -289,3 +289,17 @@ main.TranslationKey` as a field error
 **How to adjust:** remove resolvers or conversions to `map[string]...` added to
 work around it.
 
+## `BindFields` maps slices of `int16` and unsigned integers to `[Int]`
+
+**Who is affected:** code that calls `BindFields` on a struct with a slice of
+`int16`, `uint`, `uint8`, `uint16`, `uint32` or `uint64`.
+
+**What changed:** such a slice becomes a `[Int]` field, as slices of `int`,
+`int8`, `int32` and `int64` already did. Before, `BindFields` panicked with
+`reflect: NumField of non-struct type`
+([#65](https://github.com/gql-go/graphql/issues/65)). Fields of those types
+that are not slices still map to `String`, as before.
+
+**How to adjust:** nothing; a value of an unsigned type above the 32-bit range
+of `Int` is `null`, as for any `Int`.
+
