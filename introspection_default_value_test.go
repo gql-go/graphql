@@ -49,6 +49,7 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 		{"string", graphql.String, `a"b`, `"a\"b"`},
 		{"boolean", graphql.Boolean, true, "true"},
 		{"id", graphql.ID, "123", `"123"`},
+		{"idFromInt", graphql.ID, 123, "123"},
 		{"nonNull", graphql.NewNonNull(graphql.Int), 7, "7"},
 		{"enumInternalValue", color, 1, "RED"},
 		{"enumName", color, "BLUE", "BLUE"},

@@ -760,7 +760,9 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
 	}
 
-	if ttype, ok := ttype.(Leaf); ok {
+	// ID is printed as given: its Serialize turns an int into a string, and
+	// both 123 and "123" are valid ID literals that were printed as such.
+	if ttype, ok := ttype.(Leaf); ok && ttype != ID {
 		if serialized := serializeDefault(ttype, value); serialized != nil {
 			if _, isEnum := ttype.(*Enum); isEnum {
 				if name, ok := serialized.(string); ok {
