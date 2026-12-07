@@ -98,8 +98,9 @@ pointer is nullable too, since the pointer can be nil. The `nonnull` and
 valid serialization; the [strict serialization mode]({{< relref "../execution/serialization" >}})
 reports it.
 
-A Go type with no GraphQL counterpart, such as a map, makes the type invalid,
-with an error that names the field. Leave it out with `gql:"-"`, or give the
+A Go type with no GraphQL counterpart, such as a map or a slice type that
+contains itself, makes the type invalid, with an error that names the field, as
+does a name that begins with `__`, which GraphQL reserves for introspection. Leave it out with `gql:"-"`, or give the
 field yourself, as described in [Adding fields](#adding-fields).
 
 ## Nested, recursive and embedded structs
@@ -176,11 +177,13 @@ userType := graphql.ObjectOf[User](reg, graphql.ObjectOfConfig{Description: "A r
 
 A configuration given to `ObjectOf` is recorded the same way. A type is
 configured once, before it is derived: `ConfigureType` returns an error for a
-type already derived or configured, or for a name that is invalid or taken by
+type already derived or configured, for a type that maps to a scalar, such as
+`time.Time` or `sql.NullString`, or for a name that is invalid or taken by
 another Go type, and the refused configuration also makes the type invalid,
 so that `graphql.NewSchema` rejects every type that uses it instead of using
 the type without its configuration. `ObjectOf` without a configuration returns
-the derived type.
+the derived type. The registry keeps its own copy of the configuration's
+`Fields` and `Interfaces`, and the zero `TypeRegistry` is ready to use.
 
 ## Errors
 

@@ -412,9 +412,11 @@ func TestConfigureType(t *testing.T) {
 
 	// ObjectOf may repeat the configured name before the type is derived.
 	reg = graphql.NewTypeRegistry()
-	graphql.ConfigureType[ofNode](reg, graphql.ObjectOfConfig{Name: "Item"})
-	if got := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Name: "Item"}); got.Error() != nil || got.Name() != "Item" {
-		t.Errorf("ObjectOf with the configured name: %v, %v", got, got.Error())
+	if err := graphql.ConfigureType[ofNode](reg, graphql.ObjectOfConfig{Name: "Item", Description: "Configured."}); err != nil {
+		t.Fatal(err)
+	}
+	if got := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Name: "Item"}); got.Error() != nil || got.Name() != "Item" || got.Description() != "Configured." {
+		t.Errorf("ObjectOf with the configured name: %v, %q, %v", got, got.Description(), got.Error())
 	}
 
 	// A configuration given to ObjectOf for a new type is recorded the same
@@ -476,23 +478,29 @@ func TestConfigureType_Refused(t *testing.T) {
 			if err := tt.configure(reg); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v, want an error with %q", err, tt.want)
 			}
-			// Building the fields and interfaces does not clear the error, and
-			// no later configuration applies.
+			// Building the fields and interfaces does not clear the error, the
+			// types using it fail, and no later configuration applies.
 			node := graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{})
+			check := func(step string) {
+				t.Helper()
+				if err := node.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("ofNode after %s: got %v, want an error with %q", step, err, tt.want)
+				}
+			}
 			node.Fields()
+			check("Fields")
 			node.Interfaces()
-			if err := graphql.ConfigureType[ofNode](reg, graphql.ObjectOfConfig{Description: "Again."}); err == nil {
-				t.Error("a configuration after a refused one was accepted")
-			}
-			if err := node.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("ofNode: got %v, want an error with %q", err, tt.want)
-			}
+			check("Interfaces")
 			if holder == nil {
 				holder = graphql.ObjectOf[ofNodeHolder](reg, graphql.ObjectOfConfig{})
 			}
 			if _, err := ofSchema(holder); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("NewSchema: got %v, want an error with %q", err, tt.want)
 			}
+			if err := graphql.ConfigureType[ofNode](reg, graphql.ObjectOfConfig{Description: "Again."}); err == nil {
+				t.Error("a configuration after a refused one was accepted")
+			}
+			check("another configuration")
 		})
 	}
 
@@ -506,9 +514,92 @@ func TestConfigureType_Refused(t *testing.T) {
 	}
 }
 
+// ofSelfPointer points to itself.
+type ofSelfPointer *ofSelfPointer
+
+// ofChain is a list of itself, as ofChainPointer is through pointers.
+type ofChain []ofChain
+
+type ofChainPointer []*ofChainPointer
+
+type ofReservedField struct {
+	Name string `json:"__name"`
+}
+
+// Go types with no finite GraphQL shape and reserved names are errors, not
+// endless recursions.
+func TestObjectOf_Unsupported(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	tests := []struct {
+		name   string
+		object *graphql.Object
+		want   string
+	}{
+		{"type pointing to itself", graphql.ObjectOf[ofSelfPointer](reg, graphql.ObjectOfConfig{}),
+			"graphql: graphql_test.ofSelfPointer points to itself"},
+		{"field pointing to itself", graphql.ObjectOf[struct{ P ofSelfPointer }](reg, graphql.ObjectOfConfig{Name: "WithPointer"}),
+			"graphql: field P of struct { P graphql_test.ofSelfPointer }: graphql: graphql_test.ofSelfPointer points to itself"},
+		{"list of itself", graphql.ObjectOf[struct{ C ofChain }](reg, graphql.ObjectOfConfig{Name: "WithChain"}),
+			"graphql_test.ofChain contains itself, so it has no GraphQL list type"},
+		{"list of pointers to itself", graphql.ObjectOf[struct{ C ofChainPointer }](reg, graphql.ObjectOfConfig{Name: "WithChainPointer"}),
+			"graphql_test.ofChainPointer contains itself, so it has no GraphQL list type"},
+		{"reserved field name", graphql.ObjectOf[ofReservedField](reg, graphql.ObjectOfConfig{}),
+			`graphql: field Name of graphql_test.ofReservedField: name "__name" must not begin with "__", which is reserved by GraphQL introspection`},
+		{"reserved type name", graphql.ObjectOf[ofNode](reg, graphql.ObjectOfConfig{Name: "__Node"}),
+			`graphql: graphql_test.ofNode: name "__Node" must not begin with "__"`},
+		{"time.Time", graphql.ObjectOf[*time.Time](reg, graphql.ObjectOfConfig{Description: "A time."}),
+			"graphql: time.Time maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields"},
+		{"database null type", graphql.ObjectOf[sql.NullString](reg, graphql.ObjectOfConfig{Description: "A string."}),
+			"graphql: sql.NullString maps to a scalar"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.object.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+	if err := graphql.ConfigureType[ofSelfPointer](reg, graphql.ObjectOfConfig{}); err == nil || !strings.Contains(err.Error(), "points to itself") {
+		t.Errorf("ConfigureType of a type pointing to itself: %v", err)
+	}
+}
+
+// An invalid derived type is rejected by NewSchema behind a list or non-null
+// type too, although it may have no name of its own.
+func TestObjectOf_InvalidWrapped(t *testing.T) {
+	invalid := graphql.ObjectOf[int](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{})
+	for _, typ := range []graphql.Output{invalid, graphql.NewList(invalid), graphql.NewNonNull(invalid)} {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"x": &graphql.Field{Type: typ}}}),
+		})
+		if err == nil || err.Error() != "graphql: a derived type needs a struct type, got int" {
+			t.Errorf("%v: got %v", typ, err)
+		}
+	}
+}
+
+// The zero TypeRegistry is ready to use, and the registry keeps its own copy
+// of a configuration.
+func TestTypeRegistry_Zero(t *testing.T) {
+	var reg graphql.TypeRegistry
+	fields := graphql.Fields{"data": &graphql.Field{Type: graphql.String}}
+	if err := graphql.ConfigureType[ofUnsupported](&reg, graphql.ObjectOfConfig{Fields: fields}); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "data")
+	object := graphql.ObjectOf[ofUnsupported](&reg, graphql.ObjectOfConfig{})
+	if err := object.Error(); err != nil {
+		t.Fatalf("changing the fields after ConfigureType must have no effect: %v", err)
+	}
+	if object.Fields()["data"].Type != graphql.String {
+		t.Errorf("fields %v", object.Fields())
+	}
+}
+
 type ofNilSlices struct {
 	Plain     []float64
 	Converted []ofLevel
+	Nested    [][]int
 	Name      string
 }
 
@@ -518,16 +609,18 @@ func TestObjectOf_NilSlices(t *testing.T) {
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
 			Fields: graphql.Fields{"x": &graphql.Field{
-				Type:    graphql.ObjectOf[ofNilSlices](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}),
-				Resolve: func(graphql.ResolveParams) (interface{}, error) { return ofNilSlices{}, nil },
+				Type: graphql.ObjectOf[ofNilSlices](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return ofNilSlices{Nested: [][]int{nil, {}, {1}}}, nil
+				},
 			}},
 		}),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { plain converted } }`}))
-	if want := `{"data":{"x":{"converted":null,"plain":null}}}`; string(got) != want {
+	got, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x { plain converted nested } }`}))
+	if want := `{"data":{"x":{"converted":null,"nested":[null,[],[1]],"plain":null}}}`; string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

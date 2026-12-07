@@ -3,7 +3,9 @@ package graphql
 import (
 	"database/sql/driver"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -23,15 +25,26 @@ type TypeRegistry struct {
 	// refused holds the error of a configuration refused for a type not
 	// derived yet, which deriving it returns.
 	refused map[reflect.Type]error
+	// listing holds the list types being mapped, to reject a list type that
+	// contains itself.
+	listing map[reflect.Type]bool
 }
 
-// NewTypeRegistry returns an empty TypeRegistry.
+// NewTypeRegistry returns an empty TypeRegistry. The zero TypeRegistry is
+// empty too, and ready to use.
 func NewTypeRegistry() *TypeRegistry {
-	return &TypeRegistry{
-		objects: map[reflect.Type]*Object{},
-		names:   map[string]reflect.Type{},
-		configs: map[reflect.Type]ObjectOfConfig{},
-		refused: map[reflect.Type]error{},
+	reg := &TypeRegistry{}
+	reg.init()
+	return reg
+}
+
+func (reg *TypeRegistry) init() {
+	if reg.objects == nil {
+		reg.objects = map[reflect.Type]*Object{}
+		reg.names = map[string]reflect.Type{}
+		reg.configs = map[reflect.Type]ObjectOfConfig{}
+		reg.refused = map[reflect.Type]error{}
+		reg.listing = map[reflect.Type]bool{}
 	}
 }
 
@@ -53,12 +66,15 @@ type ObjectOfConfig struct {
 // applies whenever T is derived: by ObjectOf, or as the field of another
 // type. A type that other types reach is configured before they are derived.
 //
-// ConfigureType returns an error if T is not a struct type, if reg has
-// already derived or configured it, or if its name is invalid or taken by
-// another Go type. The refused configuration also makes the type invalid, so
-// that NewSchema rejects the types that use it instead of using the type
-// without the configuration.
+// ConfigureType returns an error if T is not a struct type, if it maps to a
+// scalar, such as time.Time and sql.NullString, if reg has already derived or
+// configured it, or if its name is invalid or taken by another Go type. The
+// refused configuration also makes the type invalid, so that NewSchema
+// rejects the types that use it instead of using the type without the
+// configuration. The registry keeps a copy of config.Fields and
+// config.Interfaces, so changing them afterwards has no effect.
 func ConfigureType[T any, C ObjectOfConfig](reg *TypeRegistry, config C) error {
+	reg.init()
 	t, err := structType[T]()
 	if err != nil {
 		return err
@@ -82,9 +98,10 @@ func ConfigureType[T any, C ObjectOfConfig](reg *TypeRegistry, config C) error {
 // description and the deprecation reason, nonnull and nullable override the
 // nullability, and a tag of "-" leaves the field out.
 func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
+	reg.init()
 	t, err := structType[T]()
 	if err != nil {
-		return invalidObject(err)
+		return invalidObject(reflect.TypeFor[T](), err)
 	}
 	configured := config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
 		config.Fields != nil || config.Metadata.values != nil
@@ -98,22 +115,50 @@ func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 	return reg.object(t)
 }
 
-// invalidObject returns an object that fails with err.
-func invalidObject(err error) *Object {
+// invalidObject returns an object that fails with err, named after t: the
+// schema skips a type with no name before it checks its error.
+func invalidObject(t reflect.Type, err error) *Object {
 	// Building the fields resets err, so derivedErr keeps it.
-	return &Object{err: err, derivedErr: err}
+	return &Object{PrivateName: t.String(), err: err, derivedErr: err}
 }
 
 // structType returns the struct type T is, or points to.
 func structType[T any]() (reflect.Type, error) {
-	t := reflect.TypeFor[T]()
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	t, _, err := derefPointers(reflect.TypeFor[T]())
+	if err != nil {
+		return nil, err
 	}
 	if t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("graphql: a derived type needs a struct type, got %v", t)
 	}
 	return t, nil
+}
+
+// derefPointers returns the type t points to through any number of
+// pointers, and whether t is a pointer.
+func derefPointers(t reflect.Type) (reflect.Type, bool, error) {
+	pointer := false
+	var seen map[reflect.Type]bool
+	for t.Kind() == reflect.Pointer {
+		if seen[t] {
+			return nil, false, fmt.Errorf("graphql: %v points to itself", t)
+		}
+		if seen == nil {
+			seen = map[reflect.Type]bool{}
+		}
+		seen[t] = true
+		t, pointer = t.Elem(), true
+	}
+	return t, pointer, nil
+}
+
+// assertDerivedName checks that a derived name is a valid GraphQL name that
+// introspection has not reserved.
+func assertDerivedName(name string) error {
+	if strings.HasPrefix(name, "__") {
+		return fmt.Errorf(`name %q must not begin with "__", which is reserved by GraphQL introspection`, name)
+	}
+	return assertValidName(name)
 }
 
 // name returns the name of the type derived from t: the one it was derived
@@ -139,14 +184,16 @@ func (reg *TypeRegistry) configure(t reflect.Type, config ObjectOfConfig) error 
 	if object, ok := reg.objects[t]; ok {
 		return reg.refuse(t, fmt.Errorf("graphql: %v is already derived as %s; configure it before deriving the types that use it", t, object.Name()))
 	}
-	name, err := reg.claimName(t, config.Name)
-	if err == nil {
-		err = assertValidName(name)
+	if _, ok := nullType(t); ok || t == timeType {
+		return reg.refuse(t, fmt.Errorf("graphql: %v maps to a scalar, not to an object type; give the fields that use it in ObjectOfConfig.Fields", t))
 	}
+	name, err := reg.claimName(t, config.Name)
 	if err != nil {
 		return reg.refuse(t, err)
 	}
 	reg.names[name] = t
+	config.Fields = maps.Clone(config.Fields)
+	config.Interfaces = slices.Clone(config.Interfaces)
 	reg.configs[t] = config
 	return nil
 }
@@ -174,6 +221,9 @@ func (reg *TypeRegistry) claimName(t reflect.Type, name string) (string, error) 
 	if other, ok := reg.names[name]; ok && other != t {
 		return "", fmt.Errorf("graphql: %v and %v both derive a type named %s", other, t, name)
 	}
+	if err := assertDerivedName(name); err != nil {
+		return "", fmt.Errorf("graphql: %v: %w", t, err)
+	}
 	return name, nil
 }
 
@@ -182,12 +232,12 @@ func (reg *TypeRegistry) claimName(t reflect.Type, name string) (string, error) 
 // deriving its fields, so that a field of the same type refers to it.
 func (reg *TypeRegistry) object(t reflect.Type) *Object {
 	if err := reg.refused[t]; err != nil {
-		return invalidObject(err)
+		return invalidObject(t, err)
 	}
 	config := reg.configs[t]
 	name, err := reg.claimName(t, config.Name)
 	if err != nil {
-		return invalidObject(err)
+		return invalidObject(t, err)
 	}
 	fields := Fields{}
 	object := NewObject(ObjectConfig{
@@ -198,9 +248,6 @@ func (reg *TypeRegistry) object(t reflect.Type) *Object {
 		Fields:      fields,
 		Metadata:    config.Metadata,
 	})
-	if object.err != nil {
-		return invalidObject(object.err)
-	}
 	reg.objects[t] = object
 	reg.names[name] = t
 
@@ -246,7 +293,7 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields) (Fields, err
 		if _, ok := given[f.name]; ok {
 			continue
 		}
-		if err := assertValidName(f.name); err != nil {
+		if err := assertDerivedName(f.name); err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
 		}
 		if other, ok := goNames[f.name]; ok {
@@ -486,9 +533,9 @@ func (reg *TypeRegistry) outputType(t reflect.Type, options gqlTag) (Output, *re
 // baseType returns the GraphQL type of a Go type without NonNull, and whether
 // the Go type can hold no value: a pointer, a slice or a sql.Null type.
 func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, error) {
-	nullable := false
-	for t.Kind() == reflect.Pointer {
-		t, nullable = t.Elem(), true
+	t, nullable, err := derefPointers(t)
+	if err != nil {
+		return nil, false, nil, err
 	}
 	if base, ok := nullType(t); ok {
 		output, _, _, err := reg.baseType(base)
@@ -512,15 +559,22 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	case reflect.Float32, reflect.Float64:
 		return Float, nullable, plan, nil
 	case reflect.Slice, reflect.Array:
+		if reg.listing[t] {
+			return nil, false, nil, fmt.Errorf("%v contains itself, so it has no GraphQL list type", t)
+		}
+		reg.listing[t] = true
 		item, itemNullable, itemPlan, err := reg.baseType(t.Elem())
+		delete(reg.listing, t)
 		if err != nil {
 			return nil, false, nil, err
 		}
+		// A nil slice in a list reads as null only when the list is read item
+		// by item.
+		if _, nested := item.(*List); itemPlan != nil || nested {
+			plan = &readPlan{items: itemPlan}
+		}
 		if !itemNullable {
 			item = NewNonNull(item)
-		}
-		if itemPlan != nil {
-			plan = &readPlan{items: itemPlan}
 		}
 		return NewList(item), t.Kind() == reflect.Slice || nullable, plan, nil
 	case reflect.Struct:
