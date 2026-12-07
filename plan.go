@@ -690,6 +690,12 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			resultChannel <- out
 		}()
 
+		// The caller already has the context's error; resolvers do not run.
+		if err := ctx.Err(); err != nil {
+			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+			return
+		}
+
 		// Plan is bound to plan.schema (sub-plans, abstractAlternatives,
 		// and field defs were resolved against it). Use that same schema
 		// here so variable coercion and abstract-type resolution stay
@@ -712,6 +718,7 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			Context:        execCtx,
 			plan:           plan,
 			rawVariables:   p.Args,
+			callerContext:  ctx,
 		}
 
 		data := executePlannedSelection(eCtx, plan.rootFor(variableValues), p.Root, plan.rootType, nil)
@@ -770,6 +777,20 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 	return finalResults
 }
 
+// stopIfCallerDone fails the field with the context's error, through the
+// caller's recover, once the context ExecutePlan waits on is done, so that a
+// cancelled request starts no new resolver. Resolvers already running finish,
+// and so do the functions concurrent resolvers returned, which continue work
+// already started and may be the only receiver its goroutine waits for.
+func (eCtx *executionContext) stopIfCallerDone() {
+	if eCtx.callerContext == nil {
+		return
+	}
+	if err := eCtx.callerContext.Err(); err != nil {
+		panic(gqlerrors.FormatError(err))
+	}
+}
+
 // resolvePlannedField mirrors resolveField but uses the plan's
 // pre-resolved fieldDef + pre-coerced static args + pre-decided
 // returnType. Pure-literal arguments skip getArgumentValues entirely;
@@ -785,6 +806,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	}()
 	fieldDef := fp.fieldDef
 	returnType = fp.returnType
+	eCtx.stopIfCallerDone()
 	resolveFn := fieldDef.Resolve
 	if resolveFn == nil {
 		resolveFn = eCtx.Schema.defaultResolveFn(parentType)
@@ -841,6 +863,9 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
 	}
+	// Again after the hooks, which may take long enough for the context to
+	// end, or end it.
+	eCtx.stopIfCallerDone()
 
 	var resolveFnError error
 	result, resolveFnError = resolveFn(ResolveParams{

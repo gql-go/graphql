@@ -264,3 +264,35 @@ response ([#137](https://github.com/gql-go/graphql/issues/137)).
 **How to adjust:** remove any code that called the inner function to work
 around it.
 
+## Execution stops calling resolvers once the context is done
+
+**Who is affected:** code that cancels a request's context, or gives it a
+deadline, and relies on the remaining resolvers running anyway, such as a
+mutation whose later fields are expected to apply after a timeout.
+
+**What changed:** once the context passed to `graphql.Do` or `Execute` is done,
+no further resolver is called: a request whose context was done before the call
+runs none, and the fields not yet resolved are not resolved. Before, they all
+ran after `graphql.Do` had returned the context's error, so a cancelled
+mutation could still apply every field, and a client retrying on the error
+applied them again ([#135](https://github.com/gql-go/graphql/issues/135)).
+Resolvers that are running when the context ends still finish. The response is
+unchanged: `data` is `null` with the context's error.
+
+Functions returned by concurrent resolvers that had already started still
+run, since they continue that work.
+
+**How to adjust:** when every field of an operation must run even if the client
+goes away, execute it with a context detached from the request's, with a
+deadline of its own if it needs one:
+
+```go
+// The mutation runs to completion even if the client disconnects.
+ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+defer cancel()
+result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: ctx})
+```
+
+Execution then no longer ends when the request is cancelled, so the response
+waits for every field.
+

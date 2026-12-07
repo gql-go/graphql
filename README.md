@@ -231,6 +231,7 @@ fixed in the next release.
 - [ ] A resolver that returns a value and an error yields `null` for the field,
       as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - [ ] A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))
+- [ ] A cancelled mutation returns the fields that ran, instead of `null`. ([#239](https://github.com/gql-go/graphql/issues/239))
 
 ### 2. Building blocks
 
