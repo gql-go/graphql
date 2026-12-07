@@ -120,9 +120,9 @@ func (Tracing) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveIn
 ```
 
 The trace is guarded by a mutex: when a request is cancelled, `graphql.Do`
-returns, and `GetResult` runs, while resolvers that already started keep
-calling the field hooks
-([#135](https://github.com/gql-go/graphql/issues/135)).
+returns, and `GetResult` runs, while resolvers that already started can still
+finish and call their finish functions. No new field starts after the
+cancellation.
 
 The finish function sees what the resolver returned, before the value is
 completed. For a [concurrent resolver]({{< relref "../resolvers/concurrent-resolvers" >}}),

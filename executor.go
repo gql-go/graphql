@@ -61,6 +61,10 @@ type executionContext struct {
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
 
+	// callerContext is the context ExecutePlan waits on. Once it is done no
+	// resolver is called, since ExecutePlan has returned or is returning.
+	callerContext context.Context
+
 	// rawVariables are the variables as sent, which tell a variable that was
 	// not sent from one sent as null; specVarsValue is coerced from them on
 	// first use by specVariables.

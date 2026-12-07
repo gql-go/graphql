@@ -112,11 +112,12 @@ Fields that had already resolved are discarded. A few details:
   instead of the context's.
 - If execution completes at the moment the context is done, the result can be
   returned instead of the error.
-- Execution itself is not stopped: resolvers that are running continue, and
-  fields not yet resolved can still be resolved after `graphql.Do` has
-  returned, even when the context was done before the call
-  ([#135](https://github.com/gql-go/graphql/issues/135)). For a mutation, its
-  side effects can happen while the client receives an error.
+- Execution stops calling resolvers once the context is done: a request whose
+  context was done before the call runs none, and fields not yet resolved are
+  not resolved (`v0.15.0`; before, they still ran after `graphql.Do` had
+  returned). Resolvers that are running when the context ends continue until
+  they return, and for a mutation the side effects of the fields that ran can
+  happen while the client receives an error.
 
 So a resolver that does slow work should watch the context itself, and pass it
 on to the calls it makes, such as database queries and HTTP requests:
