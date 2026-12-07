@@ -746,3 +746,156 @@ func TestArgsOf_EmbeddedHidden(t *testing.T) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 }
+
+type sameBase struct {
+	Password string
+	Code     string
+}
+
+type sameOther struct{ Code string }
+
+type sameTitle struct {
+	Title string `json:"label"`
+}
+
+type sameLabel struct{ Label string }
+
+// One case per rule of promotion, each with the field its GraphQL name
+// stands for; ObjectOf, ArgsOf, ArgsAs and the default resolver must agree on
+// which field that is, if any.
+// sameMiddle leaves out its Password, which hides that of sameBase; the
+// field left out is promoted too, since the default resolver matches direct
+// fields by the rules it had before ObjectOf.
+type sameMiddle struct {
+	sameBase
+	Password string `json:"-"`
+}
+
+type sameOmitted struct {
+	sameMiddle
+	Name string
+}
+
+// SameNamed is embedded with a name of its own.
+type SameNamed struct {
+	Password string
+	Code     string
+}
+
+type sameAmbiguous struct {
+	sameBase
+	sameOther
+	Name string
+}
+
+type sameNamedEmbedded struct {
+	SameNamed `json:"base"`
+	sameOther
+	Name string
+}
+
+type sameTagClash struct {
+	sameTitle
+	sameLabel
+	Name string
+}
+
+func TestPromotion_SameRules(t *testing.T) {
+	tests := []struct {
+		name   string
+		object func(*graphql.TypeRegistry) *graphql.Object
+		args   func(*graphql.TypeRegistry) graphql.FieldConfigArgument
+		decode func(map[string]interface{}) (interface{}, error)
+		source interface{}
+		field  string
+		// want is the value of field, or nil when no field stands for it.
+		want interface{}
+	}{
+		{"a field left out still hides", func(reg *graphql.TypeRegistry) *graphql.Object {
+			return graphql.ObjectOf[sameOmitted](reg, graphql.ObjectOfConfig{})
+		},
+			func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument { return graphql.ArgsOf[sameOmitted](reg) },
+			func(args map[string]interface{}) (interface{}, error) {
+				v, err := graphql.ArgsAs[sameOmitted](graphql.ResolveParams{Args: args})
+				return v.sameBase.Password + v.Password, err
+			},
+			sameOmitted{sameMiddle: sameMiddle{sameBase: sameBase{Password: "inner"}, Password: "middle"}}, "password", nil},
+		{"two at one depth hide each other", func(reg *graphql.TypeRegistry) *graphql.Object {
+			return graphql.ObjectOf[sameAmbiguous](reg, graphql.ObjectOfConfig{})
+		},
+			func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument { return graphql.ArgsOf[sameAmbiguous](reg) },
+			func(args map[string]interface{}) (interface{}, error) {
+				v, err := graphql.ArgsAs[sameAmbiguous](graphql.ResolveParams{Args: args})
+				return v.sameBase.Code + v.sameOther.Code, err
+			},
+			sameAmbiguous{sameBase: sameBase{Code: "a"}, sameOther: sameOther{Code: "b"}}, "code", nil},
+		{"an embedded struct with a name still hides", func(reg *graphql.TypeRegistry) *graphql.Object {
+			return graphql.ObjectOf[sameNamedEmbedded](reg, graphql.ObjectOfConfig{Omit: []string{"base"}})
+		},
+			func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+				graphql.ConfigureType[sameNamedEmbedded](reg, graphql.InputOfConfig{Omit: []string{"base"}})
+				return graphql.ArgsOf[sameNamedEmbedded](reg)
+			},
+			func(args map[string]interface{}) (interface{}, error) {
+				v, err := graphql.ArgsAs[sameNamedEmbedded](graphql.ResolveParams{Args: args})
+				return v.sameOther.Code, err
+			},
+			sameNamedEmbedded{SameNamed: SameNamed{Code: "a"}, sameOther: sameOther{Code: "b"}}, "code", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := graphql.NewTypeRegistry()
+			if _, ok := ofFields(t, tt.object(reg))[tt.field]; ok != (tt.want != nil) {
+				t.Errorf("ObjectOf has %s: %v", tt.field, ok)
+			}
+			if _, ok := tt.args(reg)[tt.field]; ok != (tt.want != nil) {
+				t.Errorf("ArgsOf has %s: %v", tt.field, ok)
+			}
+			decoded, err := tt.decode(map[string]interface{}{tt.field: "sent", "name": "n"})
+			if err != nil || (tt.want == nil) != (decoded == "") {
+				t.Errorf("ArgsAs: %v, %v", decoded, err)
+			}
+			query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"x": &graphql.Field{
+					Type: graphql.NewObject(graphql.ObjectConfig{Name: "X", Fields: graphql.Fields{
+						tt.field: &graphql.Field{Type: graphql.String},
+					}}),
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return tt.source, nil },
+				},
+			}})
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, DefaultResolver: graphql.DefaultResolverConfig{EmbeddedFields: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x { " + tt.field + " } }"})
+			if got := result.Data.(map[string]interface{})["x"].(map[string]interface{})[tt.field]; got != tt.want {
+				t.Errorf("default resolver: got %v, want %v", got, tt.want)
+			}
+		})
+	}
+
+	// Two selected fields with one GraphQL name are an error where a type is
+	// derived or arguments are decoded, and resolve to null.
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ObjectOf[sameTagClash](reg, graphql.ObjectOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "both have the GraphQL name label") {
+		t.Errorf("ObjectOf: %v", err)
+	}
+	if _, err := graphql.ArgsAs[sameTagClash](graphql.ResolveParams{Args: map[string]interface{}{}}); err == nil || !strings.Contains(err.Error(), `more than one field for argument "label"`) {
+		t.Errorf("ArgsAs: %v", err)
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"x": &graphql.Field{
+			Type: graphql.NewObject(graphql.ObjectConfig{Name: "X", Fields: graphql.Fields{"label": &graphql.Field{Type: graphql.String}}}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return sameTagClash{sameTitle: sameTitle{Title: "t"}, sameLabel: sameLabel{Label: "l"}}, nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, DefaultResolver: graphql.DefaultResolverConfig{EmbeddedFields: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x { label } }"})); string(out) != `{"data":{"x":{"label":null}}}` {
+		t.Errorf("default resolver: %s", out)
+	}
+}

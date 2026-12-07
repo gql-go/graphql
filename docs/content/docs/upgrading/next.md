@@ -7,21 +7,41 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
-## `ArgsAs` lets a field hide those of its embedded structs
+## Embedded structs follow the rules of `ObjectOf` everywhere
 
 **Who is affected:** code that decodes with `ArgsAs`, or declares a
-`TypedField`, with a struct where a field and a field of an embedded struct
-take the same argument, such as `Name` beside an embedded `Base` with its own
-`Name`.
+`TypedField`, with a struct whose embedded structs have fields with the Go
+names of other fields; and schemas with the embedded fields option of
+`DefaultResolverConfig` whose sources are such structs.
 
-**What changed:** such a struct failed with
-`has more than one field for argument "Name"`. The shallower field takes the
-argument and the deeper one is left as it is, as Go hides the fields of
-embedded structs and as `ArgsOf` derives the arguments. Two fields for one
-argument at the same depth, as in two embedded structs, are still an error.
-Every struct that decoded before decodes the same way.
+**What changed:** `ArgsAs` and the embedded fields option select the fields
+of a struct as `ObjectOf`, `InputOf` and `ArgsOf` do, by their Go names as Go
+selects them, so one struct gives the same fields everywhere:
 
-**How to adjust:** nothing, unless you relied on the error.
+- A field hides the fields with its Go name in the structs it embeds. `ArgsAs`
+  failed with `has more than one field for argument "Name"` for `Name` beside
+  an embedded `Base` with its own `Name`; the outer `Name` takes the argument.
+- Two fields with one Go name at the same depth, as in two embedded structs,
+  hide each other. `ArgsAs` failed for them; it leaves them as they are, as
+  `ArgsOf` declares no argument for them.
+- A field left out by its tags, such as ``Password string `json:"-"` ``, still
+  hides the fields with its Go name deeper down, in `ArgsAs` and with the
+  embedded fields option, where the deeper field was read before.
+- The fields of an embedded struct with a name of its own in a tag still hide
+  those with their Go names, with the embedded fields option.
+- With the embedded fields option, two promoted fields with different Go
+  names that both match a GraphQL field's name, such as `Title` tagged
+  `json:"label"` and `Label` at different depths, resolve to `null`, where
+  the shallower one was read before.
+
+Two fields for one argument after this selection, such as `A` tagged
+`graphql:"x"` and `B` tagged `json:"x"`, are still an error in `ArgsAs`, as
+they are in `ObjectOf`. The direct fields of the source are still matched
+first by the default resolver, by the rules it always had.
+
+**How to adjust:** nothing, unless a struct relied on a deeper field that a
+shallower one hides; then give it a name of its own, or resolve the field
+with a resolver of its own.
 
 ## `ArgsAs` and the default resolver read the `gql` tag
 

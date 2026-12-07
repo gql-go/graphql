@@ -100,18 +100,27 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 With it, `id` and `createdAt` of a `Book` come from `Base`. The direct fields
 of the source are still checked first, as described in [Structs](#structs),
 so nothing that resolves without the option changes. When no direct field
-matches, the embedded structs are searched as Go promotes their fields:
+matches, the promoted fields are those that
+[`ObjectOf`]({{< relref "../schema/objects-from-structs#nested-recursive-and-embedded-structs" >}})
+would publish for the source's type, selected by their Go names as Go selects
+them, so a struct resolves the same fields with the option as derived types,
+`ArgsOf` and `ArgsAs` do (`v0.15.0`):
 
-- The shallowest match wins: a field of `Book.Base` hides one with the same
-  name in a struct that `Base` embeds.
-- Two matches at the same depth, such as `ID` in two embedded structs, are
-  ambiguous, and the field is `null`.
+- The shallowest field wins: a field of `Book.Base` hides one with the same
+  Go name in a struct that `Base` embeds.
+- Two fields with one Go name at the same depth, such as `ID` in two embedded
+  structs, hide each other, and the field is `null`.
+- A field left out by its tags, with `json:"-"`, `graphql:"-"` or a `gql`
+  option, still hides the fields with its Go name deeper down.
 - An embedded struct whose `json` or `graphql` tag, or the `name:` option of
   its `gql` tag, gives a name, such as
   `` Base `json:"base"` ``, is a field with that name, as in `encoding/json`,
-  and its fields are not promoted; one tagged `-` is skipped. A tag with
-  options only, such as `json:",omitempty"`, gives no name, and the fields
-  are promoted.
+  and its fields are not promoted, but still hide those with their Go names;
+  one tagged `-` is skipped. A tag with options only, such as
+  `json:",omitempty"`, gives no name, and the fields are promoted.
+- When two promoted fields have different Go names but both match the
+  GraphQL field's name, such as `Title` tagged `json:"label"` and `Label`, the
+  field is `null`.
 - An embedded pointer that is nil gives `null` for its fields.
 - Exported fields of an unexported embedded struct are promoted, as in Go.
   A field with the tag `json:"-"` or `graphql:"-"` is not.

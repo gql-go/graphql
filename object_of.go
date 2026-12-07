@@ -490,7 +490,7 @@ type structField struct {
 // selectFields returns the fields that k derives from its struct type: those
 // promoted for its role, except those named given or in omit.
 func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit []string) ([]structField, error) {
-	structFields, err := promotedFields(k.t, k.input)
+	structFields, err := promotedFields(k.t, k.input, false)
 	if err != nil {
 		return nil, err
 	}
@@ -579,8 +579,11 @@ func (reg *TypeRegistry) checkPromoted(k typeKey, f structField) error {
 // them: a field hides those with its name deeper down, two fields with one
 // name at the same depth hide each other, and a field left out by its tags
 // still hides the deeper ones, as do the fields of an embedded struct left
-// out.
-func promotedFields(t reflect.Type, input bool) ([]structField, error) {
+// out or with a name of its own. ObjectOf, InputOf, ArgsOf, ArgsAs and the
+// embedded fields option of the default resolver all select fields with it.
+// A gql tag that is not in the format of this package is an error, unless
+// lenient, where it is ignored.
+func promotedFields(t reflect.Type, input, lenient bool) ([]structField, error) {
 	type level struct {
 		t              reflect.Type
 		index          []int
@@ -608,7 +611,10 @@ func promotedFields(t reflect.Type, input bool) ([]structField, error) {
 				field := l.t.Field(i)
 				index := append(append([]int(nil), l.index...), i)
 				options, err := parseGQLTag(field.Tag.Get("gql"))
-				if err != nil {
+				switch {
+				case err != nil && lenient:
+					options = gqlTag{}
+				case err != nil:
 					return nil, fmt.Errorf("graphql: field %s of %v: %w", field.Name, l.t, err)
 				}
 				omitted := l.omitted || options.omitted(field, input)
@@ -655,13 +661,13 @@ func promotedFields(t reflect.Type, input bool) ([]structField, error) {
 }
 
 // embeddedStruct returns the struct type of an embedded struct field, or of
-// an embedded pointer to a struct.
+// an embedded pointer to a struct. An embedded Optional is a field.
 func embeddedStruct(field reflect.StructField) (reflect.Type, bool) {
 	t := field.Type
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return t, field.Anonymous && t.Kind() == reflect.Struct
+	return t, field.Anonymous && t.Kind() == reflect.Struct && !isOptionalType(t)
 }
 
 // hasOwnName reports whether a field has a name in its gql, graphql or json

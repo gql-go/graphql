@@ -282,6 +282,24 @@ func TestArgsAs_EmbeddedHidden(t *testing.T) {
 	if err != nil || other.Name != "x" || other.base.Name != "" {
 		t.Errorf("got %+v, %v", other, err)
 	}
+
+	// Two embedded structs with one Go name at the same depth hide each
+	// other, as for ObjectOf and ArgsOf, which declare no such argument.
+	type otherBase struct {
+		ID string `graphql:"id"`
+	}
+	type ambiguous struct {
+		DecodeBase
+		otherBase
+		Note string
+	}
+	both, err := graphql.ArgsAs[ambiguous](decodeParams(map[string]interface{}{"id": "x", "Note": "n"}))
+	if err != nil || both.DecodeBase.ID != "" || both.otherBase.ID != "" || both.Note != "n" {
+		t.Errorf("got %+v, %v", both, err)
+	}
+	if args := graphql.ArgsOf[ambiguous](graphql.NewTypeRegistry()); len(args) != 1 || args["note"] == nil {
+		t.Errorf("ArgsOf: %v", args)
+	}
 }
 
 func TestArgsAs_InvalidTargets(t *testing.T) {
@@ -296,13 +314,6 @@ func TestArgsAs_InvalidTargets(t *testing.T) {
 	type dupMixed struct {
 		Name  string
 		Other string `graphql:"name"`
-	}
-	type otherBase struct {
-		ID string `graphql:"id"`
-	}
-	type dupEmbedded struct {
-		DecodeBase
-		otherBase
 	}
 	type nested struct {
 		Input dupTags `graphql:"input"`
@@ -322,8 +333,6 @@ func TestArgsAs_InvalidTargets(t *testing.T) {
 			`has more than one field for argument "Name"`},
 		{"duplicate name and tag", func() error { _, err := graphql.ArgsAs[dupMixed](decodeParams(nil)); return err },
 			`has more than one field for argument "Name"`},
-		{"duplicate embedded", func() error { _, err := graphql.ArgsAs[dupEmbedded](decodeParams(nil)); return err },
-			`has more than one field for argument "id"`},
 		{"nested duplicate", func() error {
 			_, err := graphql.ArgsAs[nested](decodeParams(map[string]interface{}{"input": map[string]interface{}{}}))
 			return err

@@ -152,109 +152,36 @@ func argStructOf(t reflect.Type) *argStruct {
 		return cached.(*argStruct)
 	}
 	info := &argStruct{}
-	info.collect(t, nil, map[reflect.Type]bool{})
-	if info.err == nil {
-		info.err = info.duplicate(t)
+	// The fields are those an input object derived from t has, selected by
+	// the same rules; a gql tag in another format is ignored.
+	fields, _ := promotedFields(t, true, true)
+	for _, f := range fields {
+		if hasOwnName(f.field, f.options) {
+			info.fields = append(info.fields, argField{name: f.name, index: f.index})
+		} else {
+			info.fields = append(info.fields, argField{name: f.field.Name, fold: true, index: f.index})
+		}
 	}
+	info.err = info.duplicate(t)
 	cached, _ := argStructs.LoadOrStore(t, info)
 	return cached.(*argStruct)
 }
 
-func (s *argStruct) collect(t reflect.Type, index []int, embedded map[reflect.Type]bool) {
-	if embedded[t] {
-		return
-	}
-	embedded[t] = true
-	defer delete(embedded, t)
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		name, tagged, skip := argFieldName(field)
-		if skip {
-			continue
-		}
-		fieldIndex := append(append([]int(nil), index...), i)
-		if field.Anonymous && !tagged {
-			inner := field.Type
-			if inner.Kind() == reflect.Pointer {
-				inner = inner.Elem()
-			}
-			if inner.Kind() == reflect.Struct && !isOptionalType(inner) {
-				// A pointer to an unexported embedded struct cannot be allocated.
-				if field.IsExported() || field.Type.Kind() != reflect.Pointer {
-					s.collect(inner, fieldIndex, embedded)
-				}
-				continue
-			}
-		}
-		if !field.IsExported() {
-			continue
-		}
-		s.fields = append(s.fields, argField{name: name, fold: !tagged, index: fieldIndex})
-	}
-}
-
-// argFieldName returns the argument name a struct field asks for, and whether
-// it comes from a tag. A gql tag in the format of this package comes first,
-// and decides whether the field is left out of inputs, as for InputOf.
-func argFieldName(field reflect.StructField) (name string, tagged bool, skip bool) {
-	options, err := parseGQLTag(field.Tag.Get("gql"))
-	ours := field.Tag.Get("gql") != "" && err == nil
-	if ours {
-		if options.omitted(field, true) {
-			return "", false, true
-		}
-		if options.name != "" {
-			return options.name, true, false
-		}
-	}
-	for _, key := range []string{"graphql", "json"} {
-		tag, _, _ := strings.Cut(field.Tag.Get(key), ",")
-		if tag == "-" {
-			if ours {
-				// The gql tag keeps the field in inputs: gql:"nooutput".
-				continue
-			}
-			return "", false, true
-		}
-		if tag != "" {
-			return tag, true, false
-		}
-	}
-	return field.Name, false, false
-}
-
-// duplicate leaves out the fields hidden by a shallower field for the same
-// argument, as Go hides the fields of embedded structs, and reports two
-// fields for one argument at the same depth.
+// duplicate reports two fields for one argument, which derivation reports as
+// two fields with one GraphQL name.
 func (s *argStruct) duplicate(t reflect.Type) error {
-	var kept []argField
 	for i, field := range s.fields {
-		hidden := false
-		for j, other := range s.fields {
-			if i == j || !sameArgument(field, other) {
-				continue
+		for _, other := range s.fields[:i] {
+			same := field.name == other.name
+			if field.fold || other.fold {
+				same = strings.EqualFold(field.name, other.name)
 			}
-			switch {
-			case len(other.index) < len(field.index):
-				hidden = true
-			case len(other.index) == len(field.index) && j < i:
+			if same {
 				return fmt.Errorf("graphql: %v has more than one field for argument %q", t, other.name)
 			}
 		}
-		if !hidden {
-			kept = append(kept, field)
-		}
 	}
-	s.fields = kept
 	return nil
-}
-
-// sameArgument reports whether two fields take the same argument.
-func sameArgument(a, b argField) bool {
-	if a.fold || b.fold {
-		return strings.EqualFold(a.name, b.name)
-	}
-	return a.name == b.name
 }
 
 // argDecoder decodes the arguments of one field; path is the position of the
