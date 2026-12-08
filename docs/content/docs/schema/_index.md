@@ -33,4 +33,5 @@ constructor and configuration option.
   {{< card link="metadata" title="Metadata" icon="tag" subtitle="Values of your own on types, fields and arguments, for generic resolvers and middleware." >}}
   {{< card link="objects-from-structs" title="Objects from structs" icon="duplicate" subtitle="Object types derived from Go structs, with names, descriptions and nullability from tags." >}}
   {{< card link="inputs-from-structs" title="Inputs and arguments from structs" icon="document-duplicate" subtitle="Input objects and field arguments derived from Go structs, decoded back by ArgsAs." >}}
+  {{< card link="scalars-from-types" title="Scalars and enums from Go types" icon="variable" subtitle="Custom scalars and enums for Go types in derived types, ready or derived from the Go type." >}}
 {{< /cards >}}

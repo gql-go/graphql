@@ -124,6 +124,9 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 	if err := reg.refused[k]; err != nil {
 		return invalidInput(t, err)
 	}
+	if reg.leaves[t] != nil {
+		return invalidInput(t, fmt.Errorf("graphql: %v is configured as a scalar or enum, not as an input object type", t))
+	}
 	config := reg.inputConfigs[t]
 	name, err := reg.claimName(k, config.Name)
 	if err != nil {
@@ -292,6 +295,12 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 	}
 	if err := reg.refused[typeKey{t: t, input: true}]; err != nil {
 		return nil, false, err
+	}
+	if err := reg.refused[typeKey{t: t, leaf: true}]; err != nil {
+		return nil, false, err
+	}
+	if leaf := reg.leaves[t]; leaf != nil {
+		return leaf.(Input), nullable, nil
 	}
 	if reg.expanding[t] {
 		return nil, false, fmt.Errorf("%v contains itself, so it has no GraphQL type", t)

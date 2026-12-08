@@ -9,7 +9,8 @@ responses as a single JSON value. The library has the specification's `Int`,
 `Float`, `String`, `Boolean` and `ID`, plus `DateTime`. A custom scalar adds
 another, with your own rules for converting it to and from Go. This page adds a
 `Date` scalar to the catalogue; the [complete program](#complete-program) is at
-the end.
+the end. A scalar can also be the type of a Go type in derived object and
+input types; see [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
 
 ## Built-in scalars
 

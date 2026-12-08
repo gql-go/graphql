@@ -90,6 +90,7 @@ being ignored.
 | `sql.NullString`, `sql.NullInt64`, `sql.NullTime`, `sql.Null[T]` and the like | the type of their value |
 | a slice or an array | a list of its item type |
 | a struct | an object type derived the same way |
+| a type configured as a scalar or enum | that scalar or enum, as described in [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}) |
 
 A Go value always has a value, so a field is non-null unless its type can hold
 none: a pointer, a slice, or a database null type, that is a struct with a

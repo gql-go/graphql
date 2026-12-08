@@ -141,3 +141,52 @@ func ExampleArgsOf() {
 	// password: secret
 	// {"data":{"createAccount":{"name":"Ursula"}}}
 }
+
+type exampleCents int64
+
+type exampleState string
+
+type exampleOrder struct {
+	Total exampleCents
+	State exampleState
+}
+
+// A Go type configured as a scalar or enum is that type in every derived
+// field: here Total is a Cents scalar instead of Int, and State an enum.
+func ExampleConfigureType_scalarsAndEnums() {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[exampleCents](reg, graphql.ScalarOfConfig{Name: "Cents"}); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := graphql.ConfigureType[exampleState](reg, graphql.EnumOfConfig[exampleState]{
+		Name:   "State",
+		Values: map[string]exampleState{"PAID": "paid", "SHIPPED": "shipped"},
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+	order := graphql.ObjectOf[exampleOrder](reg, graphql.ObjectOfConfig{Name: "Order"})
+	fmt.Println(order.Fields()["total"].Type, order.Fields()["state"].Type)
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"order": &graphql.Field{
+					Type:    order,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return exampleOrder{Total: 1999, State: "paid"}, nil },
+				},
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ order { total state } }`}))
+	fmt.Println(string(out))
+	// Output:
+	// Cents! State!
+	// {"data":{"order":{"state":"PAID","total":1999}}}
+}
