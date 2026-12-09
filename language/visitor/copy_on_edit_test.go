@@ -176,3 +176,66 @@ func TestVisitInParallel_SkipWithCopyOnEdit(t *testing.T) {
 		}
 	}
 }
+
+// recordingSkipper records the names of the fields it enters and leaves, and
+// skips the field named skip.
+func recordingSkipper(skip string, entered, left *[]string) *visitor.VisitorOptions {
+	return &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+		kinds.Field: {
+			Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				name := p.Node.(*ast.Field).Name.Value
+				*entered = append(*entered, name)
+				if name == skip {
+					return visitor.ActionSkip, nil
+				}
+				return visitor.ActionNoChange, nil
+			},
+			Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+				*left = append(*left, p.Node.(*ast.Field).Name.Value)
+				return visitor.ActionNoChange, nil
+			},
+		},
+	}}
+}
+
+// A skip lasts until the skipped node itself is left, also when it is the
+// root of the visit and its children have empty paths too.
+func TestVisitInParallel_SkipOnTheRootLastsUntilItIsLeft(t *testing.T) {
+	doc := parseDoc(t, `{ a { b } }`)
+	root := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	var entered, left []string
+	visitor.Visit(root, visitor.VisitInParallel(recordingSkipper("a", &entered, &left)), nil)
+	if strings.Join(entered, ",") != "a" || len(left) != 0 {
+		t.Errorf("entered %v and left %v, want only a entered", entered, left)
+	}
+}
+
+// When another visitor replaces or removes the skipped node on enter, the
+// skipping visitor resumes at the next sibling.
+func TestVisitInParallel_SkippedNodeReplacedOrRemovedOnEnter(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		replacement func() interface{}
+	}{
+		{"replaced", renamedField},
+		{"removed", func() interface{} { return nil }},
+	} {
+		for _, copyOnEdit := range []bool{false, true} {
+			var entered, left []string
+			editor := &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.Field: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+					if p.Node.(*ast.Field).Name.Value == "a" {
+						return visitor.ActionUpdate, tc.replacement()
+					}
+					return visitor.ActionNoChange, nil
+				}},
+			}}
+			opts := visitor.VisitInParallel(recordingSkipper("a", &entered, &left), editor)
+			opts.CopyOnEdit = copyOnEdit
+			visitor.Visit(parseDoc(t, `{ a b c }`), opts, nil)
+			if strings.Join(entered, ",") != "a,b,c" || strings.Join(left, ",") != "b,c" {
+				t.Errorf("%s, copyOnEdit=%v: entered %v and left %v, want a,b,c entered and b,c left", tc.name, copyOnEdit, entered, left)
+			}
+		}
+	}
+}

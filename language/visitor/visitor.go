@@ -701,53 +701,85 @@ func isNilNode(node interface{}) bool {
 //
 // If a prior visitor edits a node, no following visitors will see that node.
 func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
+	// skipping holds, for a visitor that skipped a node, how many nodes
+	// entered since then are still to be left before that node is, or
+	// ActionBreak for a visitor that stopped. Counting the frames instead of
+	// comparing nodes keeps it right when the node left is not the one
+	// entered, as when an edit replaces it or CopyOnEdit copies it.
 	skipping := map[int]interface{}{}
 
 	return &VisitorOptions{
 		Enter: func(p VisitFuncParams) (string, interface{}) {
-			for i, visitorOpts := range visitorOptsSlice {
-				if _, ok := skipping[i]; !ok {
-					node, ok := p.Node.(ast.Node)
-					if !ok {
+			action, result := ActionNoChange, interface{}(nil)
+			var skipped []int
+			if node, ok := p.Node.(ast.Node); ok {
+				for i, visitorOpts := range visitorOptsSlice {
+					if _, ok := skipping[i]; ok {
 						continue
 					}
-					kind := node.GetKind()
-					fn := GetVisitFn(visitorOpts, kind, false)
-					if fn != nil {
-						action, result := fn(p)
-						if action == ActionSkip {
-							// By depth, not by node: the node left can be a
-							// copy of the one entered, with CopyOnEdit. Leave
-							// sees the path without the node's own key.
-							skipping[i] = len(p.Path)
-						} else if action == ActionBreak {
-							skipping[i] = ActionBreak
-						} else if action == ActionUpdate {
-							return ActionUpdate, result
-						}
+					fn := GetVisitFn(visitorOpts, node.GetKind(), false)
+					if fn == nil {
+						continue
+					}
+					switch a, r := fn(p); a {
+					case ActionSkip:
+						skipped = append(skipped, i)
+					case ActionBreak:
+						skipping[i] = ActionBreak
+					case ActionUpdate:
+						action, result = ActionUpdate, r
+					}
+					if action == ActionUpdate {
+						break
 					}
 				}
 			}
-			return ActionNoChange, nil
+			// A node removed or replaced by a non-node on enter is never
+			// left, so it does not count.
+			if action == ActionUpdate && !isNode(result) {
+				return action, result
+			}
+			for i, s := range skipping {
+				if n, ok := s.(int); ok {
+					skipping[i] = n + 1
+				}
+			}
+			for _, i := range skipped {
+				skipping[i] = 0
+			}
+			return action, result
 		},
 		Leave: func(p VisitFuncParams) (string, interface{}) {
-			for i, visitorOpts := range visitorOptsSlice {
-				skippedNode, ok := skipping[i]
-				if !ok {
-					if node, ok := p.Node.(ast.Node); ok {
-						kind := node.GetKind()
-						fn := GetVisitFn(visitorOpts, kind, true)
-						if fn != nil {
-							action, result := fn(p)
-							if action == ActionBreak {
-								skipping[i] = ActionBreak
-							} else if action == ActionUpdate {
-								return ActionUpdate, result
-							}
-						}
+			resumed := map[int]bool{}
+			for i, s := range skipping {
+				if n, ok := s.(int); ok {
+					if n == 0 {
+						// The skipped node itself; its visitor gets no
+						// Leave for it.
+						delete(skipping, i)
+						resumed[i] = true
+					} else {
+						skipping[i] = n - 1
 					}
-				} else if depth, isDepth := skippedNode.(int); isDepth && (depth == len(p.Path)+1 || depth == 0 && len(p.Path) == 0) {
-					delete(skipping, i)
+				}
+			}
+			node, ok := p.Node.(ast.Node)
+			if !ok {
+				return ActionNoChange, nil
+			}
+			for i, visitorOpts := range visitorOptsSlice {
+				if _, ok := skipping[i]; ok || resumed[i] {
+					continue
+				}
+				fn := GetVisitFn(visitorOpts, node.GetKind(), true)
+				if fn == nil {
+					continue
+				}
+				switch action, result := fn(p); action {
+				case ActionBreak:
+					skipping[i] = ActionBreak
+				case ActionUpdate:
+					return ActionUpdate, result
 				}
 			}
 			return ActionNoChange, nil

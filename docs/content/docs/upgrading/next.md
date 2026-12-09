@@ -25,3 +25,19 @@ database null type, is not converted and serializes as before.
 around it, except for types with a `Value` method, which still need theirs. A
 field that relied on always getting `false` now gets the value.
 
+
+## `VisitInParallel` resumes a visitor after a node replaced on enter
+
+**Who is affected:** code that combines visitors with `visitor.VisitInParallel`
+where one visitor returns `ActionSkip` for a node and another replaces or
+removes that node with `ActionUpdate` when entering it.
+
+**What changed:** the visitor that skipped the node resumes after it, at the
+next node. Before, `VisitInParallel` waited for the skipped node itself to be
+left, compared by identity, so a replaced or removed node never matched and
+that visitor got no further calls for the rest of the visit
+([#268](https://github.com/gql-go/graphql/pull/268)). The validator's rules do
+not edit nodes and are not affected.
+
+**How to adjust:** nothing, unless a visitor relied on getting no calls after
+such a node.
