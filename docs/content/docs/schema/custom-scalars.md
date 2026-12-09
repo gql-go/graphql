@@ -10,7 +10,7 @@ responses as a single JSON value. The library has the specification's `Int`,
 another, with your own rules for converting it to and from Go. This page adds a
 `Date` scalar to the catalogue; the [complete program](#complete-program) is at
 the end. A scalar can also be the type of a Go type in derived object and
-input types; see [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
+input types (`v0.15.0`); see [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
 
 ## Built-in scalars
 

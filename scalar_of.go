@@ -48,9 +48,15 @@ func leafType[T any](t reflect.Type, config any) (Type, error) {
 			}
 			return config.Scalar, config.Scalar.Error()
 		}
+		if err := assertDerivedName(leafName(t, config.Name)); err != nil {
+			return nil, fmt.Errorf("graphql: %v: %w", t, err)
+		}
 		return deriveScalar(t, config.Name, config.Description)
 	default:
 		enumConfig := config.(EnumOfConfig[T])
+		if reflect.TypeFor[T]() != t {
+			return nil, fmt.Errorf("graphql: the values of an enum are of type %v; use EnumOfConfig[%v]", t, t)
+		}
 		if !t.Comparable() {
 			return nil, fmt.Errorf("graphql: %v is not comparable, so it cannot be the type of enum values", t)
 		}
@@ -62,6 +68,9 @@ func leafType[T any](t reflect.Type, config any) (Type, error) {
 				return nil, fmt.Errorf("graphql: %v: enum %s has values of type %v", t, enumConfig.Enum.Name(), enumConfig.Enum.goType)
 			}
 			return enumConfig.Enum, enumConfig.Enum.Error()
+		}
+		if err := assertDerivedName(leafName(t, enumConfig.Name)); err != nil {
+			return nil, fmt.Errorf("graphql: %v: %w", t, err)
 		}
 		values := make(EnumValueConfigMap, len(enumConfig.Values))
 		for name, value := range enumConfig.Values {

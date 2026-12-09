@@ -125,6 +125,12 @@ the same struct is the arguments type parameter.
 
 ## Configuration
 
+`InputOfConfig.Input` gives a Go type an input object written by hand, used
+wherever the Go type appears, as `ObjectOfConfig.Object` does for
+[objects]({{< relref "objects-from-structs#objects-written-by-hand" >}}); the
+other fields stay empty with it, and `ArgsOf` for that Go type is an error,
+since its arguments are not derived from its fields.
+
 `InputOfConfig` has the fields of `graphql.InputObjectConfig`: `Name`,
 `Description` and `Fields`, which adds fields to the derived ones or takes the
 place of a derived field with the same name, as to give a default value. `Omit`

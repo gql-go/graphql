@@ -71,9 +71,27 @@ The Go type must be comparable, so that a value finds its name.
 ## Which types, and when
 
 Any Go type can be configured, `time.Time` and types defined from basic types
-included, so `time.Time` can be a `Date` instead of a `DateTime`. A database
-null type or an `Optional` only makes a field optional, so it is refused; the
-type of its value is configured instead.
+included, so `time.Time` can be a `Date` instead of a `DateTime`. An
+`Optional`, and a database null type without a ready scalar, only make a field
+optional, so they are refused; the type of their value is configured instead.
+
+A database null type can have a scalar of its own when the scalar is ready,
+which keeps the names that older schemas, and the operations of their
+clients, use for them, such as `NullString` or `NullUUID`:
+
+```go
+graphql.ConfigureType[sql.NullString](reg, graphql.ScalarOfConfig{Scalar: nullStringScalar})
+```
+
+The field stays nullable, and the scalar's `Serialize` receives the field's
+value as it is declared, the null type itself, valid or not, as the default
+resolver gives it to schemas written by hand. `ArgsAs` decodes what the
+scalar's `ParseValue` and `ParseLiteral` return: a value of the null type is
+stored as it is, and another value, such as the plain string that many such
+scalars return for a literal, goes through the null type's `Scan`, as for any
+[argument]({{< relref "../resolvers/resolve-functions#typed-arguments-and-sources" >}}).
+A scalar derived for a null type, or an enum, is refused: only a ready scalar
+says how a null value is written.
 
 As for [nested object types]({{< relref "objects-from-structs#configuring-nested-types" >}}),
 a type is configured once, before the types with fields of that type are

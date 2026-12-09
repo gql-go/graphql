@@ -8,8 +8,8 @@ An enum is a type with a fixed set of named values. In the schema and in queries
 the values are names, such as `HARDCOVER`; in Go each name maps to a value of
 your choice, usually a constant of a named type. This page adds a book format
 to the catalogue; the [complete program](#complete-program) is at the end. An
-enum can also be the type of a Go type in derived object and input types; see
-[Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
+enum can also be the type of a Go type in derived object and input types
+(`v0.15.0`); see [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
 
 ## Defining an enum
 
