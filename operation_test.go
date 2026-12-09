@@ -1,6 +1,7 @@
 package graphql_test
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -688,5 +689,33 @@ func TestArgsAsGiven_ReplacedInput(t *testing.T) {
 	}})
 	if err != nil || order.Address == nil || order.Address.Street != "Elm" || !slices.Equal(given2.Paths(), []string{"Address"}) {
 		t.Errorf("Go value: %v, %+v, %v", given2.Paths(), order.Address, err)
+	}
+}
+
+// OpGeo is decoded field by field, or whole through Scan when a field does
+// not fit.
+type OpGeo struct {
+	Lat  string
+	Long int
+}
+
+func (g *OpGeo) Scan(value interface{}) error {
+	values, ok := value.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("unsupported %T", value)
+	}
+	g.Lat = fmt.Sprint(values["lat"])
+	return nil
+}
+
+// A value that Scan decodes whole, after a field did not fit, keeps no path
+// of the attempt field by field.
+func TestArgsAsGiven_ScannedWhole(t *testing.T) {
+	type args struct{ Geo OpGeo }
+	got, given, err := graphql.ArgsAsGiven[args](graphql.ResolveParams{Args: map[string]interface{}{
+		"geo": map[string]interface{}{"lat": "1.5", "long": "not an int"},
+	}})
+	if err != nil || got.Geo.Lat != "1.5" || !slices.Equal(given.Paths(), []string{"Geo"}) {
+		t.Errorf("got %+v, %v, %v", got, given.Paths(), err)
 	}
 }

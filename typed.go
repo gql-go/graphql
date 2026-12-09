@@ -419,6 +419,21 @@ func (d *argDecoder) declaredDefault() bool {
 	return field != nil && field.DefaultValue != nil
 }
 
+// givenMark returns the number of paths given so far, which givenReset goes
+// back to.
+func (d *argDecoder) givenMark() int {
+	if d.given == nil {
+		return 0
+	}
+	return len(*d.given)
+}
+
+func (d *argDecoder) givenReset(mark int) {
+	if d.given != nil {
+		*d.given = (*d.given)[:mark]
+	}
+}
+
 // enterWhole records that the decoder goes into a value given as a whole, a
 // list or the value of a scalar, whose parts are not given fields, and
 // returns the function that leaves it.
@@ -724,7 +739,10 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			if d.inScalar() {
 				defer d.enterWhole()()
 			}
+			mark := d.givenMark()
 			if err := d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{})); err != nil {
+				// A value decoded whole has no given fields of its own.
+				d.givenReset(mark)
 				return d.decodeWhole(dst, value, err)
 			}
 			return nil

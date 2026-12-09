@@ -235,6 +235,7 @@ decodes as `ArgsAs` does and also returns the fields given, a
 `graphql.Given`, so the resolver writes only those and keeps the others:
 
 ```go
+// With CoercionSpec, which keeps the explicit null in p.Args.
 order, given, err := graphql.ArgsAsGiven[Order](p)
 // patchOrder(id: "42", note: null, address: {city: "Lisbon"})
 given.Names()               // [ID Note Address]
