@@ -496,7 +496,32 @@ func (n scOptNull) Value() (driver.Value, error) {
 
 func (n *scOptNull) Scan(interface{}) error { return nil }
 
+// scOptString is a database null type of an Optional of a built-in type,
+// whose Value redacts it.
+type scOptString struct {
+	V     graphql.Optional[string]
+	Valid bool
+}
+
+func (n scOptString) Value() (driver.Value, error) { return "redacted", nil }
+
+func (n *scOptString) Scan(interface{}) error { return nil }
+
+type scAddr struct{ City string }
+
+// scAddrNull is a database null type of a struct, whose Value encodes it.
+type scAddrNull struct {
+	V     scAddr
+	Valid bool
+}
+
+func (n scAddrNull) Value() (driver.Value, error) { return `{"city":"x"}`, nil }
+
+func (n *scAddrNull) Scan(interface{}) error { return nil }
+
 type scNullStatuses struct {
+	OptStr   scOptString
+	Addr     scAddrNull
 	Opt      scOptNull
 	Nested   sql.Null[sql.Null[scStatus]]
 	Ptr      scPtrNull
@@ -554,6 +579,8 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	statuses := ofFields(t, graphql.ObjectOf[scNullStatuses](reg, graphql.ObjectOfConfig{}))
 	active := scActive
 	source := scNullStatuses{
+		OptStr:   scOptString{V: graphql.OptionalOf("secret"), Valid: true},
+		Addr:     scAddrNull{V: scAddr{City: "Lisbon"}, Valid: true},
 		Opt:      scOptNull{V: graphql.OptionalOf(scInactive), Valid: true},
 		Nested:   sql.Null[sql.Null[scStatus]]{V: sql.Null[scStatus]{V: scActive, Valid: true}, Valid: true},
 		Ptr:      scPtrNull{V: &active, Valid: true},
@@ -566,7 +593,7 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	if got := statuses["triple"].Type.String(); got != "scTriple!" {
 		t.Errorf("triple is %s", got)
 	}
-	for name, want := range map[string]interface{}{"opt": scInactive, "nested": scActive, "ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
+	for name, want := range map[string]interface{}{"optStr": "redacted", "addr": scAddr{City: "Lisbon"}, "opt": scInactive, "nested": scActive, "ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
 		if got, err := statuses[name].Resolve(graphql.ResolveParams{Source: source}); err != nil || got != want {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}

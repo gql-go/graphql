@@ -1072,10 +1072,10 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 		output, _, inner, err := reg.baseType(base)
 		delete(reg.expanding, t)
 		plan := &readPlan{valuer: true}
-		// A value whose type is read by a plan of its own, such as a
-		// configured scalar or enum, an Optional or another null type, is
-		// read through that plan, so the reader follows the schema.
-		if payload, _, _ := derefPointers(base); err == nil && (reg.leaves[payload] != nil || inner != nil && !inner.valuer && inner.convert == nil) {
+		// A built-in scalar takes what Value gives, as it always has; an
+		// object type or a configured scalar or enum needs the Go value, so
+		// it is read through the plan the schema was derived from.
+		if err == nil && needsGoValue(output) {
 			value, valid, readable := nullFields(t)
 			if !readable {
 				return nil, false, nil, fmt.Errorf("the value of %v cannot be read for %s, configured for its value; configure %v with a ready Scalar", t, output.Name(), t)
@@ -1156,6 +1156,17 @@ func nullFields(t reflect.Type) ([]int, []int, bool) {
 		value = 1
 	}
 	return []int{value}, valid.Index, t.Field(value).IsExported()
+}
+
+// needsGoValue reports whether the values of output must be the Go values
+// its type was derived from, rather than what Value gives for a database:
+// every type but the built-in scalars.
+func needsGoValue(output Output) bool {
+	switch GetNamed(output) {
+	case String, Int, Float, Boolean, ID, DateTime:
+		return false
+	}
+	return true
 }
 
 // tagHidden reports whether the tags of field leave it out of a role, or are
