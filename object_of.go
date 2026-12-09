@@ -378,10 +378,12 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 		config.Object = nil
 		if config.Name != "" || config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
 			config.Fields != nil || config.Omit != nil || config.Metadata.values != nil {
-			return reg.refuse(k, fmt.Errorf("graphql: %v: a ready Object has its own name, description, fields and the rest; leave the other fields of ObjectOfConfig empty", t))
+			// A ready object gives fields, so the types that promoted the
+			// derived ones cannot keep them.
+			return reg.refuseWithReaders(k, fmt.Errorf("graphql: %v: a ready Object has its own name, description, fields and the rest; leave the other fields of ObjectOfConfig empty", t))
 		}
 		if err := ready.Error(); err != nil {
-			return reg.refuse(k, err)
+			return reg.refuseWithReaders(k, err)
 		}
 		// A ready object replaces the fields derived from t.
 		return reg.configure(k, ready.Name(), true, func() {
@@ -1067,7 +1069,7 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 	}
 	if base, ok := nullType(t); ok {
 		reg.expanding[t] = true
-		output, _, _, err := reg.baseType(base)
+		output, _, inner, err := reg.baseType(base)
 		delete(reg.expanding, t)
 		plan := &readPlan{valuer: true}
 		if payload, _, _ := derefPointers(base); err == nil && reg.leaves[payload] != nil {
@@ -1077,7 +1079,7 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 			}
 			// Value would convert the value for a database; the scalar or
 			// enum configured for its type takes it as it is.
-			plan = &readPlan{nullValue: value, nullValid: valid}
+			plan = &readPlan{nullValue: value, nullValid: valid, inner: inner}
 		}
 		return output, true, plan, err
 	}
@@ -1153,6 +1155,14 @@ func nullFields(t reflect.Type) ([]int, []int, bool) {
 	return []int{value}, valid.Index, t.Field(value).IsExported()
 }
 
+// tagHidden reports whether the tags of field leave it out of a role, or are
+// invalid: a struct with such a field is derived field by field, so that the
+// tags apply, instead of as the database null type it may look like.
+func tagHidden(field reflect.StructField) bool {
+	options, err := parseGQLTag(field.Tag.Get("gql"))
+	return err != nil || options.omitted(field, false) || options.omitted(field, true)
+}
+
 // nullType returns the type of the value of a database null type, such as
 // string for sql.NullString: a struct with a Valid bool and one other field,
 // whose pointer has Scan and that has Value.
@@ -1162,9 +1172,12 @@ func nullType(t reflect.Type) (reflect.Type, bool) {
 	}
 	if t.NumField() == 1 && t.Field(0).Anonymous {
 		// A wrapper that embeds a null type, as null libraries define them.
+		if tagHidden(t.Field(0)) {
+			return nil, false
+		}
 		return nullType(t.Field(0).Type)
 	}
-	if t.NumField() != 2 {
+	if t.NumField() != 2 || tagHidden(t.Field(0)) || tagHidden(t.Field(1)) {
 		return nil, false
 	}
 	valid, ok := t.FieldByName("Valid")
@@ -1231,7 +1244,7 @@ func readValue(v reflect.Value, plan *readPlan) (interface{}, error) {
 		if err != nil || !valid.Bool() {
 			return nil, nil
 		}
-		return readValue(v.FieldByIndex(plan.nullValue), nil)
+		return readValue(v.FieldByIndex(plan.nullValue), plan.inner)
 	case plan.optional:
 		got := v.MethodByName("Get").Call(nil)
 		if !got[1].Bool() {

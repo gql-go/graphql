@@ -119,10 +119,12 @@ func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) er
 		k := typeKey{t: t, input: true}
 		config.Input = nil
 		if config.Name != "" || config.Description != "" || config.Fields != nil || config.Omit != nil {
-			return reg.refuse(k, fmt.Errorf("graphql: %v: a ready InputObject has its own name, description and fields; leave the other fields of InputOfConfig empty", t))
+			// A ready input object gives fields, so the types that promoted
+			// the derived ones cannot keep them.
+			return reg.refuseWithReaders(k, fmt.Errorf("graphql: %v: a ready InputObject has its own name, description and fields; leave the other fields of InputOfConfig empty", t))
 		}
 		if err := ready.Error(); err != nil {
-			return reg.refuse(k, err)
+			return reg.refuseWithReaders(k, err)
 		}
 		// A ready input object replaces the fields derived from t.
 		return reg.configure(k, ready.Name(), true, func() {

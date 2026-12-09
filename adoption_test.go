@@ -109,6 +109,7 @@ type nsHolder struct {
 	Nick    sql.NullString
 	NickPtr *sql.NullString
 	Wrapped nwString
+	Deep    sql.Null[*sql.NullString]
 }
 
 type nsArgs struct {
@@ -138,10 +139,16 @@ func TestNullTypeWithReadyScalar(t *testing.T) {
 		}
 	}
 	fields := ofFields(t, graphql.ObjectOf[nsHolder](reg, graphql.ObjectOfConfig{}))
-	for name, want := range map[string]string{"nick": "NullString", "nickPtr": "NullString", "wrapped": "WrappedString"} {
+	for name, want := range map[string]string{"nick": "NullString", "nickPtr": "NullString", "wrapped": "WrappedString", "deep": "NullString"} {
 		if got := fields[name].Type.String(); got != want {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
+	}
+	// The value of a null type whose value is itself configured reaches its
+	// scalar as declared, a pointer here.
+	deep := &sql.NullString{String: "d", Valid: true}
+	if got, err := fields["deep"].Resolve(graphql.ResolveParams{Source: nsHolder{Deep: sql.Null[*sql.NullString]{V: deep, Valid: true}}}); err != nil || got != deep {
+		t.Errorf("deep: got %#v, %v", got, err)
 	}
 
 	var got nsArgs
@@ -281,9 +288,24 @@ func TestReadyObject(t *testing.T) {
 	if embedding.Fields(); embedding.Error() == nil {
 		t.Error("the type that promoted the fields must be invalid")
 	}
+
+	// So is a ready object refused for its other fields.
+	reg = graphql.NewTypeRegistry()
+	embedding = graphql.ObjectOf[rdEmbedding](reg, graphql.ObjectOfConfig{})
+	if err := graphql.ConfigureType[rdAuthor](reg, graphql.ObjectOfConfig{Object: author, Name: "Other"}); err == nil {
+		t.Error("a ready object with a name must be refused")
+	}
+	if embedding.Fields(); embedding.Error() == nil {
+		t.Error("the type that promoted the fields must be invalid after an early refusal")
+	}
 }
 
 type rdFilter struct{ Term string }
+
+type rdFilterEmbedding struct {
+	rdFilter
+	Limit int
+}
 
 type rdQuery struct {
 	Filter rdFilter
@@ -317,6 +339,17 @@ func TestReadyInput(t *testing.T) {
 	if err := graphql.ConfigureType[rdFilter](reg, graphql.InputOfConfig{Input: filter}); err == nil ||
 		!strings.Contains(err.Error(), "is already derived as arguments") {
 		t.Errorf("late: %v", err)
+	}
+
+	// A ready input refused for its other fields invalidates the input
+	// objects that promoted the derived fields.
+	reg = graphql.NewTypeRegistry()
+	embedding := graphql.InputOf[rdFilterEmbedding](reg, graphql.InputOfConfig{})
+	if err := graphql.ConfigureType[rdFilter](reg, graphql.InputOfConfig{Input: filter, Name: "Other"}); err == nil {
+		t.Error("a ready input with a name must be refused")
+	}
+	if embedding.Fields(); embedding.Error() == nil {
+		t.Error("the input that promoted the fields must be invalid")
 	}
 }
 
@@ -537,4 +570,51 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 		t.Errorf("pointer enum: %v", err)
 	}
 	_ = scHiddenNull{}.v
+}
+
+// nsSecret looks like a database null type, but hides its value.
+type nsSecret struct {
+	S     string `gql:"-"`
+	Valid bool
+}
+
+func (n nsSecret) Value() (driver.Value, error) { return n.S, nil }
+
+func (n *nsSecret) Scan(interface{}) error { return nil }
+
+// nwSecret wraps a database null type, but hides it from object types.
+type nwSecret struct {
+	sql.NullString `gql:"nooutput"`
+}
+
+func (n nwSecret) Value() (driver.Value, error) { return n.NullString.Value() }
+
+func (n *nwSecret) Scan(v interface{}) error { return n.NullString.Scan(v) }
+
+type nsSecrets struct {
+	Secret  nsSecret
+	Visible nwString
+}
+
+// A struct whose tags leave a field out is derived field by field, so that
+// the value it hides is not published through the scalar of a database null
+// type.
+func TestNullTypeHiddenByTags(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[nsSecrets](reg, graphql.ObjectOfConfig{}))
+	if got := fields["visible"].Type.String(); got != "String" {
+		t.Errorf("visible: %s", got)
+	}
+	if got := fields["secret"].Type.String(); got != "nsSecret!" {
+		t.Errorf("secret: %s", got)
+	}
+	secret := ofFields(t, graphql.ObjectOf[nsSecret](reg, graphql.ObjectOfConfig{}))
+	if _, ok := secret["s"]; ok || secret["valid"] == nil {
+		t.Errorf("secret fields: %v", secret)
+	}
+	// A field of the wrapper is derived as an object, which has no field left.
+	if err := graphql.ObjectOf[struct{ W nwSecret }](reg, graphql.ObjectOfConfig{Name: "WrappedSecret"}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "nwSecret has no field to derive") {
+		t.Errorf("wrapped: %v", err)
+	}
 }
