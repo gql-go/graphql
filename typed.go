@@ -368,7 +368,12 @@ func (d *argDecoder) isGiven(present bool, value interface{}) bool {
 	}
 	switch d.params.ArgumentState(d.path...) {
 	case ArgumentOmitted:
-		// A value the operation omits is a default when there is one.
+		// A value the operation omits is a default when there is one, but
+		// only inside a value the operation gives: in one that code added,
+		// coercion applied no default, so code set every key.
+		if len(d.path) > 1 && d.params.ArgumentState(d.path[:len(d.path)-1]...) == ArgumentOmitted {
+			return true
+		}
 		return !d.declaredDefault()
 	case ArgumentNull:
 		// The default coercion may replace an explicit null with a default,
@@ -402,12 +407,13 @@ func (d *argDecoder) declaredDefault() bool {
 	d.path = path[:len(path)-1]
 	parent, _ := d.declaredType()
 	d.path = path
-	object, ok := nullableOf(parent).(*InputObject)
-	if !ok {
-		return false
+	// A middleware may change Info, so the parent may not be an input object.
+	var fields InputObjectFieldMap
+	if object, ok := nullableOf(parent).(*InputObject); ok {
+		fields = object.Fields()
 	}
 	name, _ := path[len(path)-1].(string)
-	field := object.Fields()[name]
+	field := fields[name]
 	return field != nil && field.DefaultValue != nil
 }
 

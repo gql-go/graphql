@@ -650,3 +650,19 @@ func TestArgsAsGiven_ReplacedNull(t *testing.T) {
 		}
 	}
 }
+
+// Inside an input that code added, coercion applied no default, so a field
+// with a default in the schema was set by code and is given.
+func TestArgsAsGiven_AddedInput(t *testing.T) {
+	add := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Args["address"] = map[string]interface{}{"street": "Elm"}
+			return next(p)
+		}
+	}
+	schema, order, given := givenSchema(t, graphql.CoercionSpec, add)
+	runGiven(t, schema, `mutation { patch(id: "1") }`, nil)
+	if got := given.Paths(); !slices.Equal(got, []string{"ID", "Address", "Address.Street"}) || order.Address == nil || order.Address.Street != "Elm" {
+		t.Errorf("paths %v", got)
+	}
+}
