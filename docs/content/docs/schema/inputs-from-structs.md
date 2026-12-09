@@ -238,27 +238,31 @@ decodes as `ArgsAs` does and also returns the fields given, a
 // With CoercionSpec, which keeps the explicit null in p.Args.
 order, given, err := graphql.ArgsAsGiven[Order](p)
 // patchOrder(id: "42", note: null, address: {city: "Lisbon"})
-given.Names()               // [ID Note Address]
+given.Leaves()              // [ID Note Address.City]
 given.Paths()               // [ID Note Address Address.City]
 given.Has("Address.Street") // false
 
 // store stands for the application's storage: it writes the fields named,
-// a nil Note included, and leaves the others as they are. Address was given
-// in part, so its own fields go by their paths, and Street stays.
-err = store.UpdateFields(ctx, order, given.Paths())
+// a nil Note included, and leaves the others as they are, Address.Street
+// among them.
+err = store.UpdateFields(ctx, order, given.Leaves())
 ```
 
-A path is the Go names of the fields, joined by dots. A nested input adds its
-own path and those of its fields that were given; a list is given as a whole,
-and so is a value that code put in the arguments as a Go value of the field's
-type rather than as a map, since it holds every field.
-`Names` returns the fields of the struct itself, its own and then those
-promoted from the structs it embeds. Names fit fields that are written as a
-whole; a nested input may be given in part, so writing it by its name
-replaces its other fields with what the struct holds for them, the zero value
-or a default. Write a nested input by its `Paths`, or check its fields with
-`Has`. `Optional[T]` stays available for a
-field whose own type has to carry the state.
+A path is the Go names of the fields, joined by dots. `Leaves` returns what a
+partial update writes: the values given as a whole. A nested input that the
+operation gives field by field, as an input object, is not one of them: its
+fields that were given are, so the others keep their stored values, and an
+empty one, `address: {}`, writes nothing. Everything else is given as a
+whole: a scalar, a `null`, a list, a value decoded whole by its `Scan`, and a
+value that code put in the arguments as a Go value of the field's type rather
+than as a map, since it holds every field.
+
+`Paths` returns every path, nested inputs included, and `Names` the fields of
+the struct itself, its own and then those promoted from the structs it
+embeds; writing a nested input by its name replaces its fields that were not
+given with what the struct holds for them. `Has` checks one path.
+`Optional[T]` stays available for a field whose own type has to carry the
+state.
 
 A field is given when the arguments hold a value or an explicit `null` for it
 as they are decoded, so `Given` and the struct always agree:

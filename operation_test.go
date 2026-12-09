@@ -719,3 +719,45 @@ func TestArgsAsGiven_ScannedWhole(t *testing.T) {
 		t.Errorf("got %+v, %v, %v", got, given.Paths(), err)
 	}
 }
+
+// Leaves are the values given as a whole: a nested input given field by
+// field contributes its fields, not itself.
+func TestGivenLeaves(t *testing.T) {
+	for _, tt := range []struct {
+		query        string
+		paths, leave []string
+	}{
+		{`mutation { patch(id: "1", note: null, address: {city: "Lisbon"}) }`,
+			[]string{"ID", "Note", "Address", "Address.City"}, []string{"ID", "Note", "Address.City"}},
+		{`mutation { patch(id: "1", address: {}) }`,
+			[]string{"ID", "Address"}, []string{"ID"}},
+		{`mutation { patch(id: "1", address: null) }`,
+			[]string{"ID", "Address"}, []string{"ID", "Address"}},
+		{`mutation { patch(id: "1", lines: [{product: "p"}], tags: []) }`,
+			[]string{"ID", "Tags", "Lines"}, []string{"ID", "Tags", "Lines"}},
+	} {
+		schema, _, given := givenSchema(t, graphql.CoercionSpec, nil)
+		runGiven(t, schema, tt.query, nil)
+		if !slices.Equal(given.Paths(), tt.paths) || !slices.Equal(given.Leaves(), tt.leave) {
+			t.Errorf("%s: paths %v, leaves %v", tt.query, given.Paths(), given.Leaves())
+		}
+	}
+
+	// A Go value, and a value Scan decodes whole, are leaves.
+	_, given, err := graphql.ArgsAsGiven[OpOrder](graphql.ResolveParams{Args: map[string]interface{}{
+		"address": OpAddress{Street: "Elm"},
+	}})
+	if err != nil || !slices.Equal(given.Leaves(), []string{"Address"}) {
+		t.Errorf("Go value: %v, %v", given.Leaves(), err)
+	}
+	type geoArgs struct{ Geo OpGeo }
+	_, given, err = graphql.ArgsAsGiven[geoArgs](graphql.ResolveParams{Args: map[string]interface{}{
+		"geo": map[string]interface{}{"lat": "1.5", "long": "not an int"},
+	}})
+	if err != nil || !slices.Equal(given.Leaves(), []string{"Geo"}) {
+		t.Errorf("scanned whole: %v, %v", given.Leaves(), err)
+	}
+	if (graphql.Given{}).Leaves() != nil {
+		t.Error("the zero Given has no leaf")
+	}
+}

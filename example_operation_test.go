@@ -52,7 +52,7 @@ func ExampleArgsAsGiven() {
 					if err != nil {
 						return nil, err
 					}
-					fmt.Println(order.ID, given.Names(), given.Has("Email"))
+					fmt.Println(order.ID, given.Leaves(), given.Has("Email"))
 					return "ok", nil
 				},
 			},

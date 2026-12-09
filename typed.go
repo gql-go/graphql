@@ -110,36 +110,45 @@ func ArgsAs[T any](p ResolveParams) (T, error) {
 // code put in place of such a default. The default coercion drops an
 // explicit null from Args, or replaces it with a default, so there a null is
 // not given, nor is any value in its place; CoercionSpec keeps it, and an
-// Optional field tells it in every mode. Without the executor, as on a ResolveParams built by hand, the
-// keys present in Args decide, and a nil value is an explicit null.
+// Optional field tells it in every mode. Without the executor, as on a
+// ResolveParams built by hand, the keys present in Args decide, and a nil
+// value is an explicit null.
 func ArgsAsGiven[T any](p ResolveParams) (T, Given, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
 	if value.Kind() != reflect.Struct {
 		return target, Given{}, fmt.Errorf("graphql: ArgsAsGiven needs a struct type, got %v", value.Type())
 	}
-	d := argDecoder{params: p, given: &[]string{}}
+	d := argDecoder{params: p, given: &[]givenField{}, owner: -1}
 	if err := d.decodeStruct(value, p.Args); err != nil {
 		var zero T
 		return zero, Given{}, err
 	}
-	return target, Given{paths: *d.given}, nil
+	return target, Given{fields: *d.given}, nil
 }
 
 // Given is the set of struct fields that ArgsAsGiven found in the arguments.
 // A field is named by its path: the Go names of the fields from the struct
 // decoded down to it, joined by dots, as in Address.City. A nested input
-// that is given adds its own path and those of its given fields; a list, and
-// a value that the arguments hold as a Go value of the field's type rather
-// than as a map, are given as a whole, without paths into them. The zero
-// Given has no field.
+// given field by field, as an input object in the operation, adds its own
+// path and those of its given fields. Any other value is given as a whole,
+// without paths into it: a scalar, a null, a list, a value decoded whole by
+// its Scan, and a value that the arguments hold as a Go value of the field's
+// type rather than as a map. The zero Given has no field.
 type Given struct {
-	paths []string
+	fields []givenField
+}
+
+// givenField is a path of Given, and whether its value was given field by
+// field rather than as a whole.
+type givenField struct {
+	path    string
+	partial bool
 }
 
 // Has reports whether the field at path was given.
 func (g Given) Has(path string) bool {
-	return slices.Contains(g.paths, path)
+	return slices.ContainsFunc(g.fields, func(f givenField) bool { return f.path == path })
 }
 
 // Names returns the Go names of the fields of the decoded struct itself that
@@ -147,9 +156,9 @@ func (g Given) Has(path string) bool {
 // promoted from the structs it embeds.
 func (g Given) Names() []string {
 	var names []string
-	for _, path := range g.paths {
-		if !strings.Contains(path, ".") {
-			names = append(names, path)
+	for _, f := range g.fields {
+		if !strings.Contains(f.path, ".") {
+			names = append(names, f.path)
 		}
 	}
 	return names
@@ -158,7 +167,25 @@ func (g Given) Names() []string {
 // Paths returns the paths of every field given, each nested input followed
 // by the paths of its fields.
 func (g Given) Paths() []string {
-	return slices.Clone(g.paths)
+	var paths []string
+	for _, f := range g.fields {
+		paths = append(paths, f.path)
+	}
+	return paths
+}
+
+// Leaves returns the paths of the values given as a whole, those a partial
+// update writes: every path but those of nested inputs given field by
+// field, whose given fields are there instead. A nested input given with no
+// field, as {}, adds nothing.
+func (g Given) Leaves() []string {
+	var leaves []string
+	for _, f := range g.fields {
+		if !f.partial {
+			leaves = append(leaves, f.path)
+		}
+	}
+	return leaves
 }
 
 // SourceAs returns the source of p as a T. A source that is a pointer to T is
@@ -251,12 +278,14 @@ func (s *argStruct) duplicate(t reflect.Type) error {
 type argDecoder struct {
 	params ResolveParams
 	path   []interface{}
-	// given collects the paths of the fields given, for ArgsAsGiven; goPath
-	// is the Go path of the value being decoded, and givenOff counts the
-	// values entered that do not give their fields: a field that is not
-	// given, a list, or the value of a scalar.
-	given    *[]string
+	// given collects the fields given, for ArgsAsGiven; goPath is the Go
+	// path of the value being decoded, owner the index in given of the field
+	// it is the value of, or -1, and givenOff counts the values entered that
+	// do not give their fields: a field that is not given, a list, or the
+	// value of a scalar.
+	given    *[]givenField
 	goPath   []string
+	owner    int
 	givenOff int
 	// wrappers holds the pointer and Optional types entered since the decoder
 	// last moved to another value, to stop at a type that wraps itself.
@@ -340,13 +369,17 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 	if d.given != nil {
 		given := d.givenOff == 0 && d.isGiven(present, value)
 		d.goPath = append(d.goPath, goName)
+		owner := d.owner
 		if given {
-			*d.given = append(*d.given, strings.Join(d.goPath, "."))
+			d.owner = len(*d.given)
+			*d.given = append(*d.given, givenField{path: strings.Join(d.goPath, ".")})
 		} else {
+			d.owner = -1
 			d.givenOff++
 		}
 		defer func() {
 			d.goPath = d.goPath[:len(d.goPath)-1]
+			d.owner = owner
 			if !given {
 				d.givenOff--
 			}
@@ -441,8 +474,13 @@ func (d *argDecoder) enterWhole() func() {
 	if d.given == nil {
 		return func() {}
 	}
+	owner := d.owner
+	d.owner = -1
 	d.givenOff++
-	return func() { d.givenOff-- }
+	return func() {
+		d.owner = owner
+		d.givenOff--
+	}
 }
 
 // maxArgDepth bounds the nesting of the values decoded, so that a value that
@@ -739,11 +777,15 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			if d.inScalar() {
 				defer d.enterWhole()()
 			}
-			mark := d.givenMark()
+			mark, owner := d.givenMark(), d.owner
 			if err := d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{})); err != nil {
 				// A value decoded whole has no given fields of its own.
 				d.givenReset(mark)
 				return d.decodeWhole(dst, value, err)
+			}
+			if d.given != nil && owner >= 0 {
+				// The field's value was given field by field.
+				(*d.given)[owner].partial = true
 			}
 			return nil
 		}
