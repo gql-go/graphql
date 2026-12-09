@@ -635,3 +635,61 @@ func TestNullTypeAmbiguousValid(t *testing.T) {
 		t.Errorf("a: %s", got)
 	}
 }
+
+// nsStrictStatus is a database null type of an enum whose Scan accepts only
+// database values, as the sql.Scanner contract allows.
+type nsStrictStatus struct {
+	V     scStatus
+	Valid bool
+}
+
+func (n nsStrictStatus) Value() (driver.Value, error) { return string(n.V), nil }
+
+func (n *nsStrictStatus) Scan(value interface{}) error {
+	s, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("unsupported %T", value)
+	}
+	n.V, n.Valid = scStatus(s), true
+	return nil
+}
+
+type nsStrictArgs struct{ S nsStrictStatus }
+
+// Scan receives a database value: the enum value as its string.
+func TestArgsAsScanReceivesDatabaseValue(t *testing.T) {
+	reg := scRegistry(t)
+	var got nsStrictArgs
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.ArgsOf[nsStrictArgs](reg),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					var err error
+					got, err = graphql.ArgsAs[nsStrictArgs](p)
+					return "ok", err
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		query string
+		vars  map[string]interface{}
+	}{
+		{"literal", `{ x(s: ACTIVE) }`, nil},
+		{"variable", `query($s: Status) { x(s: $s) }`, map[string]interface{}{"s": "ACTIVE"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got = nsStrictArgs{}
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tt.query, VariableValues: tt.vars})
+			if len(result.Errors) > 0 || got.S != (nsStrictStatus{V: scActive, Valid: true}) {
+				t.Errorf("got %+v, %v", got, result.Errors)
+			}
+		})
+	}
+}
