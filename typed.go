@@ -129,9 +129,10 @@ func ArgsAsGiven[T any](p ResolveParams) (T, Given, error) {
 // Given is the set of struct fields that ArgsAsGiven found in the arguments.
 // A field is named by its path: the Go names of the fields from the struct
 // decoded down to it, joined by dots, as in Address.City. A nested input
-// that is given adds its own path and those of its given fields; a list is
-// given as a whole, without paths into its items. The zero Given has no
-// field.
+// that is given adds its own path and those of its given fields; a list, and
+// a value that the arguments hold as a Go value of the field's type rather
+// than as a map, are given as a whole, without paths into them. The zero
+// Given has no field.
 type Given struct {
 	paths []string
 }
@@ -369,9 +370,10 @@ func (d *argDecoder) isGiven(present bool, value interface{}) bool {
 	switch d.params.ArgumentState(d.path...) {
 	case ArgumentOmitted:
 		// A value the operation omits is a default when there is one, but
-		// only inside a value the operation gives: in one that code added,
-		// coercion applied no default, so code set every key.
-		if len(d.path) > 1 && d.params.ArgumentState(d.path[:len(d.path)-1]...) == ArgumentOmitted {
+		// only inside an object the operation gives: in one that code added,
+		// or put in place of a null, coercion applied no default, so code set
+		// every key.
+		if len(d.path) > 1 && d.params.ArgumentState(d.path[:len(d.path)-1]...) != ArgumentSet {
 			return true
 		}
 		return !d.declaredDefault()

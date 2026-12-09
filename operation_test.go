@@ -666,3 +666,27 @@ func TestArgsAsGiven_AddedInput(t *testing.T) {
 		t.Errorf("paths %v", got)
 	}
 }
+
+// An input that the operation sets to null and code replaces with an object
+// gets no default from coercion, so its fields are given; a value put in the
+// arguments as a Go struct is given as a whole.
+func TestArgsAsGiven_ReplacedInput(t *testing.T) {
+	replace := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Args["address"] = map[string]interface{}{"street": "Elm"}
+			return next(p)
+		}
+	}
+	schema, _, given := givenSchema(t, graphql.CoercionSpec, replace)
+	runGiven(t, schema, `mutation { patch(id: "1", address: null) }`, nil)
+	if got := given.Paths(); !slices.Equal(got, []string{"ID", "Address", "Address.Street"}) {
+		t.Errorf("replaced null: %v", got)
+	}
+
+	order, given2, err := graphql.ArgsAsGiven[OpOrder](graphql.ResolveParams{Args: map[string]interface{}{
+		"address": &OpAddress{Street: "Elm"},
+	}})
+	if err != nil || order.Address == nil || order.Address.Street != "Elm" || !slices.Equal(given2.Paths(), []string{"Address"}) {
+		t.Errorf("Go value: %v, %+v, %v", given2.Paths(), order.Address, err)
+	}
+}

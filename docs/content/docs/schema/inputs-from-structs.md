@@ -248,7 +248,9 @@ err = store.UpdateFields(ctx, order, given.Paths())
 ```
 
 A path is the Go names of the fields, joined by dots. A nested input adds its
-own path and those of its fields that were given; a list is given as a whole.
+own path and those of its fields that were given; a list is given as a whole,
+and so is a value that code put in the arguments as a Go value of the field's
+type rather than as a map, since it holds every field.
 `Names` returns the fields of the struct itself, its own and then those
 promoted from the structs it embeds. Names fit fields that are written as a
 whole; a nested input may be given in part, so writing it by its name
