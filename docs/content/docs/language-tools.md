@@ -98,10 +98,11 @@ text := printer.Print(doc).(string)
 ```
 
 `Print` returns `nil` for a node it cannot print, such as a field without a
-name, where `graphql-js` throws; it never returns text that is not GraphQL.
-Trees from the parser always print, so the assertion above is safe for them;
-for a tree built by hand, check the result with
-`s, ok := printer.Print(n).(string)`.
+name, where `graphql-js` throws, rather than a stand-in for the node. Trees from
+the parser always print, so the assertion above is safe for them; for a tree
+built by hand, check the result with `s, ok := printer.Print(n).(string)`.
+`Print` does not validate the tree: a value that is not valid GraphQL, such as
+an `IntValue` of `01`, is printed as given.
 
 One known problem: block strings in descriptions can change when printed
 ([#86](https://github.com/gql-go/graphql/issues/86)).
