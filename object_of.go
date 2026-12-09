@@ -18,12 +18,14 @@ import (
 // while the schema is built; it is not safe for concurrent use.
 type TypeRegistry struct {
 	objects map[reflect.Type]*Object
-	inputs  map[reflect.Type]*InputObject
-	names   map[string]typeKey
+	// inputs, inputConfigs and argsDerived are keyed by the input role of a
+	// Go type in one operation, or in none.
+	inputs map[typeKey]*InputObject
+	names  map[string]typeKey
 	// configs and inputConfigs hold the configurations of the types
 	// configured, whether derived yet or not.
 	configs      map[reflect.Type]ObjectOfConfig
-	inputConfigs map[reflect.Type]InputOfConfig
+	inputConfigs map[typeKey]InputOfConfig
 	// refused holds the error of a configuration refused for a type, which
 	// deriving it, or a type that uses it, returns.
 	refused map[typeKey]error
@@ -36,11 +38,20 @@ type TypeRegistry struct {
 	// input object type, which the registry uses as it is.
 	ready map[typeKey]bool
 	// argsDerived holds the struct types that ArgsOf derived arguments from.
-	argsDerived map[reflect.Type]bool
+	argsDerived map[typeKey]bool
 	// readers holds, for each struct type, the derived types that read it
 	// directly, without its own derived type: those its fields were promoted
 	// into, and those with a field it maps to a scalar.
 	readers map[typeKey][]typeKey
+
+	// KeyField reports whether a field identifies the records of the struct
+	// type t, as the key option of the gql tag does, for the create, update
+	// and patch inputs derived from t; field may be promoted from a struct t
+	// embeds. It lets a key that the model already declares, as in a tag of
+	// the library that stores it, be used without the key option. A nil
+	// KeyField leaves keys to the key option. When it reports a field of t,
+	// a key option on another field of t is an error.
+	KeyField func(t reflect.Type, field reflect.StructField) bool
 }
 
 // typeKey is a Go type in one of the roles a registry derives it for: an
@@ -52,16 +63,29 @@ type typeKey struct {
 	args  bool
 	// leaf is the role of a scalar or enum configured for the Go type.
 	leaf bool
+	// op is the operation of an input or arguments, or zero for none.
+	op Operation
+}
+
+// inputKey is the input object role of k's Go type, in k's operation.
+func (k typeKey) inputKey() typeKey {
+	return typeKey{t: k.t, input: true, op: k.op}
 }
 
 func (k typeKey) String() string {
+	op := ""
+	if k.op != 0 {
+		op = strings.ToLower(k.op.String()) + " "
+	}
 	switch {
 	case k.leaf:
 		return k.t.String() + " as a scalar or enum"
 	case k.args:
-		return k.t.String() + " as arguments"
+		return k.t.String() + " as " + op + "arguments"
+	case k.input && (op == "" || k.op == Update):
+		return k.t.String() + " as an " + op + "input"
 	case k.input:
-		return k.t.String() + " as an input"
+		return k.t.String() + " as a " + op + "input"
 	}
 	return k.t.String()
 }
@@ -93,14 +117,14 @@ func NewTypeRegistry() *TypeRegistry {
 func (reg *TypeRegistry) init() {
 	if reg.objects == nil {
 		reg.objects = map[reflect.Type]*Object{}
-		reg.inputs = map[reflect.Type]*InputObject{}
+		reg.inputs = map[typeKey]*InputObject{}
 		reg.names = map[string]typeKey{}
 		reg.configs = map[reflect.Type]ObjectOfConfig{}
-		reg.inputConfigs = map[reflect.Type]InputOfConfig{}
+		reg.inputConfigs = map[typeKey]InputOfConfig{}
 		reg.refused = map[typeKey]error{}
 		reg.expanding = map[reflect.Type]bool{}
 		reg.readers = map[typeKey][]typeKey{}
-		reg.argsDerived = map[reflect.Type]bool{}
+		reg.argsDerived = map[typeKey]bool{}
 		reg.leaves = map[reflect.Type]Type{}
 		reg.ready = map[typeKey]bool{}
 	}
@@ -181,9 +205,14 @@ func (reg *TypeRegistry) configureLeaf(t reflect.Type, readyScalar bool, build f
 	var refusal error
 	_, isNull := nullType(t)
 	_, configuredObject := reg.configs[t]
-	_, configuredInput := reg.inputConfigs[t]
 	_, derivedObject := reg.objects[t]
-	_, derivedInput := reg.inputs[t]
+	configuredInput, derivedInput := false, false
+	for _, k := range inputKeys(t) {
+		_, configured := reg.inputConfigs[k]
+		_, derived := reg.inputs[k]
+		configuredInput = configuredInput || configured
+		derivedInput = derivedInput || derived
+	}
 	switch {
 	case reg.leaves[t] != nil:
 		refusal = fmt.Errorf("graphql: %v is already configured", k)
@@ -213,11 +242,17 @@ func (reg *TypeRegistry) configureLeaf(t reflect.Type, readyScalar bool, build f
 	return nil
 }
 
+// inputKeys returns the input object roles of t: without an operation, and
+// in each one.
+func inputKeys(t reflect.Type) []typeKey {
+	return []typeKey{{t: t, input: true}, {t: t, input: true, op: Create}, {t: t, input: true, op: Update}, {t: t, input: true, op: Patch}}
+}
+
 // refuseLeaf refuses a scalar or enum for t, and invalidates the types the
 // configuration was meant to change: those with fields of t, and an object
 // or input object already derived from t.
 func (reg *TypeRegistry) refuseLeaf(t reflect.Type, err error) error {
-	for _, k := range []typeKey{{t: t}, {t: t, input: true}} {
+	for _, k := range append([]typeKey{{t: t}}, inputKeys(t)...) {
 		if _, derived := reg.derived(k); derived {
 			_ = reg.refuse(k, err)
 		}
@@ -310,7 +345,7 @@ func assertDerivedName(name string) error {
 // derived returns the name of the type derived for k, if reg has derived it.
 func (reg *TypeRegistry) derived(k typeKey) (string, bool) {
 	if k.input {
-		if input, ok := reg.inputs[k.t]; ok {
+		if input, ok := reg.inputs[k.inputKey()]; ok {
 			return input.Name(), true
 		}
 		return "", false
@@ -324,7 +359,7 @@ func (reg *TypeRegistry) derived(k typeKey) (string, bool) {
 // configured reports whether k has a configuration, and its name.
 func (reg *TypeRegistry) configured(k typeKey) (string, bool) {
 	if k.input {
-		config, ok := reg.inputConfigs[k.t]
+		config, ok := reg.inputConfigs[k.inputKey()]
 		return config.Name, ok
 	}
 	config, ok := reg.configs[k.t]
@@ -334,7 +369,7 @@ func (reg *TypeRegistry) configured(k typeKey) (string, bool) {
 // gives reports whether the configuration of k gives a field named name.
 func (reg *TypeRegistry) gives(k typeKey, name string) bool {
 	if k.input {
-		_, ok := reg.inputConfigs[k.t].Fields[name]
+		_, ok := reg.inputConfigs[k.inputKey()].Fields[name]
 		return ok
 	}
 	_, ok := reg.configs[k.t].Fields[name]
@@ -344,7 +379,7 @@ func (reg *TypeRegistry) gives(k typeKey, name string) bool {
 // omits reports whether the configuration of k omits a field named name.
 func (reg *TypeRegistry) omits(k typeKey, name string) bool {
 	if k.input {
-		return slices.Contains(reg.inputConfigs[k.t].Omit, name)
+		return slices.Contains(reg.inputConfigs[k.inputKey()].Omit, name)
 	}
 	return slices.Contains(reg.configs[k.t].Omit, name)
 }
@@ -363,11 +398,15 @@ func (reg *TypeRegistry) name(k typeKey) string {
 
 // defaultName is the name of the type derived for k without a configured
 // name: the name of the Go type, with an Input suffix for an input type
-// unless it ends with one.
+// unless it ends with one, after the operation of an operation's input, as
+// in CreateOrderInput.
 func defaultName(k typeKey) string {
 	name := k.t.Name()
 	if k.input && name != "" && !strings.HasSuffix(name, "Input") {
 		name += "Input"
+	}
+	if k.input && name != "" && k.op != 0 {
+		name = k.op.String() + name
 	}
 	return name
 }
@@ -429,11 +468,11 @@ func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, reco
 		refusal = fmt.Errorf("graphql: %v maps to the type of its value; configure that type instead", k)
 	case len(reg.readers[k]) > 0 && withFields:
 		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", k, reg.readers[k][0])
-	case k.input && reg.argsDerived[k.t] && withFields:
+	case k.input && reg.argsDerived[k.inputKey()] && withFields:
 		// The arguments ArgsOf returned have the fields without this
 		// configuration, and are the caller's: they cannot be invalidated.
 		refusal = fmt.Errorf("graphql: %v is already derived as arguments; configure it before ArgsOf", k)
-		_ = reg.refuse(typeKey{t: k.t, input: true, args: true}, refusal)
+		_ = reg.refuse(typeKey{t: k.t, input: true, args: true, op: k.op}, refusal)
 	}
 	if refusal != nil {
 		// The types that read k directly cannot get fields given for it, nor
@@ -460,7 +499,7 @@ func (reg *TypeRegistry) refuse(k typeKey, err error) error {
 	case k.args:
 		// Arguments are not a type: ArgsOf reports the refusal from now on.
 	case k.input:
-		if input, ok := reg.inputs[k.t]; ok {
+		if input, ok := reg.inputs[k.inputKey()]; ok {
 			input.err, input.derivedErr = err, err
 		}
 	default:
@@ -497,11 +536,11 @@ func (reg *TypeRegistry) addReader(k, reader typeKey) {
 func (reg *TypeRegistry) addReaders(k typeKey, selected []structField) {
 	for _, f := range selected {
 		for _, embedded := range f.embedded {
-			reg.addReader(typeKey{t: embedded, input: k.input}, k)
+			reg.addReader(typeKey{t: embedded, input: k.input, op: k.op}, k)
 		}
 		for _, traversed := range reg.valueTypes(f.field.Type) {
 			if _, ok := nullType(traversed); ok || traversed == timeType {
-				reg.addReader(typeKey{t: traversed, input: k.input}, k)
+				reg.addReader(typeKey{t: traversed, input: k.input, op: k.op}, k)
 			}
 			reg.addReader(typeKey{t: traversed, leaf: true}, k)
 		}
@@ -619,6 +658,11 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 	if err != nil {
 		return nil, err
 	}
+	if k.op != 0 {
+		if structFields, err = reg.operationFields(k, structFields); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range structFields {
 		// A name given in a gql tag is checked even when the configuration
 		// leaves the field out.
@@ -662,6 +706,87 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 	return selected, nil
 }
 
+// operationFields returns the fields that the input of k's operation takes
+// from fields, by their operation tokens and keys, with the nullability the
+// operation gives them: the suffix of the token, else the Go type's, in
+// create and update inputs; required for a key in update and patch inputs;
+// optional for every other field of a patch.
+func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]structField, error) {
+	isKey, err := reg.keys(k, fields)
+	if err != nil {
+		return nil, err
+	}
+	var selected []structField
+	for _, f := range fields {
+		var token opToken
+		switch k.op {
+		case Create:
+			token = f.options.create
+		case Update:
+			token = f.options.update
+			if isKey(f) {
+				token = opToken{in: true, suffix: "!"}
+			}
+		case Patch:
+			token = f.options.update
+			switch {
+			case isKey(f):
+				token = opToken{in: true, suffix: "!"}
+			case token.in:
+				token.suffix = "?"
+			}
+		}
+		if !token.in {
+			continue
+		}
+		// The token decides; the field's own ! or ? is for object types and
+		// inputs without an operation.
+		f.options.nonNull, f.options.nullable = token.suffix == "!", token.suffix == "?"
+		selected = append(selected, f)
+	}
+	return selected, nil
+}
+
+// keys returns whether a field of k's struct type is a key: by its key
+// option, or by reg.KeyField. It reports a key that KeyField finds with an
+// option that contradicts it, and a key option on another field when
+// KeyField finds keys, so that a model says its keys one way.
+func (reg *TypeRegistry) keys(k typeKey, fields []structField) (func(structField) bool, error) {
+	hooked := func(f structField) bool {
+		return reg.KeyField != nil && reg.KeyField(k.t, f.field)
+	}
+	isKey := func(f structField) bool { return f.options.key || hooked(f) }
+	if reg.KeyField == nil {
+		return isKey, nil
+	}
+	found := false
+	for _, f := range fields {
+		if !hooked(f) {
+			continue
+		}
+		found = true
+		if f.options.update.in {
+			return nil, fmt.Errorf("graphql: field %s of %v is a key by KeyField, so it is in update and patch inputs already; leave out input and update", f.field.Name, k.t)
+		}
+	}
+	// A key that noinput leaves out of inputs is not in this role's fields.
+	if outputs, err := promotedFields(k.t, false, false); err == nil {
+		for _, f := range outputs {
+			if f.options.noInput && hooked(f) {
+				return nil, fmt.Errorf("graphql: field %s of %v is a key by KeyField, which noinput leaves out of every input; leave out noinput", f.field.Name, k.t)
+			}
+		}
+	}
+	if found {
+		for _, f := range fields {
+			if f.options.key && !hooked(f) {
+				return nil, fmt.Errorf("graphql: field %s of %v has the key option, but KeyField reports other keys of %v; give keys one way", f.field.Name, k.t, k.t)
+			}
+		}
+	}
+	return isKey, nil
+}
+
 // deriveFields derives the fields of the object type of t, except those
 // named in given or in omit.
 func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []string) (Fields, error) {
@@ -694,7 +819,7 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []strin
 // would not apply to the promoted one, which reads the struct directly.
 func (reg *TypeRegistry) checkPromoted(k typeKey, f structField) error {
 	for _, embedded := range f.embedded {
-		ek := typeKey{t: embedded, input: k.input}
+		ek := typeKey{t: embedded, input: k.input, op: k.op}
 		if err := reg.refused[ek]; err != nil {
 			return fmt.Errorf("graphql: field %s of %v is promoted from %v: %w", f.field.Name, k, ek, err)
 		}
@@ -758,6 +883,9 @@ func promotedFields(t reflect.Type, input, lenient bool) ([]structField, error) 
 				omitted := l.omitted || options.omitted(field, input)
 				embedded, isEmbedded := embeddedStruct(field)
 				isFlattened := isEmbedded && !hasOwnName(field, options)
+				if isFlattened && options.hasOps() && !lenient {
+					return nil, fmt.Errorf("graphql: field %s of %v embeds a struct whose fields are promoted; give the operation tokens to those fields", field.Name, l.t)
+				}
 				// Two paths to a type at one depth are enough to make its
 				// fields ambiguous, so further ones are not walked: a
 				// diamond of embedded structs would multiply them.
@@ -863,6 +991,46 @@ type gqlTag struct {
 	nullable    bool
 	noInput     bool
 	noOutput    bool
+	// create and update put the field in the inputs of those operations,
+	// patch included for update; input gives both. key marks a field that
+	// identifies the record.
+	create, update opToken
+	input          bool
+	key            bool
+}
+
+// opToken is an operation token of the gql tag: whether the field is in the
+// operation's inputs, and its suffix, "!", "?" or none.
+type opToken struct {
+	in     bool
+	suffix string
+}
+
+// hasOps reports whether the tag has an operation token.
+func (options gqlTag) hasOps() bool {
+	return options.create.in || options.update.in || options.key
+}
+
+// opTokenNames are the operation tokens of the gql tag.
+var opTokenNames = []string{"input", "create", "update", "key"}
+
+// parseOpToken parses part as an operation token: its name, its suffix, and
+// whether it is one. A token followed by anything but nothing, ! or ? is an
+// error when what follows is punctuation, as in create* or input!!.
+func parseOpToken(part string) (name, suffix string, ok bool, err error) {
+	for _, name := range opTokenNames {
+		rest, found := strings.CutPrefix(part, name)
+		if !found {
+			continue
+		}
+		switch {
+		case rest == "" || rest == "!" || rest == "?":
+			return name, rest, true, nil
+		case strings.IndexFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }) < 0:
+			return "", "", false, fmt.Errorf("gql tag option %q has an unknown suffix; use %s, %s! or %s?", part, name, name, name)
+		}
+	}
+	return "", "", false, nil
 }
 
 // omitted reports whether the tags of field leave it out of input or of
@@ -885,6 +1053,8 @@ func parseGQLTag(tag string) (gqlTag, error) {
 	var nameSuffix string
 	var hasName bool
 	var suffixes []string
+	// ops holds the operation tokens of the tag, in order.
+	var ops []string
 	if tag == "-" {
 		options.skip = true
 		return options, nil
@@ -916,8 +1086,36 @@ func parseGQLTag(tag string) (gqlTag, error) {
 		case !hasValue && key == "nooutput":
 			options.noOutput = true
 		default:
-			return options, fmt.Errorf("unknown gql tag option %q", part)
+			name, suffix, ok, err := parseOpToken(part)
+			if err != nil {
+				return options, err
+			}
+			if !ok {
+				return options, fmt.Errorf("unknown gql tag option %q", part)
+			}
+			if slices.Contains(ops, name) {
+				return options, fmt.Errorf("gql tag has %s more than once", name)
+			}
+			ops = append(ops, name)
+			switch name {
+			case "key":
+				if suffix != "" {
+					return options, fmt.Errorf("gql tag option key takes no suffix: a key is always required in update and patch inputs")
+				}
+				options.key = true
+			case "input":
+				options.input = true
+				options.create = opToken{in: true, suffix: suffix}
+				options.update = opToken{in: true, suffix: suffix}
+			case "create":
+				options.create = opToken{in: true, suffix: suffix}
+			case "update":
+				options.update = opToken{in: true, suffix: suffix}
+			}
 		}
+	}
+	if err := checkOpTokens(options, ops); err != nil {
+		return options, err
 	}
 	if hasName && len(suffixes) > 0 {
 		return options, fmt.Errorf("gql tag has %s and a name; put it on the name, as name:%s%s", suffixes[0], options.name, suffixes[0])
@@ -944,6 +1142,20 @@ func parseGQLTag(tag string) (gqlTag, error) {
 		return options, fmt.Errorf(`gql tag has both noinput and nooutput; leave the field out with gql:"-"`)
 	}
 	return options, nil
+}
+
+// checkOpTokens reports operation tokens of one tag that contradict each
+// other or noinput.
+func checkOpTokens(options gqlTag, ops []string) error {
+	switch {
+	case options.input && (slices.Contains(ops, "create") || slices.Contains(ops, "update")):
+		return fmt.Errorf("gql tag has input with create or update; write different rules per operation with create and update alone, as create!;update?")
+	case options.key && (options.input || slices.Contains(ops, "update")):
+		return fmt.Errorf("gql tag has key with input or update; a key is already in update and patch inputs, and create puts it in create inputs too")
+	case options.noInput && len(ops) > 0:
+		return fmt.Errorf("gql tag has noinput with %s; leave out the operation token or noinput", ops[0])
+	}
+	return nil
 }
 
 // gqlName returns the name in the gql tag of a field, for the default
