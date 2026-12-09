@@ -399,6 +399,23 @@ that are not slices still map to `String`, as before.
 of `Int` is `null`, as for any `Int`.
 
 
+## `NewSchema` rejects input objects that require themselves
+
+**Who is affected:** schemas with an input object that references itself
+through non-null fields only, directly, as `next: NodeInput!` in `NodeInput`,
+or through other input objects, as `A.b: B!` and `B.a: A!`.
+
+**What changed:** `NewSchema`, and `AppendType` for the types it adds, return
+an error that names the input object and the path of fields, as `graphql-js`
+does:
+`Cannot reference Input Object "NodeInput" within itself through a series of non-null fields: "next".`
+No value can fill such a type, so no operation could give an argument of it
+([#242](https://github.com/gql-go/graphql/issues/242)). `InputOf` already
+rejected such input objects among the types it derives.
+
+**How to adjust:** make a field on the cycle nullable, or a list, as
+`next: NodeInput` or `next: [NodeInput!]!`.
+
 ## `Int` and `Float` serialize values of defined numeric types
 
 **Who is affected:** schemas whose `Int` or `Float` fields resolve to a value
