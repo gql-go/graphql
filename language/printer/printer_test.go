@@ -1,7 +1,6 @@
 package printer_test
 
 import (
-	"fmt"
 	"io/ioutil"
 	"reflect"
 	"testing"
@@ -60,25 +59,22 @@ func TestPrinter_PrintsMinimalAST(t *testing.T) {
 	}
 }
 
-func TestPrinter_PrintPanicFallback(t *testing.T) {
-	field := &ast.Field{}
-	got := printer.Print(field)
-	if got == nil {
-		t.Fatalf("Print returned nil; want fallback string")
-	}
-	s, ok := got.(string)
-	if !ok {
-		t.Fatalf("Print returned %T; want string fallback", got)
-	}
-	expected := fmt.Sprintf("%v", field)
-	if s != expected {
-		t.Fatalf("Unexpected fallback, Diff: %v", testutil.Diff(expected, s))
-	}
-
-	// Print(nil) panics inside Visit; keep the v0.8.1 default of returning nil.
-	gotNil := printer.Print(nil)
-	if gotNil != nil {
-		t.Fatalf("Print(nil) = %#v; want nil", gotNil)
+func TestPrinter_UnprintableNodeReturnsNil(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		node ast.Node
+	}{
+		{"field without a name", &ast.Field{}},
+		{"nil node", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := printer.Print(tc.node); got != nil {
+				t.Fatalf("Print = %#v, want nil", got)
+			}
+			if _, ok := printer.Print(tc.node).(string); ok {
+				t.Fatal("the two-value type assertion reports a string")
+			}
+		})
 	}
 }
 

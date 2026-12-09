@@ -97,11 +97,14 @@ them:
 text := printer.Print(doc).(string)
 ```
 
-Two known problems: block strings in descriptions can change when printed
-([#86](https://github.com/gql-go/graphql/issues/86)), and a node the printer
-cannot handle makes `Print` return `nil`, which panics the type assertion above
-([#162](https://github.com/gql-go/graphql/issues/162)); check it with
-`s, ok := printer.Print(n).(string)` when the tree was built by hand.
+`Print` returns `nil` for a node it cannot print, such as a field without a
+name, where `graphql-js` throws; it never returns text that is not GraphQL.
+Trees from the parser always print, so the assertion above is safe for them;
+for a tree built by hand, check the result with
+`s, ok := printer.Print(n).(string)`.
+
+One known problem: block strings in descriptions can change when printed
+([#86](https://github.com/gql-go/graphql/issues/86)).
 
 ## Visiting
 
