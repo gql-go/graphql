@@ -73,14 +73,14 @@ so:
 | `nooutput` | Leaves the field out of object types. |
 
 On an embedded struct field, they apply to all the fields promoted from it,
-which is how a model leaves out the fields of `gorm.Model`, a struct it cannot
-tag:
+which is how a model leaves out the fields of a base struct it cannot tag,
+such as one from another package:
 
 ```go
 type User struct {
-	gorm.Model `gql:"noinput"`
-	Name       string
-	Password   string `json:"-" gql:"nooutput"`
+	store.Model `gql:"noinput"`
+	Name        string
+	Password    string `json:"-" gql:"nooutput"`
 }
 ```
 
@@ -180,7 +180,7 @@ import (
 	"github.com/gql-go/graphql"
 )
 
-// Model is embedded in every model, as gorm.Model is.
+// Model is embedded in every model, with the fields they share.
 type Model struct {
 	ID        uint
 	CreatedAt time.Time

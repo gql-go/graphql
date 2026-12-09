@@ -360,6 +360,8 @@ Divergences from the specification:
       every part of the library, including serving it over HTTP. ([#93](https://github.com/gql-go/graphql/issues/93))
 - [ ] Doc comments for every exported symbol, and Go examples instead of the
       JavaScript ones in `definition.go`. ([#46](https://github.com/gql-go/graphql/issues/46), [#45](https://github.com/gql-go/graphql/issues/45))
+- [ ] Examples of using the library with third-party packages, such as an HTTP
+      framework or a storage library, without depending on them. ([#256](https://github.com/gql-go/graphql/issues/256))
 
 ## Contributing
 
