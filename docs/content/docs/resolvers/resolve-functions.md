@@ -256,7 +256,9 @@ not take down the request:
 | anything else | `An unknown error occurred.` |
 
 A runtime error, such as an assignment to a nil map, is an `error` value, so its
-message reaches the client. Options to report panics to your code and to keep
+message reaches the client, unless an
+[error presenter]({{< relref "../execution/errors#presenting-errors" >}})
+(`v0.16.0`) masks it. Options to report panics to your code and to keep
 their details out of responses are on the roadmap
 ([#67](https://github.com/gql-go/graphql/issues/67),
 [#73](https://github.com/gql-go/graphql/issues/73)).

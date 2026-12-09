@@ -38,9 +38,9 @@ func Subscribe(p Params) chan *Result {
 	if err != nil {
 
 		// merge the errors from extensions and the original error from parser
-		return sendOneResultAndClose(&Result{
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
 			Errors: gqlerrors.FormatErrors(err),
-		})
+		}))
 	}
 
 	// validate document
@@ -48,18 +48,19 @@ func Subscribe(p Params) chan *Result {
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
-		return sendOneResultAndClose(&Result{
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
 			Errors: validationResult.Errors,
-		})
+		}))
 
 	}
 	return ExecuteSubscription(ExecuteParams{
-		Schema:        p.Schema,
-		Root:          p.RootObject,
-		AST:           AST,
-		OperationName: p.OperationName,
-		Args:          p.VariableValues,
-		Context:       p.Context,
+		Schema:         p.Schema,
+		ErrorPresenter: p.ErrorPresenter,
+		Root:           p.RootObject,
+		AST:            AST,
+		OperationName:  p.OperationName,
+		Args:           p.VariableValues,
+		Context:        p.Context,
 	})
 }
 
@@ -78,8 +79,9 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		p.Context = context.Background()
 	}
 
+	// Every result goes through send, which presents its errors.
 	var mapSourceToResponse = func(payload interface{}) *Result {
-		return Execute(ExecuteParams{
+		return execute(ExecuteParams{
 			Schema:        p.Schema,
 			Root:          payload,
 			AST:           p.AST,
@@ -92,6 +94,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 	// send delivers a result unless the context is done: a caller that cancels
 	// and stops reading must not leave this goroutine blocked forever.
 	send := func(result *Result) bool {
+		result = presentErrors(p.Context, &p.Schema, p.ErrorPresenter, result)
 		select {
 		case resultChannel <- result:
 			return true

@@ -31,6 +31,10 @@ type Params struct {
 	// Context may be provided to pass application-specific per-request
 	// information to resolve functions.
 	Context context.Context
+
+	// ErrorPresenter presents the errors of this call's result instead of
+	// the schema's SchemaConfig.ErrorPresenter.
+	ErrorPresenter ErrorPresenter
 }
 
 func Do(p Params) *Result {
@@ -39,6 +43,11 @@ func Do(p Params) *Result {
 	if p.Context == nil {
 		p.Context = context.Background()
 	}
+	return presentErrors(p.Context, &p.Schema, p.ErrorPresenter, do(p))
+}
+
+// do is Do without presenting the errors.
+func do(p Params) *Result {
 
 	source := source.NewSource(&source.Source{
 		Body: []byte(p.RequestString),
@@ -111,7 +120,7 @@ func Do(p Params) *Result {
 		}
 	}
 
-	return Execute(ExecuteParams{
+	return execute(ExecuteParams{
 		Schema:        p.Schema,
 		Root:          p.RootObject,
 		AST:           AST,

@@ -23,6 +23,39 @@ func (g FormattedError) OriginalError() error {
 	return g.originalError
 }
 
+// Cause returns the error that g comes from without the layers of this
+// package around it, the located and formatted errors the executor adds: for
+// a field, the error its resolver returned or panicked with, which errors.Is
+// and errors.As reach through the application's own wrapping. For an error
+// with no such cause, such as a validation error, it returns the innermost
+// layer; for a FormattedError built by hand, nil. The gqlerrors types do not
+// unwrap, so that errors.Is and errors.As on them match as they always have;
+// Cause is the way to their cause.
+func (g FormattedError) Cause() error {
+	err := g.originalError
+	for {
+		var inner error
+		switch e := err.(type) {
+		case *Error:
+			if e != nil {
+				inner = e.OriginalError
+			}
+		case Error:
+			inner = e.OriginalError
+		case FormattedError:
+			inner = e.originalError
+		case *FormattedError:
+			if e != nil {
+				inner = e.originalError
+			}
+		}
+		if inner == nil {
+			return err
+		}
+		err = inner
+	}
+}
+
 func (g FormattedError) Error() string {
 	return g.Message
 }
@@ -57,15 +90,41 @@ func FormatError(err error) FormattedError {
 	}
 }
 
+// errorExtensions returns the extensions of the first error along the chain
+// of err, outermost first, that has some: an ExtendedError, or a
+// FormattedError with Extensions. It follows the located errors and formatted
+// errors of this package, which do not unwrap, and the Unwrap of other errors,
+// such as the application's %w wrapping.
 func errorExtensions(err error) map[string]interface{} {
-	switch err := err.(type) {
+	switch e := err.(type) {
+	case nil:
+		return nil
 	case ExtendedError:
-		return err.Extensions()
+		return e.Extensions()
 	case FormattedError:
-		return err.Extensions
+		if e.Extensions != nil {
+			return e.Extensions
+		}
+		return errorExtensions(e.originalError)
 	case *FormattedError:
-		if err != nil {
-			return err.Extensions
+		if e == nil {
+			return nil
+		}
+		return errorExtensions(*e)
+	case *Error:
+		if e == nil {
+			return nil
+		}
+		return errorExtensions(e.OriginalError)
+	case Error:
+		return errorExtensions(e.OriginalError)
+	case interface{ Unwrap() error }:
+		return errorExtensions(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, wrapped := range e.Unwrap() {
+			if extensions := errorExtensions(wrapped); extensions != nil {
+				return extensions
+			}
 		}
 	}
 	return nil
