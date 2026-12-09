@@ -51,8 +51,7 @@ Two fields with one GraphQL name, such as `Name` and a `Title` tagged
 
 ## The gql tag
 
-The `gql` tag holds GraphQL options separated by semicolons, in the style of
-GORM's tag:
+The `gql` tag holds GraphQL options separated by semicolons:
 
 ```go
 type User struct {
@@ -133,7 +132,8 @@ A nested struct's type is named after its Go type, and two Go types with the
 same name in one registry are an error.
 
 The fields of an embedded struct are promoted, as in Go, which is how a model
-embedding `gorm.Model` gets `id`, `createdAt`, `updatedAt` and `deletedAt`.
+embedding a base struct shared by every model, with `ID`, `CreatedAt` and
+`UpdatedAt`, gets `id`, `createdAt` and `updatedAt`.
 The fields are those Go selects by their Go names: the shallowest field wins,
 and two fields with one name at the same depth are both left out. A field left
 out with a tag still hides the fields with its Go name deeper down, so
@@ -274,7 +274,7 @@ import (
 	"github.com/gql-go/graphql"
 )
 
-// Model is embedded in every model, as gorm.Model is.
+// Model is embedded in every model, with the fields they share.
 type Model struct {
 	ID        uint `gql:"description:Database identifier."`
 	CreatedAt time.Time
