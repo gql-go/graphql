@@ -481,6 +481,7 @@ func (scTriple) Value() (driver.Value, error) { return nil, nil }
 func (*scTriple) Scan(interface{}) error { return nil }
 
 type scNullStatuses struct {
+	Nested   sql.Null[sql.Null[scStatus]]
 	Ptr      scPtrNull
 	Promoted scPromotedValid
 	NoFlags  scPtrFlags
@@ -536,6 +537,7 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	statuses := ofFields(t, graphql.ObjectOf[scNullStatuses](reg, graphql.ObjectOfConfig{}))
 	active := scActive
 	source := scNullStatuses{
+		Nested:   sql.Null[sql.Null[scStatus]]{V: sql.Null[scStatus]{V: scActive, Valid: true}, Valid: true},
 		Ptr:      scPtrNull{V: &active, Valid: true},
 		Promoted: scPromotedValid{Code: scInactive, scFlags: scFlags{Valid: true}},
 		NoFlags:  scPtrFlags{Code: scActive},
@@ -546,13 +548,13 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	if got := statuses["triple"].Type.String(); got != "scTriple!" {
 		t.Errorf("triple is %s", got)
 	}
-	for name, want := range map[string]interface{}{"ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
+	for name, want := range map[string]interface{}{"nested": scActive, "ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
 		if got, err := statuses[name].Resolve(graphql.ResolveParams{Source: source}); err != nil || got != want {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}
 	}
 	if err := graphql.ObjectOf[struct{ H scHiddenNull }](reg, graphql.ObjectOfConfig{Name: "Hidden"}).Error(); err == nil ||
-		!strings.Contains(err.Error(), "cannot be read for the Status configured for") {
+		!strings.Contains(err.Error(), "cannot be read for Status, configured for its value") {
 		t.Errorf("unreadable: %v", err)
 	}
 

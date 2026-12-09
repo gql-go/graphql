@@ -1072,10 +1072,12 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 		output, _, inner, err := reg.baseType(base)
 		delete(reg.expanding, t)
 		plan := &readPlan{valuer: true}
-		if payload, _, _ := derefPointers(base); err == nil && reg.leaves[payload] != nil {
+		// A value read directly, as a configured scalar or enum, or a null
+		// type read that way, is read through this one too.
+		if payload, _, _ := derefPointers(base); err == nil && (reg.leaves[payload] != nil || inner != nil && inner.nullValue != nil) {
 			value, valid, readable := nullFields(t)
 			if !readable {
-				return nil, false, nil, fmt.Errorf("the value of %v cannot be read for the %s configured for %v; configure %v with a ready Scalar", t, reg.leaves[payload].Name(), payload, t)
+				return nil, false, nil, fmt.Errorf("the value of %v cannot be read for %s, configured for its value; configure %v with a ready Scalar", t, output.Name(), t)
 			}
 			// Value would convert the value for a database; the scalar or
 			// enum configured for its type takes it as it is.
