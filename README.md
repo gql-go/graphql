@@ -300,7 +300,7 @@ Divergences from the specification:
 - [ ] Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
 - [ ] Decide which opt-in behaviours, such as the specification's coercion of
       `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
-- [ ] `NewSchema` rejects input objects that reference themselves through
+- [x] `NewSchema` rejects input objects that reference themselves through
       non-null fields only. ([#242](https://github.com/gql-go/graphql/issues/242))
 
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
@@ -328,7 +328,7 @@ Divergences from the specification:
       ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - [x] Derive object types, input types and arguments from Go structs and their
       tags, in the `graphql` package. ([#39](https://github.com/gql-go/graphql/issues/39))
-- [ ] Create, update and patch inputs derived from one struct, with the fields
+- [x] Create, update and patch inputs derived from one struct, with the fields
       each operation gave. ([#251](https://github.com/gql-go/graphql/issues/251))
 - [x] An option for the default resolver to find fields promoted from embedded
       structs. ([#68](https://github.com/gql-go/graphql/issues/68))
