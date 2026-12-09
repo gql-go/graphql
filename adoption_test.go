@@ -450,7 +450,7 @@ func (n scPtrFlags) Value() (driver.Value, error) { return string(n.Code), nil }
 
 func (n *scPtrFlags) Scan(interface{}) error { return nil }
 
-// scHiddenNull is a database null type whose value cannot be read.
+// scHiddenNull looks like a database null type, but its value is private.
 type scHiddenNull struct {
 	v     scStatus
 	Valid bool
@@ -459,6 +459,9 @@ type scHiddenNull struct {
 func (n scHiddenNull) Value() (driver.Value, error) { return string(n.v), nil }
 
 func (n *scHiddenNull) Scan(interface{}) error { return nil }
+
+// scHiddenWrap wraps a database null type of an unexported type.
+type scHiddenWrap struct{ scValidFirst }
 
 // scValidFirst is a database null type that declares Valid first.
 type scValidFirst struct {
@@ -480,7 +483,21 @@ func (scTriple) Value() (driver.Value, error) { return nil, nil }
 
 func (*scTriple) Scan(interface{}) error { return nil }
 
+// scOptNull is a database null type whose value is an Optional.
+type scOptNull struct {
+	V     graphql.Optional[scStatus]
+	Valid bool
+}
+
+func (n scOptNull) Value() (driver.Value, error) {
+	v, _ := n.V.Get()
+	return string(v), nil
+}
+
+func (n *scOptNull) Scan(interface{}) error { return nil }
+
 type scNullStatuses struct {
+	Opt      scOptNull
 	Nested   sql.Null[sql.Null[scStatus]]
 	Ptr      scPtrNull
 	Promoted scPromotedValid
@@ -537,6 +554,7 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	statuses := ofFields(t, graphql.ObjectOf[scNullStatuses](reg, graphql.ObjectOfConfig{}))
 	active := scActive
 	source := scNullStatuses{
+		Opt:      scOptNull{V: graphql.OptionalOf(scInactive), Valid: true},
 		Nested:   sql.Null[sql.Null[scStatus]]{V: sql.Null[scStatus]{V: scActive, Valid: true}, Valid: true},
 		Ptr:      scPtrNull{V: &active, Valid: true},
 		Promoted: scPromotedValid{Code: scInactive, scFlags: scFlags{Valid: true}},
@@ -548,12 +566,17 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	if got := statuses["triple"].Type.String(); got != "scTriple!" {
 		t.Errorf("triple is %s", got)
 	}
-	for name, want := range map[string]interface{}{"nested": scActive, "ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
+	for name, want := range map[string]interface{}{"opt": scInactive, "nested": scActive, "ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
 		if got, err := statuses[name].Resolve(graphql.ResolveParams{Source: source}); err != nil || got != want {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}
 	}
-	if err := graphql.ObjectOf[struct{ H scHiddenNull }](reg, graphql.ObjectOfConfig{Name: "Hidden"}).Error(); err == nil ||
+	// A private value stays private: the type is an object.
+	if hidden := ofFields(t, graphql.ObjectOf[struct{ H scHiddenNull }](reg, graphql.ObjectOfConfig{Name: "Hidden"})); hidden["h"].Type.String() != "scHiddenNull!" {
+		t.Errorf("private value: %v", hidden["h"].Type)
+	}
+	// An exported value behind an unexported embedded type cannot be read.
+	if err := graphql.ObjectOf[struct{ H scHiddenWrap }](reg, graphql.ObjectOfConfig{Name: "HiddenWrap"}).Error(); err == nil ||
 		!strings.Contains(err.Error(), "cannot be read for Status, configured for its value") {
 		t.Errorf("unreadable: %v", err)
 	}
@@ -691,5 +714,34 @@ func TestArgsAsScanReceivesDatabaseValue(t *testing.T) {
 				t.Errorf("got %+v, %v", got, result.Errors)
 			}
 		})
+	}
+}
+
+// nsPrivate looks like a database null type, but keeps its value private.
+type nsPrivate struct {
+	s     string
+	Valid bool
+}
+
+func (n nsPrivate) Value() (driver.Value, error) { return n.s, nil }
+
+func (n *nsPrivate) Scan(interface{}) error { return nil }
+
+// NwPrivate wraps it.
+type NwPrivate struct{ nsPrivate }
+
+// A value that an object type would not publish is not published through
+// Value either, directly or through a wrapper.
+func TestNullTypePrivateValue(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[struct {
+		P nsPrivate
+		W NwPrivate
+	}](reg, graphql.ObjectOfConfig{Name: "Private"}))
+	if fields["p"].Type.String() != "nsPrivate!" || fields["w"].Type.String() != "NwPrivate!" {
+		t.Errorf("got %v, %v", fields["p"].Type, fields["w"].Type)
+	}
+	if w := ofFields(t, graphql.ObjectOf[NwPrivate](reg, graphql.ObjectOfConfig{})); w["s"] != nil || w["valid"] == nil {
+		t.Errorf("wrapper fields: %v", w)
 	}
 }

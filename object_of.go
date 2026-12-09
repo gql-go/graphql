@@ -1072,9 +1072,10 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 		output, _, inner, err := reg.baseType(base)
 		delete(reg.expanding, t)
 		plan := &readPlan{valuer: true}
-		// A value read directly, as a configured scalar or enum, or a null
-		// type read that way, is read through this one too.
-		if payload, _, _ := derefPointers(base); err == nil && (reg.leaves[payload] != nil || inner != nil && inner.nullValue != nil) {
+		// A value whose type is read by a plan of its own, such as a
+		// configured scalar or enum, an Optional or another null type, is
+		// read through that plan, so the reader follows the schema.
+		if payload, _, _ := derefPointers(base); err == nil && (reg.leaves[payload] != nil || inner != nil && !inner.valuer && inner.convert == nil) {
 			value, valid, readable := nullFields(t)
 			if !readable {
 				return nil, false, nil, fmt.Errorf("the value of %v cannot be read for %s, configured for its value; configure %v with a ready Scalar", t, output.Name(), t)
@@ -1198,7 +1199,12 @@ func nullType(t reflect.Type) (reflect.Type, bool) {
 			return nil, false
 		}
 	}
-	return t.Field(1 - valid.Index[0]).Type, true
+	// An unexported value stays private, as it would in an object type.
+	value := t.Field(1 - valid.Index[0])
+	if !value.IsExported() {
+		return nil, false
+	}
+	return value.Type, true
 }
 
 // fieldReader returns the resolver of a derived field: it reads the field of

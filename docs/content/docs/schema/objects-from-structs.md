@@ -100,8 +100,8 @@ A Go value always has a value, so a field is non-null unless its type can hold
 none: a pointer, a slice, or a database null type, that is a struct with a
 `Valid` field and `Scan` and `Value` methods, or a struct whose only field is
 an embedded database null type, as null libraries define their types. A struct
-whose tags leave one of those fields out is derived as an object instead, so
-the tags apply. A field
+whose value is unexported, or whose tags leave one of those fields out, is
+derived as an object instead, so what an object type would hide stays hidden. A field
 promoted from an embedded
 pointer is nullable too, since the pointer can be nil. The `!` and `?` options
 override this.
