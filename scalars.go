@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"math"
 	"reflect"
@@ -170,9 +171,15 @@ func finite(number interface{}) bool {
 // definedNumber converts a value of a defined type whose underlying type is
 // an integer or float type, such as type Code int, or a pointer to one, to
 // that underlying type, so that it serializes as the underlying value does.
+// A type with a Value method says what it stands for, which may be null, so
+// it is not converted.
 func definedNumber(value interface{}) (interface{}, bool) {
+	if _, isValuer := value.(driver.Valuer); isValuer {
+		return nil, false
+	}
 	v := reflect.ValueOf(value)
 	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		// A pointer has the Value method of its element too, checked above.
 		v = v.Elem()
 	}
 	switch v.Kind() {

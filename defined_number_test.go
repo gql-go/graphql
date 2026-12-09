@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"math"
 	"slices"
@@ -111,5 +112,26 @@ func TestDefinedNumbers_ParseValue(t *testing.T) {
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query($n: Int) { echo(n: $n) }`, VariableValues: map[string]interface{}{"n": dnCode(7)}})
 	if out, _ := json.Marshal(result); string(out) != `{"data":{"echo":7}}` {
 		t.Errorf("variable: %s", out)
+	}
+}
+
+// dnOptional is a defined number whose Value says that zero is no value.
+type dnOptional int64
+
+func (o dnOptional) Value() (driver.Value, error) {
+	if o == 0 {
+		return nil, nil
+	}
+	return int64(o), nil
+}
+
+// A defined number with a Value method is not converted by its kind: it
+// keeps the result it had, and strict serialization reads its Value.
+func TestDefinedNumbers_Valuer(t *testing.T) {
+	zero, five := dnOptional(0), dnOptional(5)
+	for _, value := range []interface{}{zero, &zero, five, &five} {
+		if got := graphql.Int.Serialize(value); got != nil {
+			t.Errorf("Serialize(%v) = %v, want nil", value, got)
+		}
 	}
 }
