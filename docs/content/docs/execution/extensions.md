@@ -143,7 +143,7 @@ field starts from its parent's context. That makes it the place for a per-field
 span or deadline, with each field's span the child of its parent field's
 (`v0.15.0`; before, every field resolved after it started from that context,
 siblings included; see
-[Upgrading]({{< relref "../upgrading/next#the-context-returned-by-resolvefielddidstart-applies-to-its-field" >}})).
+[Upgrading]({{< relref "../upgrading/v0.15#the-context-returned-by-resolvefielddidstart-applies-to-its-field" >}})).
 
 ## Hook failures
 
