@@ -32,6 +32,12 @@ type SchemaConfig struct {
 	// DefaultResolver configures how fields without a Resolve function are
 	// resolved. The default is DefaultResolveFn as it is.
 	DefaultResolver DefaultResolverConfig
+
+	// FieldMiddleware wraps the resolvers of the schema's fields, the default
+	// resolver included and the introspection fields excluded, on every
+	// execution path; the first middleware is the outermost. Subscribe is not
+	// wrapped; Resolve is, for each event of a subscription.
+	FieldMiddleware []FieldMiddleware
 }
 
 type TypeMap map[string]Type
@@ -80,6 +86,7 @@ type schemaOptions struct {
 	// defaultResolver is a pointer because the config holds a function, which
 	// would make schemaOptions incomparable.
 	defaultResolver *DefaultResolverConfig
+	middleware      *fieldMiddleware
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -214,9 +221,18 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		defaultResolver := config.DefaultResolver
 		options.defaultResolver = &defaultResolver
 	}
+	if len(config.FieldMiddleware) > 0 {
+		options.middleware = &fieldMiddleware{chain: slices.Clone(config.FieldMiddleware), built: map[*FieldDefinition]FieldResolveFn{}}
+	}
 	if options != (schemaOptions{}) {
 		schema.options = &options
 	}
+	// With the options, which give the default resolver.
+	wrapped, err := schema.wrapFields(slices.Collect(maps.Keys(schema.typeMap)))
+	if err != nil {
+		return schema, err
+	}
+	schema.recordWrapped(wrapped)
 
 	return schema, nil
 }
@@ -349,6 +365,10 @@ func (gq *Schema) AppendType(objectType Type) error {
 	if err == nil {
 		err = assertNoInputCycles(gq.typeMap, slices.Clone(added))
 	}
+	var wrapped map[*FieldDefinition]FieldResolveFn
+	if err == nil {
+		wrapped, err = gq.wrapFields(slices.Clone(added))
+	}
 	if err == nil {
 		//Now Add interface implementation..
 		err = gq.AddImplementation()
@@ -359,8 +379,11 @@ func (gq *Schema) AppendType(objectType Type) error {
 		for _, name := range added {
 			delete(gq.typeMap, name)
 		}
+		return err
 	}
-	return err
+	// Only once the type is accepted, so that a rejected one leaves nothing.
+	gq.recordWrapped(wrapped)
+	return nil
 }
 
 func (gq *Schema) QueryType() *Object {
