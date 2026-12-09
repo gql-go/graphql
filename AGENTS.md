@@ -298,9 +298,10 @@ the tests again.
   the `Release` workflow with `vX.Y.Z-rc.1`: it runs the checks of `vX.Y.Z`,
   tags the candidate and publishes it as a GitHub pre-release, without an
   announcement. Applications try it with
-  `go get github.com/gql-go/graphql@vX.Y.Z-rc.1`; `go get` without a version
-  never picks a candidate. A problem found is fixed through a pull request and
-  a new candidate, `-rc.2` and so on. When a candidate passes, the release is
+  `go get github.com/gql-go/graphql@vX.Y.Z-rc.1`; `go get` without a version,
+  `@latest` and `go get -u` never pick a candidate, though a dependency that
+  requires one brings it into a build. A problem found is fixed through a pull
+  request and a new candidate, numbered in sequence: `-rc.2`, and so on. When a candidate passes, the release is
   cut from the same commit; a pull request merged after the candidate calls for
   a new one.
 - Patches of an older minor line (security fixes, see the security policy) are

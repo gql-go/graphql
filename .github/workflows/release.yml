@@ -59,9 +59,10 @@ jobs:
           [ "$(printf '%s\n%s\n' "$latest" "$base" | sort -V | tail -1)" = "$base" ] ||
             fail "$base is not greater than the latest tag $latest."
           if [ "$VERSION" != "$base" ]; then
+            # Candidates are numbered in sequence: -rc.1, then the next one.
             last=$(git tag -l "$base-rc.*" | sed 's/.*-rc\.//' | sort -n | tail -1)
-            [ -z "$last" ] || [ "${VERSION##*-rc.}" -gt "$last" ] ||
-              fail "$VERSION is not greater than the latest candidate $base-rc.$last."
+            next=$(( ${last:-0} + 1 ))
+            [ "${VERSION##*-rc.}" = "$next" ] || fail "The next candidate of $base is $base-rc.$next."
           fi
           echo "LATEST=$latest" >>"$GITHUB_ENV"
           echo "BASE=$base" >>"$GITHUB_ENV"
