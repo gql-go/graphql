@@ -8,13 +8,56 @@ import (
 	"strings"
 )
 
+// Operation is a mutation that the input object types and arguments derived
+// from a struct can be for, through InputOfConfig.Operation and ArgsOf. Its
+// input has the fields whose gql tag puts them in it: input puts a field in
+// the input of every operation, create in Create's, update in Update's and
+// Patch's, and key, for a field that identifies the record, in Update's and
+// Patch's, and in Create's too with create. A suffix makes the field
+// required, as in create!, or optional, as in update?; without one, the Go
+// type decides, as for InputOf. A key is required in Update and Patch, and
+// every other field of a Patch is optional. A field with none of them is in
+// the input of no operation.
+type Operation int
+
+const (
+	// Create is the input of a new record.
+	Create Operation = iota + 1
+	// Update is the input of a whole record, which replaces the fields it
+	// has.
+	Update
+	// Patch is the input of the key of a record and of any subset of its
+	// fields.
+	Patch
+)
+
+// String returns "Create", "Update" or "Patch", the prefix of the names of
+// the input object types of the operation.
+func (op Operation) String() string {
+	switch op {
+	case Create:
+		return "Create"
+	case Update:
+		return "Update"
+	case Patch:
+		return "Patch"
+	}
+	return fmt.Sprintf("Operation(%d)", int(op))
+}
+
+// valid reports whether op is an operation, or none.
+func (op Operation) valid() bool {
+	return op >= 0 && op <= Patch
+}
+
 // InputOfConfig configures an input object type derived by InputOf. Its
 // fields are those of InputObjectConfig; Fields adds fields to the derived
 // ones, or replaces those with the same name, for instance to give a default
 // value, and Omit lists the GraphQL names of derived fields to leave out.
 type InputOfConfig struct {
 	// Name is the name of the type; the default is the name of the Go type
-	// with an Input suffix, unless it already ends with one.
+	// with an Input suffix, unless it already ends with one, after the name of
+	// the Operation if there is one, as in CreateOrderInput.
 	Name        string
 	Description string
 	Fields      InputObjectConfigFieldMap
@@ -22,6 +65,12 @@ type InputOfConfig struct {
 	// Input is a ready input object type for the Go type, used wherever it
 	// appears; the other fields stay empty with it.
 	Input *InputObject
+	// Operation selects the input of an operation, whose fields are those
+	// the gql tag puts in it, as Operation describes. The input object types
+	// of its struct fields are those of the same operation. The input of
+	// each operation is configured on its own; zero is the input without an
+	// operation.
+	Operation Operation
 }
 
 // InputOf returns the input object type derived from the struct type T, or
@@ -34,59 +83,75 @@ type InputOfConfig struct {
 // null type and an Optional are optional ones. The deprecated option of the
 // gql tag applies to object types only.
 //
+// With a config.Operation, the type is the input of that operation.
+//
 // A configuration given to InputOf is recorded as ConfigureType records it,
 // and makes the type invalid in the same cases.
 func InputOf[T any](reg *TypeRegistry, config InputOfConfig) *InputObject {
 	reg.init()
 	t, err := structType[T]()
+	if err == nil && !config.Operation.valid() {
+		err = fmt.Errorf("graphql: %v is not an operation", config.Operation)
+	}
 	if err != nil {
 		return invalidInput(reflect.TypeFor[T](), err)
 	}
-	k := typeKey{t: t, input: true}
+	k := typeKey{t: t, input: true, op: config.Operation}
 	configured := config.Description != "" || config.Fields != nil || config.Omit != nil || config.Input != nil
 	if configured || config.Name != "" && config.Name != reg.name(k) {
 		// The error is in the type InputOf returns.
 		_ = reg.configureInput(t, config)
 	}
-	if input, ok := reg.inputs[t]; ok {
+	if input, ok := reg.inputs[k]; ok {
 		return input
 	}
-	return reg.input(t)
+	return reg.input(t, config.Operation)
 }
 
 // ArgsOf returns the arguments derived from the struct type T, or from the
 // struct T points to, by the rules of InputOf: an argument for each field
 // that an input object type derived from T would have, with the Fields and
 // Omit of its InputOfConfig, which ArgsAs decodes back into the struct, as
-// ArgsAs[S] when T is *S. The result is a new map, which the caller may
-// change. When the arguments cannot be derived, the map holds a single
-// argument named invalid whose type reports the error, so that NewSchema
-// rejects the field.
-func ArgsOf[T any](reg *TypeRegistry) FieldConfigArgument {
+// ArgsAs[S] when T is *S. With an operation, the arguments are those of the
+// input of that operation, as Operation describes; more than one operation
+// is an error. The result is a new map, which the caller may change. When
+// the arguments cannot be derived, the map holds a single argument named
+// invalid whose type reports the error, so that NewSchema rejects the field.
+func ArgsOf[T any](reg *TypeRegistry, op ...Operation) FieldConfigArgument {
 	reg.init()
 	t, err := structType[T]()
+	var operation Operation
+	switch {
+	case err != nil:
+	case len(op) > 1:
+		err = fmt.Errorf("graphql: ArgsOf takes one operation, got %d", len(op))
+	case len(op) == 1 && !op[0].valid():
+		err = fmt.Errorf("graphql: %v is not an operation", op[0])
+	case len(op) == 1:
+		operation = op[0]
+	}
 	if err == nil {
 		var args FieldConfigArgument
-		if args, err = reg.args(t); err == nil {
+		if args, err = reg.args(t, operation); err == nil {
 			return args
 		}
 	}
 	return FieldConfigArgument{"invalid": &ArgumentConfig{Type: invalidInput(reflect.TypeFor[T](), err)}}
 }
 
-// args derives the arguments of the struct type t, with the configuration of
-// its input object type.
-func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
-	k := typeKey{t: t, input: true, args: true}
-	for _, refused := range []typeKey{{t: t, input: true}, k} {
+// args derives the arguments of the struct type t for op, with the
+// configuration of its input object type for op.
+func (reg *TypeRegistry) args(t reflect.Type, op Operation) (FieldConfigArgument, error) {
+	k := typeKey{t: t, input: true, args: true, op: op}
+	for _, refused := range []typeKey{k.inputKey(), k} {
 		if err := reg.refused[refused]; err != nil {
 			return nil, err
 		}
 	}
-	if reg.ready[typeKey{t: t, input: true}] {
-		return nil, fmt.Errorf("graphql: %v is configured with a ready input object type, so its arguments are not derived from its fields; write them as that type's", t)
+	if reg.ready[k.inputKey()] {
+		return nil, fmt.Errorf("graphql: %v is configured with a ready input object type, so its arguments are not derived from its fields; write them as that type's", k.inputKey())
 	}
-	config := reg.inputConfigs[t]
+	config := reg.inputConfigs[k.inputKey()]
 	fields, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
 	if err != nil {
 		return nil, err
@@ -99,11 +164,15 @@ func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
 			args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description}
 		}
 	}
+	if op != 0 && len(args) == 0 {
+		// Operation inputs are opt-in, so this is a tag left out.
+		return nil, fmt.Errorf("graphql: %v has no field; mark the fields of %v with input, create, update or key", k, t)
+	}
 	if err := checkDecodable(k, slices.Collect(maps.Keys(args)), selected); err != nil {
 		return nil, err
 	}
 	reg.addReaders(k, selected)
-	reg.argsDerived[t] = true
+	reg.argsDerived[k.inputKey()] = true
 	return args, nil
 }
 
@@ -115,8 +184,11 @@ func invalidInput(t reflect.Type, err error) *InputObject {
 }
 
 func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) error {
+	k := typeKey{t: t, input: true, op: config.Operation}
+	if !config.Operation.valid() {
+		return fmt.Errorf("graphql: %v is not an operation", config.Operation)
+	}
 	if ready := config.Input; ready != nil {
-		k := typeKey{t: t, input: true}
 		config.Input = nil
 		if config.Name != "" || config.Description != "" || config.Fields != nil || config.Omit != nil {
 			// A ready input object gives fields, so the types that promoted
@@ -128,30 +200,31 @@ func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) er
 		}
 		// A ready input object replaces the fields derived from t.
 		return reg.configure(k, ready.Name(), true, func() {
-			reg.inputConfigs[t] = config
-			reg.inputs[t] = ready
+			reg.inputConfigs[k] = config
+			reg.inputs[k] = ready
 			reg.ready[k] = true
 		})
 	}
-	return reg.configure(typeKey{t: t, input: true}, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
+	return reg.configure(k, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
 		config.Fields = maps.Clone(config.Fields)
 		config.Omit = slices.Clone(config.Omit)
-		reg.inputConfigs[t] = config
+		reg.inputConfigs[k] = config
 	})
 }
 
-// input derives the input object type of a struct type that reg has not
-// derived yet, with its configuration if it has one. It registers the type
-// before deriving its fields, so that a field of the same type refers to it.
-func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
-	k := typeKey{t: t, input: true}
+// input derives the input object type of a struct type for op that reg has
+// not derived yet, with its configuration if it has one. It registers the
+// type before deriving its fields, so that a field of the same type refers
+// to it.
+func (reg *TypeRegistry) input(t reflect.Type, op Operation) *InputObject {
+	k := typeKey{t: t, input: true, op: op}
 	if err := reg.refused[k]; err != nil {
 		return invalidInput(t, err)
 	}
 	if reg.leaves[t] != nil {
 		return invalidInput(t, fmt.Errorf("graphql: %v is configured as a scalar or enum, not as an input object type", t))
 	}
-	config := reg.inputConfigs[t]
+	config := reg.inputConfigs[k]
 	name, err := reg.claimName(k, config.Name)
 	if err != nil {
 		return invalidInput(t, err)
@@ -162,7 +235,7 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 		Description: config.Description,
 		Fields:      fields,
 	})
-	reg.inputs[t] = input
+	reg.inputs[k] = input
 	reg.names[name] = k
 
 	derived, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
@@ -208,7 +281,7 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 	}
 	fields := InputObjectConfigFieldMap{}
 	for _, f := range selected {
-		input, err := reg.inputType(f.field.Type, f.options)
+		input, err := reg.inputType(f.field.Type, f.options, k.op)
 		if err != nil {
 			return nil, nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}
@@ -348,10 +421,10 @@ func assertNoInputCycles(typeMap TypeMap, names []string) error {
 	return nil
 }
 
-// inputType maps a Go type to a GraphQL input type, applying the nullability
-// of the Go type and the flags of the tag.
-func (reg *TypeRegistry) inputType(t reflect.Type, options gqlTag) (Input, error) {
-	base, nullable, err := reg.inputBase(t)
+// inputType maps a Go type to a GraphQL input type for op, applying the
+// nullability of the Go type and the flags of the tag.
+func (reg *TypeRegistry) inputType(t reflect.Type, options gqlTag, op Operation) (Input, error) {
+	base, nullable, err := reg.inputBase(t, op)
 	if err != nil {
 		return nil, err
 	}
@@ -367,15 +440,15 @@ func (reg *TypeRegistry) inputType(t reflect.Type, options gqlTag) (Input, error
 	return base, nil
 }
 
-// inputBase returns the GraphQL input type of a Go type without NonNull, and
-// whether the Go type can hold no value: a pointer, a slice, a database null
-// type or an Optional.
-func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
+// inputBase returns the GraphQL input type of a Go type for op without
+// NonNull, and whether the Go type can hold no value: a pointer, a slice, a
+// database null type or an Optional.
+func (reg *TypeRegistry) inputBase(t reflect.Type, op Operation) (Input, bool, error) {
 	t, nullable, err := derefPointers(t)
 	if err != nil {
 		return nil, false, err
 	}
-	if err := reg.refused[typeKey{t: t, input: true}]; err != nil {
+	if err := reg.refused[typeKey{t: t, input: true, op: op}]; err != nil {
 		return nil, false, err
 	}
 	if err := reg.refused[typeKey{t: t, leaf: true}]; err != nil {
@@ -390,13 +463,13 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 	}
 	if isOptionalType(t) {
 		reg.expanding[t] = true
-		input, _, err := reg.inputBase(t.Field(0).Type)
+		input, _, err := reg.inputBase(t.Field(0).Type, op)
 		delete(reg.expanding, t)
 		return input, true, err
 	}
 	if base, ok := nullType(t); ok {
 		reg.expanding[t] = true
-		input, _, err := reg.inputBase(base)
+		input, _, err := reg.inputBase(base, op)
 		delete(reg.expanding, t)
 		return input, true, err
 	}
@@ -412,7 +485,7 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 		return nil, false, fmt.Errorf("no GraphQL input type for the array %v; use a slice", t)
 	case reflect.Slice:
 		reg.expanding[t] = true
-		item, itemNullable, err := reg.inputBase(t.Elem())
+		item, itemNullable, err := reg.inputBase(t.Elem(), op)
 		delete(reg.expanding, t)
 		if err != nil {
 			return nil, false, err
@@ -422,13 +495,13 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 		}
 		return NewList(item), true, nil
 	case reflect.Struct:
-		input := reg.inputs[t]
+		input := reg.inputs[typeKey{t: t, input: true, op: op}]
 		if input == nil {
 			// An input object type ends the expansion of a field's type: its
 			// own fields start new ones.
 			outer := reg.expanding
 			reg.expanding = map[reflect.Type]bool{}
-			input = reg.input(t)
+			input = reg.input(t, op)
 			reg.expanding = outer
 		}
 		if input.err != nil {
