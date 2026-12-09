@@ -1184,11 +1184,19 @@ func nullType(t reflect.Type) (reflect.Type, bool) {
 	if !ok || valid.Type.Kind() != reflect.Bool {
 		return nil, false
 	}
-	other := t.Field(0)
-	if other.Name == "Valid" {
-		other = t.Field(1)
+	// A promoted Valid must come from structs that hold nothing else, so the
+	// other field is the value, without doubt.
+	holder := t
+	for _, i := range valid.Index[:len(valid.Index)-1] {
+		holder = holder.Field(i).Type
+		if holder.Kind() == reflect.Pointer {
+			holder = holder.Elem()
+		}
+		if holder.NumField() != 1 {
+			return nil, false
+		}
 	}
-	return other.Type, true
+	return t.Field(1 - valid.Index[0]).Type, true
 }
 
 // fieldReader returns the resolver of a derived field: it reads the field of

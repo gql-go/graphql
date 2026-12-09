@@ -618,3 +618,18 @@ func TestNullTypeHiddenByTags(t *testing.T) {
 		t.Errorf("wrapped: %v", err)
 	}
 }
+
+// nsAmbiguous has Value, Scan and a promoted Valid, but Valid comes with a
+// value of its own, so the other field is not its value.
+type nsAmbiguous struct {
+	sql.NullString
+	Extra string
+}
+
+func TestNullTypeAmbiguousValid(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[struct{ A nsAmbiguous }](reg, graphql.ObjectOfConfig{Name: "Ambiguous"}))
+	if got := fields["a"].Type.String(); got != "nsAmbiguous!" {
+		t.Errorf("a: %s", got)
+	}
+}
