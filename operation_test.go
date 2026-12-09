@@ -444,6 +444,11 @@ func TestArgsAsGiven(t *testing.T) {
 			map[string]interface{}{"s": nil, "a": map[string]interface{}{"street": nil}},
 			[]string{"ID", "Address"},
 			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"null through a variable with a default of its own",
+			`mutation($n: String = "fallback") { patch(id: "1", note: $n) }`,
+			map[string]interface{}{"n": nil},
+			[]string{"ID"},
+			[]string{"ID", "Note"}},
 		{"lists are given as a whole",
 			`mutation { patch(id: "1", tags: ["a"], lines: [{product: "p"}]) }`, nil,
 			[]string{"ID", "Tags", "Lines"},
@@ -623,9 +628,9 @@ func TestArgsAsGiven_UnknownField(t *testing.T) {
 	}
 }
 
-// A value that code puts in place of an explicit null is given, unless it
-// takes the place of a default the default coercion put there, which cannot
-// be told apart from it.
+// A value that code puts in place of an explicit null is given with
+// CoercionSpec; the default coercion may put a default there itself, so
+// there it is not.
 func TestArgsAsGiven_ReplacedNull(t *testing.T) {
 	replace := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
 		return func(p graphql.ResolveParams) (interface{}, error) {
@@ -636,7 +641,7 @@ func TestArgsAsGiven_ReplacedNull(t *testing.T) {
 	}
 	for mode, want := range map[graphql.CoercionMode][]string{
 		graphql.CoercionSpec:   {"ID", "Status", "Note"},
-		graphql.CoercionLegacy: {"ID", "Note"},
+		graphql.CoercionLegacy: {"ID"},
 	} {
 		schema, order, given := givenSchema(t, mode, replace)
 		runGiven(t, schema, `mutation { patch(id: "1", note: null, status: null) }`, nil)

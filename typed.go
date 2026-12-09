@@ -106,11 +106,11 @@ func ArgsAs[T any](p ResolveParams) (T, error) {
 // a value or an explicit null for it as they are decoded: a field whose
 // argument code removed from Args is not given, and one added to Args by
 // code is. A value that only comes from the default of its argument or input
-// field, because the operation omits it or, with the default coercion,
-// sets it to null, is not given, nor is a value that code put in place of
-// such a default. The default coercion drops an explicit null from Args, or
-// replaces it with the default, so there a null is not given; CoercionSpec
-// keeps it, and an Optional field tells it in every mode. Without the executor, as on a ResolveParams built by hand, the
+// field, because the operation omits it, is not given, nor is a value that
+// code put in place of such a default. The default coercion drops an
+// explicit null from Args, or replaces it with a default, so there a null is
+// not given, nor is any value in its place; CoercionSpec keeps it, and an
+// Optional field tells it in every mode. Without the executor, as on a ResolveParams built by hand, the
 // keys present in Args decide, and a nil value is an explicit null.
 func ArgsAsGiven[T any](p ResolveParams) (T, Given, error) {
 	var target T
@@ -371,14 +371,14 @@ func (d *argDecoder) isGiven(present bool, value interface{}) bool {
 		// A value the operation omits is a default when there is one.
 		return !d.declaredDefault()
 	case ArgumentNull:
-		// The default coercion replaces an explicit null with the default of
-		// the argument or field; any other value in its place was set by
-		// code.
+		// The default coercion may replace an explicit null with a default,
+		// of the schema or of a variable, so a value in its place is given
+		// only with CoercionSpec, where code put it there.
 		if isNilValue(value) {
 			return true
 		}
 		config := d.params.exec.Schema.coercionConfig()
-		return config != nil && config.Mode == CoercionSpec || !d.declaredDefault()
+		return config != nil && config.Mode == CoercionSpec
 	}
 	return true
 }

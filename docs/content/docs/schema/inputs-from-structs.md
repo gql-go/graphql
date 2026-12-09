@@ -269,7 +269,8 @@ as they are decoded, so `Given` and the struct always agree:
   either. A value that must count goes in a key without a default, or the
   resolver reads `p.Args` for it.
 - The default coercion drops an explicit `null` from `p.Args`, or replaces
-  it with the default, so there a `null` is not given, and a patch cannot
+  it with a default, of the schema or of a variable, so there a `null` is not
+  given, nor is a value that code sets in its place, and a patch cannot
   clear a field with it. To clear fields, enable
   [`CoercionSpec`]({{< relref "objects-and-fields#null-and-omitted-arguments" >}}),
   which keeps the `null`, or use an `Optional[T]` field, which tells it in
