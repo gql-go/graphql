@@ -803,13 +803,13 @@ func parseGQLTag(tag string) (gqlTag, error) {
 		return options, fmt.Errorf("gql tag has %s and a name; put it on the name, as name:%s%s", suffixes[0], options.name, suffixes[0])
 	}
 	if nameSuffix != "" {
-		if options.name == "" {
-			// An empty name would fall back to the default one, or flatten an
-			// embedded struct, instead of failing as an invalid name.
-			return options, fmt.Errorf("gql tag has %s on an empty name", nameSuffix)
-		}
 		if strings.HasSuffix(options.name, "!") || strings.HasSuffix(options.name, "?") {
 			return options, fmt.Errorf("gql tag has more than one ! or ? on the name")
+		}
+		if !NameRegExp.MatchString(options.name) {
+			// A name such as "" or "-" would fall back to the default one, or
+			// flatten an embedded struct, instead of failing as invalid.
+			return options, fmt.Errorf("gql tag has %s on %q, which is not a GraphQL name", nameSuffix, options.name)
 		}
 		suffixes = append(suffixes, nameSuffix)
 	}
