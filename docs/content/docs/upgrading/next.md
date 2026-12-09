@@ -25,3 +25,19 @@ database null type, is not converted and serializes as before.
 around it, except for types with a `Value` method, which still need theirs. A
 field that relied on always getting `false` now gets the value.
 
+
+## Field errors keep the extensions of more errors
+
+**Who is affected:** schemas whose concurrent resolvers return a function that
+returns an error implementing `gqlerrors.ExtendedError`, and resolvers that
+return, or panic with, a `gqlerrors.FormattedError` with `Extensions`.
+
+**What changed:** those extensions reach the error's `extensions` in the
+response, as they already did for an `ExtendedError` returned by a resolver.
+Before, the error had no `extensions`
+([#62](https://github.com/gql-go/graphql/issues/62)). An error passed to
+`gqlerrors.FormatError` that implements `ExtendedError` itself gets its
+extensions too.
+
+**How to adjust:** nothing, unless a client relied on those errors having no
+`extensions`.
