@@ -35,8 +35,8 @@ type ofAuthor struct {
 	Name     string `gql:"description:Full name, as shown, with a colon: here."`
 	Nickname sql.NullString
 	Handle   string  `gql:"name:login;deprecated:Use nickname, not the login."`
-	Email    *string `gql:"nonnull"`
-	Rank     int     `gql:"nullable"`
+	Email    *string `gql:"!"`
+	Rank     int     `gql:"?"`
 	URLPath  string
 	Ratio    float32
 	Active   bool
@@ -278,7 +278,7 @@ type ofBadTag struct {
 }
 
 type ofConflict struct {
-	Name string `gql:"nonnull;nullable"`
+	Name string `gql:"!;?"`
 }
 
 type ofEmpty struct{ hidden string }
@@ -315,8 +315,8 @@ func TestObjectOf_Errors(t *testing.T) {
 			`graphql: field Name of graphql_test.ofBadTag: unknown gql tag option "summary:typo"`},
 		{"unknown tag option in an embedded struct", func() *graphql.Object { return graphql.ObjectOf[ofBadEmbedded](reg, graphql.ObjectOfConfig{}) },
 			`unknown gql tag option "summary:typo"`},
-		{"nonnull and nullable", func() *graphql.Object { return graphql.ObjectOf[ofConflict](reg, graphql.ObjectOfConfig{}) },
-			"gql tag has both nonnull and nullable"},
+		{"! and ?", func() *graphql.Object { return graphql.ObjectOf[ofConflict](reg, graphql.ObjectOfConfig{}) },
+			"gql tag has more than one ! or ?"},
 		{"no field", func() *graphql.Object { return graphql.ObjectOf[ofEmpty](reg, graphql.ObjectOfConfig{}) },
 			"graphql: graphql_test.ofEmpty has no field to derive"},
 		{"nested error", func() *graphql.Object { return graphql.ObjectOf[ofNested](reg, graphql.ObjectOfConfig{}) },
@@ -689,7 +689,7 @@ type ofDefined struct {
 	Label2   sql.Null[ofLabel]
 	Flag2    sql.Null[ofEnabled]
 	Level2   sql.Null[ofLevel]
-	Disabled ofEnabled `gql:"nullable"`
+	Disabled ofEnabled `gql:"?"`
 }
 
 // Values of defined types reach the scalars as their predeclared types.
@@ -1103,6 +1103,60 @@ func TestConfigureType_RefusedScalarReaders(t *testing.T) {
 		}
 		if _, schemaErr := ofSchema(base); schemaErr == nil || schemaErr.Error() != err.Error() {
 			t.Errorf("a type derived before the refusal: %v, want %v", schemaErr, err)
+		}
+	}
+}
+
+type ofSuffix struct {
+	Alpha *string `gql:"name:alpha!"`
+	Beta  int     `gql:"name:beta?"`
+	Gamma *string `gql:"description:Is it set?"`
+	Delta string  `gql:"deprecated:Gone!;?"`
+}
+
+// A ! or ? at the end of a name sets the nullability; at the end of a
+// description or a deprecation reason it is text.
+func TestObjectOf_NullabilitySuffix(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[ofSuffix](reg, graphql.ObjectOfConfig{}))
+	for name, want := range map[string]string{"alpha": "String!", "beta": "Int", "gamma": "String", "delta": "String"} {
+		if got := fields[name]; got == nil || got.Type.String() != want {
+			t.Errorf("%s: got %v, want %s", name, got, want)
+		}
+	}
+	if fields["gamma"].Description != "Is it set?" || fields["delta"].DeprecationReason != "Gone!" {
+		t.Errorf("texts: %q %q", fields["gamma"].Description, fields["delta"].DeprecationReason)
+	}
+	inputs := inputFields(t, graphql.InputOf[ofSuffix](reg, graphql.InputOfConfig{}))
+	if inputs["alpha"].Type.String() != "String!" || inputs["beta"].Type.String() != "Int" {
+		t.Errorf("inputs: %v %v", inputs["alpha"].Type, inputs["beta"].Type)
+	}
+
+	for _, tt := range []struct {
+		object *graphql.Object
+		want   string
+	}{
+		{graphql.ObjectOf[struct {
+			X string `gql:"name:x;!"`
+		}](reg, graphql.ObjectOfConfig{Name: "BareWithName"}), "gql tag has ! and a name; put it on the name, as name:x!"},
+		{graphql.ObjectOf[struct {
+			X string `gql:"name:x!!"`
+		}](reg, graphql.ObjectOfConfig{Name: "Twice"}), "gql tag has more than one ! or ? on the name"},
+		{graphql.ObjectOf[struct {
+			X string `gql:"name:x!?"`
+		}](reg, graphql.ObjectOfConfig{Name: "Both"}), "gql tag has more than one ! or ? on the name"},
+		{graphql.ObjectOf[struct {
+			X string `gql:"!;!"`
+		}](reg, graphql.ObjectOfConfig{Name: "Repeated"}), "gql tag has more than one ! or ?"},
+		{graphql.ObjectOf[struct {
+			X string `gql:"nonnull"`
+		}](reg, graphql.ObjectOfConfig{Name: "NonNullWord"}), `unknown gql tag option "nonnull"`},
+		{graphql.ObjectOf[struct {
+			X string `gql:"nullable"`
+		}](reg, graphql.ObjectOfConfig{Name: "NullableWord"}), `unknown gql tag option "nullable"`},
+	} {
+		if err := tt.object.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got %v, want %q", tt.object.Name(), err, tt.want)
 		}
 	}
 }
