@@ -107,10 +107,11 @@ func ArgsAs[T any](p ResolveParams) (T, error) {
 // argument code removed from Args is not given, and one added to Args by
 // code is. A value that only comes from the default of its argument or input
 // field, because the operation omits it, is not given, nor is a value that
-// code put in place of such a default. With the default coercion, which
-// drops an explicit null from Args, a field the operation sets to null is
-// given. Without the executor, as on a ResolveParams built by hand, the keys
-// present in Args decide, and a nil value is an explicit null.
+// code put in place of such a default. The default coercion drops an
+// explicit null from Args, or replaces it with the default, so there a null
+// is not given; CoercionSpec keeps it, and an Optional field tells it in
+// every mode. Without the executor, as on a ResolveParams built by hand, the
+// keys present in Args decide, and a nil value is an explicit null.
 func ArgsAsGiven[T any](p ResolveParams) (T, Given, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
@@ -336,7 +337,7 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 // position of the decoder, and records whether it is given.
 func (d *argDecoder) decodeField(goName string, target reflect.Value, value interface{}, present, isOptional bool) error {
 	if d.given != nil {
-		given := d.givenOff == 0 && d.isGiven(present)
+		given := d.givenOff == 0 && d.isGiven(present, value)
 		d.goPath = append(d.goPath, goName)
 		if given {
 			*d.given = append(*d.given, strings.Join(d.goPath, "."))
@@ -359,20 +360,21 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 	return nil
 }
 
-// isGiven reports whether the value at the position of the decoder is given,
+// isGiven reports whether value, at the position of the decoder, is given;
 // present tells whether the arguments hold it.
-func (d *argDecoder) isGiven(present bool) bool {
-	if !d.inExecution() {
+func (d *argDecoder) isGiven(present bool, value interface{}) bool {
+	if !present || !d.inExecution() {
 		return present
 	}
-	state := d.params.ArgumentState(d.path...)
-	if present {
+	switch d.params.ArgumentState(d.path...) {
+	case ArgumentOmitted:
 		// A value the operation omits is a default when there is one.
-		return state != ArgumentOmitted || !d.declaredDefault()
+		return !d.declaredDefault()
+	case ArgumentNull:
+		// The default coercion replaces an explicit null with the default.
+		return isNilValue(value)
 	}
-	// The default coercion drops an explicit null from Args.
-	config := d.params.exec.Schema.coercionConfig()
-	return state == ArgumentNull && (config == nil || config.Mode != CoercionSpec)
+	return true
 }
 
 // declaredDefault reports whether the argument or input field at the position

@@ -38,7 +38,7 @@ func ExampleArgsOf_operations() {
 }
 
 // A patch resolver writes the fields given, an explicit null included, and
-// keeps the others.
+// keeps the others. The schema keeps the null with CoercionSpec.
 func ExampleArgsAsGiven() {
 	reg := graphql.NewTypeRegistry()
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -57,6 +57,7 @@ func ExampleArgsAsGiven() {
 				},
 			},
 		}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
 	})
 	if err != nil {
 		fmt.Println(err)

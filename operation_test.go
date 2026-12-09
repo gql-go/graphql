@@ -417,35 +417,52 @@ func runGiven(t *testing.T, schema *graphql.Schema, query string, vars map[strin
 }
 
 func TestArgsAsGiven(t *testing.T) {
-	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
-		for _, tt := range []struct {
-			name  string
-			query string
-			vars  map[string]interface{}
-			want  []string
-		}{
-			{"explicit null, nested input given in part",
-				`mutation { patch(id: "1", note: null, address: {city: "Lisbon"}) }`, nil,
-				[]string{"ID", "Note", "Address", "Address.City"}},
-			{"null through variables, nested null",
-				`mutation($note: String, $a: PatchOpAddressInput) { patch(id: "1", note: $note, address: $a) }`,
-				map[string]interface{}{"note": nil, "a": map[string]interface{}{"city": nil}},
-				[]string{"ID", "Note", "Address", "Address.City"}},
-			{"lists are given as a whole",
-				`mutation { patch(id: "1", tags: ["a"], lines: [{product: "p"}]) }`, nil,
-				[]string{"ID", "Tags", "Lines"}},
-			{"a value sent where there is a default",
-				`mutation { patch(id: "1", status: "closed", address: {street: "Elm"}) }`, nil,
-				[]string{"ID", "Status", "Address", "Address.Street"}},
-			{"a null address",
-				`mutation { patch(id: "1", address: null) }`, nil,
-				[]string{"ID", "Address"}},
-		} {
+	// legacy and spec are the paths in each mode: the default coercion
+	// drops an explicit null from Args, or replaces it with the default, so
+	// there a null is not given.
+	for _, tt := range []struct {
+		name         string
+		query        string
+		vars         map[string]interface{}
+		legacy, spec []string
+	}{
+		{"explicit null, nested input given in part",
+			`mutation { patch(id: "1", note: null, address: {city: "Lisbon"}) }`, nil,
+			[]string{"ID", "Address", "Address.City"},
+			[]string{"ID", "Note", "Address", "Address.City"}},
+		{"null through variables, nested null",
+			`mutation($note: String, $a: PatchOpAddressInput) { patch(id: "1", note: $note, address: $a) }`,
+			map[string]interface{}{"note": nil, "a": map[string]interface{}{"city": nil}},
+			[]string{"ID", "Address"},
+			[]string{"ID", "Note", "Address", "Address.City"}},
+		{"null where there is a default",
+			`mutation { patch(id: "1", status: null, address: {street: null}) }`, nil,
+			[]string{"ID", "Address"},
+			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"null where there is a default, through variables",
+			`mutation($s: String, $a: PatchOpAddressInput) { patch(id: "1", status: $s, address: $a) }`,
+			map[string]interface{}{"s": nil, "a": map[string]interface{}{"street": nil}},
+			[]string{"ID", "Address"},
+			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"lists are given as a whole",
+			`mutation { patch(id: "1", tags: ["a"], lines: [{product: "p"}]) }`, nil,
+			[]string{"ID", "Tags", "Lines"},
+			[]string{"ID", "Tags", "Lines"}},
+		{"a value sent where there is a default",
+			`mutation { patch(id: "1", status: "closed", address: {street: "Elm"}) }`, nil,
+			[]string{"ID", "Status", "Address", "Address.Street"},
+			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"a null address",
+			`mutation { patch(id: "1", address: null) }`, nil,
+			[]string{"ID"},
+			[]string{"ID", "Address"}},
+	} {
+		for mode, want := range map[graphql.CoercionMode][]string{graphql.CoercionLegacy: tt.legacy, graphql.CoercionSpec: tt.spec} {
 			t.Run(tt.name, func(t *testing.T) {
 				schema, _, given := givenSchema(t, mode, nil)
 				runGiven(t, schema, tt.query, tt.vars)
-				if got := given.Paths(); !slices.Equal(got, tt.want) {
-					t.Errorf("mode %d: paths %v, want %v", mode, got, tt.want)
+				if got := given.Paths(); !slices.Equal(got, want) {
+					t.Errorf("mode %d: paths %v, want %v", mode, got, want)
 				}
 			})
 		}

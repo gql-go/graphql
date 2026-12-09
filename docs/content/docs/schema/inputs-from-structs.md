@@ -263,8 +263,12 @@ as they are decoded, so `Given` and the struct always agree:
   value cannot be told apart from the default: its value is not given
   either. A value that must count goes in a key without a default, or the
   resolver reads `p.Args` for it.
-- With the default coercion, which drops an explicit `null` from `p.Args`, a
-  field that the operation sets to `null` is given.
+- The default coercion drops an explicit `null` from `p.Args`, or replaces
+  it with the default, so there a `null` is not given, and a patch cannot
+  clear a field with it. To clear fields, enable
+  [`CoercionSpec`]({{< relref "objects-and-fields#null-and-omitted-arguments" >}}),
+  which keeps the `null`, or use an `Optional[T]` field, which tells it in
+  every mode.
 - With a `ResolveParams` built by hand, as in a unit test of a resolver, the
   keys present in `Args` decide, nested ones included, and a `nil` value is
   an explicit `null`.
