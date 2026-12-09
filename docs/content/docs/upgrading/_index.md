@@ -31,9 +31,10 @@ Each entry has the same parts:
 
 ## Release candidates
 
-Each release is published first as a release candidate (from `v0.15.0`), a
-version with an `-rc.N` suffix such as `v0.15.0-rc.1`, so that you can run
-your code against it before the release is tagged:
+Each release of `gql-go/graphql` is published first as a release candidate
+(from `v0.15.0`), a version with an `-rc.N` suffix such as `v0.15.0-rc.1`, so
+that you can run your code against it before the release is tagged;
+`gql-go/handler` releases directly:
 
 ```sh
 go get github.com/gql-go/graphql@v0.15.0-rc.1
