@@ -1,6 +1,6 @@
 ---
 title: Inputs and arguments from structs
-description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, and use one struct as model, input and arguments."
+description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, including create, update and patch inputs, and use one struct as model, input and arguments."
 weight: 9
 ---
 
@@ -152,6 +152,135 @@ is an error. An input object type that other types reach is configured before
 they are derived, with `graphql.ConfigureType` and an `InputOfConfig`, as
 described for [object types]({{< relref "objects-from-structs#configuring-nested-types" >}}).
 The object type and the input object type of one struct are configured apart.
+
+## Create, update and patch inputs
+
+A create, update or patch mutation takes its arguments from the same model,
+but not all of its fields, and not with the same rules. `ArgsOf` and
+`InputOf` derive the input of an operation (`v0.15.0`), `graphql.Create`,
+`graphql.Update` or `graphql.Patch`, from tokens of the `gql` tag:
+
+```go
+type Order struct {
+	ID        string    `gql:"key"`             // generated: not in create, required in update and patch
+	Customer  string    `gql:"create"`          // set once, on create
+	Email     string    `gql:"create!;update?"` // required on create, optional on update
+	Note      *string   `gql:"input"`           // in every operation; a pointer is optional
+	Address   *Address  `gql:"input"`
+	Reason    *string   `gql:"update"`
+	CreatedAt time.Time // no token: in no operation's input
+}
+
+graphql.ArgsOf[Order](reg, graphql.Create) // customer: String!, email: String!, note: String, address: CreateAddressInput
+graphql.ArgsOf[Order](reg, graphql.Update) // id: String!, email: String, note: String, address: UpdateAddressInput, reason: String
+graphql.ArgsOf[Order](reg, graphql.Patch)  // id: String!, email: String, note: String, address: PatchAddressInput, reason: String
+
+graphql.InputOf[Order](reg, graphql.InputOfConfig{Operation: graphql.Create}) // CreateOrderInput
+```
+
+| Token | The field is in the inputs of |
+|-------|-------------------------------|
+| `input` | create, update and patch |
+| `create` | create |
+| `update` | update and patch |
+| `key` | update and patch, always required; create too with `create` |
+
+Operation inputs are opt-in: a field without a token is in none of them, so a
+field nobody marked, such as the tenant of a record, cannot be written by a
+client by mistake. `ArgsOf` and `InputOf` without an operation keep the rules
+above, where every field that is not left out is an input.
+
+- A suffix sets whether the field is required in the operations of its
+  token: `!` required, `?` optional, as in `input!` or `update?`. Without
+  one, the Go type decides, as for any input: a value is required, and a
+  pointer, a slice, a database null type and an `Optional` are optional.
+- `create` and `update` together give a field different rules per
+  operation, as `create!;update?`.
+- The field's own `!` or `?` sets its type in object types and in inputs
+  without an operation, not in operation inputs: `Name *string` with
+  `gql:"!;input?"` is `String!` in object types and optional in operation
+  inputs.
+- In a patch, every field but the key is optional, whatever its suffix,
+  since a patch gives any subset of the fields.
+- A struct field of a struct type is derived with the same operation, from
+  the tokens of its own fields: an `Address` in a patch is a
+  `PatchAddressInput`.
+
+Contradictions are errors when the type is derived: an unknown suffix such as
+`create*`, a suffix on `key`, the same token twice, `input` with `create` or
+`update`, `key` with `input` or `update`, `noinput` with any token, and a
+token on an embedded struct whose fields are promoted, which goes on those
+fields instead. `ArgsOf` with an operation and no field marked for it is an
+error too.
+
+The input object of an operation is named after it, as the mutation reads:
+`CreateOrderInput`, `UpdateOrderInput`, `PatchOrderInput`. `InputOfConfig`
+configures the input of its `Operation`, each operation on its own, and
+`Name` changes one name:
+
+```go
+graphql.ConfigureType[Address](reg, graphql.InputOfConfig{Operation: graphql.Patch, Name: "AddressChange"})
+```
+
+### Fields a patch gave
+
+A patch has to tell `{note: null}`, which clears the note, from no `note` at
+all, which keeps it. Both decode to the zero value. `graphql.ArgsAsGiven`
+decodes as `ArgsAs` does and also returns the fields given, a
+`graphql.Given`, so the resolver writes only those, as an ORM's partial
+update takes the columns to write:
+
+```go
+order, given, err := graphql.ArgsAsGiven[Order](p)
+// patchOrder(id: "42", note: null, address: {city: "Lisbon"})
+given.Names()               // [ID Note Address]
+given.Paths()               // [ID Note Address Address.City]
+given.Has("Address.Street") // false
+db.Model(&order).Select(given.Names()).Updates(order)
+```
+
+A path is the Go names of the fields, joined by dots. A nested input adds its
+own path and those of its fields that were given; a list is given as a whole.
+`Names` returns the fields of the struct itself, its own and then those
+promoted from the structs it embeds. `Optional[T]` stays available for a
+field whose own type has to carry the state.
+
+A field is given when the arguments hold a value or an explicit `null` for it
+as they are decoded, so `Given` and the struct always agree:
+
+- A field whose argument code removed from `p.Args` before the resolver, as a
+  middleware that decrypts a secret argument and drops the original, is not
+  given; one that code added or replaced is.
+- A value that only comes from the default of its argument or input field,
+  because the operation omits it, is not given. Code that changes such a
+  value cannot be told apart from the default: its value is not given
+  either. A value that must count goes in a key without a default, or the
+  resolver reads `p.Args` for it.
+- With the default coercion, which drops an explicit `null` from `p.Args`, a
+  field that the operation sets to `null` is given.
+- With a `ResolveParams` built by hand, as in a unit test of a resolver, the
+  keys present in `Args` decide, nested ones included, and a `nil` value is
+  an explicit `null`.
+
+### Keys from another tag
+
+Models often declare their key already, for an ORM. `TypeRegistry.KeyField`
+tells a key field apart without the `key` option; the tag depends on the ORM
+and its version, as GORM writes `primaryKey` from version 2 and
+`primary_key` before:
+
+```go
+reg.KeyField = func(t reflect.Type, f reflect.StructField) bool {
+	tag := strings.ToLower(f.Tag.Get("gorm"))
+	return strings.Contains(tag, "primarykey") || strings.Contains(tag, "primary_key")
+}
+```
+
+A field `KeyField` reports is a key as if it had the `key` option, promoted
+from an embedded struct such as `gorm.Model` included, with the same rules:
+`create` puts it in create inputs, and `input`, `update` and `noinput` are
+errors. When `KeyField` reports a key of a struct, a `key` option on another
+of its fields is an error, so a model says its keys one way.
 
 ## Errors
 
