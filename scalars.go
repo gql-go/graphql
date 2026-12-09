@@ -146,6 +146,9 @@ func coerceInt(value interface{}) interface{} {
 	}
 
 	if number, ok := definedNumber(value); ok {
+		if !finite(number) {
+			return nil
+		}
 		if f, isFloat32 := number.(float32); isFloat32 {
 			// The float32 bounds round MaxInt32 up; float64 holds every float32.
 			number = float64(f)
@@ -155,6 +158,13 @@ func coerceInt(value interface{}) interface{} {
 	// If the value cannot be transformed into an int, return nil instead of '0'
 	// to denote 'no integer found'
 	return nil
+}
+
+// finite reports whether a number is not an infinity or NaN, which neither
+// JSON nor an Int can hold.
+func finite(number interface{}) bool {
+	f := reflect.ValueOf(number)
+	return !f.CanFloat() || !math.IsInf(f.Float(), 0) && !math.IsNaN(f.Float())
 }
 
 // definedNumber converts a value of a defined type whose underlying type is
@@ -305,8 +315,7 @@ func coerceFloat(value interface{}) interface{} {
 	}
 
 	if number, ok := definedNumber(value); ok {
-		if f := reflect.ValueOf(number); f.CanFloat() && (math.IsInf(f.Float(), 0) || math.IsNaN(f.Float())) {
-			// JSON has no such numbers, and the result could not be encoded.
+		if !finite(number) {
 			return nil
 		}
 		return coerceFloat(number)

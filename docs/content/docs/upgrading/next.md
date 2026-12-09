@@ -404,14 +404,18 @@ of `Int` is `null`, as for any `Int`.
 **Who is affected:** schemas whose `Int` or `Float` fields resolve to a value
 of a defined type whose underlying type is an integer or float type, such as
 `type Code int` or `type Count uint32`, or to a pointer to one, directly, in a
-list, or through `BindFields`.
+list, or through `BindFields`; and code that passes such a value as a variable
+in `Params.VariableValues`, or calls `Int.ParseValue` or `Float.ParseValue`
+with one.
 
 **What changed:** such a value serializes as its underlying value, with the
 same range checks, as `encoding/json` encodes it. Before, the default
 serialization returned `null` for it without an error, and the report mode
 reported the difference
 ([#248](https://github.com/gql-go/graphql/issues/248)). A value outside the
-32-bit range of `Int` is still `null`.
+32-bit range of `Int`, an infinity and NaN are still `null`. As a variable, or
+in `ParseValue`, such a value is accepted as its underlying value, where it
+was rejected as invalid.
 
 **How to adjust:** nothing, unless a client relied on `null` for those
 fields.

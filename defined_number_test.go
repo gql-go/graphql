@@ -41,6 +41,7 @@ func TestDefinedNumbers(t *testing.T) {
 		"singleBig": {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnSingle(2147483648), nil }},
 		"inf":       {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.Inf(1)), nil }},
 		"nan":       {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.NaN()), nil }},
+		"nanInt":    {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.NaN()), nil }},
 		"codes":     {Type: graphql.NewList(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []dnCode{1, 2}, nil }},
 		"ratio":     {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return ratio, nil }},
 		"ratioPtr":  {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return &ratio, nil }},
@@ -50,7 +51,7 @@ func TestDefinedNumbers(t *testing.T) {
 				return bound{Codes: []dnCode{3}, Counts: []dnCount{4}}, nil
 			}},
 	}
-	want := `{"data":{"bound":{"codes":[3],"counts":[4]},"code":7,"codeFloat":7,"codeNil":null,"codePtr":7,"codes":[1,2],"count":9,"inf":null,"nan":null,"ratio":0.5,"ratioPtr":0.5,"single":2147483520,"singleBig":null,"tooBig":null}}`
+	want := `{"data":{"bound":{"codes":[3],"counts":[4]},"code":7,"codeFloat":7,"codeNil":null,"codePtr":7,"codes":[1,2],"count":9,"inf":null,"nan":null,"nanInt":null,"ratio":0.5,"ratioPtr":0.5,"single":2147483520,"singleBig":null,"tooBig":null}}`
 	for _, mode := range []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport} {
 		var reports []graphql.SerializationError
 		schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -62,7 +63,7 @@ func TestDefinedNumbers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ code codePtr codeNil count tooBig single singleBig inf nan codes ratio ratioPtr codeFloat bound { codes counts } }`})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ code codePtr codeNil count tooBig single singleBig inf nan nanInt codes ratio ratioPtr codeFloat bound { codes counts } }`})
 		if out, _ := json.Marshal(result); string(out) != want {
 			t.Errorf("mode %d:\ngot  %s\nwant %s", mode, out, want)
 		}
@@ -73,8 +74,42 @@ func TestDefinedNumbers(t *testing.T) {
 			paths = append(paths, r.Path[0].(string))
 		}
 		slices.Sort(paths)
-		if mode == graphql.SerializationReport && !slices.Equal(paths, []string{"inf", "nan", "singleBig", "tooBig"}) {
+		if mode == graphql.SerializationReport && !slices.Equal(paths, []string{"inf", "nan", "nanInt", "singleBig", "tooBig"}) {
 			t.Errorf("reports %v", paths)
 		}
+	}
+}
+
+// Direct calls, as for variables given in Go, take defined numbers too, and
+// reject a NaN or an infinity.
+func TestDefinedNumbers_ParseValue(t *testing.T) {
+	nan := dnDouble(math.NaN())
+	for _, tt := range []struct {
+		scalar *graphql.Scalar
+		value  interface{}
+		want   interface{}
+	}{
+		{graphql.Int, dnCode(7), 7},
+		{graphql.Int, &nan, nil},
+		{graphql.Int, dnDouble(math.Inf(-1)), nil},
+		{graphql.Float, dnCount(3), 3.0},
+		{graphql.Float, nan, nil},
+	} {
+		if got := tt.scalar.ParseValue(tt.value); got != tt.want {
+			t.Errorf("%s.ParseValue(%v) = %v, want %v", tt.scalar.Name(), tt.value, got, tt.want)
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"n": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["n"], nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query($n: Int) { echo(n: $n) }`, VariableValues: map[string]interface{}{"n": dnCode(7)}})
+	if out, _ := json.Marshal(result); string(out) != `{"data":{"echo":7}}` {
+		t.Errorf("variable: %s", out)
 	}
 }
