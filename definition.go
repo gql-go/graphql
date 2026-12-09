@@ -358,6 +358,9 @@ type Object struct {
 	interfaces            []*Interface
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
+	// derivedErr is an error of ObjectOf, which building the fields and
+	// interfaces must not clear.
+	derivedErr error
 }
 
 // IsTypeOfParams Params for IsTypeOfFn()
@@ -458,6 +461,9 @@ func (gt *Object) Fields() FieldDefinitionMap {
 	}
 
 	gt.fields, gt.err = defineFieldMap(gt, configureFields)
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 	gt.initialisedFields = true
 	return gt.fields
 }
@@ -481,6 +487,9 @@ func (gt *Object) Interfaces() []*Interface {
 	}
 
 	gt.interfaces, gt.err = defineInterfaces(gt, configInterfaces)
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 	gt.initialisedInterfaces = true
 	return gt.interfaces
 }
@@ -1287,6 +1296,9 @@ type InputObject struct {
 	fields     InputObjectFieldMap
 	init       bool
 	err        error
+	// derivedErr is an error of InputOf, which building the fields must not
+	// clear.
+	derivedErr error
 }
 type InputObjectFieldConfig struct {
 	Type         Input       `json:"type"`
@@ -1410,11 +1422,17 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	}
 	fieldMap[fieldName] = fieldConfig
 	gt.fields = gt.defineFieldMap()
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
 }
 
 func (gt *InputObject) Fields() InputObjectFieldMap {
 	if !gt.init {
 		gt.fields = gt.defineFieldMap()
+		if gt.derivedErr != nil {
+			gt.err = gt.derivedErr
+		}
 	}
 	return gt.fields
 }

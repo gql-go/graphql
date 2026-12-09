@@ -61,6 +61,10 @@ type executionContext struct {
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
 
+	// callerContext is the context ExecutePlan waits on. Once it is done no
+	// resolver is called, since ExecutePlan has returned or is returning.
+	callerContext context.Context
+
 	// rawVariables are the variables as sent, which tell a variable that was
 	// not sent from one sent as null; specVarsValue is coerced from them on
 	// first use by specVariables.
@@ -512,6 +516,11 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 		for i := 0; i < sourceVal.NumField(); i++ {
 			valueField := sourceVal.Field(i)
 			typeField := sourceVal.Type().Field(i)
+			// An unexported field cannot be read; skip it, as encoding/json
+			// does, so that a later field can still match.
+			if !typeField.IsExported() {
+				continue
+			}
 			// try matching the field name first
 			if strings.EqualFold(typeField.Name, p.Info.FieldName) {
 				return valueField.Interface(), nil
@@ -525,7 +534,7 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 				}
 				return true
 			}
-			if checkTag("json") || checkTag("graphql") {
+			if gqlName(typeField) == p.Info.FieldName || checkTag("json") || checkTag("graphql") {
 				return valueField.Interface(), nil
 			} else {
 				continue
@@ -555,7 +564,9 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 
 	// Try accessing as map via reflection
 	if r := reflect.ValueOf(p.Source); r.Kind() == reflect.Map && r.Type().Key().Kind() == reflect.String {
-		val := r.MapIndex(reflect.ValueOf(p.Info.FieldName))
+		// Converted to the key type, so that a named string key such as
+		// map[Key]string is found too.
+		val := r.MapIndex(reflect.ValueOf(p.Info.FieldName).Convert(r.Type().Key()))
 		if val.IsValid() {
 			property := val.Interface()
 			if val.Type().Kind() == reflect.Func {

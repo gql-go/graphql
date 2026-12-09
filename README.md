@@ -46,13 +46,25 @@ reference for behaviour. Where the library differs from the specification today,
 that is a bug or a roadmap item, not a design choice.
 
 **Backward compatibility.** Code written against `graphql-go/graphql` `v0.8.1`
-must keep compiling and behaving the same way:
+keeps compiling, and keeps behaving the same way wherever its behaviour was
+correct:
 
-- changes are additive: new fields on config structs, new functions next to the
-  existing ones;
-- a change in behaviour is opt-in, enabled through configuration;
-- the upstream test suite keeps passing unmodified, and CI rejects the removal of
-  an exported symbol.
+- the API only grows: new fields on config structs, new functions next to the
+  existing ones, and CI rejects the removal or change of an exported symbol;
+- bugs inherited from upstream, such as panics, races, results that change
+  between runs and behaviour that departs from the specification, are fixed in
+  the default behaviour;
+- a change to behaviour that is valid today is opt-in, enabled through
+  configuration;
+- every behaviour change is listed by release, with how to adjust the code, in
+  [Upgrading between releases](https://gql-go.github.io/graphql/docs/upgrading/);
+- each release is first published as a release candidate, such as
+  `v0.15.0-rc.1`, that you can try on your code before the release, as
+  described in
+  [Release candidates](https://gql-go.github.io/graphql/docs/upgrading/#release-candidates).
+
+[Why some behaviour changes](https://gql-go.github.io/graphql/docs/migrating/#why-some-behaviour-changes)
+explains where the line is drawn and why.
 
 ## Getting started
 
@@ -223,6 +235,9 @@ fixed in the next release.
 - [ ] A resolver that returns a value and an error yields `null` for the field,
       as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - [ ] A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))
+- [ ] A cancelled mutation returns the fields that ran, instead of `null`. ([#239](https://github.com/gql-go/graphql/issues/239))
+- [ ] An option to skip a field's resolver when an extension's
+      `ResolveFieldDidStart` fails. ([#182](https://github.com/gql-go/graphql/issues/182))
 
 ### 2. Building blocks
 
@@ -287,6 +302,10 @@ Divergences from the specification:
       location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - [ ] Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 - [ ] Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
+- [ ] Decide which opt-in behaviours, such as the specification's coercion of
+      `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
+- [x] `NewSchema` rejects input objects that reference themselves through
+      non-null fields only. ([#242](https://github.com/gql-go/graphql/issues/242))
 
 - [ ] A conformance suite ported from the `graphql-js` tests, to measure and
       protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
@@ -311,14 +330,19 @@ Divergences from the specification:
       enums bound to a Go type. ([#37](https://github.com/gql-go/graphql/issues/37))
 - [ ] Built-in `JSON` and `Int64` scalars, and a companion package with common
       ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
-- [ ] Optional package to derive object and input types from Go structs and
-      their tags. ([#39](https://github.com/gql-go/graphql/issues/39))
+- [x] Derive object types, input types and arguments from Go structs and their
+      tags, in the `graphql` package. ([#39](https://github.com/gql-go/graphql/issues/39))
+- [x] Create, update and patch inputs derived from one struct, with the fields
+      each operation gave. ([#251](https://github.com/gql-go/graphql/issues/251))
 - [x] An option for the default resolver to find fields promoted from embedded
       structs. ([#68](https://github.com/gql-go/graphql/issues/68))
 - [ ] An option to serialize values that implement `encoding.TextMarshaler`
       through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
 - [ ] Any value as the root in `Do`, not only a map. ([#70](https://github.com/gql-go/graphql/issues/70))
 - [ ] Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
+- [ ] A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
+- [ ] Text decoded into the value of a database null type whose `Scan` rejects
+      it, as for a date literal. ([#263](https://github.com/gql-go/graphql/issues/263))
 
 ### 7. Ecosystem
 
@@ -333,6 +357,8 @@ Divergences from the specification:
 - [ ] `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
 - [ ] A current GraphiQL with a request header editor, in `gql-go/handler`. ([handler#13](https://github.com/gql-go/handler/issues/13))
 - [ ] File uploads with multipart requests, in `gql-go/handler`. ([handler#15](https://github.com/gql-go/handler/issues/15))
+- [ ] The raw body of form-urlencoded requests available to `RootObjectFn`, in
+      `gql-go/handler`. ([handler#31](https://github.com/gql-go/handler/issues/31))
 
 ### 8. Documentation
 
@@ -340,6 +366,8 @@ Divergences from the specification:
       every part of the library, including serving it over HTTP. ([#93](https://github.com/gql-go/graphql/issues/93))
 - [ ] Doc comments for every exported symbol, and Go examples instead of the
       JavaScript ones in `definition.go`. ([#46](https://github.com/gql-go/graphql/issues/46), [#45](https://github.com/gql-go/graphql/issues/45))
+- [ ] Examples of using the library with third-party packages, such as an HTTP
+      framework or a storage library, without depending on them. ([#256](https://github.com/gql-go/graphql/issues/256))
 
 ## Contributing
 

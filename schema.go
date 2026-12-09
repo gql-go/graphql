@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -27,11 +28,6 @@ type SchemaConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata
-
-	// FieldContext selects whether the context returned by an extension's
-	// ResolveFieldDidStart is kept for the fields resolved after it or
-	// applies to that field only. The default keeps it.
-	FieldContext FieldContextMode
 
 	// DefaultResolver configures how fields without a Resolve function are
 	// resolved. The default is DefaultResolveFn as it is.
@@ -81,7 +77,6 @@ type schemaOptions struct {
 	serialization *SerializationConfig
 	coercion      *CoercionConfig
 	metadata      Metadata
-	fieldContext  FieldContextMode
 	// defaultResolver is a pointer because the config holds a function, which
 	// would make schemaOptions incomparable.
 	defaultResolver *DefaultResolverConfig
@@ -99,10 +94,6 @@ func (gq *Schema) coercionConfig() *CoercionConfig {
 		return nil
 	}
 	return gq.options.coercion
-}
-
-func (gq *Schema) fieldContextScoped() bool {
-	return gq.options != nil && gq.options.fieldContext == FieldContextScoped
 }
 
 // Metadata returns the metadata given in SchemaConfig.
@@ -173,6 +164,15 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			return schema, err
 		}
 	}
+	// The types of directive arguments belong to the schema too, as in
+	// graphql-js, so that variables of those types validate.
+	for _, dir := range schema.directives {
+		for _, arg := range dir.Args {
+			if typeMap, err = typeMapReducer(&schema, typeMap, arg.Type, nil); err != nil {
+				return schema, err
+			}
+		}
+	}
 
 	schema.typeMap = typeMap
 
@@ -190,6 +190,10 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			}
 		}
 	}
+	// No value can fill an input object that requires itself.
+	if err := assertNoInputCycles(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap))); err != nil {
+		return schema, err
+	}
 	schema.possibleTypes = &possibleTypeIndex{}
 	schema.possibleTypes.store(buildPossibleTypeMap(&schema))
 
@@ -197,7 +201,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata, fieldContext: config.FieldContext}
+	options := schemaOptions{metadata: config.Metadata}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
@@ -342,6 +346,9 @@ func (gq *Schema) AppendType(objectType Type) error {
 	// rejected, so that the schema is left as it was.
 	var added []string
 	_, err := typeMapReducer(gq, gq.typeMap, objectType, &added)
+	if err == nil {
+		err = assertNoInputCycles(gq.typeMap, slices.Clone(added))
+	}
 	if err == nil {
 		//Now Add interface implementation..
 		err = gq.AddImplementation()

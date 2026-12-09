@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, for example v0.10.0"
+        description: "Version to release, for example v0.10.0, or v0.10.0-rc.1 for a release candidate"
         required: true
 
 permissions:
@@ -37,22 +37,67 @@ jobs:
       - name: Validate version
         run: |
           fail() { echo "::error::$1"; exit 1; }
-          [[ "$VERSION" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "Version must look like v0.MINOR.PATCH."
+          [[ "$VERSION" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] ||
+            fail "Version must look like v0.MINOR.PATCH, or v0.MINOR.PATCH-rc.N for a release candidate."
+          # A release candidate, vX.Y.Z-rc.N, goes through the checks of the
+          # release vX.Y.Z it is a candidate for.
+          base="${VERSION%%-rc.*}"
           # Releases come from master; release-X.Y branches ship patches of an
           # older line, compared with the latest tag of that line.
-          line="${VERSION%.*}"
+          line="${base%.*}"
           case "$GITHUB_REF" in
             refs/heads/master) pattern='v*' ;;
             "refs/heads/release-${line#v}")
-              [ "${VERSION##*.}" != 0 ] || fail "A release branch only ships patch releases."
+              [ "${base##*.}" != 0 ] || fail "A release branch only ships patch releases."
               pattern="$line.*" ;;
             *) fail "Run the release from master, or from release-X.Y for a patch of version X.Y." ;;
           esac
           git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null && fail "Tag $VERSION already exists."
+          git rev-parse -q --verify "refs/tags/$base" >/dev/null && fail "$base is already released."
+          # The latest release, without candidates.
           latest=$(git tag -l "$pattern" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
-          [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)" = "$VERSION" ] ||
-            fail "$VERSION is not greater than the latest tag $latest."
+          [ "$(printf '%s\n%s\n' "$latest" "$base" | sort -V | tail -1)" = "$base" ] ||
+            fail "$base is not greater than the latest tag $latest."
+          if [ "$VERSION" != "$base" ]; then
+            # Candidates are numbered in sequence: -rc.1, then the next one.
+            last=$(git tag -l "$base-rc.*" | sed 's/.*-rc\.//' | sort -n | tail -1)
+            next=$(( ${last:-0} + 1 ))
+            [ "${VERSION##*-rc.}" = "$next" ] || fail "The next candidate of $base is $base-rc.$next."
+          fi
           echo "LATEST=$latest" >>"$GITHUB_ENV"
+          echo "BASE=$base" >>"$GITHUB_ENV"
+
+      - name: Check the Upgrading guide
+        run: |
+          # Behaviour changes on the "Next release" page must move to the page
+          # of the version being released, so that none ships undocumented. A
+          # section for another unreleased version means the guide was
+          # prepared for a different version than this one.
+          guide=docs/content/docs/upgrading
+          # A release candidate is checked as its release: the guide is ready
+          # for it before anyone tests it.
+          if grep -q '^## ' "$guide/next.md"; then
+            echo "::error::The \"Next release\" page of the Upgrading guide lists behaviour changes. Move them to the section for $BASE in a pull request, then release."
+            exit 1
+          fi
+          # The release notes look for the section in the page of its minor
+          # version, so a section anywhere else would be reported as none.
+          misplaced=$(grep -lx "## $BASE" "$guide"/v*.md | grep -vx "$guide/${BASE%.*}.md" || true)
+          if [ -n "$misplaced" ]; then
+            echo "::error::The section for $BASE is in $misplaced; move it to $guide/${BASE%.*}.md."
+            exit 1
+          fi
+          # A release-X.Y branch only checks its own line: sections of newer
+          # lines in its guide belong to releases made from master.
+          pages="$guide/v*.md"
+          [ "$GITHUB_REF" = refs/heads/master ] || pages="$guide/${BASE%.*}.md"
+          for prepared in $(cat $pages 2>/dev/null | sed -n 's/^## \(v[0-9]*\.[0-9]*\.[0-9]*\)$/\1/p'); do
+            [ "$prepared" = "$BASE" ] || [ "$prepared" = "$LATEST" ] && continue
+            if [ "$(printf '%s\n%s\n' "$LATEST" "$prepared" | sort -V | tail -1)" = "$prepared" ]; then
+              echo "::error::The Upgrading guide has a section for $prepared, which is not released yet. Release $prepared, or move its entries to $VERSION."
+              exit 1
+            fi
+          done
 
       - name: Test
         run: |
@@ -72,8 +117,8 @@ jobs:
             echo "::error::Incompatible changes or errors since $LATEST."; exit 1
           fi
           if grep -q '^## compatible changes' "$RUNNER_TEMP/gorelease.txt" &&
-             [ "${VERSION%.*}" = "${LATEST%.*}" ]; then
-            echo "::error::New exported API since $LATEST requires a minor release, not $VERSION."; exit 1
+             [ "${BASE%.*}" = "${LATEST%.*}" ]; then
+            echo "::error::New exported API since $LATEST requires a minor release, not $BASE."; exit 1
           fi
 
       - name: Tag
@@ -90,6 +135,12 @@ jobs:
     needs: tag
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version }}
+          sparse-checkout: docs/content/docs/upgrading
+          sparse-checkout-cone-mode: false
+
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,11 +148,32 @@ jobs:
           if gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $VERSION already exists."
           else
-            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$VERSION"
+            # Points to the version's section of the Upgrading guide, or says
+            # there is none; the generated notes follow. A release candidate
+            # points to the section of its release, and is a pre-release.
+            base="${VERSION%%-rc.*}"
+            prerelease=()
+            [ "$VERSION" = "$base" ] || prerelease=(--prerelease)
+            page="${base%.*}"
+            if grep -qsx "## $base" "docs/content/docs/upgrading/$page.md"; then
+              anchor=$(echo "$base" | tr -d '.')
+              # The site is published from master; a patch released from a
+              # release-X.Y branch links to the guide at its tag instead.
+              if [ "$GITHUB_REF" = refs/heads/master ]; then
+                url="https://gql-go.github.io/graphql/docs/upgrading/$page/#$anchor"
+              else
+                url="https://github.com/$GITHUB_REPOSITORY/blob/$VERSION/docs/content/docs/upgrading/$page.md#$anchor"
+              fi
+              notes="**Behaviour changes:** see [Upgrading to $base]($url) for who is affected and how to adjust."
+            else
+              notes="**Behaviour changes:** none; code that works with the previous release works the same way."
+            fi
+            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" --title "$VERSION" "${prerelease[@]}"
           fi
 
       - name: Remind to announce a minor release
-        if: endsWith(inputs.version, '.0')
+        # A release candidate is not announced.
+        if: endsWith(inputs.version, '.0') && !contains(inputs.version, '-rc.')
         run: |
           title="$GITHUB_REPOSITORY $VERSION released"
           body="Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$VERSION"

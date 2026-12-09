@@ -1,8 +1,10 @@
 package graphql
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -144,9 +146,52 @@ func coerceInt(value interface{}) interface{} {
 		return coerceInt(*value)
 	}
 
+	if number, ok := definedNumber(value); ok {
+		if !finite(number) {
+			return nil
+		}
+		if f, isFloat32 := number.(float32); isFloat32 {
+			// The float32 bounds round MaxInt32 up; float64 holds every float32.
+			number = float64(f)
+		}
+		return coerceInt(number)
+	}
 	// If the value cannot be transformed into an int, return nil instead of '0'
 	// to denote 'no integer found'
 	return nil
+}
+
+// finite reports whether a number is not an infinity or NaN, which neither
+// JSON nor an Int can hold.
+func finite(number interface{}) bool {
+	f := reflect.ValueOf(number)
+	return !f.CanFloat() || !math.IsInf(f.Float(), 0) && !math.IsNaN(f.Float())
+}
+
+// definedNumber converts a value of a defined type whose underlying type is
+// an integer or float type, such as type Code int, or a pointer to one, to
+// that underlying type, so that it serializes as the underlying value does.
+// A type with a Value method says what it stands for, which may be null, so
+// it is not converted.
+func definedNumber(value interface{}) (interface{}, bool) {
+	if _, isValuer := value.(driver.Valuer); isValuer {
+		return nil, false
+	}
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		// A pointer has the Value method of its element too, checked above.
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		underlying := predeclaredTypes[v.Kind()]
+		if v.Type() != underlying {
+			return v.Convert(underlying).Interface(), true
+		}
+	}
+	return nil, false
 }
 
 // Int is the GraphQL Integer type definition.
@@ -276,6 +321,12 @@ func coerceFloat(value interface{}) interface{} {
 		return coerceFloat(*value)
 	}
 
+	if number, ok := definedNumber(value); ok {
+		if !finite(number) {
+			return nil
+		}
+		return coerceFloat(number)
+	}
 	// If the value cannot be transformed into an float, return nil instead of '0.0'
 	// to denote 'no float found'
 	return nil

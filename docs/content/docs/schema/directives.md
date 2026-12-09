@@ -76,6 +76,11 @@ Expected type "Int", found "5".
 Introspection lists the directive with its locations and arguments, so tools
 such as GraphiQL offer it.
 
+The types of the directive's arguments are part of the schema, even when no
+field uses them, so a variable can pass the argument:
+`query ($n: Int!) { title @truncate(length: $n) }` (`v0.15.0`; before, such a
+type had to be listed in `SchemaConfig.Types`).
+
 The `DirectiveLocation` constants also include schema locations, such as
 `DirectiveLocationFieldDefinition`. A schema built in Go code has no syntax to
 attach a directive to a type or field, so these locations only declare the
@@ -137,13 +142,6 @@ roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
 
 ## Current limitations
 
-- **Types used only by a directive.** The schema does not collect the types of
-  directive arguments, so a type that no field or argument uses is unknown, and a
-  variable of that type fails with `Unknown type "Int".`
-  ([#105](https://github.com/gql-go/graphql/issues/105)). Literals still work.
-  Until it is fixed, list such types in `SchemaConfig.Types`, for example
-  `Types: []graphql.Type{graphql.Int}`. The example does not need this, because
-  `Book.pages` already uses `Int`.
 - **Repeated directives.** A directive can be used twice in the same place, and
   the resolver sees both, although the specification allows that only for
   directives declared repeatable

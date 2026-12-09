@@ -53,7 +53,7 @@ func (e *trailExtension) HasResult() bool                       { return false }
 func (e *trailExtension) GetResult(context.Context) interface{} { return nil }
 
 // fieldContextSchema records the trail that resolvers and ResolveType see.
-func fieldContextSchema(t *testing.T, mode graphql.FieldContextMode, ext graphql.Extension, resolved map[string]string) graphql.Schema {
+func fieldContextSchema(t *testing.T, ext graphql.Extension, resolved map[string]string) graphql.Schema {
 	t.Helper()
 	record := func(p graphql.ResolveParams) {
 		resolved[pathKey(&p.Info)] = trailOf(p.Context)
@@ -85,9 +85,8 @@ func fieldContextSchema(t *testing.T, mode graphql.FieldContextMode, ext graphql
 		return struct{}{}, nil
 	}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Types:        []graphql.Type{dog},
-		Extensions:   []graphql.Extension{ext},
-		FieldContext: mode,
+		Types:      []graphql.Type{dog},
+		Extensions: []graphql.Extension{ext},
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
 			Fields: graphql.Fields{
@@ -112,10 +111,10 @@ func fieldContextSchema(t *testing.T, mode graphql.FieldContextMode, ext graphql
 	return schema
 }
 
-func TestFieldContextScoped(t *testing.T) {
+func TestResolveFieldDidStartContextIsScopedToItsField(t *testing.T) {
 	ext := &trailExtension{seen: map[string]string{}}
 	resolved := map[string]string{}
-	schema := fieldContextSchema(t, graphql.FieldContextScoped, ext, resolved)
+	schema := fieldContextSchema(t, ext, resolved)
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
 		RequestString: `{ a o { x y } t { x } fail p { name } z }`,
@@ -137,22 +136,5 @@ func TestFieldContextScoped(t *testing.T) {
 	}
 	if !reflect.DeepEqual(resolved, wantResolved) {
 		t.Errorf("resolvers saw %v, want %v", resolved, wantResolved)
-	}
-}
-
-func TestFieldContextShared_IsTheDefault(t *testing.T) {
-	ext := &trailExtension{seen: map[string]string{}}
-	resolved := map[string]string{}
-	schema := fieldContextSchema(t, graphql.FieldContextShared, ext, resolved)
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a o { x } z }`})
-	if len(result.Errors) != 0 {
-		t.Fatalf("unexpected errors %v", result.Errors)
-	}
-	wantSeen := map[string]string{"a": "", "o": "/a", "o.x": "/a/o", "z": "/a/o/x"}
-	if !reflect.DeepEqual(ext.seen, wantSeen) {
-		t.Errorf("ResolveFieldDidStart saw %v, want %v", ext.seen, wantSeen)
-	}
-	if got := resolved["z"]; got != "/a/o/x/z" {
-		t.Errorf("resolver of z saw %q, want %q", got, "/a/o/x/z")
 	}
 }

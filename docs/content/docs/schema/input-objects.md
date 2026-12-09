@@ -7,7 +7,9 @@ weight: 4
 An input object groups several values into one argument, such as the data of a
 new book passed to a mutation. Its fields can be scalars, enums, lists and other
 input objects, but not object types. This page adds an `addBook` mutation to the
-catalogue; the [complete program](#complete-program) is at the end.
+catalogue; the [complete program](#complete-program) is at the end. An input
+object can also be derived from a Go struct; see
+[Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
 
 ## Defining an input object
 
@@ -44,6 +46,10 @@ It is used as the type of an argument, usually non-null:
 
 Input objects that refer to each other take their fields as a
 `graphql.InputObjectConfigFieldMapThunk`, as objects do with `FieldsThunk`.
+A nullable field or a list must break the chain: an input object that
+references itself through non-null fields only, as `next: NodeInput!` in
+`NodeInput`, could never be filled, and `NewSchema` rejects it (`v0.15.0`).
+`next: NodeInput` and `next: [NodeInput!]!` are valid.
 
 Use input types only where the specification allows them: scalars, enums and
 input objects (and lists and non-null of those) for arguments and input fields,

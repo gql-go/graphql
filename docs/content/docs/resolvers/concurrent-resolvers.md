@@ -114,13 +114,13 @@ here, and guard any state that several goroutines share.
 An error returned by the function, or a panic inside it, is a field error with
 the field's path, like one returned by the resolver itself.
 
-Two shapes are not supported:
+A function of any other type is an error: ``Error resolving func. Expected
+`func() (interface{}, error)` signature``.
 
-- A function of any other type is an error: ``Error resolving func. Expected
-  `func() (interface{}, error)` signature``.
-- A function that returns another function leaves that function in
-  `Result.Data`, which then fails to encode as JSON
-  ([#137](https://github.com/gql-go/graphql/issues/137)). Return the value.
+The function can itself return a function of that type, as a resolver that
+wraps a concurrent one does: the executor calls each in turn until it gets a
+value (`v0.15.0`; before, the inner function was left in `Result.Data`, which
+then failed to encode as JSON).
 
 ## Mutations
 

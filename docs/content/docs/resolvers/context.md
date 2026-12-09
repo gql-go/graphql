@@ -111,12 +111,20 @@ Fields that had already resolved are discarded. A few details:
   their time, and an invalid document returns its syntax or validation error
   instead of the context's.
 - If execution completes at the moment the context is done, the result can be
-  returned instead of the error.
-- Execution itself is not stopped: resolvers that are running continue, and
-  fields not yet resolved can still be resolved after `graphql.Do` has
-  returned, even when the context was done before the call
-  ([#135](https://github.com/gql-go/graphql/issues/135)). For a mutation, its
-  side effects can happen while the client receives an error.
+  returned instead of the error. Skipped fields then fail with the context's
+  error, with the usual propagation of `null`: a skipped nullable field is
+  `null` next to the fields that ran, while a skipped non-null field makes its
+  nearest nullable parent `null`, or `data` itself at the root, and then not
+  every skipped field has an error of its own. Neither shape is a record of
+  which side effects of a mutation happened.
+- Execution checks the context before it calls each resolver, and stops
+  calling resolvers once it is done: a request whose context was done before
+  the call runs none, and fields not yet resolved are not resolved (`v0.15.0`;
+  before, they still ran after `graphql.Do` had returned). A context that ends
+  between that check and the call still lets that one resolver start.
+  Resolvers that are running when the context ends continue until they return, as do the functions that concurrent resolvers already returned,
+  and for a mutation the side effects of the fields that ran can happen while
+  the client receives an error.
 
 So a resolver that does slow work should watch the context itself, and pass it
 on to the calls it makes, such as database queries and HTTP requests:

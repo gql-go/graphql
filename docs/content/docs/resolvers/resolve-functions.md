@@ -73,12 +73,20 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 
 `ArgsAs` fills a struct from `p.Args`:
 
-- A field takes the argument named by its `graphql` tag, else by its `json`
-  tag, else the one that matches its name without regard to case, which are the
-  names the default resolver reads, so one struct can serve as input and as
-  output. A tag of `-` skips the field, and the fields of embedded structs
-  count as fields of the struct. A field without a tag whose name matches more
-  than one argument, such as `id` and `ID`, is an error; give it a tag.
+- A field takes the argument named by the `name:` option of its `gql` tag
+  (`v0.15.0`), else by its `graphql` tag, else by its `json` tag, else the one
+  that matches its name without regard to case, which are the names the
+  default resolver reads, so one struct can serve as input and as output. A
+  tag of `-` skips the field, as do the `gql` options `-` and `noinput`, and
+  the `gql` option `nooutput` keeps a field tagged `json:"-"`, as for
+  [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
+  A `gql` tag in another format is ignored. The fields of embedded structs
+  count as fields of the struct, selected as for derived input objects
+  (`v0.15.0`): a field hides those with its Go name deeper down, even when
+  its tags leave it out, and two with one Go name at the same depth hide each
+  other. Two fields for one argument, such as `A` tagged `graphql:"x"` and `B`
+  tagged `json:"x"`, or a field without a tag whose name matches more than one
+  argument, such as `id` and `ID`, are an error; give them distinct names.
 - An input object decodes into a nested struct, and a list into a slice.
 - A value is converted to the field's type when it fits: an `Int` argument
   fills an `int64` or a `uint8`, a `String` or an enum value fills a named
@@ -88,7 +96,12 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 - A value that fits neither way is decoded through a method of the field's
   type (`v0.15.0`): `Scan` of a `sql.Scanner`, as for `sql.NullString` or a
   soft-delete timestamp, and then, for a string, `UnmarshalText` of an
-  `encoding.TextUnmarshaler`, as for a UUID or a `time.Time`. An error or a
+  `encoding.TextUnmarshaler`, as for a UUID or a `time.Time`. `Scan` receives
+  a database value, converted as `database/sql` converts query arguments: an
+  enum value of a named string type as a `string`, an `int` as an `int64`, a
+  `driver.Valuer` through `Value`. When `Scan` rejects that value, it gets
+  the value as the scalar parsed it, such as the enum's Go value, and a value
+  that cannot be converted is passed as it is. An error or a
   panic of the method is a decode error that names the argument, such as
   `graphql: cannot decode argument "count": string into sql.NullInt64: ...`.
   `json.Unmarshaler` is not used. For a custom scalar, the value is what its
@@ -100,6 +113,9 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   pointer when `nil` should mean "no value", or `graphql.Optional[T]` to tell
   `null` from omitted, as in
   [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
+  For a partial update, `graphql.ArgsAsGiven` (`v0.15.0`) also returns the
+  fields the arguments gave, as described in
+  [Fields a patch gave]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
 
 `SourceAs` returns `p.Source` as the type asked for, and an error instead of a
 panic when it is something else, `nil` or a nil pointer. It accepts a `*Book`
