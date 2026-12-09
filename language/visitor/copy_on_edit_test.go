@@ -1,6 +1,7 @@
 package visitor_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -97,5 +98,81 @@ func TestVisit_DefaultEditsInPlace(t *testing.T) {
 	visitor.Visit(doc, opts, nil)
 	if got, want := printed(t, doc), "{\n  a\n  renamed\n  c\n}\n"; got != want {
 		t.Errorf("the given document = %q, want the edit applied, %q", got, want)
+	}
+}
+
+func TestVisit_NilOptions(t *testing.T) {
+	if result := visitor.Visit(parseDoc(t, `{ a }`), nil, nil); result != nil {
+		t.Errorf("result = %v, want nil", result)
+	}
+}
+
+// A break drops the pending edits; with CopyOnEdit the given tree, which
+// they did not reach, is the result.
+func TestVisit_CopyOnEditBreakReturnsTheRoot(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		doc := parseDoc(t, `{ a b c }`)
+		opts := &visitor.VisitorOptions{CopyOnEdit: true, KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {
+				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+					if p.Node.(*ast.Field).Name.Value == "b" {
+						return visitor.ActionBreak, nil
+					}
+					return visitor.ActionNoChange, nil
+				},
+				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					if p.Node.(*ast.Field).Name.Value == "a" {
+						if remove {
+							return visitor.ActionUpdate, nil
+						}
+						return visitor.ActionUpdate, renamedField()
+					}
+					return visitor.ActionNoChange, nil
+				},
+			},
+		}}
+		result := visitor.Visit(doc, opts, nil)
+		if result != doc {
+			t.Errorf("remove=%v: result = %v, want the given document", remove, result)
+		}
+		if got := printed(t, doc); got != "{\n  a\n  b\n  c\n}\n" {
+			t.Errorf("remove=%v: the given document changed to %q", remove, got)
+		}
+	}
+}
+
+// A visitor that skips a node in VisitInParallel resumes after it, also when
+// another visitor edits inside it and CopyOnEdit copies the node.
+func TestVisitInParallel_SkipWithCopyOnEdit(t *testing.T) {
+	for _, copyOnEdit := range []bool{false, true} {
+		var entered []string
+		skipper := &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				name := p.Node.(*ast.Field).Name.Value
+				entered = append(entered, name)
+				if name == "a" {
+					return visitor.ActionSkip, nil
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		}}
+		renamer := &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Name: {Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if p.Node.(*ast.Name).Value == "x" {
+					return visitor.ActionUpdate, ast.NewName(&ast.Name{Value: "y"})
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		}}
+		opts := visitor.VisitInParallel(skipper, renamer)
+		opts.CopyOnEdit = copyOnEdit
+		doc := parseDoc(t, `{ a { x } b c }`)
+		result := visitor.Visit(doc, opts, nil)
+		if want := []string{"a", "b", "c"}; strings.Join(entered, ",") != strings.Join(want, ",") {
+			t.Errorf("copyOnEdit=%v: the skipping visitor entered %v, want %v", copyOnEdit, entered, want)
+		}
+		if got, want := printed(t, result), "{\n  a {\n    y\n  }\n  b\n  c\n}\n"; got != want {
+			t.Errorf("copyOnEdit=%v: result = %q, want %q", copyOnEdit, got, want)
+		}
 	}
 }

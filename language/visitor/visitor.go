@@ -187,7 +187,8 @@ type VisitorOptions struct {
 	// CopyOnEdit leaves the AST given to Visit unchanged: an edit applies to
 	// copies of the nodes from the edited one up to the root, and Visit
 	// returns the new root, or root itself when no visit function returned
-	// ActionUpdate. By default edits are applied to the given nodes and Visit
+	// ActionUpdate or when one returned ActionBreak, which drops the pending
+	// edits. By default edits are applied to the given nodes, and Visit
 	// returns nil when there are none.
 	CopyOnEdit bool
 }
@@ -197,6 +198,8 @@ func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{
 	if visitorKeys == nil {
 		visitorKeys = QueryDocumentKeys
 	}
+	copyOnEdit := visitorOpts != nil && visitorOpts.CopyOnEdit
+	broke := false
 
 	var (
 		result         interface{}
@@ -244,7 +247,7 @@ Loop:
 
 			if isEdited {
 				prevInSlice = inSlice
-				if visitorOpts.CopyOnEdit && !inSlice {
+				if copyOnEdit && !inSlice {
 					node = shallowCopy(node)
 				}
 				editOffset := 0
@@ -365,6 +368,7 @@ Loop:
 				var action string
 				switch action, result = visitFn(p); action {
 				case ActionBreak:
+					broke = true
 					break Loop
 				case ActionSkip:
 					if !isLeaving {
@@ -442,10 +446,13 @@ Loop:
 			break Loop
 		}
 	}
+	if copyOnEdit && (broke || len(edits) == 0) {
+		// The edits pending at a break never reach the root, so the given
+		// tree, which they did not change, is the result.
+		return root
+	}
 	if len(edits) != 0 {
 		result = edits[len(edits)-1].Value
-	} else if visitorOpts.CopyOnEdit {
-		result = root
 	}
 	return result
 }
@@ -709,7 +716,10 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 					if fn != nil {
 						action, result := fn(p)
 						if action == ActionSkip {
-							skipping[i] = node
+							// By depth, not by node: the node left can be a
+							// copy of the one entered, with CopyOnEdit. Leave
+							// sees the path without the node's own key.
+							skipping[i] = len(p.Path)
 						} else if action == ActionBreak {
 							skipping[i] = ActionBreak
 						} else if action == ActionUpdate {
@@ -736,7 +746,7 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 							}
 						}
 					}
-				} else if skippedNode == p.Node {
+				} else if depth, isDepth := skippedNode.(int); isDepth && (depth == len(p.Path)+1 || depth == 0 && len(p.Path) == 0) {
 					delete(skipping, i)
 				}
 			}

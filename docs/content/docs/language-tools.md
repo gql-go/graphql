@@ -132,8 +132,8 @@ tree itself when no function returned `ActionUpdate`, as `visit` does in
 `graphql-js`. Without it, `Visit` applies the updates to the tree it is given
 too, and returns `nil` when there are none; a document shared with a cache or
 other requests then changes with it. After `ActionBreak`, updates still pending
-at that point are not applied. This helper adds `__typename` where it is
-missing:
+at that point are not applied; with `CopyOnEdit`, `Visit` then returns the tree
+it was given. This helper adds `__typename` where it is missing:
 
 ```go
 // withTypename returns a copy of doc with __typename in every selection set
