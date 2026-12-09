@@ -523,7 +523,35 @@ func coerceBool(value interface{}) interface{} {
 		}
 		return coerceBool(*value)
 	}
+	if b, ok, isNil := definedBool(value); ok {
+		if isNil {
+			return nil
+		}
+		return b
+	}
 	return false
+}
+
+// definedBool converts a value of a defined type whose underlying type is
+// bool, such as type Flag bool, or a pointer to one, to bool, so that it
+// serializes as the underlying value does. isNil reports a nil pointer to
+// such a type, which serializes as null, as a nil *bool does. A type with a
+// Value method says what it stands for, so it is not converted.
+func definedBool(value interface{}) (b bool, ok bool, isNil bool) {
+	if _, isValuer := value.(driver.Valuer); isValuer {
+		return false, false, false
+	}
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && v.Type().Elem().Kind() == reflect.Bool {
+		if v.IsNil() {
+			return false, true, true
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Bool {
+		return false, false, false
+	}
+	return v.Bool(), true, false
 }
 
 // Boolean is the GraphQL boolean type definition
