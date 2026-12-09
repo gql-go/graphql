@@ -776,7 +776,9 @@ func parseGQLTag(tag string) (gqlTag, error) {
 		case part == "":
 		case hasValue && key == "name":
 			options.name = strings.TrimSpace(value)
-			// GraphQL names have no ! or ?, so a final one is the suffix.
+			// The last name: wins with its suffix. GraphQL names have no ! or
+			// ?, so a final one is the suffix.
+			nameSuffix = ""
 			if trimmed, ok := strings.CutSuffix(options.name, "!"); ok {
 				options.name, nameSuffix = trimmed, "!"
 			} else if trimmed, ok := strings.CutSuffix(options.name, "?"); ok {

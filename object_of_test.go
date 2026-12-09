@@ -1112,6 +1112,7 @@ type ofSuffix struct {
 	Beta  int     `gql:"name:beta?"`
 	Gamma *string `gql:"description:Is it set?"`
 	Delta string  `gql:"deprecated:Gone!;?"`
+	Eps   *string `gql:"name:first!;name:eps"`
 }
 
 // A ! or ? at the end of a name sets the nullability; at the end of a
@@ -1119,7 +1120,7 @@ type ofSuffix struct {
 func TestObjectOf_NullabilitySuffix(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	fields := ofFields(t, graphql.ObjectOf[ofSuffix](reg, graphql.ObjectOfConfig{}))
-	for name, want := range map[string]string{"alpha": "String!", "beta": "Int", "gamma": "String", "delta": "String"} {
+	for name, want := range map[string]string{"alpha": "String!", "beta": "Int", "gamma": "String", "delta": "String", "eps": "String"} {
 		if got := fields[name]; got == nil || got.Type.String() != want {
 			t.Errorf("%s: got %v, want %s", name, got, want)
 		}
