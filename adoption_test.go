@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -519,7 +520,18 @@ func (n scAddrNull) Value() (driver.Value, error) { return `{"city":"x"}`, nil }
 
 func (n *scAddrNull) Scan(interface{}) error { return nil }
 
+// scListNull is a database null type of a list, whose Value encodes it.
+type scListNull struct {
+	V     []string
+	Valid bool
+}
+
+func (n scListNull) Value() (driver.Value, error) { return `["a","b"]`, nil }
+
+func (n *scListNull) Scan(interface{}) error { return nil }
+
 type scNullStatuses struct {
+	List     scListNull
 	OptStr   scOptString
 	Addr     scAddrNull
 	Opt      scOptNull
@@ -592,6 +604,10 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	}
 	if got := statuses["triple"].Type.String(); got != "scTriple!" {
 		t.Errorf("triple is %s", got)
+	}
+	if got, err := statuses["list"].Resolve(graphql.ResolveParams{Source: scNullStatuses{List: scListNull{V: []string{"a", "b"}, Valid: true}}}); err != nil ||
+		!reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("list: got %#v, %v", got, err)
 	}
 	for name, want := range map[string]interface{}{"optStr": "redacted", "addr": scAddr{City: "Lisbon"}, "opt": scInactive, "nested": scActive, "ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
 		if got, err := statuses[name].Resolve(graphql.ResolveParams{Source: source}); err != nil || got != want {
@@ -704,7 +720,39 @@ func (n *nsStrictStatus) Scan(value interface{}) error {
 	return nil
 }
 
-type nsStrictArgs struct{ S nsStrictStatus }
+// nsNamedStatus is a database null type of an enum whose Scan accepts only
+// the enum's Go type.
+type nsNamedStatus struct {
+	V     scStatus
+	Valid bool
+}
+
+func (n nsNamedStatus) Value() (driver.Value, error) { return string(n.V), nil }
+
+func (n *nsNamedStatus) Scan(value interface{}) error {
+	v, ok := value.(scStatus)
+	if !ok {
+		return fmt.Errorf("unsupported %T", value)
+	}
+	n.V, n.Valid = v, true
+	return nil
+}
+
+// nsNoStatus rejects every value.
+type nsNoStatus struct {
+	V     scStatus
+	Valid bool
+}
+
+func (n nsNoStatus) Value() (driver.Value, error) { return string(n.V), nil }
+
+func (n *nsNoStatus) Scan(value interface{}) error { return fmt.Errorf("unsupported %T", value) }
+
+type nsStrictArgs struct {
+	S nsStrictStatus
+	N nsNamedStatus
+	X nsNoStatus
+}
 
 // Scan receives a database value: the enum value as its string.
 func TestArgsAsScanReceivesDatabaseValue(t *testing.T) {
@@ -731,16 +779,21 @@ func TestArgsAsScanReceivesDatabaseValue(t *testing.T) {
 		query string
 		vars  map[string]interface{}
 	}{
-		{"literal", `{ x(s: ACTIVE) }`, nil},
-		{"variable", `query($s: Status) { x(s: $s) }`, map[string]interface{}{"s": "ACTIVE"}},
+		{"literal", `{ x(s: ACTIVE, n: ACTIVE) }`, nil},
+		{"variable", `query($s: Status) { x(s: $s, n: $s) }`, map[string]interface{}{"s": "ACTIVE"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got = nsStrictArgs{}
 			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tt.query, VariableValues: tt.vars})
-			if len(result.Errors) > 0 || got.S != (nsStrictStatus{V: scActive, Valid: true}) {
+			// A scanner written for the enum's Go type still gets it.
+			if len(result.Errors) > 0 || got.S != (nsStrictStatus{V: scActive, Valid: true}) || got.N != (nsNamedStatus{V: scActive, Valid: true}) {
 				t.Errorf("got %+v, %v", got, result.Errors)
 			}
 		})
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x(x: ACTIVE) }`})
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "unsupported string") {
+		t.Errorf("a scanner that rejects both values reports the database value's error: %v", result.Errors)
 	}
 }
 

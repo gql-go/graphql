@@ -99,8 +99,9 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   `encoding.TextUnmarshaler`, as for a UUID or a `time.Time`. `Scan` receives
   a database value, converted as `database/sql` converts query arguments: an
   enum value of a named string type as a `string`, an `int` as an `int64`, a
-  `driver.Valuer` through `Value`; a value that cannot be converted is passed
-  as it is. An error or a
+  `driver.Valuer` through `Value`. When `Scan` rejects that value, it gets
+  the value as the scalar parsed it, such as the enum's Go value, and a value
+  that cannot be converted is passed as it is. An error or a
   panic of the method is a decode error that names the argument, such as
   `graphql: cannot decode argument "count": string into sql.NullInt64: ...`.
   `json.Unmarshaler` is not used. For a custom scalar, the value is what its

@@ -600,7 +600,21 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 	var call func() error
 	switch {
 	case target.Type().Implements(scannerType):
-		call = func() error { return target.Interface().(sql.Scanner).Scan(driverValue(value)) }
+		call = func() error {
+			scanner := target.Interface().(sql.Scanner)
+			converted, ok := driverValue(value)
+			if !ok {
+				return scanner.Scan(value)
+			}
+			err := scanner.Scan(converted)
+			if err != nil {
+				// A scanner written for the value as the scalar parsed it.
+				if scanner.Scan(value) == nil {
+					return nil
+				}
+			}
+			return err
+		}
 	case target.Type().Implements(textUnmarshalerType) && reflect.ValueOf(value).Kind() == reflect.String:
 		text := reflect.ValueOf(value).String()
 		call = func() error { return target.Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)) }
@@ -624,13 +638,11 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 
 // driverValue returns value as Scan expects it, a database value, converted
 // as database/sql converts query arguments: a named type to its basic type,
-// an int to an int64, a driver.Valuer through Value. A value that cannot be
-// converted is returned as it is.
-func driverValue(value interface{}) interface{} {
-	if converted, err := driver.DefaultParameterConverter.ConvertValue(value); err == nil {
-		return converted
-	}
-	return value
+// an int to an int64, a driver.Valuer through Value. ok is false when value
+// cannot be converted.
+func driverValue(value interface{}) (converted interface{}, ok bool) {
+	converted, err := driver.DefaultParameterConverter.ConvertValue(value)
+	return converted, err == nil
 }
 
 func (d *argDecoder) methodFailed(value interface{}, t reflect.Type, err error) error {

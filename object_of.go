@@ -1160,8 +1160,11 @@ func nullFields(t reflect.Type) ([]int, []int, bool) {
 
 // needsGoValue reports whether the values of output must be the Go values
 // its type was derived from, rather than what Value gives for a database:
-// every type but the built-in scalars.
+// every type but the built-in scalars; a list, since Value encodes one.
 func needsGoValue(output Output) bool {
+	if _, list := output.(*List); list {
+		return true
+	}
 	switch GetNamed(output) {
 	case String, Int, Float, Boolean, ID, DateTime:
 		return false
