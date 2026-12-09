@@ -183,6 +183,13 @@ type VisitorOptions struct {
 	// visit function must not keep it or write to it. By default each call
 	// gets its own copy.
 	ShareAncestors bool
+
+	// CopyOnEdit leaves the AST given to Visit unchanged: an edit applies to
+	// copies of the nodes from the edited one up to the root, and Visit
+	// returns the new root, or root itself when no visit function returned
+	// ActionUpdate. By default edits are applied to the given nodes and Visit
+	// returns nil when there are none.
+	CopyOnEdit bool
 }
 
 func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{} {
@@ -237,6 +244,9 @@ Loop:
 
 			if isEdited {
 				prevInSlice = inSlice
+				if visitorOpts.CopyOnEdit && !inSlice {
+					node = shallowCopy(node)
+				}
 				editOffset := 0
 				for _, edit := range edits {
 					if inSlice {
@@ -434,8 +444,23 @@ Loop:
 	}
 	if len(edits) != 0 {
 		result = edits[len(edits)-1].Value
+	} else if visitorOpts.CopyOnEdit {
+		result = root
 	}
 	return result
+}
+
+// shallowCopy returns a copy of a node about to be edited, so that the edit
+// does not reach the node the caller holds. Slices are already copied while
+// visiting, and a map is built by the visit itself.
+func shallowCopy(node interface{}) interface{} {
+	v := reflect.ValueOf(node)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return node
+	}
+	c := reflect.New(v.Elem().Type())
+	c.Elem().Set(v.Elem())
+	return c.Interface()
 }
 
 func pop(a []interface{}) (interface{}, []interface{}) {
