@@ -13,7 +13,7 @@ is a `graphql.FieldMiddleware`, registered in `SchemaConfig.FieldMiddleware`:
 schema, err := graphql.NewSchema(graphql.SchemaConfig{
 	Query:           queryType,
 	Mutation:        mutationType,
-	FieldMiddleware: []graphql.FieldMiddleware{Authorize, Log},
+	FieldMiddleware: []graphql.FieldMiddleware{Authorize(queryType, mutationType), Log},
 })
 ```
 
@@ -41,34 +41,42 @@ The function it returns gets the same `ResolveParams` as the resolver. It may
 change them before it calls `next`, return a value or an error without calling
 it, or change the result of `next`.
 
-The first middleware in the list is the outermost: with `Authorize, Log`, a
-call goes through `Authorize`, then `Log`, then the resolver.
+The first middleware in the list is the outermost: with `Authorize`, then
+`Log`, a call goes through `Authorize`, then `Log`, then the resolver.
+
+The chain takes each field's resolver when the schema is built: a resolver
+assigned to `FieldDefinition.Resolve` afterwards is not reached through it.
 
 ## Authorization that fails closed
 
 An authorization middleware should wrap every field that needs protecting and
 let through only those marked as public. Wrapping only the fields that ask for
-a check leaves any field nobody marked open, with no error. Here every root
-field is checked, and each one must be public or name a role:
+a check leaves any field nobody marked open, with no error. Here every field of
+the root types is checked, and each one must be public or name a role. The
+root types are given to the middleware and compared by identity: a check by
+name, such as `parent.Name() == "Query"`, would let every field through for a
+root type named otherwise.
 
 ```go
-func Authorize(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
-	if parent.Name() != "Query" && parent.Name() != "Mutation" {
-		return next, nil // nested fields are reached through a root field
-	}
-	if public, _ := graphql.MetadataValue[bool](field.Metadata, "public"); public {
-		return next, nil
-	}
-	role, ok := graphql.MetadataValue[string](field.Metadata, "role")
-	if !ok {
-		return nil, fmt.Errorf("no role and not public")
-	}
-	return func(p graphql.ResolveParams) (interface{}, error) {
-		if !hasRole(p.Context, role) {
-			return nil, errForbidden // the resolver does not run
+func Authorize(roots ...*graphql.Object) graphql.FieldMiddleware {
+	return func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if !slices.Contains(roots, parent) {
+			return next, nil // nested fields are reached through a root field
 		}
-		return next(p)
-	}, nil
+		if public, _ := graphql.MetadataValue[bool](field.Metadata, "public"); public {
+			return next, nil
+		}
+		role, ok := graphql.MetadataValue[string](field.Metadata, "role")
+		if !ok {
+			return nil, fmt.Errorf("no role and not public")
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			if !hasRole(p.Context, role) {
+				return nil, errForbidden // the resolver does not run
+			}
+			return next(p)
+		}, nil
+	}
 }
 ```
 
@@ -91,8 +99,10 @@ A middleware runs before the resolver reads its arguments, so it can change
 `p.Args` for it. A [`TypedField`]({{< relref "resolve-functions#typed-fields" >}})
 decodes its arguments inside its resolver, so it gets the changed ones, and so
 does [`ArgsAsGiven`]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
-Here a secret argument is encrypted and the plain one removed, so that it never
-reaches the resolver or an error message:
+Here a secret argument is encrypted and the plain one removed, so that the
+resolver, and what it reports, never sees the plain value. Variables are
+coerced before any middleware runs, so an error in coercing the argument can
+still show it.
 
 ```go
 func EncryptSecret(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
@@ -109,6 +119,10 @@ func EncryptSecret(parent *graphql.Object, field *graphql.FieldDefinition, next 
 	}, nil
 }
 ```
+
+Replace values in `p.Args`, as above, rather than editing a map or a list
+inside an argument in place: those can be shared with other executions of the
+same query, and a change to them would leak into the next one.
 
 ## Logging
 
@@ -143,9 +157,13 @@ resolver.
 
 ## Fields added later
 
-`Schema.AppendType` wraps the fields of the types it adds, and fails, leaving
-the schema as it was, when a middleware returns an error for one of them. A
-field that `Object.AddFieldConfig` adds after `NewSchema` does not go through
-the schema: it is wrapped the first time it is resolved, and an error of a
-middleware there is an error of that field instead. Add fields before
-`NewSchema`, or with `AppendType`, to have their errors at start-up.
+Add fields before `NewSchema`, or as new types with `Schema.AppendType`, which
+wraps the fields of the types it adds and fails, leaving the schema as it was,
+when a middleware returns an error for one of them.
+
+`Object.AddFieldConfig` after `NewSchema` is not recommended. It defines all
+the fields of the type again, so each of them, not only the one added, is
+wrapped again the first time it is resolved, with its middleware called again,
+and an error of a middleware there is an error of that field instead of a
+failure at start-up. Defining the fields again also races with requests being
+served ([#266](https://github.com/gql-go/graphql/issues/266)).

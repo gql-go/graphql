@@ -228,9 +228,11 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		schema.options = &options
 	}
 	// With the options, which give the default resolver.
-	if err := schema.wrapFields(slices.Collect(maps.Keys(schema.typeMap))); err != nil {
+	wrapped, err := schema.wrapFields(slices.Collect(maps.Keys(schema.typeMap)))
+	if err != nil {
 		return schema, err
 	}
+	schema.recordWrapped(wrapped)
 
 	return schema, nil
 }
@@ -363,8 +365,9 @@ func (gq *Schema) AppendType(objectType Type) error {
 	if err == nil {
 		err = assertNoInputCycles(gq.typeMap, slices.Clone(added))
 	}
+	var wrapped map[*FieldDefinition]FieldResolveFn
 	if err == nil {
-		err = gq.wrapFields(slices.Clone(added))
+		wrapped, err = gq.wrapFields(slices.Clone(added))
 	}
 	if err == nil {
 		//Now Add interface implementation..
@@ -376,8 +379,11 @@ func (gq *Schema) AppendType(objectType Type) error {
 		for _, name := range added {
 			delete(gq.typeMap, name)
 		}
+		return err
 	}
-	return err
+	// Only once the type is accepted, so that a rejected one leaves nothing.
+	gq.recordWrapped(wrapped)
+	return nil
 }
 
 func (gq *Schema) QueryType() *Object {

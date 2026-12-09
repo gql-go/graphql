@@ -47,11 +47,11 @@ func (gq *Schema) fieldMiddleware() *fieldMiddleware {
 }
 
 // wrapFields wraps the fields of the objects among names in the type map,
-// and records them only when every middleware succeeds.
-func (gq *Schema) wrapFields(names []string) error {
+// for recordWrapped once the schema, or the type appended, is accepted.
+func (gq *Schema) wrapFields(names []string) (map[*FieldDefinition]FieldResolveFn, error) {
 	m := gq.fieldMiddleware()
 	if m == nil {
-		return nil
+		return nil, nil
 	}
 	wrapped := map[*FieldDefinition]FieldResolveFn{}
 	for _, name := range slices.Sorted(slices.Values(names)) {
@@ -63,13 +63,19 @@ func (gq *Schema) wrapFields(names []string) error {
 		for _, fieldName := range slices.Sorted(maps.Keys(fields)) {
 			resolve, err := gq.wrap(object, fields[fieldName])
 			if err != nil {
-				return err
+				return nil, err
 			}
 			wrapped[fields[fieldName]] = resolve
 		}
 	}
-	maps.Copy(m.built, wrapped)
-	return nil
+	return wrapped, nil
+}
+
+// recordWrapped keeps the resolvers that wrapFields returned.
+func (gq *Schema) recordWrapped(wrapped map[*FieldDefinition]FieldResolveFn) {
+	if m := gq.fieldMiddleware(); m != nil {
+		maps.Copy(m.built, wrapped)
+	}
 }
 
 // wrap runs the middleware chain on a field, from the last middleware to the
@@ -100,14 +106,11 @@ func (gq *Schema) wrap(parent *Object, field *FieldDefinition) (resolve FieldRes
 
 var errNoResolver = errors.New("returned no resolver and no error")
 
-// resolverOf returns the resolver to call for a field of parent: resolve,
-// its own or the default one, when the schema has no middleware or the field
-// is introspection, else the chain around it.
+// resolverOf returns the resolver to call for a field of parent in a schema
+// with field middleware: resolve, its own or the default one, for an
+// introspection field, else the chain around it.
 func (gq *Schema) resolverOf(parent *Object, field *FieldDefinition, resolve FieldResolveFn) FieldResolveFn {
 	m := gq.fieldMiddleware()
-	if m == nil {
-		return resolve
-	}
 	if wrapped, ok := m.built[field]; ok {
 		return wrapped
 	}

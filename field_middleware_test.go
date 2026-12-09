@@ -258,10 +258,10 @@ func TestFieldMiddleware_TwoSchemas(t *testing.T) {
 func TestFieldMiddleware_LaterFields(t *testing.T) {
 	var built atomic.Int32
 	middleware := func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		built.Add(1)
 		if parent.Name() == "Query" && field.Name == "base" {
 			return next, nil
 		}
-		built.Add(1)
 		return func(p graphql.ResolveParams) (interface{}, error) {
 			v, err := next(p)
 			return fmt.Sprint(v) + "+", err
@@ -280,8 +280,8 @@ func TestFieldMiddleware_LaterFields(t *testing.T) {
 	if err := schema.AppendType(extra); err != nil {
 		t.Fatal(err)
 	}
-	if built.Load() != 1 {
-		t.Errorf("AppendType wrapped %d fields, want 1", built.Load())
+	if built.Load() != 2 {
+		t.Errorf("NewSchema and AppendType wrapped %d fields, want 2", built.Load())
 	}
 
 	const n = 20
@@ -311,8 +311,10 @@ func TestFieldMiddleware_LaterFields(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if built.Load() != n {
-		t.Errorf("late fields wrapped %d times, want %d", built.Load(), n)
+	// AddFieldConfig redefines every field of the type, so base is wrapped
+	// again with the new ones, once each.
+	if built.Load() != n+1 {
+		t.Errorf("fields wrapped %d times, want %d", built.Load(), n+1)
 	}
 }
 
@@ -372,8 +374,10 @@ func TestFieldMiddleware_Errors(t *testing.T) {
 // each call.
 func TestFieldMiddleware_FailClosedAuthorization(t *testing.T) {
 	type roleKey struct{}
+	// The roots are known by identity, whatever their names.
+	var roots []*graphql.Object
 	authorize := func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
-		if parent.Name() != "Query" && parent.Name() != "Mutation" {
+		if !slices.Contains(roots, parent) {
 			return next, nil
 		}
 		if public, _ := graphql.MetadataValue[bool](field.Metadata, "public"); public {
@@ -391,20 +395,24 @@ func TestFieldMiddleware_FailClosedAuthorization(t *testing.T) {
 		}, nil
 	}
 	value := func(graphql.ResolveParams) (interface{}, error) { return "v", nil }
+	forgottenRoot := graphql.NewObject(graphql.ObjectConfig{Name: "Root", Fields: graphql.Fields{
+		"forgotten": {Type: graphql.String, Resolve: value},
+	}})
+	roots = []*graphql.Object{forgottenRoot}
 	_, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"forgotten": {Type: graphql.String, Resolve: value},
-		}}),
+		Query:           forgottenRoot,
 		FieldMiddleware: []graphql.FieldMiddleware{authorize},
 	})
-	if err == nil || !strings.Contains(err.Error(), "Query.forgotten: no role and not public") {
+	if err == nil || !strings.Contains(err.Error(), "Root.forgotten: no role and not public") {
 		t.Errorf("an unmarked root field must fail the schema: %v", err)
 	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"open":   {Type: graphql.String, Resolve: value, Metadata: graphql.NewMetadata(map[string]interface{}{"public": true})},
+		"admins": {Type: graphql.String, Resolve: value, Metadata: graphql.NewMetadata(map[string]interface{}{"role": "admin"})},
+	}})
+	roots = []*graphql.Object{query}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"open":   {Type: graphql.String, Resolve: value, Metadata: graphql.NewMetadata(map[string]interface{}{"public": true})},
-			"admins": {Type: graphql.String, Resolve: value, Metadata: graphql.NewMetadata(map[string]interface{}{"role": "admin"})},
-		}}),
+		Query:           query,
 		FieldMiddleware: []graphql.FieldMiddleware{authorize},
 	})
 	if err != nil {
@@ -514,5 +522,29 @@ func BenchmarkFieldMiddleware(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// Without middleware, a plan reads each field's resolver when it runs, as
+// before field middleware: a resolver replaced after the plan is built runs.
+func TestFieldMiddleware_NoneReadsResolverAtExecution(t *testing.T) {
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"v": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "old", nil }},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ v }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := graphql.PlanQuery(&schema, doc, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	query.Fields()["v"].Resolve = func(graphql.ResolveParams) (interface{}, error) { return "new", nil }
+	if out, _ := json.Marshal(graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema, AST: doc})); string(out) != `{"data":{"v":"new"}}` {
+		t.Errorf("got %s", out)
 	}
 }

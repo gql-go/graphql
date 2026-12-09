@@ -4,17 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/gql-go/graphql"
 )
 
 type exampleRoleKey struct{}
 
-// Authorization that fails closed: every root field is checked, and must be
-// public or name a role in its Metadata, or the schema fails to build.
-func ExampleFieldMiddleware() {
-	authorize := func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
-		if parent.Name() != "Query" {
+// exampleAuthorize returns a middleware that checks every field of roots,
+// known by identity, which must be public or name a role in its Metadata.
+func exampleAuthorize(roots ...*graphql.Object) graphql.FieldMiddleware {
+	return func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if !slices.Contains(roots, parent) {
 			return next, nil
 		}
 		if public, _ := graphql.MetadataValue[bool](field.Metadata, "public"); public {
@@ -31,13 +32,19 @@ func ExampleFieldMiddleware() {
 			return next(p)
 		}, nil
 	}
+}
+
+// Authorization that fails closed: every root field is checked, and a field
+// neither public nor given a role makes the schema fail to build.
+func ExampleFieldMiddleware() {
 	hello := func(graphql.ResolveParams) (interface{}, error) { return "hello", nil }
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"greeting": {Type: graphql.String, Resolve: hello, Metadata: graphql.NewMetadata(map[string]interface{}{"public": true})},
+		"report":   {Type: graphql.String, Resolve: hello, Metadata: graphql.NewMetadata(map[string]interface{}{"role": "admin"})},
+	}})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"greeting": {Type: graphql.String, Resolve: hello, Metadata: graphql.NewMetadata(map[string]interface{}{"public": true})},
-			"report":   {Type: graphql.String, Resolve: hello, Metadata: graphql.NewMetadata(map[string]interface{}{"role": "admin"})},
-		}}),
-		FieldMiddleware: []graphql.FieldMiddleware{authorize},
+		Query:           query,
+		FieldMiddleware: []graphql.FieldMiddleware{exampleAuthorize(query)},
 	})
 	if err != nil {
 		fmt.Println(err)

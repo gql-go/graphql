@@ -71,9 +71,10 @@ type fieldPlan struct {
 	fieldASTs   []*ast.Field // [0] is the canonical AST for arg lookup; full slice flows into ResolveInfo
 	args        argPlan
 	returnType  Output
-	// resolve is the resolver of the field, the default one when it has none,
-	// within the schema's field middleware, settled when the plan is built so
-	// that the rows of a list do not look it up again.
+	// resolve is the resolver of the field within the schema's field
+	// middleware, settled when the plan is built so that the rows of a list
+	// do not look it up again; nil without middleware, where execution reads
+	// the field's resolver as it is then.
 	resolve FieldResolveFn
 
 	// sub is set when returnType (after unwrapping NonNull and List)
@@ -427,11 +428,13 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if fieldDef != nil {
 				fp.returnType = fieldDef.Type
 				fp.args = planArguments(fieldDef.Args, sel.Arguments)
-				fp.resolve = fieldDef.Resolve
-				if fp.resolve == nil {
-					fp.resolve = p.schema.defaultResolveFn(parentType)
+				if p.schema.fieldMiddleware() != nil {
+					resolve := fieldDef.Resolve
+					if resolve == nil {
+						resolve = p.schema.defaultResolveFn(parentType)
+					}
+					fp.resolve = p.schema.resolverOf(parentType, fieldDef, resolve)
 				}
-				fp.resolve = p.schema.resolverOf(parentType, fieldDef, fp.resolve)
 			}
 			keyed[responseKey] = len(sp.fields)
 			sp.fields = append(sp.fields, fp)
@@ -819,6 +822,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	returnType = fp.returnType
 	eCtx.stopIfCallerDone()
 	resolveFn := fp.resolve
+	if resolveFn == nil {
+		resolveFn = fp.fieldDef.Resolve
+		if resolveFn == nil {
+			resolveFn = eCtx.Schema.defaultResolveFn(parentType)
+		}
+	}
 
 	// Resolvers expect a non-nil Args map (the existing resolveField
 	// path always passes the result of getArgumentValues, which is
