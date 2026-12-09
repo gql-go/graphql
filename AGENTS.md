@@ -292,6 +292,18 @@ the tests again.
   minor version. Then it creates the tag, publishes a GitHub Release with
   generated notes grouped by type label and crediting authors, and warms the Go
   module proxy. Do not create release tags by hand.
+- A release candidate comes before each release, so that applications can
+  test it before the release is tagged. With every pull request of the
+  release merged and the Upgrading guide prepared for it, the maintainer runs
+  the `Release` workflow with `vX.Y.Z-rc.1`: it runs the checks of `vX.Y.Z`,
+  tags the candidate and publishes it as a GitHub pre-release, without an
+  announcement. Applications try it with
+  `go get github.com/gql-go/graphql@vX.Y.Z-rc.1`; `go get` without a version,
+  `@latest` and `go get -u` never pick a candidate, though a dependency that
+  requires one brings it into a build. A problem found is fixed through a pull
+  request and a new candidate, numbered in sequence: `-rc.2`, and so on. When a candidate passes, the release is
+  cut from the same commit; a pull request merged after the candidate calls for
+  a new one.
 - Patches of an older minor line (security fixes, see the security policy) are
   released from its `release-X.Y` branch, for example `release-0.9`: fixes reach
   it through pull requests, and the `Release` workflow runs from that branch

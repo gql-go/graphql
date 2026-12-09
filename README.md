@@ -57,7 +57,11 @@ correct:
 - a change to behaviour that is valid today is opt-in, enabled through
   configuration;
 - every behaviour change is listed by release, with how to adjust the code, in
-  [Upgrading between releases](https://gql-go.github.io/graphql/docs/upgrading/).
+  [Upgrading between releases](https://gql-go.github.io/graphql/docs/upgrading/);
+- each release is first published as a release candidate, such as
+  `v0.15.0-rc.1`, that you can try on your code before the release, as
+  described in
+  [Release candidates](https://gql-go.github.io/graphql/docs/upgrading/#release-candidates).
 
 [Why some behaviour changes](https://gql-go.github.io/graphql/docs/migrating/#why-some-behaviour-changes)
 explains where the line is drawn and why.
