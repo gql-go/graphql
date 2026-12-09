@@ -239,3 +239,25 @@ func TestVisitInParallel_SkippedNodeReplacedOrRemovedOnEnter(t *testing.T) {
 		}
 	}
 }
+
+// A nested node removed on enter with a typed nil is never left, so it does
+// not keep a visitor that skipped its ancestor from resuming.
+func TestVisitInParallel_TypedNilRemovalInsideASkippedNode(t *testing.T) {
+	for _, copyOnEdit := range []bool{false, true} {
+		var entered, left []string
+		editor := &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if p.Node.(*ast.Field).Name.Value == "x" {
+					return visitor.ActionUpdate, (*ast.Field)(nil)
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		}}
+		opts := visitor.VisitInParallel(recordingSkipper("a", &entered, &left), editor)
+		opts.CopyOnEdit = copyOnEdit
+		visitor.Visit(parseDoc(t, `{ a { x y } b c }`), opts, nil)
+		if strings.Join(entered, ",") != "a,b,c" || strings.Join(left, ",") != "b,c" {
+			t.Errorf("copyOnEdit=%v: entered %v and left %v, want a,b,c entered and b,c left", copyOnEdit, entered, left)
+		}
+	}
+}

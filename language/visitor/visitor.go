@@ -734,9 +734,9 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 					}
 				}
 			}
-			// A node removed or replaced by a non-node on enter is never
-			// left, so it does not count.
-			if action == ActionUpdate && !isNode(result) {
+			// A node removed, also by a typed nil, or replaced by a non-node
+			// on enter is never left, so it does not count.
+			if action == ActionUpdate && (!isNode(result) || isNilNode(result)) {
 				return action, result
 			}
 			for i, s := range skipping {
