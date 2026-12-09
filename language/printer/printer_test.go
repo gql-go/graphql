@@ -59,6 +59,25 @@ func TestPrinter_PrintsMinimalAST(t *testing.T) {
 	}
 }
 
+func TestPrinter_UnprintableNodeReturnsNil(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		node ast.Node
+	}{
+		{"field without a name", &ast.Field{}},
+		{"nil node", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := printer.Print(tc.node); got != nil {
+				t.Fatalf("Print = %#v, want nil", got)
+			}
+			if _, ok := printer.Print(tc.node).(string); ok {
+				t.Fatal("the two-value type assertion reports a string")
+			}
+		})
+	}
+}
+
 // TestPrinter_ProducesHelpfulErrorMessages
 // Skipped, can't figure out how to pass in an invalid astDoc, which is already strongly-typed
 

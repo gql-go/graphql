@@ -954,12 +954,16 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 	},
 }
 
+// Print returns the GraphQL text of astNode as a string held in an
+// interface{}. It returns nil when the node cannot be printed, such as a nil
+// node or a field without a name, so check the result with a two-value type
+// assertion when the tree was not produced by the parser.
 func Print(astNode ast.Node) (printed interface{}) {
-	defer func() interface{} {
-		if r := recover(); r != nil {
-			return fmt.Sprintf("%v", astNode)
+	defer func() {
+		// A node the reducers cannot handle panics while printing.
+		if recover() != nil {
+			printed = nil
 		}
-		return printed
 	}()
 	if value, ok := astNode.(ast.Value); ok {
 		if printedValue, ok := printValue(value); ok {

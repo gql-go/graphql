@@ -197,6 +197,37 @@ func TestPrint_PanicRecover(t *testing.T) {
 	_ = Print(doc)
 }
 
+func TestPrint_PanicRecoverReturnsNil(t *testing.T) {
+	// A panic while printing makes Print return nil, as for any node it
+	// cannot print.
+	originalFn := printDocASTReducer["Name"]
+	printDocASTReducer["Name"] = func(p visitor.VisitFuncParams) (string, interface{}) {
+		panic("simulated panic")
+	}
+	defer func() {
+		printDocASTReducer["Name"] = originalFn
+	}()
+
+	doc := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewOperationDefinition(&ast.OperationDefinition{
+				Operation: ast.OperationTypeQuery,
+				SelectionSet: ast.NewSelectionSet(&ast.SelectionSet{
+					Selections: []ast.Selection{
+						ast.NewField(&ast.Field{
+							Name: ast.NewName(&ast.Name{Value: "foo"}),
+						}),
+					},
+				}),
+			}),
+		},
+	})
+
+	if got := Print(doc); got != nil {
+		t.Fatalf("Print = %#v, want nil", got)
+	}
+}
+
 func TestPrintDocASTReducer_Name(t *testing.T) {
 	fn := printDocASTReducer["Name"]
 
