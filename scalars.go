@@ -146,6 +146,10 @@ func coerceInt(value interface{}) interface{} {
 	}
 
 	if number, ok := definedNumber(value); ok {
+		if f, isFloat32 := number.(float32); isFloat32 {
+			// The float32 bounds round MaxInt32 up; float64 holds every float32.
+			number = float64(f)
+		}
 		return coerceInt(number)
 	}
 	// If the value cannot be transformed into an int, return nil instead of '0'
@@ -301,6 +305,10 @@ func coerceFloat(value interface{}) interface{} {
 	}
 
 	if number, ok := definedNumber(value); ok {
+		if f := reflect.ValueOf(number); f.CanFloat() && (math.IsInf(f.Float(), 0) || math.IsNaN(f.Float())) {
+			// JSON has no such numbers, and the result could not be encoded.
+			return nil
+		}
 		return coerceFloat(number)
 	}
 	// If the value cannot be transformed into an float, return nil instead of '0.0'

@@ -3,6 +3,8 @@ package graphql_test
 import (
 	"context"
 	"encoding/json"
+	"math"
+	"slices"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -15,6 +17,10 @@ type dnCount uint32
 type dnRatio float32
 
 type dnBig int64
+
+type dnSingle float32
+
+type dnDouble float64
 
 // Int and Float serialize a value of a defined numeric type as its
 // underlying value, with the range checks of that value, also in lists,
@@ -31,6 +37,10 @@ func TestDefinedNumbers(t *testing.T) {
 		"codeNil":   {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return (*dnCode)(nil), nil }},
 		"count":     {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnCount(9), nil }},
 		"tooBig":    {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnBig(1 << 40), nil }},
+		"single":    {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnSingle(2147483520), nil }},
+		"singleBig": {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnSingle(2147483648), nil }},
+		"inf":       {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.Inf(1)), nil }},
+		"nan":       {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.NaN()), nil }},
 		"codes":     {Type: graphql.NewList(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []dnCode{1, 2}, nil }},
 		"ratio":     {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return ratio, nil }},
 		"ratioPtr":  {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return &ratio, nil }},
@@ -40,7 +50,7 @@ func TestDefinedNumbers(t *testing.T) {
 				return bound{Codes: []dnCode{3}, Counts: []dnCount{4}}, nil
 			}},
 	}
-	want := `{"data":{"bound":{"codes":[3],"counts":[4]},"code":7,"codeFloat":7,"codeNil":null,"codePtr":7,"codes":[1,2],"count":9,"ratio":0.5,"ratioPtr":0.5,"tooBig":null}}`
+	want := `{"data":{"bound":{"codes":[3],"counts":[4]},"code":7,"codeFloat":7,"codeNil":null,"codePtr":7,"codes":[1,2],"count":9,"inf":null,"nan":null,"ratio":0.5,"ratioPtr":0.5,"single":2147483520,"singleBig":null,"tooBig":null}}`
 	for _, mode := range []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport} {
 		var reports []graphql.SerializationError
 		schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -52,14 +62,19 @@ func TestDefinedNumbers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ code codePtr codeNil count tooBig codes ratio ratioPtr codeFloat bound { codes counts } }`})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ code codePtr codeNil count tooBig single singleBig inf nan codes ratio ratioPtr codeFloat bound { codes counts } }`})
 		if out, _ := json.Marshal(result); string(out) != want {
 			t.Errorf("mode %d:\ngot  %s\nwant %s", mode, out, want)
 		}
 		// Report mode sees no difference from strict serialization but the
-		// value out of the Int range, which both make null.
-		if mode == graphql.SerializationReport && (len(reports) != 1 || reports[0].Path[0] != "tooBig") {
-			t.Errorf("reports %v", reports)
+		// values without a valid serialization, which both make null.
+		var paths []string
+		for _, r := range reports {
+			paths = append(paths, r.Path[0].(string))
+		}
+		slices.Sort(paths)
+		if mode == graphql.SerializationReport && !slices.Equal(paths, []string{"inf", "nan", "singleBig", "tooBig"}) {
+			t.Errorf("reports %v", paths)
 		}
 	}
 }
