@@ -1144,6 +1144,9 @@ func TestObjectOf_NullabilitySuffix(t *testing.T) {
 			X string `gql:"name:;!"`
 		}](reg, graphql.ObjectOfConfig{Name: "BareWithEmptyName"}), "gql tag has ! and a name; put it on the name, as name:!"},
 		{graphql.ObjectOf[struct {
+			X string `gql:"name:!"`
+		}](reg, graphql.ObjectOfConfig{Name: "EmptyName"}), "gql tag has ! on an empty name"},
+		{graphql.ObjectOf[struct {
 			X string `gql:"name:x!!"`
 		}](reg, graphql.ObjectOfConfig{Name: "Twice"}), "gql tag has more than one ! or ? on the name"},
 		{graphql.ObjectOf[struct {
