@@ -99,10 +99,13 @@ A middleware runs before the resolver reads its arguments, so it can change
 `p.Args` for it. A [`TypedField`]({{< relref "resolve-functions#typed-fields" >}})
 decodes its arguments inside its resolver, so it gets the changed ones, and so
 does [`ArgsAsGiven`]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
-Here a secret argument is encrypted and the plain one removed, so that the
-resolver, and what it reports, never sees the plain value. Variables are
-coerced before any middleware runs, so an error in coercing the argument can
-still show it.
+Here a secret argument is encrypted and the plain one removed from the
+arguments, so that the resolver does not read the plain value from them. It
+only changes `p.Args`: the plain value is still in the operation, in
+`p.Info.FieldASTs` for a literal and in `p.Info.VariableValues` for a variable,
+and an error in coercing the argument, which happens before any middleware
+runs, can show it. Code that logs or reports the operation has to leave it out
+there too.
 
 ```go
 func EncryptSecret(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
