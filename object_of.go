@@ -763,6 +763,7 @@ func (options gqlTag) omitted(field reflect.StructField, input bool) bool {
 func parseGQLTag(tag string) (gqlTag, error) {
 	var options gqlTag
 	var nameSuffix string
+	var hasName bool
 	var suffixes []string
 	if tag == "-" {
 		options.skip = true
@@ -778,7 +779,7 @@ func parseGQLTag(tag string) (gqlTag, error) {
 			options.name = strings.TrimSpace(value)
 			// The last name: wins with its suffix. GraphQL names have no ! or
 			// ?, so a final one is the suffix.
-			nameSuffix = ""
+			nameSuffix, hasName = "", true
 			if trimmed, ok := strings.CutSuffix(options.name, "!"); ok {
 				options.name, nameSuffix = trimmed, "!"
 			} else if trimmed, ok := strings.CutSuffix(options.name, "?"); ok {
@@ -798,7 +799,7 @@ func parseGQLTag(tag string) (gqlTag, error) {
 			return options, fmt.Errorf("unknown gql tag option %q", part)
 		}
 	}
-	if options.name != "" && len(suffixes) > 0 {
+	if hasName && len(suffixes) > 0 {
 		return options, fmt.Errorf("gql tag has %s and a name; put it on the name, as name:%s%s", suffixes[0], options.name, suffixes[0])
 	}
 	if nameSuffix != "" {
