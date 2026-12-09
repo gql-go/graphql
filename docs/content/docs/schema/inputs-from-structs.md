@@ -51,11 +51,11 @@ optional:
 | a pointer, a slice, `sql.NullString` and the like | optional |
 | `graphql.Optional[T]` | optional, and the resolver can tell a field left out from an explicit `null` |
 
-The `nonnull` and `nullable` options of the `gql` tag override this. `InputOf`
+The `!` and `?` options of the `gql` tag override this. `InputOf`
 and `ArgsOf` do not apply the `deprecated:` option, which applies to object
 types only. A Go array has no GraphQL input type, since a list has no length;
 use a slice. An input object that reaches itself through singular non-null
-fields only, such as ``Next *Node `gql:"nonnull"` ``, is an error, since no
+fields only, such as ``Next *Node `gql:"!"` ``, is an error, since no
 value could fill it; a list, such as `children: [NodeInput!]!`, ends with an
 empty one, so a recursive list is valid. The fields of an unexported embedded pointer, which
 `ArgsAs` cannot allocate, are left out of inputs.

@@ -58,7 +58,8 @@ GORM's tag:
 type User struct {
 	ID       uint    `gql:"name:id;description:Database identifier."`
 	Username string  `gql:"deprecated:Use nickname, the username is no longer shown."`
-	Email    *string `gql:"description:Login e-mail, unique;nonnull"`
+	Email    *string `gql:"name:login!;description:Login e-mail, unique"`
+	Nickname string  `gql:"?"`
 }
 ```
 
@@ -67,13 +68,16 @@ type User struct {
 | `name:N` | The GraphQL name. |
 | `description:D` | The field's description. |
 | `deprecated:R` | Marks the field deprecated with that reason. |
-| `nonnull` | Makes the field non-null. |
-| `nullable` | Makes the field nullable. |
+| `!` | Makes the field non-null. |
+| `?` | Makes the field nullable. |
 | `noinput` | Leaves the field out of [input object types and arguments]({{< relref "inputs-from-structs#one-struct-two-roles" >}}). |
 | `nooutput` | Leaves the field out of object types. |
 | `-` | Leaves the field out. |
 
-A description can contain commas and colons, but not a semicolon. An unknown
+With a `name:`, the `!` or `?` goes at the end of the name, `name:login!`, and
+not as an option of its own. GraphQL names have neither character, so it is
+never part of the name; at the end of a description or a deprecation reason it
+is text. A description can contain commas and colons, but not a semicolon. An unknown
 option, such as a misspelled `descripton:`, makes the type invalid instead of
 being ignored.
 
@@ -97,8 +101,8 @@ none: a pointer, a slice, or a database null type, that is a struct with a
 `Valid` field and `Scan` and `Value` methods, or a struct whose only field is
 an embedded database null type, as null libraries define their types. A field
 promoted from an embedded
-pointer is nullable too, since the pointer can be nil. The `nonnull` and
-`nullable` options override this.
+pointer is nullable too, since the pointer can be nil. The `!` and `?` options
+override this.
 
 `Int` is 32 bits in GraphQL. An `int64` or `uint` larger than that has no
 valid serialization; the [strict serialization mode]({{< relref "../execution/serialization" >}})
