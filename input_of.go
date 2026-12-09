@@ -180,8 +180,8 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 			err = fmt.Errorf("graphql: %v has no field to derive", k)
 		default:
 			if err = checkDecodable(k, declared, selected); err == nil {
-				if path := nonNullCycle(input, configuredFieldTypes); path != nil {
-					err = fmt.Errorf("graphql: cannot reference input object %s within itself through a series of non-null fields: %s", input.Name(), strings.Join(path, "."))
+				if cyclic, path := nonNullCycle([]*InputObject{input}, configuredFieldTypes); cyclic != nil {
+					err = fmt.Errorf("graphql: cannot reference input object %s within itself through a series of non-null fields: %s", cyclic.Name(), strings.Join(path, "."))
 				}
 			}
 		}
@@ -257,14 +257,21 @@ func checkDecodable(k typeKey, declared []string, selected []structField) error 
 	return nil
 }
 
-// nonNullCycle returns the path of field names by which an input object
-// reaches itself through non-null input object fields only, which no finite
-// value can fill, or nil. fieldTypes gives the types of the fields of an
-// input object.
-func nonNullCycle(start *InputObject, fieldTypes func(*InputObject) map[string]Type) []string {
-	seen := map[*InputObject]bool{start: true}
-	var walk func(input *InputObject, path []string) []string
-	walk = func(input *InputObject, path []string) []string {
+// nonNullCycle returns an input object that reaches itself through non-null
+// input object fields only, which no finite value can fill, and the path of
+// field names from it back to it, or nil. It walks the input objects
+// reachable from starts, in order, depth first, as graphql-js does, visiting
+// each one once. fieldTypes gives the types of the fields of an input object.
+func nonNullCycle(starts []*InputObject, fieldTypes func(*InputObject) map[string]Type) (*InputObject, []string) {
+	visited := map[*InputObject]bool{}
+	// onPath holds the input objects on the current path, with the length of
+	// the path of field names when each was entered.
+	onPath := map[*InputObject]int{}
+	var path []string
+	var walk func(input *InputObject) (*InputObject, []string)
+	walk = func(input *InputObject) (*InputObject, []string) {
+		visited[input] = true
+		onPath[input] = len(path)
 		types := fieldTypes(input)
 		for _, name := range slices.Sorted(maps.Keys(types)) {
 			nonNull, ok := types[name].(*NonNull)
@@ -275,20 +282,28 @@ func nonNullCycle(start *InputObject, fieldTypes func(*InputObject) map[string]T
 			if !ok {
 				continue
 			}
-			path := append(slices.Clip(path), name)
-			if next == start {
-				return path
+			path = append(path, name)
+			if at, cyclic := onPath[next]; cyclic {
+				return next, slices.Clone(path[at:])
 			}
-			if !seen[next] {
-				seen[next] = true
-				if cycle := walk(next, path); cycle != nil {
-					return cycle
+			if !visited[next] {
+				if cyclic, cycle := walk(next); cyclic != nil {
+					return cyclic, cycle
 				}
 			}
+			path = path[:len(path)-1]
 		}
-		return nil
+		delete(onPath, input)
+		return nil, nil
 	}
-	return walk(start, nil)
+	for _, start := range starts {
+		if !visited[start] {
+			if cyclic, cycle := walk(start); cyclic != nil {
+				return cyclic, cycle
+			}
+		}
+	}
+	return nil, nil
 }
 
 // configuredFieldTypes returns the types of the fields of an input object as
@@ -315,19 +330,20 @@ func definedFieldTypes(input *InputObject) map[string]Type {
 	return types
 }
 
-// assertNoInputCycles reports the first input object, by name, among names
-// in typeMap that reaches itself through non-null fields only, with the
-// message of graphql-js.
+// assertNoInputCycles reports an input object among names in typeMap, or
+// reachable from them, that reaches itself through non-null fields only,
+// with the message of graphql-js. The input objects are walked in the order
+// of their names, so the error does not depend on map order.
 func assertNoInputCycles(typeMap TypeMap, names []string) error {
 	slices.Sort(names)
+	var inputs []*InputObject
 	for _, name := range names {
-		input, ok := typeMap[name].(*InputObject)
-		if !ok {
-			continue
+		if input, ok := typeMap[name].(*InputObject); ok {
+			inputs = append(inputs, input)
 		}
-		if path := nonNullCycle(input, definedFieldTypes); path != nil {
-			return invariantf(false, "Cannot reference Input Object %q within itself through a series of non-null fields: %q.", input.Name(), strings.Join(path, "."))
-		}
+	}
+	if cyclic, path := nonNullCycle(inputs, definedFieldTypes); cyclic != nil {
+		return invariantf(false, "Cannot reference Input Object %q within itself through a series of non-null fields: %q.", cyclic.Name(), strings.Join(path, "."))
 	}
 	return nil
 }
