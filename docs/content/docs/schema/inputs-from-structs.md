@@ -242,14 +242,19 @@ given.Paths()               // [ID Note Address Address.City]
 given.Has("Address.Street") // false
 
 // store stands for the application's storage: it writes the fields named,
-// a nil Note included, and leaves the others as they are.
-err = store.UpdateFields(ctx, order, given.Names())
+// a nil Note included, and leaves the others as they are. Address was given
+// in part, so its own fields go by their paths, and Street stays.
+err = store.UpdateFields(ctx, order, given.Paths())
 ```
 
 A path is the Go names of the fields, joined by dots. A nested input adds its
 own path and those of its fields that were given; a list is given as a whole.
 `Names` returns the fields of the struct itself, its own and then those
-promoted from the structs it embeds. `Optional[T]` stays available for a
+promoted from the structs it embeds. Names fit fields that are written as a
+whole; a nested input may be given in part, so writing it by its name
+replaces its other fields with what the struct holds for them, the zero value
+or a default. Write a nested input by its `Paths`, or check its fields with
+`Has`. `Optional[T]` stays available for a
 field whose own type has to carry the state.
 
 A field is given when the arguments hold a value or an explicit `null` for it

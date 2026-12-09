@@ -622,3 +622,26 @@ func TestArgsAsGiven_UnknownField(t *testing.T) {
 		t.Errorf("paths %v", got)
 	}
 }
+
+// A value that code puts in place of an explicit null is given, unless it
+// takes the place of a default the default coercion put there, which cannot
+// be told apart from it.
+func TestArgsAsGiven_ReplacedNull(t *testing.T) {
+	replace := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Args["note"] = "replacement"
+			p.Args["status"] = "replacement"
+			return next(p)
+		}
+	}
+	for mode, want := range map[graphql.CoercionMode][]string{
+		graphql.CoercionSpec:   {"ID", "Status", "Note"},
+		graphql.CoercionLegacy: {"ID", "Note"},
+	} {
+		schema, order, given := givenSchema(t, mode, replace)
+		runGiven(t, schema, `mutation { patch(id: "1", note: null, status: null) }`, nil)
+		if got := given.Paths(); !slices.Equal(got, want) || order.Note == nil || *order.Note != "replacement" {
+			t.Errorf("mode %d: paths %v, want %v", mode, got, want)
+		}
+	}
+}
