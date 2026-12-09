@@ -730,8 +730,13 @@ type nsNamedStatus struct {
 func (n nsNamedStatus) Value() (driver.Value, error) { return string(n.V), nil }
 
 func (n *nsNamedStatus) Scan(value interface{}) error {
+	if n.Valid {
+		return fmt.Errorf("scanned into a used value")
+	}
 	v, ok := value.(scStatus)
 	if !ok {
+		// A rejected value leaves the target half written.
+		n.Valid = true
 		return fmt.Errorf("unsupported %T", value)
 	}
 	n.V, n.Valid = v, true

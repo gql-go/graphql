@@ -601,17 +601,14 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 	switch {
 	case target.Type().Implements(scannerType):
 		call = func() error {
-			scanner := target.Interface().(sql.Scanner)
 			converted, ok := driverValue(value)
 			if !ok {
-				return scanner.Scan(value)
+				return scanInto(dst, value)
 			}
-			err := scanner.Scan(converted)
-			if err != nil {
+			err := scanInto(dst, converted)
+			if err != nil && scanInto(dst, value) == nil {
 				// A scanner written for the value as the scalar parsed it.
-				if scanner.Scan(value) == nil {
-					return nil
-				}
+				return nil
 			}
 			return err
 		}
@@ -634,6 +631,17 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 		return true, d.methodFailed(value, dst.Type(), err)
 	}
 	return true, nil
+}
+
+// scanInto scans value into a new value of the type of dst, and sets dst only
+// when Scan succeeds, so a rejected value leaves nothing behind.
+func scanInto(dst reflect.Value, value interface{}) error {
+	fresh := reflect.New(dst.Type())
+	if err := fresh.Interface().(sql.Scanner).Scan(value); err != nil {
+		return err
+	}
+	dst.Set(fresh.Elem())
+	return nil
 }
 
 // driverValue returns value as Scan expects it, a database value, converted
