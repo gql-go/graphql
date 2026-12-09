@@ -47,10 +47,10 @@ type TypeRegistry struct {
 	// KeyField reports whether a field identifies the records of the struct
 	// type t, as the key option of the gql tag does, for the create, update
 	// and patch inputs derived from t; field may be promoted from a struct t
-	// embeds. It lets a key declared for an ORM, in its own tag, be used
-	// without the key option. A nil KeyField leaves keys to the key option.
-	// When it reports a field of t, a key option on another field of t is an
-	// error.
+	// embeds. It lets a key that the model already declares, as in a tag of
+	// the library that stores it, be used without the key option. A nil
+	// KeyField leaves keys to the key option. When it reports a field of t,
+	// a key option on another field of t is an error.
 	KeyField func(t reflect.Type, field reflect.StructField) bool
 }
 

@@ -184,17 +184,12 @@ func TestOperationInputs_NestedAndNames(t *testing.T) {
 }
 
 type OpModel struct {
-	ID   uint   `gorm:"primaryKey"`
-	Name string `gql:"input"`
-}
-
-type OpLegacyModel struct {
-	ID   uint   `gorm:"PRIMARY_KEY;AUTO_INCREMENT"`
+	ID   uint   `db:"id,pk"`
 	Name string `gql:"input"`
 }
 
 type OpBase struct {
-	ID uint `gorm:"primarykey"`
+	ID uint `db:"id,pk"`
 }
 
 type OpEmbeddingModel struct {
@@ -203,31 +198,31 @@ type OpEmbeddingModel struct {
 }
 
 type OpModelOtherKey struct {
-	ID   uint   `gorm:"primaryKey"`
+	ID   uint   `db:"id,pk"`
 	Code string `gql:"key"`
 }
 
 type OpModelHookedUpdate struct {
-	ID   uint   `gorm:"primaryKey" gql:"update"`
+	ID   uint   `db:"id,pk" gql:"update"`
 	Name string `gql:"input"`
 }
 
 type OpModelHookedNoInput struct {
-	ID   uint   `gorm:"primaryKey" gql:"noinput"`
+	ID   uint   `db:"id,pk" gql:"noinput"`
 	Name string `gql:"input"`
 }
 
-func gormKey(t reflect.Type, f reflect.StructField) bool {
-	tag := strings.ToLower(f.Tag.Get("gorm"))
-	return strings.Contains(tag, "primarykey") || strings.Contains(tag, "primary_key")
+// tagKey reports the fields whose db tag marks them pk, as the guide shows.
+func tagKey(t reflect.Type, f reflect.StructField) bool {
+	return slices.Contains(strings.Split(f.Tag.Get("db"), ","), "pk")
 }
 
 func TestOperationInputs_KeyField(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
-	reg.KeyField = gormKey
+	reg.KeyField = tagKey
 	for name, args := range map[string]graphql.FieldConfigArgument{
-		"v2":       graphql.ArgsOf[OpModel](reg, graphql.Update),
-		"v1":       graphql.ArgsOf[OpLegacyModel](reg, graphql.Patch),
+		"update":   graphql.ArgsOf[OpModel](reg, graphql.Update),
+		"patch":    graphql.ArgsOf[OpModel](reg, graphql.Patch),
 		"embedded": graphql.ArgsOf[OpEmbeddingModel](reg, graphql.Update),
 	} {
 		if got := argTypes(t, args); got["id"] != "Int!" || got["name"] == "" {

@@ -227,8 +227,7 @@ graphql.ConfigureType[Address](reg, graphql.InputOfConfig{Operation: graphql.Pat
 A patch has to tell `{note: null}`, which clears the note, from no `note` at
 all, which keeps it. Both decode to the zero value. `graphql.ArgsAsGiven`
 decodes as `ArgsAs` does and also returns the fields given, a
-`graphql.Given`, so the resolver writes only those, as an ORM's partial
-update takes the columns to write:
+`graphql.Given`, so the resolver writes only those and keeps the others:
 
 ```go
 order, given, err := graphql.ArgsAsGiven[Order](p)
@@ -236,7 +235,10 @@ order, given, err := graphql.ArgsAsGiven[Order](p)
 given.Names()               // [ID Note Address]
 given.Paths()               // [ID Note Address Address.City]
 given.Has("Address.Street") // false
-db.Model(&order).Select(given.Names()).Updates(order)
+
+// store stands for the application's storage: it writes the fields named,
+// a nil Note included, and leaves the others as they are.
+err = store.UpdateFields(ctx, order, given.Names())
 ```
 
 A path is the Go names of the fields, joined by dots. A nested input adds its
@@ -264,20 +266,20 @@ as they are decoded, so `Given` and the struct always agree:
 
 ### Keys from another tag
 
-Models often declare their key already, for an ORM. `TypeRegistry.KeyField`
-tells a key field apart without the `key` option; the tag depends on the ORM
-and its version, as GORM writes `primaryKey` from version 2 and
-`primary_key` before:
+Models often declare their key already, in a tag or a convention of the
+library that stores them. `TypeRegistry.KeyField` tells a key field apart
+without the `key` option, so that the key is said once. How a library marks
+it is up to that library, and may change between its versions; for models
+that mark it with `db:"id,pk"`:
 
 ```go
 reg.KeyField = func(t reflect.Type, f reflect.StructField) bool {
-	tag := strings.ToLower(f.Tag.Get("gorm"))
-	return strings.Contains(tag, "primarykey") || strings.Contains(tag, "primary_key")
+	return slices.Contains(strings.Split(f.Tag.Get("db"), ","), "pk")
 }
 ```
 
 A field `KeyField` reports is a key as if it had the `key` option, promoted
-from an embedded struct such as `gorm.Model` included, with the same rules:
+from an embedded struct included, with the same rules:
 `create` puts it in create inputs, and `input`, `update` and `noinput` are
 errors. When `KeyField` reports a key of a struct, a `key` option on another
 of its fields is an error, so a model says its keys one way.
