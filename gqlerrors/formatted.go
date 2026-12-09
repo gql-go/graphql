@@ -43,11 +43,7 @@ func FormatError(err error) FormattedError {
 			Path:          err.Path,
 			originalError: err,
 		}
-		if err := err.OriginalError; err != nil {
-			if extended, ok := err.(ExtendedError); ok {
-				ret.Extensions = extended.Extensions()
-			}
-		}
+		ret.Extensions = errorExtensions(err.OriginalError)
 		return ret
 	case Error:
 		return FormatError(&err)
@@ -55,9 +51,24 @@ func FormatError(err error) FormattedError {
 		return FormattedError{
 			Message:       err.Error(),
 			Locations:     []location.SourceLocation{},
+			Extensions:    errorExtensions(err),
 			originalError: err,
 		}
 	}
+}
+
+func errorExtensions(err error) map[string]interface{} {
+	switch err := err.(type) {
+	case ExtendedError:
+		return err.Extensions()
+	case FormattedError:
+		return err.Extensions
+	case *FormattedError:
+		if err != nil {
+			return err.Extensions
+		}
+	}
+	return nil
 }
 
 func FormatErrors(errs ...error) []FormattedError {

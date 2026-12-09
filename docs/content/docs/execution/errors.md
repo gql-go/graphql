@@ -72,12 +72,15 @@ func (e *CodedError) Extensions() map[string]interface{} {
 }
 ```
 
-This works for an error returned by a resolver and for one a resolver panics
-with. The extensions are lost when the error is wrapped, for example with
-`fmt.Errorf("loading: %w", err)`, and on a few other paths
-([#62](https://github.com/gql-go/graphql/issues/62)): return the
-`ExtendedError` itself. A hook to present every error in one place is on the
-roadmap ([#14](https://github.com/gql-go/graphql/issues/14)).
+This works for an error returned by a resolver, for one a resolver panics
+with, and for one returned by the function of a
+[concurrent resolver]({{< relref "../resolvers/concurrent-resolvers" >}})
+(`v0.16.0`). A `gqlerrors.FormattedError` with `Extensions`, returned or
+panicked with, keeps them too (`v0.16.0`). The extensions are lost when the
+error is wrapped, for example with `fmt.Errorf("loading: %w", err)`: return
+the `ExtendedError` itself. A hook to present every error in one place, which
+also finds them through wrapping, is on the roadmap
+([#14](https://github.com/gql-go/graphql/issues/14)).
 
 ## Reaching the original error
 
