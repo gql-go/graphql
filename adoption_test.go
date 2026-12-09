@@ -269,6 +269,18 @@ func TestReadyObject(t *testing.T) {
 	if err := graphql.ObjectOf[rdEmbedding](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}).Error(); err != nil {
 		t.Errorf("the same struct without the ready type: %v", err)
 	}
+
+	// A ready object configured after its fields were promoted is refused,
+	// with the types that promoted them.
+	reg = graphql.NewTypeRegistry()
+	embedding := graphql.ObjectOf[rdEmbedding](reg, graphql.ObjectOfConfig{})
+	if err := graphql.ConfigureType[rdAuthor](reg, graphql.ObjectOfConfig{Object: author}); err == nil ||
+		!strings.Contains(err.Error(), "are already promoted into") {
+		t.Errorf("late: %v", err)
+	}
+	if embedding.Fields(); embedding.Error() == nil {
+		t.Error("the type that promoted the fields must be invalid")
+	}
 }
 
 type rdFilter struct{ Term string }
@@ -297,6 +309,14 @@ func TestReadyInput(t *testing.T) {
 		t.Error("ArgsOf of a struct with a ready input must be invalid")
 	} else if arg.Type.(*graphql.InputObject).Fields(); !strings.Contains(arg.Type.Error().Error(), "configured with a ready input object type") {
 		t.Errorf("ArgsOf: %v", arg.Type.Error())
+	}
+
+	// A ready input configured after ArgsOf derived the arguments is refused.
+	reg = graphql.NewTypeRegistry()
+	graphql.ArgsOf[rdFilter](reg)
+	if err := graphql.ConfigureType[rdFilter](reg, graphql.InputOfConfig{Input: filter}); err == nil ||
+		!strings.Contains(err.Error(), "is already derived as arguments") {
+		t.Errorf("late: %v", err)
 	}
 }
 
@@ -386,6 +406,17 @@ func (n scPromotedValid) Value() (driver.Value, error) { return string(n.Code), 
 
 func (n *scPromotedValid) Scan(interface{}) error { return nil }
 
+// scPtrFlags is a database null type whose Valid is promoted through a
+// pointer.
+type scPtrFlags struct {
+	Code scStatus
+	*scFlags
+}
+
+func (n scPtrFlags) Value() (driver.Value, error) { return string(n.Code), nil }
+
+func (n *scPtrFlags) Scan(interface{}) error { return nil }
+
 // scHiddenNull is a database null type whose value cannot be read.
 type scHiddenNull struct {
 	v     scStatus
@@ -419,6 +450,8 @@ func (*scTriple) Scan(interface{}) error { return nil }
 type scNullStatuses struct {
 	Ptr      scPtrNull
 	Promoted scPromotedValid
+	NoFlags  scPtrFlags
+	Flags    scPtrFlags
 	First    scValidFirst
 	Wrapped  scWrappedStatus
 	Triple   scTriple
@@ -472,13 +505,15 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 	source := scNullStatuses{
 		Ptr:      scPtrNull{V: &active, Valid: true},
 		Promoted: scPromotedValid{Code: scInactive, scFlags: scFlags{Valid: true}},
+		NoFlags:  scPtrFlags{Code: scActive},
+		Flags:    scPtrFlags{Code: scActive, scFlags: &scFlags{Valid: true}},
 		First:    scValidFirst{Valid: true, V: scActive},
 		Wrapped:  scWrappedStatus{sql.Null[scStatus]{V: scInactive, Valid: true}},
 	}
 	if got := statuses["triple"].Type.String(); got != "scTriple!" {
 		t.Errorf("triple is %s", got)
 	}
-	for name, want := range map[string]interface{}{"ptr": scActive, "promoted": scInactive, "first": scActive, "wrapped": scInactive} {
+	for name, want := range map[string]interface{}{"ptr": scActive, "promoted": scInactive, "noFlags": nil, "flags": scActive, "first": scActive, "wrapped": scInactive} {
 		if got, err := statuses[name].Resolve(graphql.ResolveParams{Source: source}); err != nil || got != want {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}

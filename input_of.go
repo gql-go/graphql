@@ -124,7 +124,8 @@ func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) er
 		if err := ready.Error(); err != nil {
 			return reg.refuse(k, err)
 		}
-		return reg.configure(k, ready.Name(), false, func() {
+		// A ready input object replaces the fields derived from t.
+		return reg.configure(k, ready.Name(), true, func() {
 			reg.inputConfigs[t] = config
 			reg.inputs[t] = ready
 			reg.ready[k] = true

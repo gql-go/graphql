@@ -382,7 +382,8 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 		if err := ready.Error(); err != nil {
 			return reg.refuse(k, err)
 		}
-		return reg.configure(k, ready.Name(), false, func() {
+		// A ready object replaces the fields derived from t.
+		return reg.configure(k, ready.Name(), true, func() {
 			reg.configs[t] = config
 			reg.objects[t] = ready
 			reg.ready[k] = true
@@ -1197,7 +1198,9 @@ func readValue(v reflect.Value, plan *readPlan) (interface{}, error) {
 	case plan.convert != nil:
 		return v.Convert(plan.convert).Interface(), nil
 	case plan.nullValue != nil:
-		if !v.FieldByIndex(plan.nullValid).Bool() {
+		// A nil embedded pointer on the way reads as null.
+		valid, err := v.FieldByIndexErr(plan.nullValid)
+		if err != nil || !valid.Bool() {
 			return nil, nil
 		}
 		return readValue(v.FieldByIndex(plan.nullValue), nil)
