@@ -48,7 +48,9 @@ go get github.com/gql-go/graphql@v0.15.0-rc.1
   A candidate reaches a build only when a module asks for it by its version:
   yours, or a dependency of yours, since Go builds with the highest version
   that any module of the build requires. Check `go list -m
-  github.com/gql-go/graphql` if you did not expect one.
+  github.com/gql-go/graphql` if you did not expect one. Once you are on a
+  candidate, `go get -u` keeps it until the release is out, and then moves to
+  the release; a newer candidate is also asked for by its version.
 - Candidates are listed as pre-releases on the
   [releases page](https://github.com/gql-go/graphql/releases), with a link to
   the behaviour changes of their release.
