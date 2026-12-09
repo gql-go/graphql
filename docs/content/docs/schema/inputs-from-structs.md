@@ -161,6 +161,11 @@ but not all of its fields, and not with the same rules. `ArgsOf` and
 `graphql.Update` or `graphql.Patch`, from tokens of the `gql` tag:
 
 ```go
+type Address struct {
+	Street string `gql:"input"`
+	City   string `gql:"input"`
+}
+
 type Order struct {
 	ID        string    `gql:"key"`             // generated: not in create, required in update and patch
 	Customer  string    `gql:"create"`          // set once, on create
@@ -203,8 +208,8 @@ above, where every field that is not left out is an input.
 - In a patch, every field but the key is optional, whatever its suffix,
   since a patch gives any subset of the fields.
 - A struct field of a struct type is derived with the same operation, from
-  the tokens of its own fields: an `Address` in a patch is a
-  `PatchAddressInput`.
+  the tokens of its own fields, which it needs as well: an `Address` in a
+  patch is a `PatchAddressInput`.
 
 Contradictions are errors when the type is derived: an unknown suffix such as
 `create*`, a suffix on `key`, the same token twice, `input` with `create` or
