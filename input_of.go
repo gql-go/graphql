@@ -19,6 +19,9 @@ type InputOfConfig struct {
 	Description string
 	Fields      InputObjectConfigFieldMap
 	Omit        []string
+	// Input is a ready input object type for the Go type, used wherever it
+	// appears; the other fields stay empty with it.
+	Input *InputObject
 }
 
 // InputOf returns the input object type derived from the struct type T, or
@@ -40,7 +43,7 @@ func InputOf[T any](reg *TypeRegistry, config InputOfConfig) *InputObject {
 		return invalidInput(reflect.TypeFor[T](), err)
 	}
 	k := typeKey{t: t, input: true}
-	configured := config.Description != "" || config.Fields != nil || config.Omit != nil
+	configured := config.Description != "" || config.Fields != nil || config.Omit != nil || config.Input != nil
 	if configured || config.Name != "" && config.Name != reg.name(k) {
 		// The error is in the type InputOf returns.
 		_ = reg.configureInput(t, config)
@@ -80,6 +83,9 @@ func (reg *TypeRegistry) args(t reflect.Type) (FieldConfigArgument, error) {
 			return nil, err
 		}
 	}
+	if reg.ready[typeKey{t: t, input: true}] {
+		return nil, fmt.Errorf("graphql: %v is configured with a ready input object type, so its arguments are not derived from its fields; write them as that type's", t)
+	}
 	config := reg.inputConfigs[t]
 	fields, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
 	if err != nil {
@@ -109,6 +115,24 @@ func invalidInput(t reflect.Type, err error) *InputObject {
 }
 
 func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) error {
+	if ready := config.Input; ready != nil {
+		k := typeKey{t: t, input: true}
+		config.Input = nil
+		if config.Name != "" || config.Description != "" || config.Fields != nil || config.Omit != nil {
+			// A ready input object gives fields, so the types that promoted
+			// the derived ones cannot keep them.
+			return reg.refuseWithReaders(k, fmt.Errorf("graphql: %v: a ready InputObject has its own name, description and fields; leave the other fields of InputOfConfig empty", t))
+		}
+		if err := ready.Error(); err != nil {
+			return reg.refuseWithReaders(k, err)
+		}
+		// A ready input object replaces the fields derived from t.
+		return reg.configure(k, ready.Name(), true, func() {
+			reg.inputConfigs[t] = config
+			reg.inputs[t] = ready
+			reg.ready[k] = true
+		})
+	}
 	return reg.configure(typeKey{t: t, input: true}, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
 		config.Fields = maps.Clone(config.Fields)
 		config.Omit = slices.Clone(config.Omit)
@@ -123,6 +147,9 @@ func (reg *TypeRegistry) input(t reflect.Type) *InputObject {
 	k := typeKey{t: t, input: true}
 	if err := reg.refused[k]; err != nil {
 		return invalidInput(t, err)
+	}
+	if reg.leaves[t] != nil {
+		return invalidInput(t, fmt.Errorf("graphql: %v is configured as a scalar or enum, not as an input object type", t))
 	}
 	config := reg.inputConfigs[t]
 	name, err := reg.claimName(k, config.Name)
@@ -292,6 +319,13 @@ func (reg *TypeRegistry) inputBase(t reflect.Type) (Input, bool, error) {
 	}
 	if err := reg.refused[typeKey{t: t, input: true}]; err != nil {
 		return nil, false, err
+	}
+	if err := reg.refused[typeKey{t: t, leaf: true}]; err != nil {
+		return nil, false, err
+	}
+	if leaf := reg.leaves[t]; leaf != nil {
+		_, isNull := nullType(t)
+		return leaf.(Input), nullable || isNull || t.Kind() == reflect.Slice, nil
 	}
 	if reg.expanding[t] {
 		return nil, false, fmt.Errorf("%v contains itself, so it has no GraphQL type", t)

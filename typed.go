@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"encoding"
 	"fmt"
 	"reflect"
@@ -599,7 +600,18 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 	var call func() error
 	switch {
 	case target.Type().Implements(scannerType):
-		call = func() error { return target.Interface().(sql.Scanner).Scan(value) }
+		call = func() error {
+			converted, ok := driverValue(value)
+			if !ok {
+				return scanInto(dst, value)
+			}
+			err := scanInto(dst, converted)
+			if err != nil && scanInto(dst, value) == nil {
+				// A scanner written for the value as the scalar parsed it.
+				return nil
+			}
+			return err
+		}
 	case target.Type().Implements(textUnmarshalerType) && reflect.ValueOf(value).Kind() == reflect.String:
 		text := reflect.ValueOf(value).String()
 		call = func() error { return target.Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)) }
@@ -619,6 +631,26 @@ func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (dec
 		return true, d.methodFailed(value, dst.Type(), err)
 	}
 	return true, nil
+}
+
+// scanInto scans value into a new value of the type of dst, and sets dst only
+// when Scan succeeds, so a rejected value leaves nothing behind.
+func scanInto(dst reflect.Value, value interface{}) error {
+	fresh := reflect.New(dst.Type())
+	if err := fresh.Interface().(sql.Scanner).Scan(value); err != nil {
+		return err
+	}
+	dst.Set(fresh.Elem())
+	return nil
+}
+
+// driverValue returns value as Scan expects it, a database value, converted
+// as database/sql converts query arguments: a named type to its basic type,
+// an int to an int64, a driver.Valuer through Value. ok is false when value
+// cannot be converted.
+func driverValue(value interface{}) (converted interface{}, ok bool) {
+	converted, err := driver.DefaultParameterConverter.ConvertValue(value)
+	return converted, err == nil
 }
 
 func (d *argDecoder) methodFailed(value interface{}, t reflect.Type, err error) error {

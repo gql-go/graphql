@@ -91,13 +91,18 @@ being ignored.
 | `float32`, `float64` | `Float` |
 | `time.Time` | `DateTime` |
 | a defined type of a string, bool, integer or float type, such as `type Status string` | the same as that type |
-| `sql.NullString`, `sql.NullInt64`, `sql.NullTime`, `sql.Null[T]` and the like | the type of their value |
+| `sql.NullString`, `sql.NullInt64`, `sql.NullTime`, `sql.Null[T]` and the like, and wrappers that embed one, such as `struct{ sql.NullString }` | the type of their value |
 | a slice or an array | a list of its item type |
 | a struct | an object type derived the same way |
+| a type configured as a scalar or enum (`v0.15.0`) | that scalar or enum, as described in [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}) |
 
 A Go value always has a value, so a field is non-null unless its type can hold
 none: a pointer, a slice, or a database null type, that is a struct with a
-`Valid` field and `Scan` and `Value` methods. A field promoted from an embedded
+`Valid` field and `Scan` and `Value` methods, or a struct whose only field is
+an embedded database null type, as null libraries define their types. A struct
+whose value is unexported, or whose tags leave one of those fields out, is
+derived as an object instead, so what an object type would hide stays hidden. A field
+promoted from an embedded
 pointer is nullable too, since the pointer can be nil. The `!` and `?` options
 override this.
 
@@ -165,6 +170,28 @@ The other fields of `ObjectOfConfig` are those of `graphql.ObjectConfig`:
 
 The same struct can also be an input object type and the arguments of a
 field; see [Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
+
+## Objects written by hand
+
+A schema with object types written by hand can derive the others one at a
+time. `ObjectOfConfig.Object` gives a Go type the object written for it, which
+the registry uses wherever the Go type appears, so a derived type with a field
+of that Go type refers to the same object instead of deriving a second one
+with the same name:
+
+```go
+graphql.ConfigureType[Author](reg, graphql.ObjectOfConfig{Object: authorType})
+bookType := graphql.ObjectOf[Book](reg, graphql.ObjectOfConfig{}) // Book.author is authorType
+```
+
+The other fields of the configuration stay empty, since the object has its
+own. Its resolvers receive the value of a field of that Go type as the field
+declares it, a `*Author` for a pointer field and an `Author` otherwise, as the
+default resolver gives it, so resolvers written for the object keep working.
+The registry cannot see the fields of an object written by hand, so a derived
+type that would promote fields from an embedded struct configured this way is
+an error until it gives or omits those fields, or leaves the embedded struct
+out.
 
 ## Configuring nested types
 
