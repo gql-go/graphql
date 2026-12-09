@@ -113,6 +113,9 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   pointer when `nil` should mean "no value", or `graphql.Optional[T]` to tell
   `null` from omitted, as in
   [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
+  For a partial update, `graphql.ArgsAsGiven` (`v0.15.0`) also returns the
+  fields the arguments gave, as described in
+  [Fields a patch gave]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
 
 `SourceAs` returns `p.Source` as the type asked for, and an error instead of a
 panic when it is something else, `nil` or a nil pointer. It accepts a `*Book`
