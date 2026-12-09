@@ -398,3 +398,20 @@ that are not slices still map to `String`, as before.
 **How to adjust:** nothing; a value of an unsigned type above the 32-bit range
 of `Int` is `null`, as for any `Int`.
 
+
+## `Int` and `Float` serialize values of defined numeric types
+
+**Who is affected:** schemas whose `Int` or `Float` fields resolve to a value
+of a defined type whose underlying type is an integer or float type, such as
+`type Code int` or `type Count uint32`, or to a pointer to one, directly, in a
+list, or through `BindFields`.
+
+**What changed:** such a value serializes as its underlying value, with the
+same range checks, as `encoding/json` encodes it. Before, the default
+serialization returned `null` for it without an error, and the report mode
+reported the difference
+([#248](https://github.com/gql-go/graphql/issues/248)). A value outside the
+32-bit range of `Int` is still `null`.
+
+**How to adjust:** nothing, unless a client relied on `null` for those
+fields.

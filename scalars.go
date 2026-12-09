@@ -3,6 +3,7 @@ package graphql
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -144,9 +145,32 @@ func coerceInt(value interface{}) interface{} {
 		return coerceInt(*value)
 	}
 
+	if number, ok := definedNumber(value); ok {
+		return coerceInt(number)
+	}
 	// If the value cannot be transformed into an int, return nil instead of '0'
 	// to denote 'no integer found'
 	return nil
+}
+
+// definedNumber converts a value of a defined type whose underlying type is
+// an integer or float type, such as type Code int, or a pointer to one, to
+// that underlying type, so that it serializes as the underlying value does.
+func definedNumber(value interface{}) (interface{}, bool) {
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		underlying := predeclaredTypes[v.Kind()]
+		if v.Type() != underlying {
+			return v.Convert(underlying).Interface(), true
+		}
+	}
+	return nil, false
 }
 
 // Int is the GraphQL Integer type definition.
@@ -276,6 +300,9 @@ func coerceFloat(value interface{}) interface{} {
 		return coerceFloat(*value)
 	}
 
+	if number, ok := definedNumber(value); ok {
+		return coerceFloat(number)
+	}
 	// If the value cannot be transformed into an float, return nil instead of '0.0'
 	// to denote 'no float found'
 	return nil
