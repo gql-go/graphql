@@ -154,9 +154,10 @@ func ConfigureType[T any, C ObjectOfConfig | InputOfConfig](reg *TypeRegistry, c
 //
 // The gql tag of a struct field holds options separated by semicolons:
 // name:N sets the GraphQL name, description:D and deprecated:R set the
-// description and the deprecation reason, nonnull and nullable override the
-// nullability, noinput and nooutput leave the field out of input and of
-// object types, and a tag of "-" leaves it out of both.
+// description and the deprecation reason, ! and ? make the field non-null or
+// nullable, as an option of their own or as a suffix of name:N, noinput and
+// nooutput leave the field out of input and of object types, and a tag of "-"
+// leaves it out of both.
 func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 	reg.init()
 	t, err := structType[T]()
@@ -761,6 +762,9 @@ func (options gqlTag) omitted(field reflect.StructField, input bool) bool {
 
 func parseGQLTag(tag string) (gqlTag, error) {
 	var options gqlTag
+	var nameSuffix string
+	var hasName bool
+	var suffixes []string
 	if tag == "-" {
 		options.skip = true
 		return options, nil
@@ -773,14 +777,20 @@ func parseGQLTag(tag string) (gqlTag, error) {
 		case part == "":
 		case hasValue && key == "name":
 			options.name = strings.TrimSpace(value)
+			// The last name: wins with its suffix. GraphQL names have no ! or
+			// ?, so a final one is the suffix.
+			nameSuffix, hasName = "", true
+			if trimmed, ok := strings.CutSuffix(options.name, "!"); ok {
+				options.name, nameSuffix = trimmed, "!"
+			} else if trimmed, ok := strings.CutSuffix(options.name, "?"); ok {
+				options.name, nameSuffix = trimmed, "?"
+			}
 		case hasValue && key == "description":
 			options.description = strings.TrimSpace(value)
 		case hasValue && key == "deprecated":
 			options.deprecated = strings.TrimSpace(value)
-		case !hasValue && key == "nonnull":
-			options.nonNull = true
-		case !hasValue && key == "nullable":
-			options.nullable = true
+		case part == "!" || part == "?":
+			suffixes = append(suffixes, part)
 		case !hasValue && key == "noinput":
 			options.noInput = true
 		case !hasValue && key == "nooutput":
@@ -789,8 +799,26 @@ func parseGQLTag(tag string) (gqlTag, error) {
 			return options, fmt.Errorf("unknown gql tag option %q", part)
 		}
 	}
-	if options.nonNull && options.nullable {
-		return options, fmt.Errorf("gql tag has both nonnull and nullable")
+	if hasName && len(suffixes) > 0 {
+		return options, fmt.Errorf("gql tag has %s and a name; put it on the name, as name:%s%s", suffixes[0], options.name, suffixes[0])
+	}
+	if nameSuffix != "" {
+		if strings.HasSuffix(options.name, "!") || strings.HasSuffix(options.name, "?") {
+			return options, fmt.Errorf("gql tag has more than one ! or ? on the name")
+		}
+		if !NameRegExp.MatchString(options.name) {
+			// A name such as "" or "-" would fall back to the default one, or
+			// flatten an embedded struct, instead of failing as invalid.
+			return options, fmt.Errorf("gql tag has %s on %q, which is not a GraphQL name", nameSuffix, options.name)
+		}
+		suffixes = append(suffixes, nameSuffix)
+	}
+	if len(suffixes) > 1 {
+		return options, fmt.Errorf("gql tag has more than one ! or ?")
+	}
+	if len(suffixes) == 1 {
+		options.nonNull = suffixes[0] == "!"
+		options.nullable = suffixes[0] == "?"
 	}
 	if options.noInput && options.noOutput {
 		return options, fmt.Errorf(`gql tag has both noinput and nooutput; leave the field out with gql:"-"`)

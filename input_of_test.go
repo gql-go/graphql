@@ -177,7 +177,7 @@ type inArgs struct {
 	ID     int `gql:"name:id;description:The user."`
 	Filter *string
 	Limit  graphql.Optional[int]
-	Must   *string `gql:"nonnull"`
+	Must   *string `gql:"!"`
 }
 
 type inBadArgs struct{ Data map[string]int }
@@ -592,16 +592,16 @@ func TestDefaultResolver_EmbeddedLeftOut(t *testing.T) {
 }
 
 type inLoop struct {
-	Next *inLoop `gql:"nonnull"`
+	Next *inLoop `gql:"!"`
 	Name string
 }
 
 type inLoopA struct {
-	B *inLoopB `gql:"nonnull"`
+	B *inLoopB `gql:"!"`
 }
 
 type inLoopB struct {
-	A *inLoopA `gql:"nonnull"`
+	A *inLoopA `gql:"!"`
 }
 
 type inArray struct{ Pair [2]int }
