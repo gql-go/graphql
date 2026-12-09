@@ -117,11 +117,12 @@ Fields that had already resolved are discarded. A few details:
   nearest nullable parent `null`, or `data` itself at the root, and then not
   every skipped field has an error of its own. Neither shape is a record of
   which side effects of a mutation happened.
-- Execution stops calling resolvers once the context is done: a request whose
-  context was done before the call runs none, and fields not yet resolved are
-  not resolved (`v0.15.0`; before, they still ran after `graphql.Do` had
-  returned). Resolvers that are running when the context ends continue until
-  they return, as do the functions that concurrent resolvers already returned,
+- Execution checks the context before it calls each resolver, and stops
+  calling resolvers once it is done: a request whose context was done before
+  the call runs none, and fields not yet resolved are not resolved (`v0.15.0`;
+  before, they still ran after `graphql.Do` had returned). A context that ends
+  between that check and the call still lets that one resolver start.
+  Resolvers that are running when the context ends continue until they return, as do the functions that concurrent resolvers already returned,
   and for a mutation the side effects of the fields that ran can happen while
   the client receives an error.
 
