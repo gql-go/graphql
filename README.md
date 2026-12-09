@@ -341,6 +341,8 @@ Divergences from the specification:
 - [ ] Any value as the root in `Do`, not only a map. ([#70](https://github.com/gql-go/graphql/issues/70))
 - [ ] Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 - [ ] A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
+- [ ] Text decoded into the value of a database null type whose `Scan` rejects
+      it, as for a date literal. ([#263](https://github.com/gql-go/graphql/issues/263))
 
 ### 7. Ecosystem
 
