@@ -454,30 +454,41 @@ func (gt *Object) String() string {
 	return gt.PrivateName
 }
 func (gt *Object) Fields() FieldDefinitionMap {
-	if fields := gt.definedFields.Load(); fields != nil {
-		return *fields
-	}
-	gt.fieldsMu.Lock()
-	defer gt.fieldsMu.Unlock()
-	if fields := gt.definedFields.Load(); fields != nil {
-		return *fields
-	}
+	return definedOnce(&gt.fieldsMu, &gt.definedFields, func() FieldDefinitionMap {
+		fields, err := defineFieldMap(gt, configuredFields(gt.typeConfig.Fields))
+		if gt.derivedErr != nil {
+			err = gt.derivedErr
+		}
+		setTypeError(&gt.err, err)
+		return fields
+	})
+}
 
-	var configureFields Fields
-	switch fields := gt.typeConfig.Fields.(type) {
+// definedOnce returns *defined, first setting it to define() under mu when it
+// is nil, so that concurrent callers define it once and later ones read it
+// without locking.
+func definedOnce[M any](mu *sync.Mutex, defined *atomic.Pointer[M], define func() M) M {
+	if value := defined.Load(); value != nil {
+		return *value
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if defined.Load() == nil {
+		value := define()
+		defined.Store(&value)
+	}
+	return *defined.Load()
+}
+
+// configuredFields returns the fields of an Object or Interface config.
+func configuredFields(config interface{}) Fields {
+	switch fields := config.(type) {
 	case Fields:
-		configureFields = fields
+		return fields
 	case FieldsThunk:
-		configureFields = fields()
+		return fields()
 	}
-
-	fields, err := defineFieldMap(gt, configureFields)
-	if gt.derivedErr != nil {
-		err = gt.derivedErr
-	}
-	setTypeError(&gt.err, err)
-	gt.definedFields.Store(&fields)
-	return fields
+	return nil
 }
 
 // setTypeError sets *dst to err. It writes only when either is non-nil:
@@ -911,27 +922,11 @@ func (it *Interface) Metadata() Metadata {
 }
 
 func (it *Interface) Fields() (fields FieldDefinitionMap) {
-	if defined := it.definedFields.Load(); defined != nil {
-		return *defined
-	}
-	it.fieldsMu.Lock()
-	defer it.fieldsMu.Unlock()
-	if defined := it.definedFields.Load(); defined != nil {
-		return *defined
-	}
-
-	var configureFields Fields
-	switch fields := it.typeConfig.Fields.(type) {
-	case Fields:
-		configureFields = fields
-	case FieldsThunk:
-		configureFields = fields()
-	}
-
-	fields, err := defineFieldMap(it, configureFields)
-	setTypeError(&it.err, err)
-	it.definedFields.Store(&fields)
-	return fields
+	return definedOnce(&it.fieldsMu, &it.definedFields, func() FieldDefinitionMap {
+		fields, err := defineFieldMap(it, configuredFields(it.typeConfig.Fields))
+		setTypeError(&it.err, err)
+		return fields
+	})
 }
 
 func (it *Interface) String() string {
@@ -1465,10 +1460,12 @@ func (gt *InputObject) Fields() InputObjectFieldMap {
 	}
 	gt.fieldsMu.Lock()
 	defer gt.fieldsMu.Unlock()
-	if fields := gt.definedFields.Load(); fields != nil {
-		return *fields
+	fields := gt.definedFields.Load()
+	if fields == nil {
+		defined := gt.defineFields()
+		fields = &defined
 	}
-	return gt.defineFields()
+	return *fields
 }
 
 // defineFields defines the fields, and publishes them once they have been
