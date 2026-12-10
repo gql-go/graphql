@@ -514,11 +514,11 @@ func (reg *TypeRegistry) refuse(k typeKey, err error) error {
 		// Arguments are not a type: ArgsOf reports the refusal from now on.
 	case k.input:
 		if input, ok := reg.inputs[k.inputKey()]; ok {
-			input.err, input.derivedErr = err, err
+			input.setDerivedError(err)
 		}
 	default:
 		if object, ok := reg.objects[k.t]; ok {
-			object.err, object.derivedErr = err, err
+			object.setDerivedError(err)
 		}
 	}
 	if _, ok := reg.refused[k]; !ok {
@@ -646,7 +646,7 @@ func (reg *TypeRegistry) object(t reflect.Type) *Object {
 		}
 	}
 	if err != nil {
-		object.err, object.derivedErr = err, err
+		object.setDerivedError(err)
 	}
 	return object
 }
@@ -1353,8 +1353,8 @@ func (reg *TypeRegistry) baseType(t reflect.Type) (Output, bool, *readPlan, erro
 			object = reg.object(t)
 			reg.expanding = outer
 		}
-		if object.err != nil {
-			return nil, false, nil, object.err
+		if err := object.Error(); err != nil {
+			return nil, false, nil, err
 		}
 		if reg.ready[typeKey{t: t}] {
 			// The resolvers of a ready object take the value as declared.

@@ -168,5 +168,4 @@ when a middleware returns an error for one of them.
 the fields of the type again, so each of them, not only the one added, is
 wrapped again the first time it is resolved, with its middleware called again,
 and an error of a middleware there is an error of that field instead of a
-failure at start-up. Defining the fields again also races with requests being
-served ([#266](https://github.com/gql-go/graphql/issues/266)).
+failure at start-up.

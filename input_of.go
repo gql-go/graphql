@@ -263,7 +263,7 @@ func (reg *TypeRegistry) input(t reflect.Type, op Operation) *InputObject {
 		}
 	}
 	if err != nil {
-		input.err, input.derivedErr = err, err
+		input.setDerivedError(err)
 	}
 	return input
 }
@@ -504,8 +504,8 @@ func (reg *TypeRegistry) inputBase(t reflect.Type, op Operation) (Input, bool, e
 			input = reg.input(t, op)
 			reg.expanding = outer
 		}
-		if input.err != nil {
-			return nil, false, input.err
+		if err := input.Error(); err != nil {
+			return nil, false, err
 		}
 		return input, nullable, nil
 	}
