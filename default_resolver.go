@@ -19,6 +19,13 @@ type DefaultResolverConfig struct {
 	// introspection types, such as __Type. It may call DefaultResolveFn for
 	// the cases it does not handle. It is called concurrently.
 	Resolve FieldResolveFn
+
+	// StrictTags makes DefaultResolveFn and ArgsAs reject a struct with a
+	// gql tag that is not in the format of this package, such as gql:"x"
+	// for gql:"name:x", as ObjectOf does, instead of ignoring the tag:
+	// DefaultResolveFn returns the error for every field of that struct, and
+	// ArgsAs returns it.
+	StrictTags bool
 }
 
 func (gq *Schema) defaultResolverConfig() *DefaultResolverConfig {
@@ -53,6 +60,96 @@ func isIntrospectionObject(o *Object) bool {
 func (gq *Schema) embeddedFields() bool {
 	config := gq.defaultResolverConfig()
 	return config != nil && config.EmbeddedFields
+}
+
+func (gq *Schema) strictTags() bool {
+	config := gq.defaultResolverConfig()
+	return config != nil && config.StrictTags
+}
+
+// tagCheckKey identifies the check of the gql tags of a struct type in one
+// role.
+type tagCheckKey struct {
+	t     reflect.Type
+	input bool
+}
+
+// tagErrors caches, for a tagCheckKey, the error of the gql tags of the
+// fields of the struct type and of the structs it embeds, or nil.
+var tagErrors sync.Map
+
+// inputTagErrors caches, for a struct type, the error of inputTagError, or
+// nil.
+var inputTagErrors sync.Map
+
+// inputTagError returns structTagError of t in the input role, or of the first
+// struct that its fields reach through pointers, slices, arrays and Optional,
+// as InputOf derives them, so that ArgsAs reports a bad tag whether or not
+// the arguments give a value for the field that holds it.
+func inputTagError(t reflect.Type) error {
+	cached, ok := inputTagErrors.Load(t)
+	if !ok {
+		cached, _ = inputTagErrors.LoadOrStore(t, walkInputTags(t, map[reflect.Type]bool{}))
+	}
+	err, _ := cached.(error)
+	return err
+}
+
+func walkInputTags(t reflect.Type, seen map[reflect.Type]bool) error {
+	if seen[t] {
+		return nil
+	}
+	seen[t] = true
+	if err := structTagError(t, true); err != nil {
+		return err
+	}
+	// The tags are valid, so the lenient selection is the strict one.
+	fields, _ := promotedFields(t, true, true)
+	for _, f := range fields {
+		if inner, ok := inputStruct(f.field.Type); ok {
+			if err := walkInputTags(inner, seen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// inputStruct returns the struct type that a field of type t holds, through
+// pointers, slices, arrays and Optional, if there is one. A type that holds
+// itself, such as type R []R, holds none.
+func inputStruct(t reflect.Type) (reflect.Type, bool) {
+	unwrapped := map[reflect.Type]bool{}
+	for {
+		if unwrapped[t] {
+			return nil, false
+		}
+		unwrapped[t] = true
+		switch {
+		case t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+			t = t.Elem()
+		case isOptionalType(t):
+			t = t.Field(0).Type
+		default:
+			return t, t.Kind() == reflect.Struct
+		}
+	}
+}
+
+// structTagError returns the error that ObjectOf, for input false, or InputOf,
+// for input true, reports for the gql tags of t, or nil.
+func structTagError(t reflect.Type, input bool) error {
+	key := tagCheckKey{t: t, input: input}
+	cached, ok := tagErrors.Load(key)
+	if !ok {
+		fields, err := promotedFields(t, input, false)
+		if err == nil {
+			err = checkGQLNames(t, fields)
+		}
+		cached, _ = tagErrors.LoadOrStore(key, err)
+	}
+	err, _ := cached.(error)
+	return err
 }
 
 // promotedKey identifies the lookup of a field name in a struct type.
