@@ -39,21 +39,22 @@ reads it for a field of that name, as a name in the `graphql` tag already
 made them do. Before, the field was left out, and the default resolver gave
 another struct field that matched the name, by its Go name or `json` tag, or
 `null` when none did. A `json:"-"` tag still hides the field from
-`encoding/json`. A struct with a `Valid bool` and one other field, that
-implements `driver.Valuer` and `sql.Scanner`, derives as the scalar of that
-field, like a database null type, once that field is no longer left out;
-before, it derived as an object type with a `valid` field. The `graphql` tag
-is deprecated in favour of the `gql` tag, which now does all it does
+`encoding/json`. A struct that looks like a database null type, with a
+`Valid bool` and one other field, a `Value` method, and a `Scan` method on it
+or on its pointer, derives as the type of that other field, such as `String`
+or `[String!]`, once neither of its fields is left out; before, it derived as
+an object type with a `valid` field. The `graphql` tag is deprecated in favour of the `gql` tag, which now does all it does
 ([#271](https://github.com/gql-go/graphql/issues/271)).
 
 **How to adjust:** to keep such a field out of GraphQL, tag it `gql:"-"`
-instead of naming it, which also keeps such a null-like struct an object
-type, or add the option `noinput`, as in `gql:"name:secret;noinput"`, to keep
-it out of arguments and input types only. So that operations which do not send a new argument keep
-validating, make its type a pointer or an `Optional`, and remove a `!` from
-its `gql` tag, which would keep it required. For a type written by
-hand, give the GraphQL field its own `Resolve` if it must read another struct
-field.
+instead of naming it, or add the option `noinput`, as in
+`gql:"name:secret;noinput"`, to keep it out of arguments and input types
+only. Either one leaves the field out of a role, so a struct that looks like
+a database null type stays an object type. So that operations which do not
+send a new argument keep validating, make its type a pointer or an
+`Optional`, and remove a `!` from its `gql` tag, which would keep it
+required. For a type written by hand, give the GraphQL field its own
+`Resolve` if it must read another struct field.
 
 ## Field errors keep the extensions of more errors
 
