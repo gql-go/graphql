@@ -59,7 +59,7 @@ given to `graphql.Do`, or an empty `map[string]interface{}` when none is given.
 
 A field without `Resolve` uses the default resolver, which reads the field from
 the source: a map key with the field's name, or the first struct field whose name
-matches it ignoring case, or whose `json` or `graphql` tag matches it exactly. In
+matches it ignoring case, or whose `json` tag or `gql` name matches it exactly. In
 the example, `id`, `title` and `tags` come from the `Book` struct this way.
 
 A resolver that returns an error, or panics, produces a field error: the field
@@ -173,11 +173,11 @@ in fields of type `graphql.Optional[T]`, which hold the state next to the value:
 
 ```go
 type UpdateBookArgs struct {
-	ID    string `graphql:"id"`
+	ID    string `gql:"name:id"`
 	Input struct {
-		Title       graphql.Optional[string] `graphql:"title"`
-		Description graphql.Optional[string] `graphql:"description"`
-	} `graphql:"input"`
+		Title       graphql.Optional[string] `gql:"name:title"`
+		Description graphql.Optional[string] `gql:"name:description"`
+	} `gql:"name:input"`
 }
 
 args, err := graphql.ArgsAs[UpdateBookArgs](p)

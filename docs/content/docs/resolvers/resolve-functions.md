@@ -47,7 +47,7 @@ assertions on `p.Args` and `p.Source` with a struct and an error:
 
 ```go
 type BookArgs struct {
-	ID string `graphql:"id"`
+	ID string `gql:"name:id"`
 }
 
 func resolveBook(p graphql.ResolveParams) (interface{}, error) {
@@ -74,19 +74,30 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 `ArgsAs` fills a struct from `p.Args`:
 
 - A field takes the argument named by the `name:` option of its `gql` tag
-  (`v0.15.0`), else by its `graphql` tag, else by its `json` tag, else the one
+  (`v0.15.0`), else by its deprecated `graphql` tag, else by its `json` tag, else the one
   that matches its name without regard to case, which are the names the
-  default resolver reads, so one struct can serve as input and as output. A
-  tag of `-` skips the field, as do the `gql` options `-` and `noinput`, and
-  the `gql` option `nooutput` keeps a field tagged `json:"-"`, as for
+  default resolver reads, so one struct can serve as input and as output.
+  `gql:"-"` and the `gql` option `noinput` skip the field. `json:"-"` skips
+  it too, unless its `graphql` tag gives it a name, or its `gql` tag does
+  (`v0.16.0`), and so does `graphql:"-"`, unless its `gql` tag gives it a
+  name (`v0.16.0`); the `gql` option `nooutput` keeps a field tagged with
+  either, as for
   [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
   A `gql` tag in another format is ignored. The fields of embedded structs
   count as fields of the struct, selected as for derived input objects
   (`v0.15.0`): a field hides those with its Go name deeper down, even when
   its tags leave it out, and two with one Go name at the same depth hide each
-  other. Two fields for one argument, such as `A` tagged `graphql:"x"` and `B`
+  other. Two fields for one argument, such as `A` tagged `gql:"name:x"` and `B`
   tagged `json:"x"`, or a field without a tag whose name matches more than one
   argument, such as `id` and `ID`, are an error; give them distinct names.
+- Unlike `ArgsAs`, the default resolver takes the first struct field, in
+  declaration order,
+  that matches by its Go name or its tags, so the two can differ when the Go
+  name of one field is the tag name of another: with `Secret string`
+  declared before `` Token string `gql:"name:secret"` ``, `ArgsAs` fills
+  `Token` from the argument `secret`, while the default resolver reads
+  `Secret` for the field `secret`. Give such fields distinct names, or the
+  output field its own `Resolve`.
 - An input object decodes into a nested struct, and a list into a slice.
 - A value is converted to the field's type when it fits: an `Int` argument
   fills an `int64` or a `uint8`, a `String` or an enum value fills a named

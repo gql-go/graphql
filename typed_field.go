@@ -141,7 +141,7 @@ func (c *typedArgCheck) checkStruct(t reflect.Type, declared map[string]Input, k
 		case matches == 0:
 			return fmt.Errorf("%v: field %v of %v has no %v %q%v", c.field, structField.Name, t, kind, field.name, in)
 		case matches > 1:
-			return fmt.Errorf("%v: field %v of %v matches more than one %v%v; give it a graphql tag", c.field, structField.Name, t, kind, in)
+			return fmt.Errorf("%v: field %v of %v matches more than one %v%v; name it in a gql tag", c.field, structField.Name, t, kind, in)
 		}
 		fits, err := c.fits(structField.Type, declared[name])
 		if err != nil {

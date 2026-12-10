@@ -407,7 +407,7 @@ func TestTypedField_CheckRejects(t *testing.T) {
 				"id": &graphql.ArgumentConfig{Type: graphql.ID},
 				"ID": &graphql.ArgumentConfig{Type: graphql.ID},
 			})
-		}, `Query.f: field Id of struct { Id string } matches more than one argument; give it a graphql tag`},
+		}, `Query.f: field Id of struct { Id string } matches more than one argument; name it in a gql tag`},
 		{"duplicate fields", func() error { return typedCheck[dup](typedArgs()) },
 			`Query.f: graphql: graphql_test.dup has more than one field for argument "id"`},
 		{"int for ID", func() error {

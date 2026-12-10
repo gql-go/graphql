@@ -25,6 +25,43 @@ database null type, is not converted and serializes as before.
 around it, except for types with a `Value` method, which still need theirs. A
 field that relied on always getting `false` now gets the value.
 
+## A name in the `gql` tag keeps a `json:"-"` field in GraphQL
+
+**Who is affected:** structs with a field tagged with a `name:` in its `gql`
+tag and also `json:"-"` or `graphql:"-"`, when they are derived with
+`ObjectOf`, `InputOf` or `ArgsOf`, decoded with `ArgsAs`, or the source of a
+type written by hand that uses the default resolver.
+
+**What changed:** such a field is part of the derived types under that name,
+so `ArgsOf` adds it as an argument, which is required when its type derives
+as non-null; `ArgsAs` decodes the argument of that name into it, and the default resolver
+reads it for a field of that name, as a name in the `graphql` tag already
+made them do. Before, the field was left out, and the default resolver gave
+another struct field that matched the name, by its Go name or `json` tag, or
+`null` when none did. A `json:"-"` tag still hides the field from
+`encoding/json`. A struct that looks like a database null type, with a
+`Valid bool` and one other field, a `Value` method, and a `Scan` method on it
+or on its pointer, derives as the type of that other field, such as `String`
+or `[String!]`, once neither of its fields is left out; before, it derived as
+an object type. When the name is also the name of
+another field of the struct, such as `Token` next to
+`` Secret string `json:"-" gql:"name:token"` ``, the type is invalid and the
+schema fails to build. The `graphql` tag is deprecated in favour of the `gql`
+tag, which now does all it does
+([#271](https://github.com/gql-go/graphql/issues/271)).
+
+**How to adjust:** `gql:"-"` in place of the name restores the previous
+behaviour in every case above. To keep the field in object types only, add
+the option `noinput` to the name, as in `gql:"name:secret;noinput"`, which
+also keeps a struct that looks like a database null type an object type; it
+does not fix a clash of names, which object types still have, and it cannot
+go with an operation token such as `create` or `key`, nor with a field that
+`TypeRegistry.KeyField` reports as a key. For a new argument that operations
+do not send, make the field's type a pointer or an `Optional` and remove a
+`!` from its `gql` tag; a key of an update stays required whatever its type.
+For a type written by hand, give the GraphQL field its own `Resolve` if it
+must read another struct field.
+
 ## Field errors keep the extensions of more errors
 
 **Who is affected:** schemas whose concurrent resolvers return a function that

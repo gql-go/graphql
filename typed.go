@@ -82,8 +82,9 @@ func isOptionalType(t reflect.Type) bool {
 }
 
 // ArgsAs decodes the arguments of p into a T, which must be a struct. A field
-// takes the argument named by its graphql tag, else by its json tag, else the
-// one that matches its name without regard to case. It returns an error when
+// takes the argument named by the name option of its gql tag, else by its
+// graphql tag, else by its json tag, else the one that matches its name
+// without regard to case. It returns an error when
 // T is not a struct, when its fields do not tell which argument each one
 // takes, or when a value does not fit its field.
 func ArgsAs[T any](p ResolveParams) (T, error) {
@@ -540,7 +541,7 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 		if len(d.path) > 0 {
 			at = strconv.Quote(argPathString(d.path))
 		}
-		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
+		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; name it in a gql tag", field.name, at)
 	case givenExact:
 		key = field.name
 	case givenMatches == 1:

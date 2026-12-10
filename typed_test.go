@@ -675,7 +675,7 @@ func TestSourceAs(t *testing.T) {
 func TestArgsAs_AmbiguousName(t *testing.T) {
 	type args struct{ Name string }
 	_, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"name": "a", "NAME": "b"}))
-	want := "graphql: field Name matches more than one name in the arguments; give it a graphql tag"
+	want := "graphql: field Name matches more than one name in the arguments; name it in a gql tag"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
@@ -686,7 +686,7 @@ func TestArgsAs_AmbiguousName(t *testing.T) {
 	_, err = graphql.ArgsAs[nested](decodeParams(map[string]interface{}{
 		"input": map[string]interface{}{"name": "a", "NAME": "b"},
 	}))
-	want = `graphql: field Name matches more than one name in "input"; give it a graphql tag`
+	want = `graphql: field Name matches more than one name in "input"; name it in a gql tag`
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
@@ -1036,7 +1036,7 @@ func TestArgsAs_UntaggedWithReplacedArgs(t *testing.T) {
 	if value, ok := optional.Name.Get(); !ok || value != "updated" {
 		t.Errorf("Optional: got %q, %v; want the value of the NAME key, set", value, ok)
 	}
-	want := "graphql: field Id matches more than one name in the arguments; give it a graphql tag"
+	want := "graphql: field Id matches more than one name in the arguments; name it in a gql tag"
 	if failure == nil || failure.Error() != want {
 		t.Errorf("got %v, want %q", failure, want)
 	}
@@ -1296,7 +1296,7 @@ func TestArgsAs_UntaggedExactNameWithReplacedArgs(t *testing.T) {
 	if value := other.Name.Value(); value != "" {
 		t.Errorf("another argument: got %q, want no value", value)
 	}
-	want := "graphql: field Name matches more than one name in the arguments; give it a graphql tag"
+	want := "graphql: field Name matches more than one name in the arguments; name it in a gql tag"
 	if failure == nil || failure.Error() != want || ambiguous != (args{}) {
 		t.Errorf("ambiguous: got %+v, %v; want %q", ambiguous, failure, want)
 	}
