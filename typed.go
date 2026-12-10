@@ -341,7 +341,7 @@ func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error
 
 func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
 	if d.params.Info.Schema.strictTags() {
-		if err := structTagError(dst.Type(), true); err != nil {
+		if err := inputTagError(dst.Type()); err != nil {
 			return err
 		}
 	}

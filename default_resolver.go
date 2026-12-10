@@ -78,6 +78,58 @@ type tagCheckKey struct {
 // fields of the struct type and of the structs it embeds, or nil.
 var tagErrors sync.Map
 
+// inputTagErrors caches, for a struct type, the error of inputTagError, or
+// nil.
+var inputTagErrors sync.Map
+
+// inputTagError returns structTagError of t in the input role, or of the first
+// struct that its fields reach through pointers, slices, arrays and Optional,
+// as InputOf derives them, so that ArgsAs reports a bad tag whether or not
+// the arguments give a value for the field that holds it.
+func inputTagError(t reflect.Type) error {
+	cached, ok := inputTagErrors.Load(t)
+	if !ok {
+		cached, _ = inputTagErrors.LoadOrStore(t, walkInputTags(t, map[reflect.Type]bool{}))
+	}
+	err, _ := cached.(error)
+	return err
+}
+
+func walkInputTags(t reflect.Type, seen map[reflect.Type]bool) error {
+	if seen[t] {
+		return nil
+	}
+	seen[t] = true
+	if err := structTagError(t, true); err != nil {
+		return err
+	}
+	// The tags are valid, so the lenient selection is the strict one.
+	fields, _ := promotedFields(t, true, true)
+	for _, f := range fields {
+		if inner, ok := inputStruct(f.field.Type); ok {
+			if err := walkInputTags(inner, seen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// inputStruct returns the struct type that a field of type t holds, through
+// pointers, slices, arrays and Optional, if there is one.
+func inputStruct(t reflect.Type) (reflect.Type, bool) {
+	for {
+		switch {
+		case t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+			t = t.Elem()
+		case isOptionalType(t):
+			t = t.Field(0).Type
+		default:
+			return t, t.Kind() == reflect.Struct
+		}
+	}
+}
+
 // structTagError returns the error that ObjectOf, for input false, or InputOf,
 // for input true, reports for the gql tags of t, or nil.
 func structTagError(t reflect.Type, input bool) error {

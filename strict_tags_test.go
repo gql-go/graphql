@@ -141,3 +141,57 @@ func TestStrictTags_ArgsAs(t *testing.T) {
 		t.Errorf("by hand: %v", err)
 	}
 }
+
+type strictThroughPointer struct {
+	Filter *strictBare `gql:"name:filter"`
+}
+
+type strictThroughSlice struct {
+	Filters []strictBare `gql:"name:filters"`
+}
+
+type strictThroughOptional struct {
+	Filter graphql.Optional[strictBare] `gql:"name:filter"`
+}
+
+// strictTree reaches itself, so the check must stop at a type it has seen.
+type strictTree struct {
+	Name     string        `gql:"name:name"`
+	Children []*strictTree `gql:"name:children"`
+	Good     *strictGood   `gql:"name:good"`
+}
+
+// strictSkipped holds the bad struct in a field left out of inputs, which
+// InputOf does not derive.
+type strictSkipped struct {
+	Filter strictBare `gql:"-"`
+	Pages  int
+}
+
+// A bad tag in a nested struct is reported even when the arguments do not
+// give that struct, as InputOf reports it.
+func TestStrictTags_ArgsAsNestedNotGiven(t *testing.T) {
+	schema := strictTagsSchema(t, true, strictGood{})
+	p := graphql.ResolveParams{Args: map[string]interface{}{}, Info: graphql.ResolveInfo{Schema: schema}}
+	bare := `unknown gql tag option "pages"`
+	for name, err := range map[string]error{
+		"nested":   second(graphql.ArgsAs[strictNested](p)),
+		"pointer":  second(graphql.ArgsAs[strictThroughPointer](p)),
+		"slice":    second(graphql.ArgsAs[strictThroughSlice](p)),
+		"optional": second(graphql.ArgsAs[strictThroughOptional](p)),
+	} {
+		if err == nil || !strings.Contains(err.Error(), bare) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"recursive": second(graphql.ArgsAs[strictTree](p)),
+		"left out":  second(graphql.ArgsAs[strictSkipped](p)),
+	} {
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func second[T any](_ T, err error) error { return err }
