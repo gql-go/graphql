@@ -274,7 +274,11 @@ func isValidInputValue(value interface{}, ttype Input) (bool, []string) {
 
 		// Ensure every defined field is valid.
 		for _, fieldName := range fieldNames {
-			_, messages := isValidInputValue(valueMap[fieldName], fields[fieldName].Type)
+			fieldValue, present := valueMap[fieldName]
+			if !present && fields[fieldName].DefaultValue != nil {
+				continue
+			}
+			_, messages := isValidInputValue(fieldValue, fields[fieldName].Type)
 			if messages != nil {
 				for _, message := range messages {
 					messagesReduce = append(messagesReduce, fmt.Sprintf(`In field "%v": %v`, fieldName, message))
@@ -415,6 +419,11 @@ func valueFromAST(valueAST ast.Value, ttype Input, variables map[string]interfac
 			var value interface{}
 			if of, ok = fieldASTs[name]; ok {
 				value = valueFromAST(of.Value, field.Type, variables)
+				// A non-null field gets null only from a variable that was not
+				// sent, which validation allows only when the field has a default.
+				if _, nonNull := field.Type.(*NonNull); nonNull && isNullish(value) {
+					value = field.DefaultValue
+				}
 			} else {
 				value = field.DefaultValue
 			}
