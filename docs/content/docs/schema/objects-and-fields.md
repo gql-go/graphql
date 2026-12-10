@@ -137,6 +137,15 @@ defaults were shown correctly). An `ID` default is shown as given: `7` for an
 An argument that the query omits and that has no `DefaultValue` is absent from
 `p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`.
 
+A non-null argument is required only when it has no `DefaultValue`, as in the
+specification (`v0.16.0`). With `"limit": &graphql.ArgumentConfig{Type:
+graphql.NewNonNull(graphql.Int), DefaultValue: 10}`, `books` is valid and the
+resolver gets `10`, a nullable variable such as `$l: Int` may be passed to
+`limit`, and the default of `limit` applies when the variable is not sent and
+declares no default of its own. `books(limit: null)` is still a validation
+error; a variable sent as `null` gets a default by default, and is a field
+error in spec mode. Validation treats directive arguments the same way.
+
 ### Null and omitted arguments
 
 The specification treats `books`, `books(limit: null)` and `books(limit: 5)` as

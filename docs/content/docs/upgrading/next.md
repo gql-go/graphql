@@ -7,6 +7,30 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Non-null arguments and input fields with a default value are optional
+
+**Who is affected:** schemas with a non-null argument, of a field or a
+directive, or a non-null input object field, that has a `DefaultValue`, and
+clients or tests that rely on the error for omitting it.
+
+**What changed:** such an argument or field is optional, as the specification
+requires and `graphql-js` does
+([#59](https://github.com/gql-go/graphql/issues/59)). Omitting it, in the query
+or in a variable holding an input object, applies the default; before,
+validation failed with `Field "books" argument "limit" of type "Int!" is
+required but not provided.` or `In field "format": Expected "String!", found
+null.`. A nullable variable, such as `$l: Int`, may be passed to it, and the
+default applies when the variable is not sent and declares no default of its
+own; before, validation failed with
+`Variable "$l" of type "Int" used in position expecting type "Int!".`. A
+`null` literal is still a validation error. A variable sent as `null` gets a
+default by default, as for other arguments, and is a field error in spec mode. A
+non-null argument or field without a default is still required.
+
+**How to adjust:** nothing, unless something relied on those errors. Remove
+`DefaultValue` from a non-null argument or field that must stay required.
+
+
 ## `Boolean` serializes values of defined bool types
 
 **Who is affected:** resolvers that return a value of a defined type whose
