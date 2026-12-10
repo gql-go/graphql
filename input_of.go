@@ -143,7 +143,11 @@ func ArgsOf[T any](reg *TypeRegistry, op ...Operation) FieldConfigArgument {
 	}
 	if err == nil {
 		var args FieldConfigArgument
-		if args, err = reg.args(t, operation); err == nil {
+		derive := reg.args
+		if reg.depth > 0 {
+			derive = reg.nestedArgs
+		}
+		if args, err = derive(t, operation); err == nil {
 			return args
 		}
 	}
@@ -151,21 +155,22 @@ func ArgsOf[T any](reg *TypeRegistry, op ...Operation) FieldConfigArgument {
 }
 
 // nestedArgs derives the arguments of t for op as args does, while another
-// derivation is in progress, as a derivation of its own. Defaults of the gql
-// tag in either derivation make it an error, since a default of one could
-// take a default of the other that is not set yet.
+// derivation is in progress, as from KeyField. The types it derives join
+// that derivation, whose end sets their defaults, since they may reach its
+// unfinished types. The arguments would be returned before then, so defaults
+// of the gql tag in either derivation make it an error.
 func (reg *TypeRegistry) nestedArgs(t reflect.Type, op Operation) (FieldConfigArgument, error) {
 	refuse := fmt.Errorf("graphql: ArgsOf for %v was called while the registry derives another type, as from KeyField, with defaults of the gql tag, which are set when that derivation ends; call ArgsOf after it", t)
 	if len(reg.defaults) > 0 {
 		return nil, refuse
 	}
 	seen := reg.defaultsSeen
-	depth, derived := reg.depth, reg.fieldsDerived
-	reg.depth, reg.fieldsDerived = 0, nil
-	args, err := func() (FieldConfigArgument, error) {
-		defer func() { reg.depth, reg.defaults, reg.fieldsDerived = depth, nil, derived }()
-		return reg.args(t, op)
-	}()
+	args, err := reg.args(t, op)
+	// The arguments are returned, or refused, now: their own defaults and
+	// fields are not the outer derivation's.
+	k := typeKey{t: t, input: true, args: true, op: op}
+	reg.defaults = slices.DeleteFunc(reg.defaults, func(p *pendingDefault) bool { return p.owner == k })
+	reg.fieldsDerived = slices.DeleteFunc(reg.fieldsDerived, func(d derivedFields) bool { return d.owner == k })
 	if err == nil && reg.defaultsSeen != seen {
 		return nil, refuse
 	}
@@ -176,11 +181,6 @@ func (reg *TypeRegistry) nestedArgs(t reflect.Type, op Operation) (FieldConfigAr
 // configuration of its input object type for op.
 func (reg *TypeRegistry) args(t reflect.Type, op Operation) (FieldConfigArgument, error) {
 	k := typeKey{t: t, input: true, args: true, op: op}
-	if reg.depth > 0 {
-		// Called while another type is derived, as from KeyField: the
-		// pending defaults are set only when that derivation ends.
-		return reg.nestedArgs(t, op)
-	}
 	for _, refused := range []typeKey{k.inputKey(), k} {
 		if err := reg.refused[refused]; err != nil {
 			return nil, err

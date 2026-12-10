@@ -593,3 +593,41 @@ func TestGQLTag_DefaultErrors(t *testing.T) {
 		})
 	}
 }
+
+type defRetryA struct {
+	X int `gql:"update?;default:7"`
+}
+
+type defRetryB struct {
+	A *defRetryA `gql:"update;default:{}"`
+}
+
+type defRetryN struct {
+	B defRetryB `gql:"update"`
+}
+
+// A nested ArgsOf refused for its defaults leaves the types it derived to
+// the outer derivation, which sets their defaults once its own types are
+// complete, so a later ArgsOf succeeds.
+func TestGQLTag_DefaultNestedArgsOfRetry(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	var nested graphql.FieldConfigArgument
+	reg.KeyField = func(owner reflect.Type, _ reflect.StructField) bool {
+		if owner == reflect.TypeFor[defRetryA]() && nested == nil {
+			nested = graphql.ArgsOf[defRetryN](reg, graphql.Update)
+		}
+		return false
+	}
+	inputFields(t, graphql.InputOf[defRetryA](reg, graphql.InputOfConfig{Operation: graphql.Update}))
+	if nested["invalid"] == nil {
+		t.Fatalf("nested %v", nested)
+	}
+	args := graphql.ArgsOf[defRetryN](reg, graphql.Update)
+	if args["invalid"] != nil {
+		t.Fatal(args["invalid"].Type.Error())
+	}
+	b := inputFields(t, graphql.InputOf[defRetryB](reg, graphql.InputOfConfig{Operation: graphql.Update}))
+	if got := b["a"].DefaultValue; !reflect.DeepEqual(got, map[string]interface{}{"x": 7}) {
+		t.Errorf("default %#v", got)
+	}
+}
