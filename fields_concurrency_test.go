@@ -183,3 +183,43 @@ func TestAddFieldConfig_WhileDefining(t *testing.T) {
 		}
 	})
 }
+
+// AddFieldConfig on one input object may run from several goroutines.
+func TestInputObjectAddFieldConfig_Concurrent(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Concurrent",
+		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
+	})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
+		}()
+	}
+	wg.Wait()
+	if got := len(input.Fields()); got != 9 || input.Error() != nil {
+		t.Errorf("%d fields, error %v", got, input.Error())
+	}
+}
+
+// A thunk may read the fields of its own type, guarded so that it does not
+// recurse forever, as defining them does not hold a lock.
+func TestFields_ReadFromOwnThunk(t *testing.T) {
+	var object *graphql.Object
+	inside := false
+	object = graphql.NewObject(graphql.ObjectConfig{Name: "Reading", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		if !inside {
+			inside = true
+			object.Fields()
+			inside = false
+		}
+		return graphql.Fields{"a": {Type: graphql.String}}
+	})})
+	withinTime(t, "Object.Fields", func() {
+		if got := len(object.Fields()); got != 1 {
+			t.Errorf("fields %d", got)
+		}
+	})
+}

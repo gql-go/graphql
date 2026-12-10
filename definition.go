@@ -459,18 +459,17 @@ func (gt *Object) Fields() FieldDefinitionMap {
 
 // fieldsCache holds the fields of a type, defined from its config the first
 // time they are read and again after AddFieldConfig changes the config.
-// Requests read the defined fields without locking, and one goroutine at a
-// time defines them. Defining runs the application's code, such as thunks,
-// which may call AddFieldConfig on the same type; so it runs on a copy of
-// the config and without the lock AddFieldConfig takes, and its result is
-// kept only if the config did not change meanwhile.
+// Requests read the defined fields without locking. Defining runs the
+// application's code, such as thunks, which may call AddFieldConfig or read
+// the fields of the same type; so it runs on a copy of the config, without
+// holding a lock, and its result is kept only if the config did not change
+// meanwhile. Callers that find no fields define them each, and the first
+// result kept is the one later calls read.
 type fieldsCache[M any] struct {
-	// configMu guards the config map and version.
+	// configMu guards the config map, version and defined fields.
 	configMu sync.Mutex
 	version  uint64
-	// definingMu lets one goroutine at a time define the fields.
-	definingMu sync.Mutex
-	defined    atomic.Pointer[M]
+	defined  atomic.Pointer[M]
 }
 
 // get returns the defined fields, first defining them with define from a
@@ -480,23 +479,17 @@ func (c *fieldsCache[M]) get(config interface{}, define func(config interface{})
 	if fields := c.defined.Load(); fields != nil {
 		return *fields
 	}
-	c.definingMu.Lock()
-	defer c.definingMu.Unlock()
-	fields := c.defined.Load()
-	if fields == nil {
-		c.configMu.Lock()
-		config = copyFieldsConfig(config)
-		version := c.version
-		c.configMu.Unlock()
-		defined, keep := define(config)
-		c.configMu.Lock()
-		if keep && version == c.version {
-			c.defined.Store(&defined)
-		}
-		c.configMu.Unlock()
-		fields = &defined
+	c.configMu.Lock()
+	config = copyFieldsConfig(config)
+	version := c.version
+	c.configMu.Unlock()
+	fields, keep := define(config)
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if keep && version == c.version && c.defined.Load() == nil {
+		c.defined.Store(&fields)
 	}
-	return *fields
+	return fields
 }
 
 // change runs update, which changes the config, and drops the defined
@@ -1355,7 +1348,6 @@ type InputObject struct {
 
 	typeConfig InputObjectConfig
 	fields     fieldsCache[InputObjectFieldMap]
-	init       bool
 	err        error
 	// derivedErr is an error of InputOf, which building the fields must not
 	// clear.
@@ -1418,7 +1410,9 @@ func NewInputObject(config InputObjectConfig) *InputObject {
 	return gt
 }
 
-func (gt *InputObject) defineFieldMap(config interface{}) InputObjectFieldMap {
+// defineFieldMap returns the fields that config defines, and whether it
+// defines them without error.
+func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, bool) {
 	var (
 		fieldMap InputObjectConfigFieldMap
 		err      error
@@ -1431,11 +1425,12 @@ func (gt *InputObject) defineFieldMap(config interface{}) InputObjectFieldMap {
 	}
 	resultFieldMap := InputObjectFieldMap{}
 
-	if gt.err = invariantf(
+	if checkErr := invariantf(
 		len(fieldMap) > 0,
 		`%v fields must be an object with field names as keys or a function which return such an object.`, gt,
-	); gt.err != nil {
-		return resultFieldMap
+	); checkErr != nil {
+		setTypeError(&gt.err, checkErr)
+		return resultFieldMap, false
 	}
 
 	// A field with an invalid name is left out of the map, as it always was,
@@ -1452,11 +1447,12 @@ func (gt *InputObject) defineFieldMap(config interface{}) InputObjectFieldMap {
 			}
 			continue
 		}
-		if gt.err = invariantf(
+		if checkErr := invariantf(
 			fieldConfig.Type != nil,
 			`%v.%v field type must be Input Type but got: %v.`, gt, fieldName, fieldConfig.Type,
-		); gt.err != nil {
-			return resultFieldMap
+		); checkErr != nil {
+			setTypeError(&gt.err, checkErr)
+			return resultFieldMap, false
 		}
 		field := &InputObjectField{}
 		field.PrivateName = fieldName
@@ -1467,10 +1463,11 @@ func (gt *InputObject) defineFieldMap(config interface{}) InputObjectFieldMap {
 		resultFieldMap[fieldName] = field
 	}
 	if invalid {
-		gt.err = assertValidName(invalidName)
+		setTypeError(&gt.err, assertValidName(invalidName))
+	} else {
+		setTypeError(&gt.err, nil)
 	}
-	gt.init = true
-	return resultFieldMap
+	return resultFieldMap, true
 }
 
 func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObjectFieldConfig) {
@@ -1478,7 +1475,8 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		return
 	}
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
-	if gt.err = invariant(ok, "Cannot add field to a thunk"); gt.err != nil {
+	setTypeError(&gt.err, invariant(ok, "Cannot add field to a thunk"))
+	if !ok {
 		return
 	}
 	gt.fields.change(func() { fieldMap[fieldName] = fieldConfig })
@@ -1490,11 +1488,11 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 // error, each call defines them again.
 func (gt *InputObject) Fields() InputObjectFieldMap {
 	return gt.fields.get(gt.typeConfig.Fields, func(config interface{}) (InputObjectFieldMap, bool) {
-		fields := gt.defineFieldMap(config)
+		fields, defined := gt.defineFieldMap(config)
 		if gt.derivedErr != nil {
 			gt.err = gt.derivedErr
 		}
-		return fields, gt.init
+		return fields, defined
 	})
 }
 func (gt *InputObject) Name() string {
