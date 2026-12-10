@@ -275,7 +275,6 @@ Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
 
 Divergences from the specification:
 
-- Non-null arguments and input fields that have a default value are optional. ([#59](https://github.com/gql-go/graphql/issues/59))
 - Union definitions without members, and type definitions without a field
   list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
 - `NewSchema` checks that arguments and input fields use input types and
