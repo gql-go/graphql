@@ -83,6 +83,11 @@ func getDescription(raw interface{}) string {
 		desc = getMapValueString(node, "Description.Value")
 	}
 	if desc != "" {
+		// A block string value is normalized when parsed; a description that
+		// would change is printed as a string, as graphql-js does.
+		if !isPrintableAsBlockString(desc) {
+			return printString(desc)
+		}
 		const delimiter = `"""`
 		desc = strings.ReplaceAll(desc, delimiter, `\`+delimiter)
 		if strings.ContainsRune(desc, '\n') {
@@ -95,6 +100,69 @@ func getDescription(raw interface{}) string {
 		return delimiter + desc + delimiter
 	}
 	return desc
+}
+
+// isPrintableAsBlockString reports whether a block string holding value
+// parses back to value: it has no control characters but tab and newline,
+// no carriage return, no leading or trailing blank line, and no indentation
+// common to every line after the first. It follows graphql-js.
+func isPrintableAsBlockString(value string) bool {
+	isEmptyLine, hasIndent, hasCommonIndent, seenNonEmptyLine := true, false, true, false
+	for _, r := range value {
+		switch {
+		case r == '\r':
+			return false
+		case r < 0x20 && r != '\t' && r != '\n':
+			return false
+		case r == '\n':
+			if isEmptyLine && !seenNonEmptyLine {
+				return false
+			}
+			seenNonEmptyLine, isEmptyLine, hasIndent = true, true, false
+		case r == '\t' || r == ' ':
+			hasIndent = hasIndent || isEmptyLine
+		default:
+			hasCommonIndent = hasCommonIndent && hasIndent
+			isEmptyLine = false
+		}
+	}
+	if isEmptyLine {
+		return false
+	}
+	return !hasCommonIndent || !seenNonEmptyLine
+}
+
+// printString prints value as a GraphQL string, escaping quotes,
+// backslashes and control characters, as graphql-js does.
+func printString(value string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r >= 0x7f && r <= 0x9f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func toSliceString(slice interface{}) []string {
@@ -641,7 +709,8 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			}
 			hasArgDesc := false
 			for _, arg := range args {
-				if strings.HasPrefix(strings.TrimSpace(arg), `"""`) {
+				// A description, printed as a block string or a string.
+				if strings.HasPrefix(strings.TrimSpace(arg), `"`) {
 					hasArgDesc = true
 					break
 				}
@@ -933,7 +1002,8 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			args := toSliceString(getMapValue(node, "Arguments"))
 			hasArgDesc := false
 			for _, arg := range args {
-				if strings.HasPrefix(strings.TrimSpace(arg), `"""`) {
+				// A description, printed as a block string or a string.
+				if strings.HasPrefix(strings.TrimSpace(arg), `"`) {
 					hasArgDesc = true
 					break
 				}

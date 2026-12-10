@@ -104,8 +104,11 @@ built by hand, check the result with `s, ok := printer.Print(n).(string)`.
 `Print` does not validate the tree: a value that is not valid GraphQL, such as
 an `IntValue` of `01`, is printed as given.
 
-One known problem: block strings in descriptions can change when printed
-([#86](https://github.com/gql-go/graphql/issues/86)).
+Descriptions print as block strings, or as strings with escapes when a block
+string would change them once parsed again, such as one with leading or
+trailing blank lines, common indentation, a carriage return or a control
+character, as `graphql-js` does (`v0.16.0`). A printed document parses back to
+the same descriptions.
 
 ## Visiting
 
