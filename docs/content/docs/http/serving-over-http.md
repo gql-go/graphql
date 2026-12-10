@@ -125,7 +125,8 @@ Resolvers then read the user from `p.Context`, as described in
 The handler is the place to add work around execution:
 
 - **Caching** the parsed and validated document of repeated queries, with
-  [`PlanCache`]({{< relref "../query-plans" >}}).
+  a [`PlanCache`]({{< relref "../query-plans" >}}), which `graphql.Do` takes
+  in `Params.PlanCache`.
 - **Validation rules of your own**, such as a depth limit, by running the
   parse, validate and execute steps yourself, as in
   [Adding rules]({{< relref "../validation#adding-rules" >}}).

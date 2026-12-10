@@ -35,6 +35,14 @@ type Params struct {
 	// ErrorPresenter presents the errors of this call's result instead of
 	// the schema's SchemaConfig.ErrorPresenter.
 	ErrorPresenter ErrorPresenter
+
+	// PlanCache, when set, keeps the validated document and plan of the
+	// request, so that a later call with the same request and schema skips
+	// parsing, validation and planning. The extensions' parse and validation
+	// hooks still run, with the result the cache keeps. A cache may be
+	// shared by calls, schemas and ExecutePlan, and is safe for concurrent
+	// use.
+	PlanCache *PlanCache
 }
 
 func Do(p Params) *Result {
@@ -60,6 +68,9 @@ func do(p Params) *Result {
 		return &Result{
 			Errors: extErrs,
 		}
+	}
+	if p.PlanCache != nil && p.PlanCache.shouldCache(len(p.RequestString)) {
+		return doCached(p, p.PlanCache)
 	}
 
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)

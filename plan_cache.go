@@ -3,11 +3,13 @@ package graphql
 import (
 	"container/list"
 	"hash/fnv"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/source"
 )
@@ -23,9 +25,10 @@ import (
 //   })
 //
 // Each entry holds the *Plan plus any validation errors that arose
-// at parse/validate/plan time. Entries are bound to the *Schema
-// pointer they were planned against; on schema rebuild the *Schema
-// pointer changes and stale entries fall out at lookup.
+// at parse/validate/plan time. Entries are bound to the schema they
+// were planned against, shared by its copies: a rebuilt schema, or
+// one changed by AppendType, does not match them, and stale entries
+// fall out at lookup.
 //
 // The cache is safe for concurrent use.
 type PlanCache struct {
@@ -67,13 +70,48 @@ type PlanResult struct {
 	Plan      *Plan
 	SynthArgs map[string]interface{}
 	Errors    []gqlerrors.FormattedError
+
+	// planFailed tells that Errors come from planning, after the
+	// document was valid, so that Do reports them as execution did.
+	planFailed bool
+	// parseFailed tells that Errors come from parsing, which Get caches
+	// and Do does again, so that its parse hooks receive the error.
+	parseFailed bool
 }
 
 // internal cache entry layout. Stored as the value of a list.Element;
 // the list owns LRU order, the map owns key-to-element lookup.
 type planCacheEntry struct {
-	schema *Schema
+	schema interface{}
 	result PlanResult
+}
+
+// schemaGeneration identifies schema and its state for the cache: the
+// possible-type map, which the copies of a schema share and which NewSchema
+// and AppendType replace, or the schema itself when it has none; and its
+// extensions, which AddExtensions changes on one copy only, and which a plan
+// runs with.
+func schemaGeneration(schema *Schema) interface{} {
+	if schema == nil {
+		return planCacheSchemaKey{}
+	}
+	key := planCacheSchemaKey{types: schema, extensions: len(schema.extensions)}
+	if schema.possibleTypes != nil {
+		if names := schema.possibleTypes.names.Load(); names != nil {
+			key.types = names
+		}
+	}
+	if len(schema.extensions) > 0 {
+		key.firstExtension = &schema.extensions[0]
+	}
+	return key
+}
+
+// planCacheSchemaKey is what schemaGeneration returns.
+type planCacheSchemaKey struct {
+	types          interface{}
+	firstExtension *Extension
+	extensions     int
 }
 
 type planCacheItem struct {
@@ -98,8 +136,9 @@ func NewPlanCache(opts PlanCacheOptions) *PlanCache {
 }
 
 // Get parses+validates+plans `query` against `schema`, or returns a
-// cached entry if the query has been seen before with the same
-// schema pointer.
+// cached entry if the query has been seen before with the same schema:
+// the one it was planned against or a copy of it with the same
+// extensions, not changed by AppendType since.
 //
 // Behavior on miss:
 //  1. Parse the query string. Parse errors → PlanResult{Errors}, no
@@ -149,22 +188,10 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	if parseErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr)}
 	}
-	normDoc, synthArgs, normKey, normErr := normalizeDocument(schema, doc, operationName)
+	normDoc, synthArgs, cacheKey, normErr := normalizedKey(schema, doc, query, operationName)
 	if normErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
-	if normKey == "" {
-		// Normalization isn't applicable (op-not-found, ambiguous
-		// multi-op without operationName). Fingerprint the raw query
-		// so unrelated docs don't collide on the empty key — otherwise
-		// any cached parse/validate/plan error from the first such
-		// query would be returned for every subsequent malformed
-		// query under the same operationName.
-		h := fnv.New64a()
-		_, _ = h.Write([]byte(query))
-		normKey = "raw:" + strconv.FormatUint(h.Sum64(), 16)
-	}
-	cacheKey := operationName + "\x00" + normKey
 	if pr, ok := c.lookup(schema, cacheKey); ok {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
@@ -180,12 +207,33 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	}
 	plan, err := PlanQuery(schema, normDoc, operationName)
 	if err != nil {
-		pr := PlanResult{Errors: gqlerrors.FormatErrors(err)}
+		pr := PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true}
 		c.store(schema, cacheKey, pr)
 		return pr
 	}
 	c.store(schema, cacheKey, PlanResult{Plan: plan})
 	return PlanResult{Plan: plan, SynthArgs: synthArgs}
+}
+
+// normalizedKey normalizes doc and returns the normalized document, the
+// synthetic arguments it takes and its cache key.
+func normalizedKey(schema *Schema, doc *ast.Document, query, operationName string) (*ast.Document, map[string]interface{}, string, error) {
+	normDoc, synthArgs, normKey, err := normalizeDocument(schema, doc, operationName)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if normKey == "" {
+		// Normalization isn't applicable (op-not-found, ambiguous
+		// multi-op without operationName). Fingerprint the raw query
+		// so unrelated docs don't collide on the empty key: otherwise
+		// any cached parse/validate/plan error from the first such
+		// query would be returned for every subsequent malformed
+		// query under the same operationName.
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(query))
+		normKey = "raw:" + strconv.FormatUint(h.Sum64(), 16)
+	}
+	return normDoc, synthArgs, operationName + "\x00" + normKey, nil
 }
 
 // HitsMisses returns the cumulative hit and miss counts. Useful for
@@ -223,7 +271,7 @@ func (c *PlanCache) lookup(schema *Schema, key string) (PlanResult, bool) {
 		return PlanResult{}, false
 	}
 	item := el.Value.(*planCacheItem)
-	if item.e.schema != schema {
+	if item.e.schema != schemaGeneration(schema) {
 		c.order.Remove(el)
 		delete(c.entries, key)
 		c.misses.Add(1)
@@ -239,12 +287,12 @@ func (c *PlanCache) store(schema *Schema, key string, pr PlanResult) {
 	defer c.mu.Unlock()
 	if el, ok := c.entries[key]; ok {
 		item := el.Value.(*planCacheItem)
-		item.e.schema = schema
+		item.e.schema = schemaGeneration(schema)
 		item.e.result = pr
 		c.order.MoveToFront(el)
 		return
 	}
-	item := &planCacheItem{key: key, e: &planCacheEntry{schema: schema, result: pr}}
+	item := &planCacheItem{key: key, e: &planCacheEntry{schema: schemaGeneration(schema), result: pr}}
 	el := c.order.PushFront(item)
 	c.entries[key] = el
 	for c.order.Len() > c.opts.MaxEntries {
@@ -258,22 +306,122 @@ func (c *PlanCache) store(schema *Schema, key string, pr PlanResult) {
 	}
 }
 
-// planAndValidate is the cache-miss path: parse, validate, plan,
-// returning a PlanResult ready to store. Exposed as a free function
-// (no receiver) so the nil-receiver Get can fall through to it
-// without re-implementing the pipeline.
-func planAndValidate(schema *Schema, query, operationName string) PlanResult {
-	src := source.NewSource(&source.Source{Body: []byte(query), Name: "GraphQL request"})
-	doc, parseErr := parser.Parse(parser.ParseParams{Source: src})
-	if parseErr != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr)}
+// doCached is do with a plan cache: a request seen before skips parsing,
+// validation and planning, and the extensions' parse and validation hooks
+// see the result the cache keeps, as they would see the work.
+func doCached(p Params, c *PlanCache) *Result {
+	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
+	if len(extErrs) != 0 {
+		return &Result{Errors: extErrs}
 	}
+	var (
+		pr        PlanResult
+		hit       bool
+		key       string
+		doc       *ast.Document
+		synthArgs map[string]interface{}
+		parseErr  error
+	)
+	if c.opts.Normalize {
+		// The cache key is the normalized document, so the request is
+		// parsed on every call.
+		doc, parseErr = parseRequest(p.RequestString)
+		if parseErr == nil {
+			normDoc, args, normKey, normErr := normalizedKey(&p.Schema, doc, p.RequestString, p.OperationName)
+			// A document that cannot be normalized is run as it is, uncached.
+			if normErr == nil {
+				doc, synthArgs, key = normDoc, args, normKey
+				pr, hit = c.lookup(&p.Schema, key)
+			}
+		}
+	} else {
+		key = p.OperationName + "\x00" + p.RequestString
+		if pr, hit = c.lookup(&p.Schema, key); !hit || pr.parseFailed {
+			hit = false
+			doc, parseErr = parseRequest(p.RequestString)
+		}
+	}
+	extErrs = parseFinishFn(parseErr)
+	if parseErr != nil {
+		return &Result{Errors: append(extErrs, gqlerrors.FormatErrors(parseErr)...)}
+	}
+	if len(extErrs) != 0 {
+		return &Result{Errors: extErrs}
+	}
+
+	extErrs, validationFinishFn := handleExtensionsValidationDidStart(&p)
+	if len(extErrs) != 0 {
+		return &Result{Errors: extErrs}
+	}
+	if !hit {
+		pr = validateAndPlan(&p.Schema, doc, p.OperationName)
+		if key != "" {
+			c.store(&p.Schema, key, pr)
+		}
+	}
+	// The cache keeps the errors; callers and extensions get their own
+	// copy, which the error presenter, for one, changes.
+	var validationErrs []gqlerrors.FormattedError
+	if !pr.planFailed {
+		validationErrs = slices.Clone(pr.Errors)
+	}
+	extErrs = validationFinishFn(validationErrs)
+	if len(validationErrs) != 0 {
+		return &Result{Errors: append(extErrs, validationErrs...)}
+	}
+	if len(extErrs) != 0 {
+		return &Result{Errors: extErrs}
+	}
+	if pr.planFailed {
+		return &Result{Errors: slices.Clone(pr.Errors)}
+	}
+
+	args := p.VariableValues
+	if len(synthArgs) != 0 {
+		args = make(map[string]interface{}, len(p.VariableValues)+len(synthArgs))
+		for name, value := range p.VariableValues {
+			args[name] = value
+		}
+		for name, value := range synthArgs {
+			args[name] = value
+		}
+	}
+	return executePlan(pr.Plan, ExecuteParams{
+		Schema:        p.Schema,
+		Root:          p.RootObject,
+		AST:           doc,
+		OperationName: p.OperationName,
+		Args:          args,
+		Context:       p.Context,
+	})
+}
+
+// parseRequest parses a request string, as Do and the cache name it.
+func parseRequest(query string) (*ast.Document, error) {
+	src := source.NewSource(&source.Source{Body: []byte(query), Name: "GraphQL request"})
+	return parser.Parse(parser.ParseParams{Source: src})
+}
+
+// validateAndPlan validates doc against schema and plans its operation.
+func validateAndPlan(schema *Schema, doc *ast.Document, operationName string) PlanResult {
 	if vr := ValidateDocument(schema, doc, nil); !vr.IsValid {
 		return PlanResult{Errors: vr.Errors}
 	}
 	plan, err := PlanQuery(schema, doc, operationName)
 	if err != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(err)}
+		return PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true}
 	}
 	return PlanResult{Plan: plan}
+}
+
+// planAndValidate is the cache-miss path: parse, validate, plan,
+// returning a PlanResult ready to store. Exposed as a free function
+// (no receiver) so the nil-receiver Get can fall through to it
+// without re-implementing the pipeline.
+func planAndValidate(schema *Schema, query, operationName string) PlanResult {
+	doc, parseErr := parseRequest(query)
+	if parseErr != nil {
+		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr), parseFailed: true}
+	}
+	return validateAndPlan(schema, doc, operationName)
 }
