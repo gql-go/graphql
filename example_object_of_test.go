@@ -142,6 +142,43 @@ func ExampleArgsOf() {
 	// {"data":{"createAccount":{"name":"Ursula"}}}
 }
 
+type exampleListArgs struct {
+	OrderBy string `gql:"?;default:\"name\";description:Sort order\\; name by default."`
+	Size    int    `gql:"?;default:10"`
+}
+
+// The default option of the gql tag gives orderBy and size their default
+// values, which a query that leaves them out gets and introspection shows.
+func ExampleArgsOf_defaults() {
+	reg := graphql.NewTypeRegistry()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"accounts": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.ArgsOf[exampleListArgs](reg),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					args, err := graphql.ArgsAs[exampleListArgs](p)
+					return fmt.Sprintf("%d by %s", args.Size, args.OrderBy), err
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`{ accounts }`,
+		`{ __type(name: "Query") { fields { args { name defaultValue description } } } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	// Output:
+	// {"data":{"accounts":"10 by name"}}
+	// {"data":{"__type":{"fields":[{"args":[{"defaultValue":"\"name\"","description":"Sort order; name by default.","name":"orderBy"},{"defaultValue":"10","description":"","name":"size"}]}]}}}
+}
+
 type exampleCents int64
 
 type exampleState string

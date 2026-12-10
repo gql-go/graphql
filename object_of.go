@@ -43,6 +43,15 @@ type TypeRegistry struct {
 	// directly, without its own derived type: those its fields were promoted
 	// into, and those with a field it maps to a scalar.
 	readers map[typeKey][]typeKey
+	// depth counts the input object types and arguments being derived;
+	// defaults holds the default values of their fields, set when depth
+	// returns to zero, and fieldsDerived their fields.
+	depth         int
+	defaults      []*pendingDefault
+	fieldsDerived []derivedFields
+	// defaultsSeen counts the defaults derived, to tell whether a
+	// derivation had any.
+	defaultsSeen int
 
 	// KeyField reports whether a field identifies the records of the struct
 	// type t, as the key option of the gql tag does, for the create, update
@@ -276,7 +285,9 @@ func (reg *TypeRegistry) refuseLeaf(t reflect.Type, err error) error {
 // description and the deprecation reason, ! and ? make the field non-null or
 // nullable, as an option of their own or as a suffix of name:N, noinput and
 // nooutput leave the field out of input and of object types, and a tag of "-"
-// leaves it out of both.
+// leaves it out of both. default:V gives inputs a default value, as InputOf
+// describes. A backslash before a semicolon makes it part of the value, as in
+// description:a\;b.
 func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 	reg.init()
 	t, err := structType[T]()
@@ -736,6 +747,8 @@ func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]str
 			token = f.options.update
 			if isKey(f) {
 				token = opToken{in: true, suffix: "!"}
+				// A client always selects the record.
+				f.options.defaultValue = ""
 			}
 		case Patch:
 			token = f.options.update
@@ -1001,6 +1014,9 @@ type gqlTag struct {
 	nullable    bool
 	noInput     bool
 	noOutput    bool
+	// defaultValue is the GraphQL literal of the default value of the field
+	// in inputs, or "" for none.
+	defaultValue string
 	// create and update put the field in the inputs of those operations,
 	// patch included for update; input gives both. key marks a field that
 	// identifies the record.
@@ -1059,6 +1075,29 @@ func (options gqlTag) omitted(field reflect.StructField, input bool) bool {
 	return options.skip || options.noOutput || dash && !options.noInput
 }
 
+// splitTag splits a gql tag into its options at each semicolon that no
+// backslash escapes, and turns each escaped one into a semicolon.
+func splitTag(tag string) []string {
+	if !strings.Contains(tag, `\;`) {
+		return strings.Split(tag, ";")
+	}
+	var parts []string
+	var part strings.Builder
+	for i := 0; i < len(tag); i++ {
+		switch {
+		case tag[i] == '\\' && i+1 < len(tag) && tag[i+1] == ';':
+			part.WriteByte(';')
+			i++
+		case tag[i] == ';':
+			parts = append(parts, part.String())
+			part.Reset()
+		default:
+			part.WriteByte(tag[i])
+		}
+	}
+	return append(parts, part.String())
+}
+
 func parseGQLTag(tag string) (gqlTag, error) {
 	var options gqlTag
 	var nameSuffix string
@@ -1070,7 +1109,7 @@ func parseGQLTag(tag string) (gqlTag, error) {
 		options.skip = true
 		return options, nil
 	}
-	for _, part := range strings.Split(tag, ";") {
+	for _, part := range splitTag(tag) {
 		part = strings.TrimSpace(part)
 		key, value, hasValue := strings.Cut(part, ":")
 		key = strings.TrimSpace(key)
@@ -1090,6 +1129,11 @@ func parseGQLTag(tag string) (gqlTag, error) {
 			options.description = strings.TrimSpace(value)
 		case hasValue && key == "deprecated":
 			options.deprecated = strings.TrimSpace(value)
+		case hasValue && key == "default":
+			options.defaultValue = strings.TrimSpace(value)
+			if options.defaultValue == "" {
+				return options, fmt.Errorf("gql tag option default has no value; write a GraphQL value, as default:10")
+			}
 		case part == "!" || part == "?":
 			suffixes = append(suffixes, part)
 		case !hasValue && key == "noinput":
