@@ -190,7 +190,8 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   that can be replaced on the schema and can find fields promoted from embedded
   structs.
 - [Field middleware](https://gql-go.github.io/graphql/docs/resolvers/field-middleware/):
-  a chain around every resolver, registered on the schema.
+  a chain around the resolvers of the schema's fields, registered on the
+  schema; introspection fields and `Subscribe` functions are not wrapped.
 - An [error presenter](https://gql-go.github.io/graphql/docs/execution/errors/#presenting-errors)
   that presents or masks every error of a result in one place, and
   `FormattedError.Cause` to reach the error a resolver returned.
