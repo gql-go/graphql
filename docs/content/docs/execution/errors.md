@@ -1,6 +1,6 @@
 ---
 title: Errors
-description: "How GraphQL errors reach the response in Go: request and field errors, error codes in extensions, the original error and masking internal details."
+description: "How GraphQL errors reach the response in Go: request and field errors, error codes in extensions, the original error and an error presenter that masks internal details."
 weight: 2
 ---
 
@@ -39,7 +39,7 @@ error format of the specification:
 | `Extensions` | `extensions` | Extra data for clients, such as an error code. Omitted when empty. |
 
 `Message` and `Locations` can be changed before the result is sent, which is how
-[masking](#masking-internal-errors) works.
+an [error presenter](#presenting-errors) works.
 
 ## Error codes with extensions
 
@@ -76,11 +76,10 @@ This works for an error returned by a resolver, for one a resolver panics
 with, and for one returned by the function of a
 [concurrent resolver]({{< relref "../resolvers/concurrent-resolvers" >}})
 (`v0.16.0`). A `gqlerrors.FormattedError` with `Extensions`, returned or
-panicked with, keeps them too (`v0.16.0`). The extensions are lost when the
-error is wrapped, for example with `fmt.Errorf("loading: %w", err)`: return
-the `ExtendedError` itself. A hook to present every error in one place, which
-also finds them through wrapping, is on the roadmap
-([#14](https://github.com/gql-go/graphql/issues/14)).
+panicked with, keeps them too (`v0.16.0`), and so does an error wrapped with
+`fmt.Errorf("loading: %w", err)` or joined with `errors.Join` (`v0.16.0`):
+the response gets the extensions of the outermost error in the chain that has
+some.
 
 ## Reaching the original error
 
@@ -92,72 +91,80 @@ work across the whole response:
 fmt.Println("database down:", errors.Is(result.ErrorsJoined(), errDatabase))
 ```
 
-For a single error, `OriginalError()` returns the located error that wraps the
-resolver's error, a `*gqlerrors.Error`; its `OriginalError` field holds the error
-the resolver returned:
+For a single error, `Cause()` (`v0.16.0`) returns the error the resolver
+returned or panicked with, without the located and formatted errors the
+executor wraps it in, so `errors.As` reaches the application's errors through
+their own wrapping:
 
 ```go
-// cause returns the error a resolver returned for a field error, unwrapping
-// the layers the executor adds around it, or the error itself for others.
-func cause(e gqlerrors.FormattedError) error {
-	err := e.OriginalError()
-	for {
-		switch layer := err.(type) {
-		case *gqlerrors.Error:
-			if layer.OriginalError == nil {
-				return err
-			}
-			err = layer.OriginalError
-		case gqlerrors.FormattedError:
-			if layer.OriginalError() == nil {
-				return err
-			}
-			err = layer.OriginalError()
-		default:
-			return err
-		}
-	}
+var coded *CodedError
+if errors.As(result.Errors[0].Cause(), &coded) {
+	fmt.Println("code:", coded.Code)
 }
 ```
 
-## Masking internal errors
+For an error the library raised itself, such as a validation error, `Cause()`
+returns the located error the library built. The `gqlerrors` types do not
+unwrap, so `errors.Is` and `errors.As` on a `FormattedError` match only the
+error itself, as they always have; `Cause()` is the way past it.
+
+## Presenting errors
 
 The message of an error a resolver returns, or of a runtime panic such as a nil
 map assignment, goes to the client as it is, and can reveal internal details.
-Until there is a hook for it ([#14](https://github.com/gql-go/graphql/issues/14),
-[#73](https://github.com/gql-go/graphql/issues/73)), rewrite the errors after
-execution and before writing the response:
+An error presenter (`v0.16.0`) rewrites each error before the client sees it.
+`SchemaConfig.ErrorPresenter` is a function that receives each error of a
+result, already formatted, with the context of the call, and returns the error
+the client gets:
 
 ```go
-// maskInternal rewrites the errors of a result before it is sent. A client
-// error keeps only its own message and code; an error in the client's
-// document is kept; every other error becomes "internal error", without
-// extensions, after being logged.
-func maskInternal(result *graphql.Result) {
-	for i, e := range result.Errors {
-		var coded *CodedError
-		switch {
-		case errors.As(cause(e), &coded):
-			// Drop the messages of any errors that wrap it.
-			result.Errors[i].Message = coded.Message
-			result.Errors[i].Extensions = coded.Extensions()
-		case isDocumentError(e):
-			// Kept: it describes the client's document.
-		default:
-			log.Printf("internal error at %v: %v", e.Path, e.Message)
-			result.Errors[i].Message = "internal error"
-			result.Errors[i].Extensions = nil
-		}
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:          queryType,
+	ErrorPresenter: presentError,
+})
+```
+
+It runs on every result of the schema, from `graphql.Do`, `graphql.Execute`,
+`graphql.ExecutePlan` and each event of a subscription, and on errors of every
+origin: parsing, validation, variables, resolvers and extensions. A call can
+replace it with its own, in the `ErrorPresenter` field of `graphql.Params` or
+`graphql.ExecuteParams`. A panic in the presenter leaves the error as it came.
+The errors it returns keep their original error, so `result.ErrorsJoined()`
+and `Cause()` still work after presenting, unless it builds a new
+`FormattedError`. See the
+[example](https://pkg.go.dev/github.com/gql-go/graphql#ErrorPresenter) on
+pkg.go.dev.
+
+This presenter masks internal errors:
+
+```go
+// presentError is the schema's error presenter. A client error keeps only its
+// own message and code; an error in the client's document is kept; every
+// other error becomes "internal error", without extensions, after being
+// logged.
+func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.FormattedError {
+	var coded *CodedError
+	switch {
+	case errors.As(e.Cause(), &coded):
+		// Drop the messages of any errors that wrap it.
+		e.Message = coded.Message
+		e.Extensions = coded.Extensions()
+	case isDocumentError(e):
+		// Kept: it describes the client's document.
+	default:
+		log.Printf("internal error at %v: %v", e.Path, e.Message)
+		e.Message = "internal error"
+		e.Extensions = nil
 	}
+	return e
 }
 ```
 
-The helper applies three rules:
+It applies three rules:
 
 - **Client errors** keep only the `CodedError`'s own message and code. When a
   resolver wraps one, for example `fmt.Errorf("query reviews on replica-3: %w",
-  err)`, the wrapper's message is dropped and the code, which wrapping would
-  otherwise lose, is restored.
+  err)`, the wrapper's message is dropped.
 - **Errors in the client's document** (syntax, validation and variable errors)
   are kept. The library raises them without wrapping another error, while an
   error from a resolver wraps the error it returned, even one built with
@@ -200,6 +207,7 @@ answer with errors in the same format.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -280,29 +288,10 @@ func newSchema() (graphql.Schema, error) {
 			},
 		},
 	})
-	return graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
-}
-
-// cause returns the error a resolver returned for a field error, unwrapping
-// the layers the executor adds around it, or the error itself for others.
-func cause(e gqlerrors.FormattedError) error {
-	err := e.OriginalError()
-	for {
-		switch layer := err.(type) {
-		case *gqlerrors.Error:
-			if layer.OriginalError == nil {
-				return err
-			}
-			err = layer.OriginalError
-		case gqlerrors.FormattedError:
-			if layer.OriginalError() == nil {
-				return err
-			}
-			err = layer.OriginalError()
-		default:
-			return err
-		}
-	}
+	return graphql.NewSchema(graphql.SchemaConfig{
+		Query:          queryType,
+		ErrorPresenter: presentError,
+	})
 }
 
 // isDocumentError reports whether the library raised e for the client's
@@ -314,26 +303,25 @@ func isDocumentError(e gqlerrors.FormattedError) bool {
 	return ok && located.OriginalError == nil
 }
 
-// maskInternal rewrites the errors of a result before it is sent. A client
-// error keeps only its own message and code; an error in the client's
-// document is kept; every other error becomes "internal error", without
-// extensions, after being logged.
-func maskInternal(result *graphql.Result) {
-	for i, e := range result.Errors {
-		var coded *CodedError
-		switch {
-		case errors.As(cause(e), &coded):
-			// Drop the messages of any errors that wrap it.
-			result.Errors[i].Message = coded.Message
-			result.Errors[i].Extensions = coded.Extensions()
-		case isDocumentError(e):
-			// Kept: it describes the client's document.
-		default:
-			log.Printf("internal error at %v: %v", e.Path, e.Message)
-			result.Errors[i].Message = "internal error"
-			result.Errors[i].Extensions = nil
-		}
+// presentError is the schema's error presenter. A client error keeps only its
+// own message and code; an error in the client's document is kept; every
+// other error becomes "internal error", without extensions, after being
+// logged.
+func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.FormattedError {
+	var coded *CodedError
+	switch {
+	case errors.As(e.Cause(), &coded):
+		// Drop the messages of any errors that wrap it.
+		e.Message = coded.Message
+		e.Extensions = coded.Extensions()
+	case isDocumentError(e):
+		// Kept: it describes the client's document.
+	default:
+		log.Printf("internal error at %v: %v", e.Path, e.Message)
+		e.Message = "internal error"
+		e.Extensions = nil
 	}
+	return e
 }
 
 func main() {
@@ -351,10 +339,10 @@ func main() {
 }`
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
 
-	// ErrorsJoined reaches the errors the resolvers returned.
+	// ErrorsJoined reaches the errors the resolvers returned, also after
+	// presenting.
 	fmt.Println("database down:", errors.Is(result.ErrorsJoined(), errDatabase))
 
-	maskInternal(result)
 	out, _ := json.MarshalIndent(result, "", "  ")
 	fmt.Println(string(out))
 }
