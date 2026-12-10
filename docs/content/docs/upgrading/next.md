@@ -41,18 +41,21 @@ extensions too.
 **How to adjust:** nothing, unless a client relied on those errors having no
 `extensions`.
 
-## `VisitInParallel` resumes a visitor after a node replaced on enter
+## `VisitInParallel` resumes a visitor after a skipped node that another edits
 
-**Who is affected:** code that combines visitors with `visitor.VisitInParallel`
-where one visitor returns `ActionSkip` for a node and another replaces or
-removes that node with `ActionUpdate` when entering it.
+**Who is affected:** code that combines visitors with `visitor.VisitInParallel`,
+directly or as custom rules passed to `ValidateDocument`, where one visitor
+returns `ActionSkip` for a node and another visitor edits that node with
+`ActionUpdate`: replacing or removing it when entering it, or updating it when
+leaving it before the skipping visitor's turn.
 
 **What changed:** the visitor that skipped the node resumes after it, at the
-next node. Before, `VisitInParallel` waited for the skipped node itself to be
-left, compared by identity, so a replaced or removed node never matched and
-that visitor got no further calls for the rest of the visit
-([#268](https://github.com/gql-go/graphql/pull/268)). The validator's rules do
-not edit nodes and are not affected.
+next node. Before, `VisitInParallel` cleared a skip only when the skipped node
+itself was left, compared by identity, and only if no earlier visitor had
+returned an update for it on leave; a replaced or removed node never matched,
+and that visitor got no further calls for the rest of the visit
+([#268](https://github.com/gql-go/graphql/pull/268)). The built-in validation
+rules do not edit nodes and are not affected.
 
 **How to adjust:** nothing, unless a visitor relied on getting no calls after
 such a node.
