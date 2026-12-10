@@ -245,3 +245,36 @@ func TestFields_ReadFromOwnThunk(t *testing.T) {
 		}
 	})
 }
+
+// An invalid field added while requests define and read a type's fields
+// and error does not race, and the type reports it.
+func TestAddFieldConfig_InvalidWhileReading(t *testing.T) {
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Reported", Fields: graphql.Fields{"a": {Type: graphql.String}}})
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "ReportedInput", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if i == 0 {
+				object.AddFieldConfig("broken", &graphql.Field{})
+				input.AddFieldConfig("broken", &graphql.InputObjectFieldConfig{})
+			}
+			object.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.Field{Type: graphql.String})
+			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
+		}()
+		go func() {
+			defer wg.Done()
+			object.Fields()
+			_ = object.Error()
+			input.Fields()
+			_ = input.Error()
+		}()
+	}
+	wg.Wait()
+	object.Fields()
+	input.Fields()
+	if object.Error() == nil || input.Error() == nil {
+		t.Errorf("errors %v, %v", object.Error(), input.Error())
+	}
+}

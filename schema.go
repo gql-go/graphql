@@ -537,8 +537,8 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			return typeMapReducer(schema, typeMap, objectType.OfType, added)
 		}
 	case *Object:
-		if objectType.err != nil {
-			return typeMap, objectType.err
+		if err := objectType.Error(); err != nil {
+			return typeMap, err
 		}
 	}
 
@@ -561,8 +561,8 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			return typeMap, objectType.Error()
 		}
 		for _, innerObjectType := range types {
-			if innerObjectType.err != nil {
-				return typeMap, innerObjectType.err
+			if err := innerObjectType.Error(); err != nil {
+				return typeMap, err
 			}
 			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType, added); err != nil {
 				return typeMap, err
@@ -574,8 +574,8 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			return typeMap, objectType.err
 		}
 		for _, innerObjectType := range interfaces {
-			if innerObjectType.err != nil {
-				return typeMap, innerObjectType.err
+			if err := innerObjectType.Error(); err != nil {
+				return typeMap, err
 			}
 			if typeMap, err = typeMapReducer(schema, typeMap, innerObjectType, added); err != nil {
 				return typeMap, err
