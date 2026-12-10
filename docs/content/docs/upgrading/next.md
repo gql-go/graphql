@@ -20,9 +20,10 @@ or in a variable holding an input object, applies the default; before,
 validation failed with `Field "books" argument "limit" of type "Int!" is
 required but not provided.` or `In field "format": Expected "String!", found
 null.`. A nullable variable, such as `$l: Int`, may be passed to it, and the
-default applies when the variable is not sent; before, validation failed with
+default applies when the variable is not sent and declares no default of its
+own; before, validation failed with
 `Variable "$l" of type "Int" used in position expecting type "Int!".`. A
-`null` literal is still a validation error. A variable sent as `null` gets the
+`null` literal is still a validation error. A variable sent as `null` gets a
 default by default, as for other arguments, and is a field error in spec mode. A
 non-null argument or field without a default is still required.
 
