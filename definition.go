@@ -463,8 +463,9 @@ func (gt *Object) Fields() FieldDefinitionMap {
 // application's code, such as thunks, which may call AddFieldConfig or read
 // the fields of the same type; so it runs on a copy of the config, without
 // holding a lock, and its result is kept only if the config did not change
-// meanwhile. Callers that find no fields define them each, and the first
-// result kept is the one later calls read.
+// meanwhile. Callers that find no fields define them each, and the last
+// result kept is the one later calls read, as when a thunk reads its own
+// type's fields and the outer definition completes after the nested one.
 type fieldsCache[M any] struct {
 	// configMu guards the config map, version and defined fields.
 	configMu sync.Mutex
@@ -486,7 +487,7 @@ func (c *fieldsCache[M]) get(config interface{}, define func(config interface{})
 	fields, keep := define(config)
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
-	if keep && version == c.version && c.defined.Load() == nil {
+	if keep && version == c.version {
 		c.defined.Store(&fields)
 	}
 	return fields

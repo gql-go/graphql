@@ -222,4 +222,26 @@ func TestFields_ReadFromOwnThunk(t *testing.T) {
 			t.Errorf("fields %d", got)
 		}
 	})
+
+	// The outer definition completes last and is the one kept, even when the
+	// nested read defined other fields.
+	var partial *graphql.Object
+	nested := false
+	partial = graphql.NewObject(graphql.ObjectConfig{Name: "Partial", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		if nested {
+			return graphql.Fields{"a": {Type: graphql.String}}
+		}
+		nested = true
+		partial.Fields()
+		nested = false
+		return graphql.Fields{"a": {Type: graphql.String}, "b": {Type: graphql.String}}
+	})})
+	withinTime(t, "Object.Fields", func() {
+		if got := len(partial.Fields()); got != 2 {
+			t.Errorf("first read: %d fields", got)
+		}
+		if got := len(partial.Fields()); got != 2 {
+			t.Errorf("second read: %d fields", got)
+		}
+	})
 }
