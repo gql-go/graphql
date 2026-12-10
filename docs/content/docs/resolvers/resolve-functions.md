@@ -78,10 +78,18 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   that matches its name without regard to case, which are the names the
   default resolver reads, so one struct can serve as input and as output.
   `gql:"-"` and the `gql` option `noinput` skip the field. `json:"-"` skips
-  it too, unless its `gql` or `graphql` tag gives it a name, and so does
-  `graphql:"-"`, unless its `gql` tag gives it a name; the `gql` option
-  `nooutput` keeps a field tagged with either, as for
+  it too, unless its `graphql` tag gives it a name, or its `gql` tag does
+  (`v0.16.0`), and so does `graphql:"-"`, unless its `gql` tag gives it a
+  name (`v0.16.0`); the `gql` option `nooutput` keeps a field tagged with
+  either, as for
   [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
+- The default resolver takes the first struct field, in declaration order,
+  that matches by its Go name or its tags, so the two can differ when the Go
+  name of one field is the tag name of another: with `Secret string`
+  declared before `` Token string `gql:"name:secret"` ``, `ArgsAs` fills
+  `Token` from the argument `secret`, while the default resolver reads
+  `Secret` for the field `secret`. Give such fields distinct names, or the
+  output field its own `Resolve`.
   A `gql` tag in another format is ignored. The fields of embedded structs
   count as fields of the struct, selected as for derived input objects
   (`v0.15.0`): a field hides those with its Go name deeper down, even when

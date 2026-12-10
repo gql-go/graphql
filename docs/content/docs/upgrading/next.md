@@ -46,7 +46,8 @@ which now does all it does
 **How to adjust:** to keep such a field out of GraphQL, tag it `gql:"-"`
 instead of naming it, or `gql:"noinput"` to keep it out of arguments and
 input types only. So that operations which do not send a new argument keep
-validating, make its type a pointer or an `Optional`. For a type written by
+validating, make its type a pointer or an `Optional`, and remove a `!` from
+its `gql` tag, which would keep it required. For a type written by
 hand, give the GraphQL field its own `Resolve` if it must read another struct
 field.
 

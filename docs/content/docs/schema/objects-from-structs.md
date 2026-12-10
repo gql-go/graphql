@@ -86,12 +86,22 @@ being ignored.
 ## The graphql tag
 
 The `graphql` tag is deprecated (`v0.16.0`) in favour of the `gql` tag, and
-still works as it always has: `graphql:"x"` becomes `gql:"name:x"`, and
-`graphql:"-"` becomes `gql:"-"`, unless the field also has the `gql` option
-`noinput` or `nooutput`: then drop `graphql:"-"` and keep the option, which
-alone leaves the field out of the same role. When a field has both tags, a
-name in the `gql` tag wins over the `graphql` tag; other `gql` options leave
-its name as it is.
+still works as it always has. To migrate a field, move what its `graphql` tag
+says into its `gql` tag, keeping the options already there:
+
+- `graphql:"x"` becomes `gql:"name:x"`; next to `gql:"noinput"`, it becomes
+  `gql:"name:x;noinput"`.
+- `graphql:"-"` becomes `gql:"-"`. When the `gql` tag already has a name, or
+  the option `noinput` or `nooutput`, drop `graphql:"-"` and keep the `gql`
+  tag as it is: the name already wins over `graphql:"-"`, and the option
+  alone leaves the field out of the same role.
+- A name with `nooutput`, as in `gql:"name:x;nooutput"`, is not read by the
+  default resolver, since the field is left out of object types, while
+  `graphql:"x"` next to `gql:"nooutput"` is. A type written by hand that
+  reads such a field needs its own `Resolve` for it.
+
+When a field has both tags, a name in the `gql` tag wins over the `graphql`
+tag; other `gql` options leave its name as it is.
 
 A bare word in the `gql` tag is an option, not a name, so `gql:"x"` is not
 `graphql:"x"`. `ObjectOf`, `InputOf` and `ArgsOf` reject an unknown option,
