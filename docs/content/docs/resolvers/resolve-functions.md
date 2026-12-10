@@ -83,13 +83,6 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   name (`v0.16.0`); the `gql` option `nooutput` keeps a field tagged with
   either, as for
   [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
-- The default resolver takes the first struct field, in declaration order,
-  that matches by its Go name or its tags, so the two can differ when the Go
-  name of one field is the tag name of another: with `Secret string`
-  declared before `` Token string `gql:"name:secret"` ``, `ArgsAs` fills
-  `Token` from the argument `secret`, while the default resolver reads
-  `Secret` for the field `secret`. Give such fields distinct names, or the
-  output field its own `Resolve`.
   A `gql` tag in another format is ignored. The fields of embedded structs
   count as fields of the struct, selected as for derived input objects
   (`v0.15.0`): a field hides those with its Go name deeper down, even when
@@ -97,6 +90,14 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   other. Two fields for one argument, such as `A` tagged `gql:"name:x"` and `B`
   tagged `json:"x"`, or a field without a tag whose name matches more than one
   argument, such as `id` and `ID`, are an error; give them distinct names.
+- Unlike `ArgsAs`, the default resolver takes the first struct field, in
+  declaration order,
+  that matches by its Go name or its tags, so the two can differ when the Go
+  name of one field is the tag name of another: with `Secret string`
+  declared before `` Token string `gql:"name:secret"` ``, `ArgsAs` fills
+  `Token` from the argument `secret`, while the default resolver reads
+  `Secret` for the field `secret`. Give such fields distinct names, or the
+  output field its own `Resolve`.
 - An input object decodes into a nested struct, and a list into a slice.
 - A value is converted to the field's type when it fits: an `Int` argument
   fills an `int64` or a `uint8`, a `String` or an enum value fills a named

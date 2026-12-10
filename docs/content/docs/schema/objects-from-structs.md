@@ -101,7 +101,10 @@ says into its `gql` tag, keeping the options already there:
   reads such a field needs its own `Resolve` for it.
 
 When a field has both tags, a name in the `gql` tag wins over the `graphql`
-tag; other `gql` options leave its name as it is.
+tag; other `gql` options leave its name as it is. The default resolver, on a
+type written by hand, matches a field by either name, so keep a different
+`graphql` name, or give the field its own `Resolve`, while such a type still
+uses it.
 
 A bare word in the `gql` tag is an option, not a name, so `gql:"x"` is not
 `graphql:"x"`. `ObjectOf`, `InputOf` and `ArgsOf` reject an unknown option,
