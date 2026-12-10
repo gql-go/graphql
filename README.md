@@ -56,6 +56,11 @@ correct:
   the default behaviour;
 - a change to behaviour that is valid today is opt-in, enabled through
   configuration;
+- a security fix changes the default when a vulnerability cannot be fixed
+  safely behind an option, even in a patch release, with an advisory that says
+  what changed and what to do, as the
+  [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md)
+  describes;
 - every behaviour change is listed by release, with how to adjust the code, in
   [Upgrading between releases](https://gql-go.github.io/graphql/docs/upgrading/);
 - each release is first published as a release candidate, such as
@@ -243,9 +248,9 @@ fixed in the next release.
 
 - [x] Metadata on types, fields and arguments, the equivalent of `extensions` in
       `graphql-js`. ([#11](https://github.com/gql-go/graphql/issues/11))
-- [ ] Field middleware: a chain around every resolver, registered on the schema. ([#12](https://github.com/gql-go/graphql/issues/12))
+- [x] Field middleware: a chain around every resolver, registered on the schema. ([#12](https://github.com/gql-go/graphql/issues/12))
 - [ ] Executable custom directives, built on field middleware. ([#13](https://github.com/gql-go/graphql/issues/13))
-- [ ] Structured errors: first-class `extensions` and a hook to present or mask
+- [x] Structured errors: first-class `extensions` and a hook to present or mask
       errors. ([#14](https://github.com/gql-go/graphql/issues/14))
 - [ ] Selection look-ahead: a simple API for a resolver to see which fields were
       requested below it, enough for an ORM to load only those. ([#15](https://github.com/gql-go/graphql/issues/15))
