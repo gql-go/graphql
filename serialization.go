@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding"
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -513,6 +514,12 @@ func checkInt(value interface{}) string {
 		parsed, err := strconv.ParseFloat(v.String(), 64)
 		if err != nil || !numericString.MatchString(v.String()) {
 			return "Int cannot represent non-integer value: " + inspect(value)
+		}
+		// A json.Number is a number, not text, so its exact value decides.
+		if n, ok := v.Interface().(json.Number); ok && parsed == math.Trunc(parsed) {
+			if _, exact := jsonNumberToInt(n); !exact && parsed >= math.MinInt32 && parsed <= math.MaxInt32 {
+				return "Int cannot represent non-integer value: " + inspect(value)
+			}
 		}
 		f = parsed
 	default:
