@@ -74,14 +74,17 @@ type User struct {
 | `?` | Makes the field nullable. |
 | `noinput` | Leaves the field out of [input object types and arguments]({{< relref "inputs-from-structs#one-struct-two-roles" >}}). |
 | `nooutput` | Leaves the field out of object types. |
+| `default:V` | The [default value]({{< relref "inputs-from-structs#default-values" >}}) of the field in inputs and arguments (`v0.16.0`); object types ignore it. |
 | `-` | Leaves the field out. |
 
 With a `name:`, the `!` or `?` goes at the end of the name, `name:login!`, and
 not as an option of its own. GraphQL names have neither character, so it is
 never part of the name; at the end of a description or a deprecation reason it
-is text. A description can contain commas and colons, but not a semicolon. An unknown
-option, such as a misspelled `descripton:`, makes the type invalid instead of
-being ignored.
+is text. A description can contain commas and colons. A semicolon in a value is
+written `\;` (`v0.16.0`), which is `\\;` in Go source, since the value of a
+struct tag is a quoted string: ``gql:"description:Sort order\\; newest first"``.
+An unknown option, such as a misspelled `descripton:`, makes the type invalid
+instead of being ignored.
 
 ## The graphql tag
 

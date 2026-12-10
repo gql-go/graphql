@@ -60,6 +60,55 @@ value could fill it; a list, such as `children: [NodeInput!]!`, ends with an
 empty one, so a recursive list is valid. The fields of an unexported embedded pointer, which
 `ArgsAs` cannot allocate, are left out of inputs.
 
+## Default values
+
+The `default:` option of the `gql` tag gives an input field or an argument a
+default value (`v0.16.0`), written as a GraphQL value literal, as after `=` in
+SDL:
+
+```go
+type ListArgs struct {
+	OrderBy string   `gql:"?;default:\"id DESC\";description:Sort order\\; newest first."`
+	Size    int      `gql:"?;default:10"`
+	From    int      `gql:"default:0"`
+	Colors  []Color  `gql:"default:[RED, BLUE]"`
+	Page    PageSpec `gql:"default:{number: 1}"`
+}
+```
+
+```graphql
+orderBy: String = "id DESC"
+size: Int = 10
+from: Int! = 0
+colors: [Color!] = [RED, BLUE]
+page: PageSpecInput! = {number: 1}
+```
+
+A client that leaves the field out gets the default, which introspection shows
+and `ArgsAs` decodes like a value the client sent. A string is written in
+escaped quotes, and a semicolon in it as `\\;`, as in any value of the tag.
+
+- The default does not change the type: a non-null field with a default, such
+  as `from` above, is
+  [optional]({{< relref "objects-and-fields#arguments" >}}), but a client
+  cannot send `null` for it; `?` makes it nullable.
+- The literal is checked against the field's type when the type or the
+  arguments are derived. One that is not a valid value of it, has a variable,
+  or is `null`, which is the same as no default, makes the type or the
+  arguments invalid, and so does every type derived with it that reaches it,
+  so `NewSchema` rejects the schema.
+- An object literal gets the defaults of the fields it leaves out, as in a
+  query. In a recursive type, a default that would contain itself, such as
+  ``Next *Node `gql:"default:{name: \"end\"}"` ``, whose `next` would get the
+  same default again, is invalid; end it with a value, as in
+  `default:{name: \"end\", next: null}`.
+- Inputs of `graphql.Patch` leave the default out, since a field left out of a
+  patch keeps its value; inputs of no operation, of `graphql.Create` and of
+  `graphql.Update` have it. Object types ignore the option, so one struct
+  still serves as model and input.
+- A field given in `InputOfConfig.Fields` replaces the derived one, default
+  included.
+
 ## One struct, two roles
 
 A model often has fields that belong to only one role: an identifier and

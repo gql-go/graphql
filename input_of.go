@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // Operation is a mutation that the input object types and arguments derived
@@ -83,6 +86,13 @@ type InputOfConfig struct {
 // null type and an Optional are optional ones. The deprecated option of the
 // gql tag applies to object types only.
 //
+// The default option of the gql tag gives a field a default value, written as
+// a GraphQL value literal, as in default:10 or default:[RED]. An object
+// literal gets the defaults of the fields it leaves out. A literal that is
+// not a valid value of the field's type, the literal null, or one that would
+// contain its own default makes the type invalid. The default does not change
+// the field's type, and inputs of Patch leave it out.
+//
 // With a config.Operation, the type is the input of that operation.
 //
 // A configuration given to InputOf is recorded as ConfigureType records it,
@@ -152,7 +162,18 @@ func (reg *TypeRegistry) args(t reflect.Type, op Operation) (FieldConfigArgument
 		return nil, fmt.Errorf("graphql: %v is configured with a ready input object type, so its arguments are not derived from its fields; write them as that type's", k.inputKey())
 	}
 	config := reg.inputConfigs[k.inputKey()]
-	fields, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
+	var fields InputObjectConfigFieldMap
+	var selected []structField
+	var err error
+	defaultErr := func() (defaultErr error) {
+		reg.depth++
+		defer func() { defaultErr = reg.endDerivation() }()
+		fields, selected, err = reg.deriveInputFields(k, config.Fields, config.Omit)
+		return nil
+	}()
+	if err == nil {
+		err = defaultErr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +259,9 @@ func (reg *TypeRegistry) input(t reflect.Type, op Operation) *InputObject {
 	reg.inputs[k] = input
 	reg.names[name] = k
 
+	reg.depth++
+	// An invalid default of an input object type is in the type's error.
+	defer func() { _ = reg.endDerivation() }()
 	derived, selected, err := reg.deriveInputFields(k, config.Fields, config.Omit)
 	if err == nil {
 		maps.Copy(fields, derived)
@@ -280,14 +304,249 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 		return nil, nil, err
 	}
 	fields := InputObjectConfigFieldMap{}
+	derived := derivedFields{owner: k, input: reg.inputs[k]}
 	for _, f := range selected {
 		input, err := reg.inputType(f.field.Type, f.options, k.op)
 		if err != nil {
 			return nil, nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}
-		fields[f.name] = &InputObjectFieldConfig{Type: input, Description: f.options.description}
+		field := &InputObjectFieldConfig{Type: input, Description: f.options.description}
+		fields[f.name] = field
+		derived.goNames = append(derived.goNames, f.field.Name)
+		derived.fields = append(derived.fields, field)
+		// A field left out of a patch keeps its value, so a default would
+		// overwrite it.
+		if f.options.defaultValue != "" && k.op != Patch {
+			reg.defaults = append(reg.defaults, &pendingDefault{owner: k, input: derived.input, name: f.name, field: field, goName: f.field.Name, literal: f.options.defaultValue})
+		}
 	}
+	reg.fieldsDerived = append(reg.fieldsDerived, derived)
 	return fields, selected, nil
+}
+
+// derivedFields are the fields derived for an input object type or
+// arguments, with the Go names of the struct fields they come from.
+type derivedFields struct {
+	owner   typeKey
+	input   *InputObject
+	goNames []string
+	fields  []*InputObjectFieldConfig
+}
+
+// pendingDefault is a default value of the gql tag that waits for the types
+// it reaches to be derived.
+type pendingDefault struct {
+	// owner is the input object type or the arguments the field is in, and
+	// input is that type, or nil for arguments.
+	owner   typeKey
+	input   *InputObject
+	name    string
+	field   *InputObjectFieldConfig
+	goName  string
+	literal string
+	// resolving and done mark a default being set and one set or failed,
+	// with err.
+	resolving, done bool
+	err             error
+}
+
+// endDerivation ends the derivation of an input object type or arguments.
+// When no derivation is left in progress, it sets the default values of the
+// fields derived meanwhile, since an input object type that one reaches is
+// complete only then. An invalid default makes its type invalid, and so
+// every type derived meanwhile that reaches it, as a field of an invalid type
+// does. It returns the error of the arguments being derived.
+func (reg *TypeRegistry) endDerivation() error {
+	reg.depth--
+	if reg.depth > 0 {
+		return nil
+	}
+	pending, derived := reg.defaults, reg.fieldsDerived
+	reg.defaults, reg.fieldsDerived = nil, nil
+	if len(pending) == 0 {
+		return nil
+	}
+	byInput := map[*InputObject]map[string]*pendingDefault{}
+	for _, p := range pending {
+		if p.input != nil {
+			if byInput[p.input] == nil {
+				byInput[p.input] = map[string]*pendingDefault{}
+			}
+			byInput[p.input][p.name] = p
+		}
+	}
+	var argsErr error
+	for _, p := range pending {
+		resolveDefault(p, byInput)
+		switch {
+		case p.err == nil:
+		case p.input == nil:
+			if argsErr == nil {
+				argsErr = p.err
+			}
+		case p.input.Error() == nil:
+			p.input.setDerivedError(p.err)
+		}
+	}
+	// A field whose type became invalid makes its type invalid, until no
+	// more changes.
+	for changed := true; changed; {
+		changed = false
+		for _, d := range derived {
+			if d.input == nil && argsErr != nil || d.input != nil && d.input.Error() != nil {
+				continue
+			}
+			for i, field := range d.fields {
+				if err := namedInputError(field.Type); err != nil {
+					err = fmt.Errorf("graphql: field %s of %v: %w", d.goNames[i], d.owner.t, err)
+					if d.input == nil {
+						argsErr = err
+					} else {
+						d.input.setDerivedError(err)
+						changed = true
+					}
+					break
+				}
+			}
+		}
+	}
+	return argsErr
+}
+
+// namedInputError returns the error of the input object type that t is or
+// wraps, if any.
+func namedInputError(t Input) error {
+	for {
+		switch wrapped := t.(type) {
+		case *NonNull:
+			t, _ = wrapped.OfType.(Input)
+		case *List:
+			t, _ = wrapped.OfType.(Input)
+		case *InputObject:
+			return wrapped.Error()
+		default:
+			return nil
+		}
+	}
+}
+
+// resolveDefault sets the default value of p, after the defaults that its
+// literal takes from the fields it leaves out, or records in p.err why it
+// cannot. A default that takes one which takes it in turn, or one that is
+// invalid, is invalid.
+func resolveDefault(p *pendingDefault, byInput map[*InputObject]map[string]*pendingDefault) {
+	if p.done {
+		return
+	}
+	p.resolving = true
+	value, err := p.value(byInput)
+	p.resolving, p.done = false, true
+	switch {
+	case err != nil:
+		p.err = fmt.Errorf("graphql: field %s of %v: default %s %w", p.goName, p.owner.t, p.literal, err)
+	case p.input == nil:
+		p.field.DefaultValue = value
+	default:
+		// Validating a default may have defined the fields of the owner
+		// without it.
+		p.input.fields.change(func() { p.field.DefaultValue = value })
+	}
+}
+
+// value parses the literal of p and returns the value it gives its field.
+func (p *pendingDefault) value(byInput map[*InputObject]map[string]*pendingDefault) (interface{}, error) {
+	value, err := parser.ParseValue(parser.ParseParams{Source: p.literal})
+	if err != nil {
+		return nil, fmt.Errorf("is not a GraphQL value: %w", err)
+	}
+	if end := value.GetLoc().End; end != len(p.literal) {
+		return nil, fmt.Errorf("is not a single GraphQL value: %q follows it", p.literal[end:])
+	}
+	if variable := findVariable(value); variable != "" {
+		return nil, fmt.Errorf("has the variable $%s; a default is a constant", variable)
+	}
+	if _, isNull := value.(*ast.NullValue); isNull {
+		return nil, fmt.Errorf("is the same as no default; leave it out")
+	}
+	if err := resolveTakenDefaults(value, p.field.Type, byInput); err != nil {
+		return nil, err
+	}
+	if ok, messages := isValidLiteralValue(p.field.Type, value); !ok {
+		return nil, fmt.Errorf("is not a valid %v: %s", p.field.Type, strings.Join(messages, " "))
+	}
+	return valueFromAST(value, p.field.Type, nil), nil
+}
+
+// resolveTakenDefaults resolves the pending defaults that value, a literal of
+// type t, takes from the input object fields it leaves out.
+func resolveTakenDefaults(value ast.Value, t Input, byInput map[*InputObject]map[string]*pendingDefault) error {
+	switch t := t.(type) {
+	case *NonNull:
+		ofType, _ := t.OfType.(Input)
+		return resolveTakenDefaults(value, ofType, byInput)
+	case *List:
+		ofType, _ := t.OfType.(Input)
+		if list, ok := value.(*ast.ListValue); ok {
+			for _, item := range list.Values {
+				if err := resolveTakenDefaults(item, ofType, byInput); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		return resolveTakenDefaults(value, ofType, byInput)
+	case *InputObject:
+		object, ok := value.(*ast.ObjectValue)
+		if !ok {
+			return nil
+		}
+		given := map[string]bool{}
+		for _, field := range object.Fields {
+			given[field.Name.Value] = true
+			if fieldType, ok := inputFieldType(t, field.Name.Value).(Input); ok {
+				if err := resolveTakenDefaults(field.Value, fieldType, byInput); err != nil {
+					return err
+				}
+			}
+		}
+		pending := byInput[t]
+		for _, name := range slices.Sorted(maps.Keys(pending)) {
+			q := pending[name]
+			if given[name] {
+				continue
+			}
+			if q.resolving {
+				return fmt.Errorf("takes the default of field %s of %v, which takes it in turn; give %s a value in the literal", q.goName, q.owner.t, name)
+			}
+			resolveDefault(q, byInput)
+			if q.err != nil {
+				return fmt.Errorf("takes the default of field %s of %v, which is invalid", q.goName, q.owner.t)
+			}
+		}
+	}
+	return nil
+}
+
+// findVariable returns the name of a variable in value, or "" if it has
+// none.
+func findVariable(value ast.Value) string {
+	switch value := value.(type) {
+	case *ast.Variable:
+		return value.Name.Value
+	case *ast.ListValue:
+		for _, item := range value.Values {
+			if name := findVariable(item); name != "" {
+				return name
+			}
+		}
+	case *ast.ObjectValue:
+		for _, field := range value.Fields {
+			if name := findVariable(field.Value); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 // checkDecodable reports a declaration of input fields or arguments that
