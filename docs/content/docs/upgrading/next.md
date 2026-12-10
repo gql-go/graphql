@@ -63,3 +63,20 @@ rules do not edit nodes and are not affected.
 
 **How to adjust:** nothing, unless a visitor relied on getting no calls after
 such a node.
+
+## Descriptions that a block string would change print as strings
+
+**Who is affected:** code that prints SDL with `printer.Print`, or compares its
+output, for descriptions with leading or trailing blank lines, indentation
+common to every line, a carriage return or a control character.
+
+**What changed:** such a description prints as a string with escapes, such as
+`"\nleading newline"`, instead of a block string. The parser normalizes block
+strings, so the printed description used to change when parsed again, and a
+control character made the printed document fail to parse
+([#86](https://github.com/gql-go/graphql/issues/86)). Other descriptions still
+print as block strings.
+
+**How to adjust:** update snapshots of printed SDL that contain such
+descriptions.
+
