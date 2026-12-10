@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 )
@@ -91,4 +92,94 @@ func TestAddFieldConfig_WhileServing(t *testing.T) {
 	if got := len(query.Fields()); got != 9 {
 		t.Errorf("%d fields, want 9", got)
 	}
+}
+
+// withinTime fails the test when f does not return in time, as when defining
+// fields waits for itself.
+func withinTime(t *testing.T, name string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s did not return", name)
+	}
+}
+
+// A thunk may call AddFieldConfig on its own type, which has no effect on a
+// type whose fields come from a thunk.
+func TestAddFieldConfig_FromOwnThunk(t *testing.T) {
+	var object *graphql.Object
+	object = graphql.NewObject(graphql.ObjectConfig{Name: "Thunked", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		object.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
+		return graphql.Fields{"a": {Type: graphql.String}}
+	})})
+	var iface *graphql.Interface
+	iface = graphql.NewInterface(graphql.InterfaceConfig{Name: "ThunkedNode", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		iface.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
+		return graphql.Fields{"a": {Type: graphql.String}}
+	})})
+	var input *graphql.InputObject
+	input = graphql.NewInputObject(graphql.InputObjectConfig{Name: "ThunkedInput", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		input.AddFieldConfig("extra", &graphql.InputObjectFieldConfig{Type: graphql.String})
+		return graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}
+	})})
+	withinTime(t, "Object.Fields", func() {
+		if got := len(object.Fields()); got != 1 {
+			t.Errorf("object fields %d", got)
+		}
+	})
+	withinTime(t, "Interface.Fields", func() {
+		if got := len(iface.Fields()); got != 1 {
+			t.Errorf("interface fields %d", got)
+		}
+	})
+	withinTime(t, "InputObject.Fields", func() {
+		if got := len(input.Fields()); got != 1 {
+			t.Errorf("input fields %d", got)
+		}
+	})
+}
+
+type reentrantFilter struct {
+	Term string `gql:"name:term"`
+}
+
+type reentrantArgs struct {
+	Filter *reentrantFilter `gql:"name:filter"`
+}
+
+// Defining a type's fields runs application code, such as the thunk of an
+// input object that a typed field checks, which may add a field to the type
+// being defined; the field is there the next time the fields are read.
+func TestAddFieldConfig_WhileDefining(t *testing.T) {
+	var query *graphql.Object
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{Name: "ReentrantFilter", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		query.AddFieldConfig("registered", &graphql.Field{Type: graphql.String})
+		return graphql.InputObjectConfigFieldMap{"term": {Type: graphql.String}}
+	})})
+	query = graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"search": graphql.TypedField(graphql.TypedFieldConfig[map[string]interface{}, reentrantArgs, string]{
+			Type: graphql.String,
+			Args: graphql.FieldConfigArgument{"filter": {Type: filter}},
+			Resolve: func(p graphql.TypedParams[map[string]interface{}, reentrantArgs]) (string, error) {
+				return p.Args.Filter.Term, nil
+			},
+		}),
+	}})
+	withinTime(t, "NewSchema", func() {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ search(filter: { term: "x" }) registered }`})
+		if len(result.Errors) > 0 || result.Data.(map[string]interface{})["search"] != "x" {
+			t.Errorf("%v %v", result.Data, result.Errors)
+		}
+	})
 }
