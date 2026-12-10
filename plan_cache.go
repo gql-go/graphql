@@ -53,7 +53,7 @@ type PlanCacheOptions struct {
 
 	// ParseOptions are passed to the parser for every query the cache
 	// parses, for example to limit its tokens and nesting depth. The zero
-	// value parses without limits.
+	// value, like a nil *PlanCache, parses without limits.
 	ParseOptions parser.ParseOptions
 }
 

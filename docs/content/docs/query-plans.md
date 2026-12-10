@@ -85,7 +85,9 @@ Things to know:
 - **Extensions.** As with `graphql.Execute`, the `Init`, parse and validation
   hooks of [extensions]({{< relref "execution/extensions" >}}) do not run.
 - **A nil cache works**: `Get` on a nil `*PlanCache` parses, validates and plans
-  every time, which turns caching off without changing the code.
+  every time, which turns caching off without changing the code. A nil cache
+  has no options, so it parses without `ParseOptions` limits; to keep them with
+  little caching, use a cache with a small `MaxEntries` instead.
 
 `HitsMisses` returns the number of lookups that found a plan and that did not,
 for metrics.
