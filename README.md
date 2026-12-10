@@ -56,6 +56,11 @@ correct:
   the default behaviour;
 - a change to behaviour that is valid today is opt-in, enabled through
   configuration;
+- a security fix changes the default when a vulnerability cannot be fixed
+  safely behind an option, even in a patch release, with an advisory that says
+  what changed and what to do, as the
+  [security policy](https://github.com/gql-go/.github/blob/master/SECURITY.md)
+  describes;
 - every behaviour change is listed by release, with how to adjust the code, in
   [Upgrading between releases](https://gql-go.github.io/graphql/docs/upgrading/);
 - each release is first published as a release candidate, such as
