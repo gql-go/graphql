@@ -43,25 +43,24 @@ another struct field that matched the name, by its Go name or `json` tag, or
 `Valid bool` and one other field, a `Value` method, and a `Scan` method on it
 or on its pointer, derives as the type of that other field, such as `String`
 or `[String!]`, once neither of its fields is left out; before, it derived as
-an object type with a `valid` field. When the name is also the name of
+an object type. When the name is also the name of
 another field of the struct, such as `Token` next to
 `` Secret string `json:"-" gql:"name:token"` ``, the type is invalid and the
 schema fails to build. The `graphql` tag is deprecated in favour of the `gql`
 tag, which now does all it does
 ([#271](https://github.com/gql-go/graphql/issues/271)).
 
-**How to adjust:** to keep such a field out of GraphQL, tag it `gql:"-"`
-instead of naming it, or add the option `noinput`, as in
-`gql:"name:secret;noinput"`, to keep it out of arguments and input types
-only; `noinput` cannot go with an operation token such as `create` or `key`,
-so remove those. Either one leaves the field out of a role, so a struct that
-looks like a database null type stays an object type, and two fields with
-one name no longer clash. So that operations which do not send a new
-argument keep validating, make its type a pointer or an `Optional`, and
-remove a `!` from its `gql` tag, which would keep it required; a `key` stays
-required in update inputs whatever its type, so remove the `key` token or
-leave the field out of inputs. For a type written by hand, give the GraphQL field its own
-`Resolve` if it must read another struct field.
+**How to adjust:** `gql:"-"` in place of the name restores the previous
+behaviour in every case above. To keep the field in object types only, add
+the option `noinput` to the name, as in `gql:"name:secret;noinput"`, which
+also keeps a struct that looks like a database null type an object type; it
+does not fix a clash of names, which object types still have, and it cannot
+go with an operation token such as `create` or `key`, nor with a field that
+`TypeRegistry.KeyField` reports as a key. For a new argument that operations
+do not send, make the field's type a pointer or an `Optional` and remove a
+`!` from its `gql` tag; a key of an update stays required whatever its type.
+For a type written by hand, give the GraphQL field its own `Resolve` if it
+must read another struct field.
 
 ## Field errors keep the extensions of more errors
 
