@@ -377,18 +377,62 @@ type defKeyedArgs struct {
 // ArgsOf called while the registry derives another type, as from KeyField,
 // returns arguments with their defaults.
 func TestGQLTag_DefaultNestedArgsOf(t *testing.T) {
-	reg := graphql.NewTypeRegistry()
-	var nested graphql.FieldConfigArgument
-	reg.KeyField = func(reflect.Type, reflect.StructField) bool {
-		if nested == nil {
-			nested = graphql.ArgsOf[defListArgs](reg)
-		}
-		return false
+	refused := "was called while the registry derives another type, as from KeyField, with defaults of the gql tag"
+	tests := []struct {
+		name   string
+		outer  func(*graphql.TypeRegistry) graphql.FieldConfigArgument
+		hookOn reflect.Type
+		nested func(*graphql.TypeRegistry) graphql.FieldConfigArgument
+		want   string
+	}{
+		{"no defaults", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			return graphql.ArgsOf[defKeyedArgs](reg, graphql.Update)
+		},
+			reflect.TypeFor[defKeyedArgs](), argsOf[struct{ N int }], ""},
+		{"defaults of its own", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			return graphql.ArgsOf[defKeyedArgs](reg, graphql.Update)
+		},
+			reflect.TypeFor[defKeyedArgs](), argsOf[defListArgs], refused},
+		{"defaults pending outside", func(reg *graphql.TypeRegistry) graphql.FieldConfigArgument {
+			return graphql.ArgsOf[defNestOuter](reg, graphql.Update)
+		},
+			reflect.TypeFor[defNestC](), argsOf[struct{ N int }], refused},
 	}
-	outer := graphql.ArgsOf[defKeyedArgs](reg, graphql.Update)
-	if outer["id"] == nil || nested["size"] == nil || nested["size"].DefaultValue != 10 {
-		t.Errorf("outer %v, nested %v", outer, nested)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := graphql.NewTypeRegistry()
+			var nested graphql.FieldConfigArgument
+			reg.KeyField = func(owner reflect.Type, _ reflect.StructField) bool {
+				if owner == tt.hookOn && nested == nil {
+					nested = tt.nested(reg)
+				}
+				return false
+			}
+			if outer := tt.outer(reg); outer["invalid"] != nil {
+				t.Fatalf("outer: %v", outer["invalid"].Type.Error())
+			}
+			switch {
+			case tt.want == "" && (nested["n"] == nil || nested["invalid"] != nil):
+				t.Errorf("nested %v", nested)
+			case tt.want != "" && (nested["invalid"] == nil || !strings.Contains(nested["invalid"].Type.Error().Error(), tt.want)):
+				t.Errorf("nested %v", nested)
+			}
+		})
 	}
+}
+
+type defNestB struct {
+	X int `gql:"update?;default:7"`
+}
+
+type defNestC struct {
+	ID int `gql:"key"`
+}
+
+type defNestOuter struct {
+	ID int      `gql:"key"`
+	B  defNestB `gql:"update"`
+	C  defNestC `gql:"update"`
 }
 
 type defObject struct {

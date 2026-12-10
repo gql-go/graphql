@@ -151,13 +151,25 @@ func ArgsOf[T any](reg *TypeRegistry, op ...Operation) FieldConfigArgument {
 }
 
 // nestedArgs derives the arguments of t for op as args does, while another
-// derivation is in progress, as a derivation of its own, so that the
-// arguments it returns have their defaults.
+// derivation is in progress, as a derivation of its own. Defaults of the gql
+// tag in either derivation make it an error, since a default of one could
+// take a default of the other that is not set yet.
 func (reg *TypeRegistry) nestedArgs(t reflect.Type, op Operation) (FieldConfigArgument, error) {
-	depth, defaults, derived := reg.depth, reg.defaults, reg.fieldsDerived
-	reg.depth, reg.defaults, reg.fieldsDerived = 0, nil, nil
-	defer func() { reg.depth, reg.defaults, reg.fieldsDerived = depth, defaults, derived }()
-	return reg.args(t, op)
+	refuse := fmt.Errorf("graphql: ArgsOf for %v was called while the registry derives another type, as from KeyField, with defaults of the gql tag, which are set when that derivation ends; call ArgsOf after it", t)
+	if len(reg.defaults) > 0 {
+		return nil, refuse
+	}
+	seen := reg.defaultsSeen
+	depth, derived := reg.depth, reg.fieldsDerived
+	reg.depth, reg.fieldsDerived = 0, nil
+	args, err := func() (FieldConfigArgument, error) {
+		defer func() { reg.depth, reg.defaults, reg.fieldsDerived = depth, nil, derived }()
+		return reg.args(t, op)
+	}()
+	if err == nil && reg.defaultsSeen != seen {
+		return nil, refuse
+	}
+	return args, err
 }
 
 // args derives the arguments of the struct type t for op, with the
@@ -333,6 +345,7 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 		// A field left out of a patch keeps its value, so a default would
 		// overwrite it.
 		if f.options.defaultValue != "" && k.op != Patch {
+			reg.defaultsSeen++
 			reg.defaults = append(reg.defaults, &pendingDefault{owner: k, input: derived.input, name: f.name, field: field, goName: f.field.Name, literal: f.options.defaultValue})
 		}
 	}

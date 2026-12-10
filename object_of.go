@@ -49,6 +49,9 @@ type TypeRegistry struct {
 	depth         int
 	defaults      []*pendingDefault
 	fieldsDerived []derivedFields
+	// defaultsSeen counts the defaults derived, to tell whether a
+	// derivation had any.
+	defaultsSeen int
 
 	// KeyField reports whether a field identifies the records of the struct
 	// type t, as the key option of the gql tag does, for the create, update
