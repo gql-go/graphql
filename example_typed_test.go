@@ -17,12 +17,12 @@ type exampleBook struct {
 // exampleUpdateArgs mirrors the arguments of updateBook. The Optional fields
 // tell a field the client left out from one it set to null.
 type exampleUpdateArgs struct {
-	ID    string `graphql:"id"`
+	ID    string `gql:"name:id"`
 	Patch struct {
-		Title    graphql.Optional[string] `graphql:"title"`
-		Subtitle graphql.Optional[string] `graphql:"subtitle"`
-		Pages    graphql.Optional[int]    `graphql:"pages"`
-	} `graphql:"patch"`
+		Title    graphql.Optional[string] `gql:"name:title"`
+		Subtitle graphql.Optional[string] `gql:"name:subtitle"`
+		Pages    graphql.Optional[int]    `gql:"name:pages"`
+	} `gql:"name:patch"`
 }
 
 // A partial update changes only the fields the client sent: title is set,

@@ -13,7 +13,7 @@ type exampleAuthor struct {
 }
 
 type exampleBooksArgs struct {
-	First int `graphql:"first"`
+	First int `gql:"name:first"`
 }
 
 // The resolver receives the parent as an *exampleAuthor and the arguments as
@@ -63,7 +63,7 @@ func ExampleTypedField() {
 // built, not by the first request.
 func ExampleTypedField_check() {
 	type args struct {
-		First string `graphql:"first"`
+		First string `gql:"name:first"`
 	}
 	_, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
