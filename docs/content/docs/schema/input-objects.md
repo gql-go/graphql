@@ -80,8 +80,8 @@ requires: the client may omit it, in a literal or in a variable, and the field
 gets its default (`v0.16.0`). A `null` literal for it is still an error, and
 so is `{"a": null}` inside the value of a variable. A variable used as the
 value of the field, such as `{a: $v}` with `$v` sent as `null`, gets the
-variable's default if it declares one and the field's otherwise, or an error in
-spec mode.
+variable's default when it declares one other than `null`, and the field's
+otherwise; in spec mode it is an error.
 
 By default, an explicit `null` for a field is not kept either: a variable
 holding `{"format": null}` gets the field's default, and `format: null` or
