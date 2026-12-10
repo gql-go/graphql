@@ -374,3 +374,7 @@ prints:
   }
 }
 ```
+
+When a list argument or variable has invalid items, validation errors report
+their zero-based positions. For example, `In element #0` points to the first
+item, not the first error.

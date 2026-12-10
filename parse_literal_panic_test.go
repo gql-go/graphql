@@ -58,7 +58,7 @@ var panickingLiteralQueries = []struct {
 }{
 	{`{ f(b: "x") }`, "Argument \"b\" has invalid value \"x\".\nExpected type \"Boom\", found \"x\"; boom"},
 	{`{ f(i: {b: "x"}) }`, "Argument \"i\" has invalid value {b: \"x\"}.\nIn field \"b\": Expected type \"Boom\", found \"x\"; boom"},
-	{`{ f(l: ["x"]) }`, "Argument \"l\" has invalid value [\"x\"].\nIn element #1: Expected type \"Boom\", found \"x\"; boom"},
+	{`{ f(l: ["x"]) }`, "Argument \"l\" has invalid value [\"x\"].\nIn element #0: Expected type \"Boom\", found \"x\"; boom"},
 	{`query ($v: Boom = "x") { f(b: $v) }`, "Variable \"$v\" has invalid default value: \"x\".\nExpected type \"Boom\", found \"x\"; boom"},
 }
 

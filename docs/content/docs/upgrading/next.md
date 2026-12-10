@@ -141,3 +141,16 @@ print as block strings.
 **How to adjust:** update snapshots of printed SDL that contain such
 descriptions.
 
+
+## Validation errors give the index of the invalid list element
+
+**Who is affected:** code or clients that read the `In element #N` lines of
+validation errors for a list argument or variable with invalid elements.
+
+**What changed:** `N` is the zero-based index of the element in the list, as
+in `graphql-js`, so `["x", 1, "y", 2]` for `[String]` reports `#1` and `#3`.
+Before, `N` was the position of the message among the element's own messages,
+counted from one, so every invalid scalar element was reported as `#1`
+([#118](https://github.com/gql-go/graphql/issues/118)).
+
+**How to adjust:** update code or tests that match these messages.

@@ -108,7 +108,10 @@ uses it.
 
 A bare word in the `gql` tag is an option, not a name, so `gql:"x"` is not
 `graphql:"x"`. `ObjectOf`, `InputOf` and `ArgsOf` reject an unknown option,
-but the default resolver and `ArgsAs` ignore a `gql` tag they cannot read. On
+but the default resolver and `ArgsAs` ignore a `gql` tag they cannot read,
+unless the schema sets
+[strict tags]({{< relref "../resolvers/default-resolver#strict-tags" >}})
+(`v0.16.0`). On
 a type written by hand, the default resolver then matches the field only by
 its Go name and its `json` or `graphql` tag, and gives `null` when none
 matches. `ArgsAs` takes the argument named by its `graphql` tag, else its
