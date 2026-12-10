@@ -162,6 +162,16 @@ func TestNonNullArgumentWithDefault_NullVariable(t *testing.T) {
 			want:  `{"data":{"input":"y"}}`,
 		},
 		{
+			mode:  graphql.CoercionLegacy,
+			query: `query ($v: String = null) { input(in: {a: $v}) }`,
+			want:  `{"data":{"input":"y"}}`,
+		},
+		{
+			mode:  graphql.CoercionLegacy,
+			query: `query ($v: String = "w") { input(in: {a: $v}) }`,
+			want:  `{"data":{"input":"w"}}`,
+		},
+		{
 			mode:  graphql.CoercionSpec,
 			query: `query ($v: String) { withDefault(arg: $v) }`,
 			want:  `{"data":{"withDefault":null},"errors":[{"message":"Argument \"arg\" of non-null type \"String!\" must not be null.","locations":[{"line":1,"column":22}],"path":["withDefault"]}]}`,
