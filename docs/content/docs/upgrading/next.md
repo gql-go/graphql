@@ -21,9 +21,10 @@ validation failed with `Field "books" argument "limit" of type "Int!" is
 required but not provided.` or `In field "format": Expected "String!", found
 null.`. A nullable variable, such as `$l: Int`, may be passed to it, and the
 default applies when the variable is not sent; before, validation failed with
-`Variable "$l" of type "Int" used in position expecting type "Int!".`. An
-explicit `null` is still rejected, and a non-null argument or field without a
-default is still required.
+`Variable "$l" of type "Int" used in position expecting type "Int!".`. A
+`null` literal is still a validation error. A variable sent as `null` gets the
+default by default, as for other arguments, and is a field error in spec mode. A
+non-null argument or field without a default is still required.
 
 **How to adjust:** nothing, unless something relied on those errors. Remove
 `DefaultValue` from a non-null argument or field that must stay required.

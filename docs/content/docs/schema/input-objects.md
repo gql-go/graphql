@@ -77,7 +77,9 @@ type (`10.0` for a `Float` field).
 
 A non-null field with a `DefaultValue` is optional, as the specification
 requires: the client may omit it, in a literal or in a variable, and the field
-gets its default (`v0.16.0`). An explicit `null` for it is still an error.
+gets its default (`v0.16.0`). A `null` literal for it is still an error; a
+variable sent as `null` gets the default by default, and is an error in spec
+mode.
 
 By default, an explicit `null` for a field is not kept either: a variable
 holding `{"format": null}` gets the field's default, and `format: null` or
