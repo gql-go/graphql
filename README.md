@@ -298,7 +298,8 @@ Divergences from the specification:
 - Opt-in parallel execution of sibling fields. ([#35](https://github.com/gql-go/graphql/issues/35))
 - Fewer allocations and less reflection in the default resolver and in list
   completion. ([#36](https://github.com/gql-go/graphql/issues/36))
-- `ResolveInfo` kept off the heap in the planned executor. ([#121](https://github.com/gql-go/graphql/issues/121))
+- `ResolveInfo` kept off the heap in the planned executor. In the next
+  release. ([#121](https://github.com/gql-go/graphql/issues/121))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 
