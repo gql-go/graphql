@@ -2,6 +2,8 @@ package graphql
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
@@ -11,7 +13,8 @@ import (
 // err.Cause() is the error a resolver returned or panicked with. It runs once
 // for each error of a result, whatever its origin: parsing, validation, the
 // coercion of variables, a resolver or the extensions. It may run
-// concurrently for different requests. A panic in it leaves the error as it
+// concurrently for different requests. Its Extensions, Path and Locations
+// are copies the presenter may change. A panic in it leaves the error as it
 // came.
 type ErrorPresenter func(ctx context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError
 
@@ -47,5 +50,11 @@ func presentError(ctx context.Context, present ErrorPresenter, err gqlerrors.For
 			presented = err
 		}
 	}()
-	return present(ctx, err)
+	// Copies, so that a presenter that panics leaves err as it came, and one
+	// that changes them does not change a map an error shares with others.
+	own := err
+	own.Extensions = maps.Clone(err.Extensions)
+	own.Path = slices.Clone(err.Path)
+	own.Locations = slices.Clone(err.Locations)
+	return present(ctx, own)
 }

@@ -17,6 +17,15 @@ func (e *codedError) Extensions() map[string]interface{} {
 	return map[string]interface{}{"code": e.code}
 }
 
+// emptyCoded has no extensions of its own and wraps an error that may.
+type emptyCoded struct{ err error }
+
+func (e emptyCoded) Error() string { return "empty" }
+
+func (e emptyCoded) Extensions() map[string]interface{} { return nil }
+
+func (e emptyCoded) Unwrap() error { return e.err }
+
 // wrapper wraps an error with a message of its own, so that a nil error
 // pointer inside is not asked for its message.
 type wrapper struct{ err error }
@@ -38,6 +47,7 @@ func TestFormatError_WrappedExtensions(t *testing.T) {
 		"located":          gqlerrors.NewError("located", nil, "", nil, nil, fmt.Errorf("w: %w", coded)),
 		"located by value": *gqlerrors.NewError("located", nil, "", nil, nil, fmt.Errorf("w: %w", coded)),
 		"formatted inside": fmt.Errorf("w: %w", gqlerrors.FormatError(coded)),
+		"empty extended":   emptyCoded{fmt.Errorf("w: %w", coded)},
 	} {
 		if got := gqlerrors.FormatError(err).Extensions; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: extensions %v", name, got)
@@ -56,6 +66,7 @@ func TestFormatError_WrappedExtensions(t *testing.T) {
 		"nil located":         wrapper{nilLocated},
 		"located no original": gqlerrors.NewError("located", nil, "", nil, nil, nil),
 		"joined, none":        errors.Join(errors.New("a"), errors.New("b")),
+		"empty extended":      emptyCoded{errors.New("plain")},
 	} {
 		if got := gqlerrors.FormatError(err).Extensions; got != nil {
 			t.Errorf("%s: extensions %v", name, got)

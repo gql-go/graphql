@@ -268,6 +268,10 @@ func TestErrorPresenter_None(t *testing.T) {
 func TestErrorPresenter_Panic(t *testing.T) {
 	schema := presenterSchema(t, func(_ context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError {
 		if err.Path != nil {
+			// Changes made before the panic are not reported.
+			err.Extensions["code"] = "CHANGED"
+			err.Path[0] = "changed"
+			err.Locations[0].Line = 99
 			panic("presenter")
 		}
 		err.Message = "presented"
@@ -276,6 +280,10 @@ func TestErrorPresenter_Panic(t *testing.T) {
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ fails }`})
 	if got := messages(result); !reflect.DeepEqual(got, []string{"loading: coded NOT_FOUND"}) {
 		t.Errorf("panic: %v", got)
+	}
+	got := result.Errors[0]
+	if got.Extensions["code"] != "NOT_FOUND" || got.Path[0] != "fails" || got.Locations[0].Line != 1 {
+		t.Errorf("panic changed the error: %+v", got)
 	}
 	// The other errors of the result are still presented.
 	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ unknown }`})

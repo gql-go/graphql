@@ -91,16 +91,19 @@ func FormatError(err error) FormattedError {
 }
 
 // errorExtensions returns the extensions of the first error along the chain
-// of err, outermost first, that has some: an ExtendedError, or a
-// FormattedError with Extensions. It follows the located errors and formatted
-// errors of this package, which do not unwrap, and the Unwrap of other errors,
-// such as the application's %w wrapping.
+// of err, outermost first, that has some: an ExtendedError with non-nil
+// Extensions, or a FormattedError with Extensions. It follows the located
+// errors and formatted errors of this package, which do not unwrap, and the
+// Unwrap of other errors, such as the application's %w wrapping.
 func errorExtensions(err error) map[string]interface{} {
 	switch e := err.(type) {
 	case nil:
 		return nil
 	case ExtendedError:
-		return e.Extensions()
+		if extensions := e.Extensions(); extensions != nil {
+			return extensions
+		}
+		return unwrappedExtensions(err)
 	case FormattedError:
 		if e.Extensions != nil {
 			return e.Extensions
@@ -118,6 +121,13 @@ func errorExtensions(err error) map[string]interface{} {
 		return errorExtensions(e.OriginalError)
 	case Error:
 		return errorExtensions(e.OriginalError)
+	}
+	return unwrappedExtensions(err)
+}
+
+// unwrappedExtensions returns errorExtensions of the errors err wraps.
+func unwrappedExtensions(err error) map[string]interface{} {
+	switch e := err.(type) {
 	case interface{ Unwrap() error }:
 		return errorExtensions(e.Unwrap())
 	case interface{ Unwrap() []error }:

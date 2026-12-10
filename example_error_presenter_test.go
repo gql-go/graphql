@@ -28,8 +28,10 @@ func ExampleErrorPresenter() {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: query,
 		ErrorPresenter: func(_ context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError {
-			if err.Path == nil {
-				return err // parsing and validation errors are for the client
+			if _, ok := err.Cause().(*gqlerrors.Error); ok {
+				// Raised by the library for the client's document, such as a
+				// validation error.
+				return err
 			}
 			var notFound *exampleNotFound
 			if errors.As(err.Cause(), &notFound) {
@@ -46,11 +48,14 @@ func ExampleErrorPresenter() {
 		fmt.Println(err)
 		return
 	}
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ order report }`})
-	for _, err := range result.Errors {
-		fmt.Println(err.Path, err.Message, err.Extensions["code"])
+	for _, request := range []string{`{ order report }`, `{ unknown }`} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+		for _, err := range result.Errors {
+			fmt.Println(err.Path, err.Message, err.Extensions["code"])
+		}
 	}
 	// Unordered output:
 	// [order] order not found NOT_FOUND
 	// [report] internal error INTERNAL
+	// [] Cannot query field "unknown" on type "Query". <nil>
 }
