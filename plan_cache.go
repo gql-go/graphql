@@ -50,6 +50,11 @@ type PlanCacheOptions struct {
 	MaxEntries    int
 	MaxQueryBytes int
 	Normalize     bool
+
+	// ParseOptions are passed to the parser for every query the cache
+	// parses, for example to limit its tokens and nesting depth. The zero
+	// value parses without limits.
+	ParseOptions parser.ParseOptions
 }
 
 const (
@@ -122,11 +127,11 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 		// Nil-receiver convenience: caller can pass nil and still
 		// get a working (uncached) path. Useful for tests +
 		// "off by default" deployments.
-		return planAndValidate(schema, query, operationName)
+		return planAndValidate(schema, query, operationName, parser.ParseOptions{})
 	}
 	if !c.shouldCache(len(query)) {
 		// Over-cap queries bypass the cache entirely.
-		return planAndValidate(schema, query, operationName)
+		return planAndValidate(schema, query, operationName, c.opts.ParseOptions)
 	}
 
 	if !c.opts.Normalize {
@@ -135,7 +140,7 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 		if pr, ok := c.lookup(schema, key); ok {
 			return pr
 		}
-		pr := planAndValidate(schema, query, operationName)
+		pr := planAndValidate(schema, query, operationName, c.opts.ParseOptions)
 		c.store(schema, key, pr)
 		return pr
 	}
@@ -145,7 +150,7 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	// document. Each call carries its own synth-args even when the
 	// underlying *Plan is shared.
 	src := source.NewSource(&source.Source{Body: []byte(query), Name: "GraphQL request"})
-	doc, parseErr := parser.Parse(parser.ParseParams{Source: src})
+	doc, parseErr := parser.Parse(parser.ParseParams{Source: src, Options: c.opts.ParseOptions})
 	if parseErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr)}
 	}
@@ -262,9 +267,9 @@ func (c *PlanCache) store(schema *Schema, key string, pr PlanResult) {
 // returning a PlanResult ready to store. Exposed as a free function
 // (no receiver) so the nil-receiver Get can fall through to it
 // without re-implementing the pipeline.
-func planAndValidate(schema *Schema, query, operationName string) PlanResult {
+func planAndValidate(schema *Schema, query, operationName string, opts parser.ParseOptions) PlanResult {
 	src := source.NewSource(&source.Source{Body: []byte(query), Name: "GraphQL request"})
-	doc, parseErr := parser.Parse(parser.ParseParams{Source: src})
+	doc, parseErr := parser.Parse(parser.ParseParams{Source: src, Options: opts})
 	if parseErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr)}
 	}

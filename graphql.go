@@ -35,6 +35,11 @@ type Params struct {
 	// ErrorPresenter presents the errors of this call's result instead of
 	// the schema's SchemaConfig.ErrorPresenter.
 	ErrorPresenter ErrorPresenter
+
+	// ParseOptions are passed to the parser for RequestString, for example
+	// to limit its tokens and nesting depth. The zero value parses without
+	// limits.
+	ParseOptions parser.ParseOptions
 }
 
 func Do(p Params) *Result {
@@ -70,7 +75,7 @@ func do(p Params) *Result {
 	}
 
 	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source})
+	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
 	if err != nil {
 		// run parseFinishFuncs for extensions
 		extErrs = parseFinishFn(err)
