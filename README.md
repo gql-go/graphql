@@ -115,7 +115,11 @@ func main() {
 }
 ```
 
-More examples are in [`examples/`](examples/).
+More examples are in [`examples/`](examples/). The
+[guides](https://gql-go.github.io/graphql/docs/) cover the rest, including the
+options that change behaviour, such as
+[strict serialization](https://gql-go.github.io/graphql/docs/execution/serialization/)
+of scalars and enums.
 
 ### Migrating from `graphql-go/graphql`
 
@@ -138,43 +142,6 @@ needed.
 If you cannot upgrade Go yet, stay on `v0.9.x`: it builds with Go 1.21 and
 receives security fixes until Go 1.27 reaches end of support, expected in August
 2027.
-
-### Serialization: report, then strict
-
-By default, values are serialized as in the original library, which hides
-mistakes: `"12.50"` returned for an `Int` field becomes `12`, an unknown enum
-value or an `Int` outside 32 bits becomes `null`, a valid `sql.NullInt64`
-becomes `null`, and a `time.Time` in a `String` field uses the `fmt` format. The
-`Serialization` option of the schema changes that for the built-in scalars and
-enums:
-
-```go
-schema, err := graphql.NewSchema(graphql.SchemaConfig{
-	Query: queryType,
-	Serialization: graphql.SerializationConfig{
-		Mode: graphql.SerializationReport,
-		OnInvalidValue: func(ctx context.Context, e graphql.SerializationError) {
-			log.Printf("%s %s.%s at %v: %s", e.Kind, e.ParentType, e.FieldName, e.Path, e.Message)
-		},
-	},
-})
-```
-
-- `SerializationStrict` serializes as the GraphQL specification and `graphql-js`
-  do. Values are unwrapped first (a `driver.Valuer` becomes its value; for
-  `String` and `ID`, an `encoding.TextMarshaler` or `fmt.Stringer` becomes its
-  text). A value with a valid serialization returns it; a value without one
-  becomes a field error, such as `Int cannot represent non-integer value:
-  "12.50"`.
-- `SerializationReport` returns exactly the default result and calls
-  `OnInvalidValue` wherever strict mode would respond differently, with a
-  `Kind`: `invalid` (strict returns a field error) or `corrected` (strict returns
-  another value, in `StrictResult`).
-
-Enabling strict mode can change responses that are accepted today: dates
-become RFC 3339, and values that come out as `null` or wrong today return their
-value. Run report mode first, review the `corrected` and `invalid` events, and
-only then switch to strict. Custom scalars are not checked.
 
 ## What is supported today
 
