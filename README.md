@@ -285,8 +285,6 @@ Divergences from the specification:
 - Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
-- `NewSchema` rejects input objects that reference themselves through
-  non-null fields only. In the next release. ([#242](https://github.com/gql-go/graphql/issues/242))
 
 - A conformance suite ported from the `graphql-js` tests, to measure and
   protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
