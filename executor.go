@@ -513,6 +513,11 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 	}
 
 	if sourceVal.Type().Kind() == reflect.Struct {
+		if p.Info.Schema.strictTags() {
+			if err := structTagError(sourceVal.Type(), false); err != nil {
+				return nil, err
+			}
+		}
 		for i := 0; i < sourceVal.NumField(); i++ {
 			valueField := sourceVal.Field(i)
 			typeField := sourceVal.Type().Field(i)

@@ -19,6 +19,13 @@ type DefaultResolverConfig struct {
 	// introspection types, such as __Type. It may call DefaultResolveFn for
 	// the cases it does not handle. It is called concurrently.
 	Resolve FieldResolveFn
+
+	// StrictTags makes DefaultResolveFn and ArgsAs reject a struct with a
+	// gql tag that is not in the format of this package, such as gql:"x"
+	// for gql:"name:x", as ObjectOf does, instead of ignoring the tag:
+	// DefaultResolveFn returns the error for every field of that struct, and
+	// ArgsAs returns it.
+	StrictTags bool
 }
 
 func (gq *Schema) defaultResolverConfig() *DefaultResolverConfig {
@@ -53,6 +60,35 @@ func isIntrospectionObject(o *Object) bool {
 func (gq *Schema) embeddedFields() bool {
 	config := gq.defaultResolverConfig()
 	return config != nil && config.EmbeddedFields
+}
+
+func (gq *Schema) strictTags() bool {
+	config := gq.defaultResolverConfig()
+	return config != nil && config.StrictTags
+}
+
+// tagCheckKey identifies the check of the gql tags of a struct type in one
+// role.
+type tagCheckKey struct {
+	t     reflect.Type
+	input bool
+}
+
+// tagErrors caches, for a tagCheckKey, the error of the gql tags of the
+// fields of the struct type and of the structs it embeds, or nil.
+var tagErrors sync.Map
+
+// structTagError returns the error that ObjectOf, for input false, or InputOf,
+// for input true, reports for the gql tags of t, or nil.
+func structTagError(t reflect.Type, input bool) error {
+	key := tagCheckKey{t: t, input: input}
+	cached, ok := tagErrors.Load(key)
+	if !ok {
+		_, err := promotedFields(t, input, false)
+		cached, _ = tagErrors.LoadOrStore(key, err)
+	}
+	err, _ := cached.(error)
+	return err
 }
 
 // promotedKey identifies the lookup of a field name in a struct type.

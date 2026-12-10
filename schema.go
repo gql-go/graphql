@@ -217,7 +217,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		serialization := config.Serialization
 		options.serialization = &serialization
 	}
-	if config.DefaultResolver.EmbeddedFields || config.DefaultResolver.Resolve != nil {
+	if config.DefaultResolver.EmbeddedFields || config.DefaultResolver.Resolve != nil || config.DefaultResolver.StrictTags {
 		defaultResolver := config.DefaultResolver
 		options.defaultResolver = &defaultResolver
 	}

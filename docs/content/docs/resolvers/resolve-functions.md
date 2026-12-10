@@ -80,7 +80,9 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   tag of `-` skips the field, as do the `gql` options `-` and `noinput`, and
   the `gql` option `nooutput` keeps a field tagged `json:"-"`, as for
   [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
-  A `gql` tag in another format is ignored. The fields of embedded structs
+  A `gql` tag in another format is ignored, unless the schema sets
+  [strict tags]({{< relref "default-resolver#strict-tags" >}}) (`v0.16.0`),
+  where it is an error. The fields of embedded structs
   count as fields of the struct, selected as for derived input objects
   (`v0.15.0`): a field hides those with its Go name deeper down, even when
   its tags leave it out, and two with one Go name at the same depth hide each

@@ -36,7 +36,8 @@ A struct field matches when its name equals the GraphQL field's name ignoring
 case, or when its `json` or `graphql` tag gives exactly that name (the part
 before the first comma, so `json:"publisher,omitempty"` gives `publisher`), or
 the `name:` option of its `gql` tag does (`v0.15.0`), as in
-`gql:"name:publisher"`; a `gql` tag in another format is ignored:
+`gql:"name:publisher"`; a `gql` tag in another format is ignored, unless
+[strict tags](#strict-tags) are on:
 
 ```go
 type Book struct {
@@ -137,6 +138,29 @@ The path to each field is cached per Go type and field name. The
 option applies to `graphql.DefaultResolveFn` during execution; called outside
 execution, on a `ResolveParams` without a schema, it looks at direct fields
 only.
+
+## Strict tags
+
+A `gql` tag in another format, such as `gql:"pages"`, where a bare word is an
+option and not a name, makes `ObjectOf` and `InputOf` fail, but the default
+resolver ignores it, since the tag may belong to another library: the field
+falls back to its Go name, and is `null` when that does not match.
+`DefaultResolverConfig.StrictTags` (`v0.16.0`) makes the default resolver
+reject such a struct as `ObjectOf` does, and `graphql.ArgsAs` too:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:           queryType,
+	DefaultResolver: graphql.DefaultResolverConfig{StrictTags: true},
+})
+```
+
+The default resolver then reports the error for every field it resolves from
+that struct, with the same message `ObjectOf` gives, such as
+`field Pages of main.Book: unknown gql tag option "pages"`; the tags of a
+struct type are checked once. Since the default resolver only sees a struct
+when a request returns one, the error appears at that point and not when the
+schema is built.
 
 ## Replacing the default resolver
 

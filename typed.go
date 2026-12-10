@@ -85,7 +85,9 @@ func isOptionalType(t reflect.Type) bool {
 // takes the argument named by its graphql tag, else by its json tag, else the
 // one that matches its name without regard to case. It returns an error when
 // T is not a struct, when its fields do not tell which argument each one
-// takes, or when a value does not fit its field.
+// takes, or when a value does not fit its field. A gql tag that is not in the
+// format of this package is ignored, unless the schema of p sets
+// DefaultResolverConfig.StrictTags.
 func ArgsAs[T any](p ResolveParams) (T, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
@@ -337,6 +339,11 @@ func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error
 }
 
 func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
+	if d.params.Info.Schema.strictTags() {
+		if err := structTagError(dst.Type(), true); err != nil {
+			return err
+		}
+	}
 	info := argStructOf(dst.Type())
 	if info.err != nil {
 		return info.err
