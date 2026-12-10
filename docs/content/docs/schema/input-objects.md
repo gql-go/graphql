@@ -75,9 +75,13 @@ A field that the client omits is absent from the map, unless it has a
 coercion: give it the Go value (`Paperback`, not `"PAPERBACK"`), and the right Go
 type (`10.0` for a `Float` field).
 
-Give defaults to nullable fields. A non-null field is currently required even
-when it has a default, in literals and in variables
-([#59](https://github.com/gql-go/graphql/issues/59)).
+A non-null field with a `DefaultValue` is optional, as the specification
+requires: the client may omit it, in a literal or in a variable, and the field
+gets its default (`v0.16.0`). A `null` literal for it is still an error, and
+so is `{"a": null}` inside the value of a variable. A nullable variable used as
+the value of the field, such as `{a: $v}` with `$v` sent as `null`, gets the
+variable's default when it declares one other than `null`, and the field's
+otherwise; in spec mode it is an error.
 
 By default, an explicit `null` for a field is not kept either: a variable
 holding `{"format": null}` gets the field's default, and `format: null` or
