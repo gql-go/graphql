@@ -1044,14 +1044,15 @@ func parseOpToken(part string) (name, suffix string, ok bool, err error) {
 }
 
 // omitted reports whether the tags of field leave it out of input or of
-// object types: a gql tag of "-" or with the option of that role, a graphql
-// tag of "-", or a json tag of "-" without a graphql name. A role option of
-// the gql tag wins over a graphql or json tag of "-" for the other role.
+// object types: a gql tag of "-" or with the option of that role, or, without
+// a name in the gql tag, a graphql tag of "-" or a json tag of "-" without a
+// graphql name. A role option of the gql tag wins over a graphql or json tag
+// of "-" for the other role.
 func (options gqlTag) omitted(field reflect.StructField, input bool) bool {
-	// A graphql tag names the field for GraphQL, so json:"-" hides it from
-	// JSON only.
+	// A name in the gql or graphql tag names the field for GraphQL, so
+	// json:"-" hides it from JSON only.
 	graphqlName := tagName(field, "graphql")
-	dash := graphqlName == "-" || graphqlName == "" && tagName(field, "json") == "-"
+	dash := options.name == "" && (graphqlName == "-" || graphqlName == "" && tagName(field, "json") == "-")
 	if input {
 		return options.skip || options.noInput || dash && !options.noOutput
 	}
