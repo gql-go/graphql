@@ -67,8 +67,7 @@ output, for descriptions with leading or trailing blank lines, indentation
 common to every line, a carriage return or a control character.
 
 **What changed:** such a description prints as a string with escapes, such as
-`"
-leading newline"`, instead of a block string. The parser normalizes block
+`"\nleading newline"`, instead of a block string. The parser normalizes block
 strings, so the printed description used to change when parsed again, and a
 control character made the printed document fail to parse
 ([#86](https://github.com/gql-go/graphql/issues/86)). Other descriptions still
