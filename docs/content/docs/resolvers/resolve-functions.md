@@ -47,7 +47,7 @@ assertions on `p.Args` and `p.Source` with a struct and an error:
 
 ```go
 type BookArgs struct {
-	ID string `graphql:"id"`
+	ID string `gql:"name:id"`
 }
 
 func resolveBook(p graphql.ResolveParams) (interface{}, error) {
@@ -74,7 +74,7 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 `ArgsAs` fills a struct from `p.Args`:
 
 - A field takes the argument named by the `name:` option of its `gql` tag
-  (`v0.15.0`), else by its `graphql` tag, else by its `json` tag, else the one
+  (`v0.15.0`), else by its deprecated `graphql` tag, else by its `json` tag, else the one
   that matches its name without regard to case, which are the names the
   default resolver reads, so one struct can serve as input and as output. A
   tag of `-` skips the field, as do the `gql` options `-` and `noinput`, and
@@ -84,7 +84,7 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   count as fields of the struct, selected as for derived input objects
   (`v0.15.0`): a field hides those with its Go name deeper down, even when
   its tags leave it out, and two with one Go name at the same depth hide each
-  other. Two fields for one argument, such as `A` tagged `graphql:"x"` and `B`
+  other. Two fields for one argument, such as `A` tagged `gql:"name:x"` and `B`
   tagged `json:"x"`, or a field without a tag whose name matches more than one
   argument, such as `id` and `ID`, are an error; give them distinct names.
 - An input object decodes into a nested struct, and a list into a slice.

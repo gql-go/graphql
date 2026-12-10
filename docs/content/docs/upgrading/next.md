@@ -26,6 +26,22 @@ around it, except for types with a `Value` method, which still need theirs. A
 field that relied on always getting `false` now gets the value.
 
 
+## A name in the `gql` tag keeps a `json:"-"` field in GraphQL
+
+**Who is affected:** structs derived with `ObjectOf`, `InputOf`, `ArgsOf` or
+decoded with `ArgsAs` that have a field tagged both `json:"-"` and with a
+`name:` in its `gql` tag, or both `graphql:"-"` and a `name:` in its `gql`
+tag.
+
+**What changed:** such a field is part of the GraphQL types, under that name,
+and hidden from JSON only, as a name in the `graphql` tag already made it.
+Before, it was left out. The `graphql` tag is deprecated in favour of the
+`gql` tag, which now does all it does
+([#271](https://github.com/gql-go/graphql/issues/271)).
+
+**How to adjust:** to keep such a field out of GraphQL, tag it `gql:"-"`
+instead of naming it.
+
 ## Field errors keep the extensions of more errors
 
 **Who is affected:** schemas whose concurrent resolvers return a function that

@@ -33,16 +33,18 @@ A default resolver that reports a missing field as an error is on the roadmap
 ## Structs
 
 A struct field matches when its name equals the GraphQL field's name ignoring
-case, or when its `json` or `graphql` tag gives exactly that name (the part
-before the first comma, so `json:"publisher,omitempty"` gives `publisher`), or
-the `name:` option of its `gql` tag does (`v0.15.0`), as in
-`gql:"name:publisher"`; a `gql` tag in another format is ignored:
+case, or when its `json` tag gives exactly that name (the part before the
+first comma, so `json:"publisher,omitempty"` gives `publisher`), or the
+`name:` option of its `gql` tag does (`v0.15.0`), as in
+`gql:"name:publisher"`, or the
+[deprecated `graphql` tag]({{< relref "../schema/objects-from-structs#the-graphql-tag" >}})
+does; a `gql` tag in another format is ignored:
 
 ```go
 type Book struct {
 	ID        string         `json:"id"` // matched by its json tag
 	Title     string         // matched by its name, ignoring case
-	PageCount int            `graphql:"pages"` // matched by its graphql tag
+	PageCount int            `gql:"name:pages"` // matched by its gql name
 	Subtitle  *string        `json:"subtitle"`
 	Edition   sql.NullString `json:"edition"`
 }
@@ -112,8 +114,8 @@ would not publish:
   Go name in a struct that `Base` embeds.
 - Two fields with one Go name at the same depth, such as `ID` in two embedded
   structs, hide each other, and the field is `null`.
-- A field left out by its tags, with `json:"-"`, `graphql:"-"` or a `gql`
-  option, is not read, but still hides the fields with its Go name deeper down
+- A field left out by its tags, with `json:"-"`, a `gql` option or
+  `graphql:"-"`, is not read, but still hides the fields with its Go name deeper down
   and takes part in ambiguity; the same holds for the fields of an embedded
   struct left out with such a tag.
 - An embedded struct whose `json` or `graphql` tag, or the `name:` option of
@@ -128,7 +130,7 @@ would not publish:
 - An embedded pointer that is nil gives `null` for its fields.
 - Exported fields of an unexported embedded struct are promoted, as in Go.
   A field with the tag `graphql:"-"`, or `json:"-"` without a name in a
-  `graphql` tag, is not, unless its `gql` tag has the `noinput` option, which
+  `gql` or `graphql` tag, is not, unless its `gql` tag has the `noinput` option, which
   keeps it in object types only.
 - A promoted field holds a value like a direct one: a field of type
   `func() (interface{}, error)` is called, as for a [concurrent resolver]({{< relref "concurrent-resolvers" >}}).
@@ -256,7 +258,7 @@ import (
 type Book struct {
 	ID        string         `json:"id"` // matched by its json tag
 	Title     string         // matched by its name, ignoring case
-	PageCount int            `graphql:"pages"` // matched by its graphql tag
+	PageCount int            `gql:"name:pages"` // matched by its gql name
 	Subtitle  *string        `json:"subtitle"`
 	Edition   sql.NullString `json:"edition"`
 }

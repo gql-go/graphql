@@ -84,8 +84,8 @@ type User struct {
 }
 ```
 
-A field tagged `graphql:"-"`, or `json:"-"` without a name in a `graphql` tag,
-is left out of both roles, unless its `gql` tag has a role option: `nooutput` above keeps the password in inputs
+A field tagged `graphql:"-"`, or `json:"-"` without a name in a `gql` or
+`graphql` tag, is left out of both roles, unless its `gql` tag has a role option: `nooutput` above keeps the password in inputs
 while hiding it from JSON and from object types. `gql:"-"` leaves a field out
 of both roles.
 

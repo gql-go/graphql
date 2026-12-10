@@ -37,14 +37,16 @@ field that needs authorization or redaction gets its own resolver through
 A field's GraphQL name is, in this order:
 
 1. the `name:` option of its `gql` tag;
-2. the name in its `graphql` tag, then in its `json` tag;
+2. the name in its [deprecated `graphql` tag](#the-graphql-tag), then in its
+   `json` tag;
 3. its Go name in lower camel case: `CreatedAt` is `createdAt`, `ID` is `id`,
    `URLPath` is `urlPath`.
 
 A field tagged `gql:"-"`, `graphql:"-"` or `json:"-"` is left out, so a
-password hidden from JSON is hidden from GraphQL too, unless its `graphql` tag
-gives it a name: `` Token string `graphql:"token" json:"-"` `` is hidden from
-JSON only. Unexported fields are left out.
+password hidden from JSON is hidden from GraphQL too, unless its `gql` tag
+gives it a name: `` Token string `gql:"name:token" json:"-"` `` is hidden from
+JSON only (`v0.16.0`; before, only a name in the `graphql` tag did that).
+Unexported fields are left out.
 
 Two fields with one GraphQL name, such as `Name` and a `Title` tagged
 `json:"name"`, make the type invalid; rename or leave out one of them.
@@ -79,6 +81,20 @@ never part of the name; at the end of a description or a deprecation reason it
 is text. A description can contain commas and colons, but not a semicolon. An unknown
 option, such as a misspelled `descripton:`, makes the type invalid instead of
 being ignored.
+
+## The graphql tag
+
+The `graphql` tag is deprecated (`v0.16.0`) in favour of the `gql` tag, and
+still works as it always has: `graphql:"x"` becomes `gql:"name:x"`, and
+`graphql:"-"` becomes `gql:"-"`. When a field has both, the `gql` tag wins.
+
+The `graphql` tag, inherited from `graphql-go/graphql`, only names a field: a
+bare word in it is a name, so `graphql:"input"` is the field or argument
+called `input`. The `gql` tag needs bare words as options (`input`, `create`,
+`key`, `noinput`), so extending `graphql` with that syntax would silently
+change what existing tags mean. The `graphql` key is also used by GraphQL
+client libraries for query syntax, such as `graphql:"user(login: $login)"`.
+The library keeps reading the `graphql` tag, with no plan to remove it.
 
 ## Types and nullability
 
