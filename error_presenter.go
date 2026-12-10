@@ -13,9 +13,10 @@ import (
 // err.Cause() is the error a resolver returned or panicked with. It runs once
 // for each error of a result, whatever its origin: parsing, validation, the
 // coercion of variables, a resolver or the extensions. It may run
-// concurrently for different requests. Its Extensions, Path and Locations
-// are copies the presenter may change. A panic in it leaves the error as it
-// came.
+// concurrently for different requests. Its Extensions map, Path and
+// Locations are copies the presenter may change; the values inside
+// Extensions are shared, so replace a nested value instead of changing it.
+// A panic in it leaves the error as it came.
 type ErrorPresenter func(ctx context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError
 
 func (gq *Schema) errorPresenter() ErrorPresenter {
