@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -277,4 +278,50 @@ func TestAddFieldConfig_InvalidWhileReading(t *testing.T) {
 	if object.Error() == nil || input.Error() == nil {
 		t.Errorf("errors %v, %v", object.Error(), input.Error())
 	}
+}
+
+// An input object that has been defined keeps the fields of a later
+// definition that fails, as it always did, so that every read returns the
+// same map until its config changes again.
+func TestInputObjectAddFieldConfig_InvalidKeepsOneMap(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Kept",
+		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
+	})
+	input.Fields()
+	input.AddFieldConfig("broken", &graphql.InputObjectFieldConfig{})
+	if input.Error() == nil {
+		t.Fatal("no error for a field without a type")
+	}
+	first, second := input.Fields(), input.Fields()
+	if reflect.ValueOf(first).Pointer() != reflect.ValueOf(second).Pointer() {
+		t.Error("each read defined the fields again")
+	}
+}
+
+// Building schemas that share an input object while fields are added to it
+// does not race.
+func TestAddFieldConfig_WhileBuildingSchemas(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Shared",
+		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
+	})
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"in": {Type: input}}},
+	}})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
 }

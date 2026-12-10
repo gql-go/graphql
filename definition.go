@@ -352,10 +352,11 @@ type Object struct {
 	PrivateDescription string `json:"description"`
 	IsTypeOf           IsTypeOfFn
 
-	typeConfig            ObjectConfig
-	fields                fieldsCache[FieldDefinitionMap]
-	initialisedInterfaces bool
-	interfaces            []*Interface
+	typeConfig ObjectConfig
+	fields     fieldsCache[FieldDefinitionMap]
+	// interfaces holds the defined interfaces, published as the fields are,
+	// since several schemas may define them at once.
+	interfaces atomic.Pointer[[]*Interface]
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
 	// derivedErr is an error of ObjectOf, which building the fields and
@@ -447,11 +448,8 @@ func (gt *Object) String() string {
 	return gt.PrivateName
 }
 func (gt *Object) Fields() FieldDefinitionMap {
-	return gt.fields.get(gt.typeConfig.Fields, &gt.err, func(config interface{}) (FieldDefinitionMap, error, bool) {
+	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
 		fields, err := defineFieldMap(gt, configuredFields(config))
-		if derived := gt.fields.readError(&gt.derivedErr); derived != nil {
-			err = derived
-		}
 		return fields, err, true
 	})
 }
@@ -459,8 +457,7 @@ func (gt *Object) Fields() FieldDefinitionMap {
 // setDerivedError records an error of ObjectOf, which defining the fields
 // and interfaces does not clear.
 func (gt *Object) setDerivedError(err error) {
-	gt.fields.setError(&gt.err, err)
-	gt.fields.setError(&gt.derivedErr, err)
+	gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
 }
 
 // fieldsCache holds the fields of a type, defined from its config the first
@@ -480,14 +477,18 @@ type fieldsCache[M any] struct {
 	configMu sync.Mutex
 	version  uint64
 	defined  atomic.Pointer[M]
+	// kept records that a definition has been kept: from then on every
+	// definition is, as a type that has been defined keeps its fields.
+	kept bool
 }
 
 // get returns the defined fields, first defining them with define from a
 // copy of config when they are not. define returns the error of the type
-// that the fields make, recorded in *errp with them, and whether to keep
-// its fields for later calls; a definition from a config that changed
-// meanwhile records neither.
-func (c *fieldsCache[M]) get(config interface{}, errp *error, define func(config interface{}) (M, error, bool)) M {
+// that the fields make, recorded in *errp with them, unless *derivedp, read
+// then, holds an error that defining does not clear; and whether to keep its
+// fields for later calls. A definition from a config that changed meanwhile
+// records neither.
+func (c *fieldsCache[M]) get(config interface{}, errp, derivedp *error, define func(config interface{}) (M, error, bool)) M {
 	if fields := c.defined.Load(); fields != nil {
 		return *fields
 	}
@@ -499,12 +500,35 @@ func (c *fieldsCache[M]) get(config interface{}, errp *error, define func(config
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	if version == c.version {
+		if derivedp != nil && *derivedp != nil {
+			err = *derivedp
+		}
 		*errp = err
-		if keep {
+		if keep || c.kept {
 			c.defined.Store(&fields)
+			c.kept = true
 		}
 	}
 	return fields
+}
+
+// recordError sets *errp to err, or to *derivedp when that holds an error
+// that defining the type does not clear.
+func (c *fieldsCache[M]) recordError(errp, derivedp *error, err error) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if *derivedp != nil {
+		err = *derivedp
+	}
+	*errp = err
+}
+
+// setDerivedError sets *errp and *derivedp, the errors of a derived type, to
+// err at once.
+func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	*errp, *derivedp = err, err
 }
 
 // readError returns *errp, an error of the type.
@@ -555,8 +579,8 @@ func configuredFields(config interface{}) Fields {
 }
 
 func (gt *Object) Interfaces() []*Interface {
-	if gt.initialisedInterfaces {
-		return gt.interfaces
+	if interfaces := gt.interfaces.Load(); interfaces != nil {
+		return *interfaces
 	}
 
 	var configInterfaces []*Interface
@@ -569,18 +593,16 @@ func (gt *Object) Interfaces() []*Interface {
 	default:
 		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
 		gt.fields.setError(&gt.err, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
-		gt.initialisedInterfaces = true
+		gt.interfaces.Store(new([]*Interface))
 		return nil
 	}
 
+	// Concurrent callers may each define them, from the same config; the
+	// last one published is kept.
 	interfaces, err := defineInterfaces(gt, configInterfaces)
-	gt.interfaces = interfaces
-	if derived := gt.fields.readError(&gt.derivedErr); derived != nil {
-		err = derived
-	}
-	gt.fields.setError(&gt.err, err)
-	gt.initialisedInterfaces = true
-	return gt.interfaces
+	gt.fields.recordError(&gt.err, &gt.derivedErr, err)
+	gt.interfaces.Store(&interfaces)
+	return interfaces
 }
 
 func (gt *Object) Error() error {
@@ -974,7 +996,7 @@ func (it *Interface) Metadata() Metadata {
 }
 
 func (it *Interface) Fields() (fields FieldDefinitionMap) {
-	return it.fields.get(it.typeConfig.Fields, &it.err, func(config interface{}) (FieldDefinitionMap, error, bool) {
+	return it.fields.get(it.typeConfig.Fields, &it.err, nil, func(config interface{}) (FieldDefinitionMap, error, bool) {
 		fields, err := defineFieldMap(it, configuredFields(config))
 		return fields, err, true
 	})
@@ -1506,20 +1528,15 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 // Fields returns the input object's fields. Until they are defined without
 // error, each call defines them again.
 func (gt *InputObject) Fields() InputObjectFieldMap {
-	return gt.fields.get(gt.typeConfig.Fields, &gt.err, func(config interface{}) (InputObjectFieldMap, error, bool) {
-		fields, err, defined := gt.defineFieldMap(config)
-		if derived := gt.fields.readError(&gt.derivedErr); derived != nil {
-			err = derived
-		}
-		return fields, err, defined
+	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (InputObjectFieldMap, error, bool) {
+		return gt.defineFieldMap(config)
 	})
 }
 
 // setDerivedError records an error of InputOf, which defining the fields
 // does not clear.
 func (gt *InputObject) setDerivedError(err error) {
-	gt.fields.setError(&gt.err, err)
-	gt.fields.setError(&gt.derivedErr, err)
+	gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
 }
 func (gt *InputObject) Name() string {
 	return gt.PrivateName
