@@ -189,6 +189,12 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 - A [default resolver](https://gql-go.github.io/graphql/docs/resolvers/default-resolver/)
   that can be replaced on the schema and can find fields promoted from embedded
   structs.
+- [Field middleware](https://gql-go.github.io/graphql/docs/resolvers/field-middleware/):
+  a chain around the resolvers of the schema's fields, registered on the
+  schema; introspection fields and `Subscribe` functions are not wrapped.
+- An [error presenter](https://gql-go.github.io/graphql/docs/execution/errors/#presenting-errors)
+  that presents or masks every error of a result in one place, and
+  `FormattedError.Cause` to reach the error a resolver returned.
 
 ## Roadmap
 
@@ -223,11 +229,7 @@ any other item leaves the list.
 
 ### 2. Building blocks
 
-- Field middleware: a chain around every resolver, registered on the schema.
-  In the next release. ([#12](https://github.com/gql-go/graphql/issues/12))
 - Executable custom directives, built on field middleware. ([#13](https://github.com/gql-go/graphql/issues/13))
-- Structured errors: first-class `extensions` and a hook to present or mask
-  errors. In the next release. ([#14](https://github.com/gql-go/graphql/issues/14))
 - Selection look-ahead: a simple API for a resolver to see which fields were
   requested below it, enough for an ORM to load only those. ([#15](https://github.com/gql-go/graphql/issues/15))
 - Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
