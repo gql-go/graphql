@@ -1243,8 +1243,9 @@ func PossibleFragmentSpreadsRule(context *ValidationContext) *ValidationRuleInst
 
 // ProvidedNonNullArgumentsRule Provided required arguments
 //
-// A field or directive is only valid if all required (non-null) field arguments
-// have been provided.
+// A field or directive is only valid if all required arguments have been
+// provided. An argument is required when its type is non-null and it has no
+// default value.
 func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleInstance {
 
 	visitorOpts := &visitor.VisitorOptions{
@@ -1270,7 +1271,7 @@ func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleIns
 						}
 						for _, argDef := range fieldDef.Args {
 							argAST, _ := argASTMap[argDef.Name()]
-							if argAST == nil {
+							if argAST == nil && argDef.DefaultValue == nil {
 								if argDefType, ok := argDef.Type.(*NonNull); ok {
 									fieldName := ""
 									if fieldAST.Name != nil {
@@ -1311,7 +1312,7 @@ func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleIns
 
 						for _, argDef := range directiveDef.Args {
 							argAST, _ := argASTMap[argDef.Name()]
-							if argAST == nil {
+							if argAST == nil && argDef.DefaultValue == nil {
 								if argDefType, ok := argDef.Type.(*NonNull); ok {
 									directiveName := ""
 									if directiveAST.Name != nil {
@@ -1659,6 +1660,18 @@ func effectiveType(varType Type, varDef *ast.VariableDefinition) Type {
 	return NewNonNull(varType)
 }
 
+// isVariableUsageAllowed reports whether a variable of varType may be used at
+// usage. A nullable variable may be used in a non-null position that has a
+// default value, which applies when the variable is not sent.
+func isVariableUsageAllowed(schema *Schema, varType Type, usage *VariableUsage) bool {
+	if locationType, ok := usage.Type.(*NonNull); ok && usage.hasLocationDefault {
+		if _, ok := varType.(*NonNull); !ok {
+			return isTypeSubTypeOf(schema, varType, locationType.OfType)
+		}
+	}
+	return isTypeSubTypeOf(schema, varType, usage.Type)
+}
+
 // VariablesInAllowedPositionRule Variables passed to field arguments conform to type
 func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleInstance {
 
@@ -1686,7 +1699,7 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 								if err != nil {
 									varType = nil
 								}
-								if varType != nil && !isTypeSubTypeOf(context.Schema(), effectiveType(varType, varDef), usage.Type) {
+								if varType != nil && !isVariableUsageAllowed(context.Schema(), effectiveType(varType, varDef), usage) {
 									reportError(
 										context,
 										fmt.Sprintf(`Variable "$%v" of type "%v" used in position `+
@@ -1798,6 +1811,8 @@ func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
 			var fieldASTValue ast.Value
 			if fieldAST := fieldASTMap[fieldName]; fieldAST != nil {
 				fieldASTValue = fieldAST.Value
+			} else if field.DefaultValue != nil {
+				continue
 			}
 			if isValid, messages := isValidLiteralValue(field.Type, fieldASTValue); !isValid {
 				for _, message := range messages {
