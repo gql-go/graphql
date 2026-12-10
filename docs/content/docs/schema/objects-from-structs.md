@@ -87,15 +87,21 @@ being ignored.
 
 The `graphql` tag is deprecated (`v0.16.0`) in favour of the `gql` tag, and
 still works as it always has: `graphql:"x"` becomes `gql:"name:x"`, and
-`graphql:"-"` becomes `gql:"-"`. When a field has both, a name in the `gql`
-tag wins over the `graphql` tag; other `gql` options leave its name as it is.
+`graphql:"-"` becomes `gql:"-"`, unless the field also has the `gql` option
+`noinput` or `nooutput`: then drop `graphql:"-"` and keep the option, which
+alone leaves the field out of the same role. When a field has both tags, a
+name in the `gql` tag wins over the `graphql` tag; other `gql` options leave
+its name as it is.
 
 A bare word in the `gql` tag is an option, not a name, so `gql:"x"` is not
 `graphql:"x"`. `ObjectOf`, `InputOf` and `ArgsOf` reject an unknown option,
-but the default resolver and `ArgsAs` ignore a `gql` tag they cannot read, so
-on a type written by hand the field is matched only by its Go name and its
-`json` or `graphql` tag, and is `null` when none matches. Keep the `name:` when
-migrating.
+but the default resolver and `ArgsAs` ignore a `gql` tag they cannot read. On
+a type written by hand, the default resolver then matches the field only by
+its Go name and its `json` or `graphql` tag, and gives `null` when none
+matches. `ArgsAs` takes the argument named by its `graphql` tag, else its
+`json` tag, else its Go name without regard to case, and leaves the field at
+its zero value when the arguments have none of that name. Keep the `name:`
+when migrating.
 
 The `graphql` tag, inherited from `graphql-go/graphql`, only names a field: a
 bare word in it is a name, so `graphql:"input"` is the field or argument

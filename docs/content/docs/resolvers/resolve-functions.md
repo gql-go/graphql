@@ -77,9 +77,10 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   (`v0.15.0`), else by its deprecated `graphql` tag, else by its `json` tag, else the one
   that matches its name without regard to case, which are the names the
   default resolver reads, so one struct can serve as input and as output.
-  `gql:"-"` and the `gql` option `noinput` skip the field. A `json` or
-  `graphql` tag of `-` skips it too, unless its `gql` tag gives it a name or
-  has the option `nooutput`, which keeps a field tagged `json:"-"`, as for
+  `gql:"-"` and the `gql` option `noinput` skip the field. `json:"-"` skips
+  it too, unless its `gql` or `graphql` tag gives it a name, and so does
+  `graphql:"-"`, unless its `gql` tag gives it a name; the `gql` option
+  `nooutput` keeps a field tagged with either, as for
   [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
   A `gql` tag in another format is ignored. The fields of embedded structs
   count as fields of the struct, selected as for derived input objects

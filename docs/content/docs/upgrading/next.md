@@ -34,7 +34,8 @@ tag and also `json:"-"` or `graphql:"-"`, when they are derived with
 type written by hand that uses the default resolver.
 
 **What changed:** such a field is part of the derived types under that name,
-`ArgsAs` decodes the argument of that name into it, and the default resolver
+so `ArgsOf` adds it as an argument, which is required when its type derives
+as non-null; `ArgsAs` decodes the argument of that name into it, and the default resolver
 reads it for a field of that name, as a name in the `graphql` tag already
 made them do. Before, the field was left out, and the default resolver gave
 another struct field that matched the name, by its Go name or `json` tag, or
@@ -44,7 +45,9 @@ which now does all it does
 ([#271](https://github.com/gql-go/graphql/issues/271)).
 
 **How to adjust:** to keep such a field out of GraphQL, tag it `gql:"-"`
-instead of naming it. For a type written by hand, give the GraphQL field its
+instead of naming it, or `gql:"noinput"` to keep it out of arguments and
+input types only. So that operations which do not send a new argument keep
+validating, make its type a pointer or an `Optional`. For a type written by hand, give the GraphQL field its
 own `Resolve` if it must read another struct field.
 
 ## Field errors keep the extensions of more errors
