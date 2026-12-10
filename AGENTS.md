@@ -207,6 +207,10 @@ how to use the library and link there instead of repeating signatures.
 - A change that adds or alters behaviour updates the guides in the same pull
   request. A feature added after `v0.9.0` is marked with the version that
   introduced it.
+- A pull request that completes a roadmap item ticks its box in the
+  [README](README.md) roadmap (`- [x]`) in the same pull request, so that the
+  roadmap shows what `master` has. One that completes only part of an item
+  leaves the box empty.
 - Features are documented in the guide of their topic, not in a list of
   changes. Behaviour changes, fixes included, are listed in the Upgrading guide
   under the release that contains them, as rule 1 requires; a fix that working

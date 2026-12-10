@@ -660,6 +660,15 @@ func planFragmentMatches(schema Schema, typeConditionAST *ast.Named, runtime *Ob
 // getFieldDef on the hot path. Per-field arguments come from the
 // argPlan: static (no variables) bypasses getArgumentValues entirely.
 func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
+	schema := &p.Schema
+	if plan != nil {
+		schema = plan.schema
+	}
+	return presentErrors(p.Context, schema, p.ErrorPresenter, executePlan(plan, p))
+}
+
+// executePlan is ExecutePlan without presenting the errors.
+func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if plan == nil {
 		return &Result{Errors: gqlerrors.FormatErrors(errors.New("graphql: ExecutePlan: plan is nil"))}
 	}
