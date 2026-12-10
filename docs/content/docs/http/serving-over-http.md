@@ -79,7 +79,7 @@ Choices this handler makes, which you can change to suit your API:
 
 The result encodes with `encoding/json` as it is. To change errors before they
 are sent, such as hiding internal details, see
-[Masking internal errors]({{< relref "../execution/errors#masking-internal-errors" >}}).
+[Presenting errors]({{< relref "../execution/errors#presenting-errors" >}}).
 
 ## Any router or framework
 
