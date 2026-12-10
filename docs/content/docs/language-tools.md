@@ -126,18 +126,22 @@ Each function returns an action:
 | `visitor.ActionBreak` | Stop the walk. |
 | `visitor.ActionUpdate` | Replace the node with the returned value; `nil` removes it. |
 
-`Visit` returns the tree with the updates applied, or `nil` when no function
-returned `ActionUpdate` ([#165](https://github.com/gql-go/graphql/issues/165)).
-After `ActionBreak`, updates still pending at that point are not applied, and
-the result can be `nil` too. This helper adds `__typename` where it is missing:
+With `CopyOnEdit` set in `VisitorOptions` (`v0.16.0`), `Visit` leaves the tree
+it is given unchanged and returns a new tree with the updates applied, or the
+tree itself when no function returned `ActionUpdate`, as `visit` does in
+`graphql-js`. Without it, `Visit` applies the updates to the tree it is given
+too, and returns `nil` when there are none; a document shared with a cache or
+other requests then changes with it. After `ActionBreak`, updates still pending
+at that point are not applied; with `CopyOnEdit`, `Visit` then returns the tree
+it was given. This helper adds `__typename` where it is missing:
 
 ```go
-// withTypename adds __typename to every selection set that does not
-// already use that response key, so that clients can tell the type of each
-// object, as client caches do. Visit edits doc in place (#161), so pass a
-// document that nothing else uses.
+// withTypename returns a copy of doc with __typename in every selection set
+// that does not already use that response key, so that clients can tell the
+// type of each object, as client caches do. doc is not changed.
 func withTypename(doc *ast.Document) *ast.Document {
-	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+	return visitor.Visit(doc, &visitor.VisitorOptions{
+		CopyOnEdit: true,
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.SelectionSet: {
 				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -163,12 +167,7 @@ func withTypename(doc *ast.Document) *ast.Document {
 				},
 			},
 		},
-	}, nil)
-	// Visit returns nil when nothing changed (#165).
-	if edited == nil {
-		return doc
-	}
-	return edited.(*ast.Document)
+	}, nil).(*ast.Document)
 }
 ```
 
@@ -179,11 +178,6 @@ before sending or executing it. Even adding a field can conflict: the helper
 skips a selection set that already uses the `__typename` response key, but an
 alias of that name inside a fragment still clashes with the field it adds
 around the fragment.
-
-`Visit` applies the updates to the tree it is given as well, not only to the one
-it returns ([#161](https://github.com/gql-go/graphql/issues/161)). Rewrite a
-document that nothing else holds, such as one parsed for the purpose, and not a
-document shared with a cache or other requests.
 
 ## Type information
 
@@ -268,12 +262,12 @@ func fieldTypes(schema *graphql.Schema, doc *ast.Document) []string {
 	return out
 }
 
-// withTypename adds __typename to every selection set that does not
-// already use that response key, so that clients can tell the type of each
-// object, as client caches do. Visit edits doc in place (#161), so pass a
-// document that nothing else uses.
+// withTypename returns a copy of doc with __typename in every selection set
+// that does not already use that response key, so that clients can tell the
+// type of each object, as client caches do. doc is not changed.
 func withTypename(doc *ast.Document) *ast.Document {
-	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+	return visitor.Visit(doc, &visitor.VisitorOptions{
+		CopyOnEdit: true,
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.SelectionSet: {
 				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -299,12 +293,7 @@ func withTypename(doc *ast.Document) *ast.Document {
 				},
 			},
 		},
-	}, nil)
-	// Visit returns nil when nothing changed (#165).
-	if edited == nil {
-		return doc
-	}
-	return edited.(*ast.Document)
+	}, nil).(*ast.Document)
 }
 
 func main() {
