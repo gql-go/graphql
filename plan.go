@@ -877,14 +877,21 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// registered. Skip entirely on the common no-extensions schema —
 	// saves ~22% of allocs per resolved field on hot paths.
 	var resolveFieldFinishFn resolveFieldFinishFuncHandler
+	// The hooks take the info by pointer and may change it; they get a copy,
+	// so that info stays off the heap when there are none, and their changes
+	// are read back before the resolver and the completion use it.
+	var extInfo *ResolveInfo
 	if len(eCtx.Schema.extensions) > 0 {
 		// The context ResolveFieldDidStart returns applies to this field:
 		// restored after the sub-fields are completed, so that they see it
 		// and the next field starts from the parent's.
 		parentCtx := eCtx.Context
 		defer func() { eCtx.Context = parentCtx }()
+		extInfo = new(ResolveInfo)
+		*extInfo = info
 		var extErrs []gqlerrors.FormattedError
-		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, &info)
+		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, extInfo)
+		info = *extInfo
 		if len(extErrs) != 0 {
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
@@ -904,6 +911,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 
 	if resolveFieldFinishFn != nil {
 		extErrs := resolveFieldFinishFn(result, resolveFnError)
+		info = *extInfo
 		if len(extErrs) != 0 {
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
@@ -931,21 +939,7 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
-		// The thunk is completed after its field returns, so it carries the
-		// field's context, which extensions may have set, for its sub-fields.
-		var fieldCtx context.Context
-		withExtensions := len(eCtx.Schema.extensions) > 0
-		if withExtensions {
-			fieldCtx = eCtx.Context
-		}
-		return func() interface{} {
-			if withExtensions {
-				parentCtx := eCtx.Context
-				eCtx.Context = fieldCtx
-				defer func() { eCtx.Context = parentCtx }()
-			}
-			return completePlannedThunkValueCatchingError(eCtx, returnType, fp, info, path, result)
-		}
+		return plannedThunk(eCtx, returnType, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*NonNull); ok {
 		completed := completePlannedValue(eCtx, rt.OfType, fp, info, path, result)
@@ -985,6 +979,31 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		panic(gqlerrors.FormatError(err))
 	}
 	return nil
+}
+
+// plannedThunk returns the function that completes result, a function a
+// resolver returned, once its field has returned. It is a function of its
+// own so that only its copies of info and path, which the returned function
+// keeps, move to the heap, and only when there is a thunk; inlined, it would
+// move those of its caller on every call.
+//
+//go:noinline
+func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) func() interface{} {
+	// The thunk is completed after its field returns, so it carries the
+	// field's context, which extensions may have set, for its sub-fields.
+	var fieldCtx context.Context
+	withExtensions := len(eCtx.Schema.extensions) > 0
+	if withExtensions {
+		fieldCtx = eCtx.Context
+	}
+	return func() interface{} {
+		if withExtensions {
+			parentCtx := eCtx.Context
+			eCtx.Context = fieldCtx
+			defer func() { eCtx.Context = parentCtx }()
+		}
+		return completePlannedThunkValueCatchingError(eCtx, returnType, fp, info, path, result)
+	}
 }
 
 func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
