@@ -130,3 +130,21 @@ counted from one, so every invalid scalar element was reported as `#1`
 ([#118](https://github.com/gql-go/graphql/issues/118)).
 
 **How to adjust:** update code or tests that match these messages.
+
+## `Int` and `Float` accept `json.Number`
+
+**Who is affected:** resolvers that return a `json.Number` or a
+`*json.Number` for an `Int` or `Float` field, such as a value read from a map
+decoded with `json.Decoder.UseNumber`, and requests whose variables are
+decoded that way.
+
+**What changed:** such a value serializes as its number, and a variable with
+one is accepted. `Int` takes it only when its decimal value is exactly an
+integer in the signed 32-bit range, so `"1.0"` and `"1e2"` are accepted and
+`"1.5"` and `"1.0000000000000001"` are not; `Float` takes any finite value.
+Before, the field resolved to `null` and the variable was rejected as an
+invalid value ([#115](https://github.com/gql-go/graphql/issues/115)).
+
+**How to adjust:** remove conversions of `json.Number` added in resolvers or
+before execution to work around it. A field that relied on getting `null`
+for such a value now gets the number.

@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -20,6 +21,52 @@ func parseJSONNumber(number json.Number) (float64, bool) {
 	return value, err == nil && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
+// jsonNumberToInt reports the value of number when it is exactly an integer
+// that fits in 32 bits, such as "7", "1.0" or "1e2". The check is done on the
+// decimal digits, not on a float64, so that "1.0000000000000001" is rejected.
+func jsonNumberToInt(number json.Number) (int, bool) {
+	s := string(number)
+	if n, err := strconv.ParseInt(s, 10, 32); err == nil {
+		return int(n), true
+	}
+	if !json.Valid([]byte(s)) {
+		return 0, false
+	}
+	negative := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var exp int64
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.ParseInt(s[i+1:], 10, 64)
+		// No input is long enough for an exponent beyond this bound to cancel
+		// out, so such a value is out of range or fractional.
+		if err != nil || e > 1<<40 || e < -(1<<40) {
+			e = 1 << 41
+		}
+		exp, s = e, s[:i]
+	}
+	intPart, fracPart, _ := strings.Cut(s, ".")
+	digits := strings.TrimLeft(intPart+fracPart, "0")
+	trimmed := strings.TrimRight(digits, "0")
+	if trimmed == "" {
+		return 0, true
+	}
+	if exp == 1<<41 {
+		return 0, false
+	}
+	shift := exp - int64(len(fracPart)) + int64(len(digits)-len(trimmed))
+	if shift < 0 || int64(len(trimmed))+shift > 10 {
+		return 0, false
+	}
+	if negative {
+		trimmed = "-" + trimmed
+	}
+	n, err := strconv.ParseInt(trimmed+strings.Repeat("0", int(shift)), 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return int(n), true
+}
+
 // As per the GraphQL Spec, Integers are only treated as valid when a valid
 // 32-bit signed integer, providing the broadest support across platforms.
 //
@@ -28,11 +75,11 @@ func parseJSONNumber(number json.Number) (float64, bool) {
 func coerceInt(value interface{}) interface{} {
 	switch value := value.(type) {
 	case json.Number:
-		n, ok := parseJSONNumber(value)
-		if !ok || n != math.Trunc(n) || n < math.MinInt32 || n > math.MaxInt32 {
+		n, ok := jsonNumberToInt(value)
+		if !ok {
 			return nil
 		}
-		return int(n)
+		return n
 	case *json.Number:
 		if value == nil {
 			return nil
