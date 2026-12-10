@@ -91,7 +91,8 @@ type InputOfConfig struct {
 // literal gets the defaults of the fields it leaves out. A literal that is
 // not a valid value of the field's type, the literal null, or one that would
 // contain its own default makes the type invalid. The default does not change
-// the field's type, and inputs of Patch leave it out.
+// the field's type; inputs of Patch, and keys in inputs of Update, leave it
+// out.
 //
 // With a config.Operation, the type is the input of that operation.
 //
@@ -149,10 +150,25 @@ func ArgsOf[T any](reg *TypeRegistry, op ...Operation) FieldConfigArgument {
 	return FieldConfigArgument{"invalid": &ArgumentConfig{Type: invalidInput(reflect.TypeFor[T](), err)}}
 }
 
+// nestedArgs derives the arguments of t for op as args does, while another
+// derivation is in progress, as a derivation of its own, so that the
+// arguments it returns have their defaults.
+func (reg *TypeRegistry) nestedArgs(t reflect.Type, op Operation) (FieldConfigArgument, error) {
+	depth, defaults, derived := reg.depth, reg.defaults, reg.fieldsDerived
+	reg.depth, reg.defaults, reg.fieldsDerived = 0, nil, nil
+	defer func() { reg.depth, reg.defaults, reg.fieldsDerived = depth, defaults, derived }()
+	return reg.args(t, op)
+}
+
 // args derives the arguments of the struct type t for op, with the
 // configuration of its input object type for op.
 func (reg *TypeRegistry) args(t reflect.Type, op Operation) (FieldConfigArgument, error) {
 	k := typeKey{t: t, input: true, args: true, op: op}
+	if reg.depth > 0 {
+		// Called while another type is derived, as from KeyField: the
+		// pending defaults are set only when that derivation ends.
+		return reg.nestedArgs(t, op)
+	}
 	for _, refused := range []typeKey{k.inputKey(), k} {
 		if err := reg.refused[refused]; err != nil {
 			return nil, err
@@ -459,11 +475,11 @@ func (p *pendingDefault) value(byInput map[*InputObject]map[string]*pendingDefau
 	if err != nil {
 		return nil, fmt.Errorf("is not a GraphQL value: %w", err)
 	}
-	if end := value.GetLoc().End; end != len(p.literal) {
-		return nil, fmt.Errorf("is not a single GraphQL value: %q follows it", p.literal[end:])
+	if rest := p.literal[value.GetLoc().End:]; !ignoredOnly(rest) {
+		return nil, fmt.Errorf("is not a single GraphQL value: %q follows it", rest)
 	}
-	if variable := findVariable(value); variable != "" {
-		return nil, fmt.Errorf("has the variable $%s; a default is a constant", variable)
+	if err := checkConstant(value); err != nil {
+		return nil, err
 	}
 	if _, isNull := value.(*ast.NullValue); isNull {
 		return nil, fmt.Errorf("is the same as no default; leave it out")
@@ -474,7 +490,26 @@ func (p *pendingDefault) value(byInput map[*InputObject]map[string]*pendingDefau
 	if ok, messages := isValidLiteralValue(p.field.Type, value); !ok {
 		return nil, fmt.Errorf("is not a valid %v: %s", p.field.Type, strings.Join(messages, " "))
 	}
-	return valueFromAST(value, p.field.Type, nil), nil
+	// A null that the literal gives a field is kept, as in graphql-js.
+	defaultValue, _, _ := specValueFromAST(value, p.field.Type, nil)
+	return defaultValue, nil
+}
+
+// ignoredOnly reports whether s holds only tokens that GraphQL ignores:
+// white space, line terminators, commas and comments.
+func ignoredOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\n', '\r', ',':
+		case '#':
+			for i < len(s) && s[i] != '\n' && s[i] != '\r' {
+				i++
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // resolveTakenDefaults resolves the pending defaults that value, a literal of
@@ -527,26 +562,31 @@ func resolveTakenDefaults(value ast.Value, t Input, byInput map[*InputObject]map
 	return nil
 }
 
-// findVariable returns the name of a variable in value, or "" if it has
-// none.
-func findVariable(value ast.Value) string {
+// checkConstant reports a variable in value, or an object in it that gives
+// a field twice, which the validation of a document would report.
+func checkConstant(value ast.Value) error {
 	switch value := value.(type) {
 	case *ast.Variable:
-		return value.Name.Value
+		return fmt.Errorf("has the variable $%s; a default is a constant", value.Name.Value)
 	case *ast.ListValue:
 		for _, item := range value.Values {
-			if name := findVariable(item); name != "" {
-				return name
+			if err := checkConstant(item); err != nil {
+				return err
 			}
 		}
 	case *ast.ObjectValue:
+		given := map[string]bool{}
 		for _, field := range value.Fields {
-			if name := findVariable(field.Value); name != "" {
-				return name
+			if given[field.Name.Value] {
+				return fmt.Errorf("gives the field %s more than once", field.Name.Value)
+			}
+			given[field.Name.Value] = true
+			if err := checkConstant(field.Value); err != nil {
+				return err
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 // checkDecodable reports a declaration of input fields or arguments that

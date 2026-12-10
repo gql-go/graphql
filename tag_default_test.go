@@ -38,6 +38,7 @@ type defKinds struct {
 	Points  []defPoint `gql:"default:[{x: 2, y: 3}]"`
 	Spaced  string     `gql:"default: \"a\\;b\" "`
 	Unicode string     `gql:"default:\"caf\\u00e9\""`
+	Ignored int        `gql:"default:10, # ten"`
 }
 
 // defSchema returns a schema with a field list, whose arguments are args, and
@@ -139,6 +140,7 @@ func TestGQLTag_DefaultKinds(t *testing.T) {
 		"points":  []interface{}{map[string]interface{}{"x": 2, "y": 3}},
 		"spaced":  "a;b",
 		"unicode": "café",
+		"ignored": 10,
 	}
 	for name, w := range want {
 		if got := fields[name].DefaultValue; !reflect.DeepEqual(got, w) {
@@ -189,14 +191,14 @@ type defLoopB struct {
 func TestGQLTag_DefaultRecursive(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	fields := inputFields(t, graphql.InputOf[defNode](reg, graphql.InputOfConfig{}))
-	want := map[string]interface{}{"name": "end", "next": map[string]interface{}{"name": "last"}}
+	want := map[string]interface{}{"name": "end", "next": map[string]interface{}{"name": "last", "next": nil}}
 	if got := fields["next"].DefaultValue; !reflect.DeepEqual(got, want) {
 		t.Errorf("default %#v", got)
 	}
 
 	inputFields(t, graphql.InputOf[defLoopA](reg, graphql.InputOfConfig{}))
 	b := inputFields(t, graphql.InputOf[defLoopB](reg, graphql.InputOfConfig{}))
-	if got := b["a"].DefaultValue; !reflect.DeepEqual(got, map[string]interface{}{"b": map[string]interface{}{}}) {
+	if got := b["a"].DefaultValue; !reflect.DeepEqual(got, map[string]interface{}{"b": map[string]interface{}{"a": nil}}) {
 		t.Errorf("default %#v", got)
 	}
 
@@ -340,22 +342,52 @@ func TestGQLTag_DefaultAfterPanic(t *testing.T) {
 }
 
 type defOps struct {
-	ID    int    `gql:"key"`
+	ID    int    `gql:"key;create;default:7"`
 	Title string `gql:"input?;default:\"untitled\""`
 }
 
 // Create and Update inputs have the default, and Patch inputs leave it out,
-// since a field left out of a patch keeps its value.
+// since a field left out of a patch keeps its value. A key has it only in
+// Create inputs, since a client always selects the record to change.
 func TestGQLTag_DefaultOperations(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
-	for op, want := range map[graphql.Operation]interface{}{0: "untitled", graphql.Create: "untitled", graphql.Update: "untitled", graphql.Patch: nil} {
+	for op, want := range map[graphql.Operation][2]interface{}{
+		0:              {7, "untitled"},
+		graphql.Create: {7, "untitled"},
+		graphql.Update: {nil, "untitled"},
+		graphql.Patch:  {nil, nil},
+	} {
 		fields := inputFields(t, graphql.InputOf[defOps](reg, graphql.InputOfConfig{Operation: op}))
-		if got := fields["title"].DefaultValue; got != want {
-			t.Errorf("%v: default %v, want %v", op, got, want)
+		args := graphql.ArgsOf[defOps](reg, op)
+		for i, name := range []string{"id", "title"} {
+			if got := fields[name].DefaultValue; got != want[i] {
+				t.Errorf("%v %s: default %v, want %v", op, name, got, want[i])
+			}
+			if got := args[name].DefaultValue; got != want[i] {
+				t.Errorf("%v arguments %s: default %v, want %v", op, name, got, want[i])
+			}
 		}
-		if got := graphql.ArgsOf[defOps](reg, op)["title"].DefaultValue; got != want {
-			t.Errorf("%v arguments: default %v, want %v", op, got, want)
+	}
+}
+
+type defKeyedArgs struct {
+	ID int `gql:"key"`
+}
+
+// ArgsOf called while the registry derives another type, as from KeyField,
+// returns arguments with their defaults.
+func TestGQLTag_DefaultNestedArgsOf(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	var nested graphql.FieldConfigArgument
+	reg.KeyField = func(reflect.Type, reflect.StructField) bool {
+		if nested == nil {
+			nested = graphql.ArgsOf[defListArgs](reg)
 		}
+		return false
+	}
+	outer := graphql.ArgsOf[defKeyedArgs](reg, graphql.Update)
+	if outer["id"] == nil || nested["size"] == nil || nested["size"].DefaultValue != 10 {
+		t.Errorf("outer %v, nested %v", outer, nested)
 	}
 }
 
@@ -448,6 +480,9 @@ type (
 	defNotObject struct {
 		P defPoint `gql:"default:1"`
 	}
+	defBadDup struct {
+		Ps []defPoint `gql:"default:[{x: 1, x: 2}]"`
+	}
 )
 
 func inputOf[T any](reg *graphql.TypeRegistry) *graphql.InputObject {
@@ -493,6 +528,8 @@ func TestGQLTag_DefaultErrors(t *testing.T) {
 			"default {p: {x: 1}} takes the default of field Y of graphql_test.defBadPoint, which is invalid"},
 		{"not an object", inputOf[defNotObject], argsOf[defNotObject],
 			`default 1 is not a valid defPointInput!: Expected "defPointInput", found not an object.`},
+		{"field given twice", inputOf[defBadDup], argsOf[defBadDup],
+			"default [{x: 1, x: 2}] gives the field x more than once"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

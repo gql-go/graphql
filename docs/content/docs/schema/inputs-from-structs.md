@@ -104,8 +104,9 @@ escaped quotes, and a semicolon in it as `\\;`, as in any value of the tag.
   `default:{name: \"end\", next: null}`.
 - Inputs of `graphql.Patch` leave the default out, since a field left out of a
   patch keeps its value; inputs of no operation, of `graphql.Create` and of
-  `graphql.Update` have it. Object types ignore the option, so one struct
-  still serves as model and input.
+  `graphql.Update` have it, except for a key in an update, which a client
+  always gives. Object types ignore the option, so one struct still serves as
+  model and input.
 - A field given in `InputOfConfig.Fields` replaces the derived one, default
   included.
 

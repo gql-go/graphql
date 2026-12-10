@@ -744,6 +744,8 @@ func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]str
 			token = f.options.update
 			if isKey(f) {
 				token = opToken{in: true, suffix: "!"}
+				// A client always selects the record.
+				f.options.defaultValue = ""
 			}
 		case Patch:
 			token = f.options.update
