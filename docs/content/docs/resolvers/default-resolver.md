@@ -129,9 +129,10 @@ would not publish:
   field is `null`.
 - An embedded pointer that is nil gives `null` for its fields.
 - Exported fields of an unexported embedded struct are promoted, as in Go.
-  A field with the tag `graphql:"-"`, or `json:"-"` without a name in a
-  `gql` or `graphql` tag, is not, unless its `gql` tag has the `noinput` option, which
-  keeps it in object types only.
+  A field with the tag `gql:"-"` is not, nor is one with the tag
+  `graphql:"-"`, or `json:"-"` without a name in its `graphql` tag, unless its
+  `gql` tag gives it a name or has the `noinput` option, which keeps it in
+  object types only.
 - A promoted field holds a value like a direct one: a field of type
   `func() (interface{}, error)` is called, as for a [concurrent resolver]({{< relref "concurrent-resolvers" >}}).
 

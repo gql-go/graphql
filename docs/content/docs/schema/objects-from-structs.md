@@ -43,10 +43,11 @@ A field's GraphQL name is, in this order:
    `URLPath` is `urlPath`.
 
 A field tagged `gql:"-"`, `graphql:"-"` or `json:"-"` is left out, so a
-password hidden from JSON is hidden from GraphQL too, unless its `gql` tag
-gives it a name: `` Token string `gql:"name:token" json:"-"` `` is hidden from
-JSON only (`v0.16.0`; before, only a name in the `graphql` tag did that).
-Unexported fields are left out.
+password hidden from JSON is hidden from GraphQL too, unless its `gql` or
+`graphql` tag gives it a name: `` Token string `gql:"name:token" json:"-"` ``
+is hidden from JSON only (`v0.16.0`; before, only a name in the `graphql` tag
+did that). The `gql` option `noinput` also keeps a field tagged `json:"-"` or
+`graphql:"-"` in object types. Unexported fields are left out.
 
 Two fields with one GraphQL name, such as `Name` and a `Title` tagged
 `json:"name"`, make the type invalid; rename or leave out one of them.
@@ -86,13 +87,15 @@ being ignored.
 
 The `graphql` tag is deprecated (`v0.16.0`) in favour of the `gql` tag, and
 still works as it always has: `graphql:"x"` becomes `gql:"name:x"`, and
-`graphql:"-"` becomes `gql:"-"`. When a field has both, the `gql` tag wins.
+`graphql:"-"` becomes `gql:"-"`. When a field has both, a name in the `gql`
+tag wins over the `graphql` tag; other `gql` options leave its name as it is.
 
 A bare word in the `gql` tag is an option, not a name, so `gql:"x"` is not
 `graphql:"x"`. `ObjectOf`, `InputOf` and `ArgsOf` reject an unknown option,
 but the default resolver and `ArgsAs` ignore a `gql` tag they cannot read, so
-on a type written by hand the field falls back to its Go name, and is `null`
-when that name does not match. Keep the `name:` when migrating.
+on a type written by hand the field is matched only by its Go name and its
+`json` or `graphql` tag, and is `null` when none matches. Keep the `name:` when
+migrating.
 
 The `graphql` tag, inherited from `graphql-go/graphql`, only names a field: a
 bare word in it is a name, so `graphql:"input"` is the field or argument
