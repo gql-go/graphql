@@ -116,9 +116,15 @@ func walkInputTags(t reflect.Type, seen map[reflect.Type]bool) error {
 }
 
 // inputStruct returns the struct type that a field of type t holds, through
-// pointers, slices, arrays and Optional, if there is one.
+// pointers, slices, arrays and Optional, if there is one. A type that holds
+// itself, such as type R []R, holds none.
 func inputStruct(t reflect.Type) (reflect.Type, bool) {
+	unwrapped := map[reflect.Type]bool{}
 	for {
+		if unwrapped[t] {
+			return nil, false
+		}
+		unwrapped[t] = true
 		switch {
 		case t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 			t = t.Elem()

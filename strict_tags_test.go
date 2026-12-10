@@ -161,6 +161,16 @@ type strictTree struct {
 	Good     *strictGood   `gql:"name:good"`
 }
 
+// strictLoopSlice and strictLoopPointer hold themselves.
+type strictLoopSlice []strictLoopSlice
+
+type strictLoopPointer *strictLoopPointer
+
+type strictLoops struct {
+	Items strictLoopSlice   `gql:"name:items"`
+	Next  strictLoopPointer `gql:"name:next"`
+}
+
 // strictSkipped holds the bad struct in a field left out of inputs, which
 // InputOf does not derive.
 type strictSkipped struct {
@@ -186,6 +196,7 @@ func TestStrictTags_ArgsAsNestedNotGiven(t *testing.T) {
 	}
 	for name, err := range map[string]error{
 		"recursive": second(graphql.ArgsAs[strictTree](p)),
+		"loops":     second(graphql.ArgsAs[strictLoops](p)),
 		"left out":  second(graphql.ArgsAs[strictSkipped](p)),
 	} {
 		if err != nil {
