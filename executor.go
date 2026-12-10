@@ -22,6 +22,10 @@ type ExecuteParams struct {
 	// Context may be provided to pass application-specific per-request
 	// information to resolve functions.
 	Context context.Context
+
+	// ErrorPresenter presents the errors of this call's result instead of
+	// the schema's SchemaConfig.ErrorPresenter.
+	ErrorPresenter ErrorPresenter
 }
 
 // Execute runs an operation against a schema. Behavior is unchanged
@@ -31,11 +35,16 @@ type ExecuteParams struct {
 // returned by PlanQuery and pass it to ExecutePlan to skip the
 // per-call planning work.
 func Execute(p ExecuteParams) (result *Result) {
+	return presentErrors(p.Context, &p.Schema, p.ErrorPresenter, execute(p))
+}
+
+// execute is Execute without presenting the errors.
+func execute(p ExecuteParams) *Result {
 	plan, err := PlanQuery(&p.Schema, p.AST, p.OperationName)
 	if err != nil {
 		return &Result{Errors: gqlerrors.FormatErrors(err)}
 	}
-	return ExecutePlan(plan, p)
+	return executePlan(plan, p)
 }
 
 type buildExecutionCtxParams struct {

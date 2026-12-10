@@ -38,6 +38,11 @@ type SchemaConfig struct {
 	// execution path; the first middleware is the outermost. Subscribe is not
 	// wrapped; Resolve is, for each event of a subscription.
 	FieldMiddleware []FieldMiddleware
+
+	// ErrorPresenter presents each error of every result of the schema, from
+	// Do, Execute, ExecutePlan and subscriptions. A call can replace it with
+	// its own, in Params or ExecuteParams.
+	ErrorPresenter ErrorPresenter
 }
 
 type TypeMap map[string]Type
@@ -87,6 +92,8 @@ type schemaOptions struct {
 	// would make schemaOptions incomparable.
 	defaultResolver *DefaultResolverConfig
 	middleware      *fieldMiddleware
+	// errorPresenter is a pointer for the same reason as defaultResolver.
+	errorPresenter *ErrorPresenter
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -220,6 +227,10 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if config.DefaultResolver.EmbeddedFields || config.DefaultResolver.Resolve != nil || config.DefaultResolver.StrictTags {
 		defaultResolver := config.DefaultResolver
 		options.defaultResolver = &defaultResolver
+	}
+	if config.ErrorPresenter != nil {
+		presenter := config.ErrorPresenter
+		options.errorPresenter = &presenter
 	}
 	if len(config.FieldMiddleware) > 0 {
 		options.middleware = &fieldMiddleware{chain: slices.Clone(config.FieldMiddleware), built: map[*FieldDefinition]FieldResolveFn{}}
