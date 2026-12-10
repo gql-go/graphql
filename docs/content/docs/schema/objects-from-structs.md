@@ -88,6 +88,12 @@ The `graphql` tag is deprecated (`v0.16.0`) in favour of the `gql` tag, and
 still works as it always has: `graphql:"x"` becomes `gql:"name:x"`, and
 `graphql:"-"` becomes `gql:"-"`. When a field has both, the `gql` tag wins.
 
+A bare word in the `gql` tag is an option, not a name, so `gql:"x"` is not
+`graphql:"x"`. `ObjectOf`, `InputOf` and `ArgsOf` reject an unknown option,
+but the default resolver and `ArgsAs` ignore a `gql` tag they cannot read, so
+on a type written by hand the field falls back to its Go name, and is `null`
+when that name does not match. Keep the `name:` when migrating.
+
 The `graphql` tag, inherited from `graphql-go/graphql`, only names a field: a
 bare word in it is a name, so `graphql:"input"` is the field or argument
 called `input`. The `gql` tag needs bare words as options (`input`, `create`,
