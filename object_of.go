@@ -335,6 +335,20 @@ func derefPointers(t reflect.Type) (reflect.Type, bool, error) {
 
 // assertDerivedName checks that a derived name is a valid GraphQL name that
 // introspection has not reserved.
+// checkGQLNames returns an error for the first of fields, selected from t,
+// whose gql tag gives a name that a derived field cannot have.
+func checkGQLNames(t reflect.Type, fields []structField) error {
+	for _, f := range fields {
+		if f.options.name == "" {
+			continue
+		}
+		if err := assertDerivedName(f.options.name); err != nil {
+			return fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
+		}
+	}
+	return nil
+}
+
 func assertDerivedName(name string) error {
 	if strings.HasPrefix(name, "__") {
 		return fmt.Errorf(`name %q must not begin with "__", which is reserved by GraphQL introspection`, name)
@@ -663,14 +677,10 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 			return nil, err
 		}
 	}
-	for _, f := range structFields {
-		// A name given in a gql tag is checked even when the configuration
-		// leaves the field out.
-		if f.options.name != "" {
-			if err := assertDerivedName(f.options.name); err != nil {
-				return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
-			}
-		}
+	// A name given in a gql tag is checked even when the configuration
+	// leaves the field out.
+	if err := checkGQLNames(k.t, structFields); err != nil {
+		return nil, err
 	}
 	omitted := map[string]bool{}
 	for _, name := range omit {

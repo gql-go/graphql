@@ -84,7 +84,10 @@ func structTagError(t reflect.Type, input bool) error {
 	key := tagCheckKey{t: t, input: input}
 	cached, ok := tagErrors.Load(key)
 	if !ok {
-		_, err := promotedFields(t, input, false)
+		fields, err := promotedFields(t, input, false)
+		if err == nil {
+			err = checkGQLNames(t, fields)
+		}
 		cached, _ = tagErrors.LoadOrStore(key, err)
 	}
 	err, _ := cached.(error)
