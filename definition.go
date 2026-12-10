@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -351,9 +352,12 @@ type Object struct {
 	PrivateDescription string `json:"description"`
 	IsTypeOf           IsTypeOfFn
 
-	typeConfig            ObjectConfig
-	initialisedFields     bool
-	fields                FieldDefinitionMap
+	typeConfig ObjectConfig
+	// fieldsMu serializes defining the fields and AddFieldConfig;
+	// definedFields publishes the defined fields, nil until they are defined
+	// again, so that concurrent requests read them without locking.
+	fieldsMu              sync.Mutex
+	definedFields         atomic.Pointer[FieldDefinitionMap]
 	initialisedInterfaces bool
 	interfaces            []*Interface
 	// Interim alternative to throwing an error during schema definition at run-time
@@ -428,9 +432,11 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
+	gt.fieldsMu.Lock()
+	defer gt.fieldsMu.Unlock()
 	if fields, ok := gt.typeConfig.Fields.(Fields); ok {
 		fields[fieldName] = fieldConfig
-		gt.initialisedFields = false
+		gt.definedFields.Store(nil)
 	}
 }
 func (gt *Object) Name() string {
@@ -448,8 +454,13 @@ func (gt *Object) String() string {
 	return gt.PrivateName
 }
 func (gt *Object) Fields() FieldDefinitionMap {
-	if gt.initialisedFields {
-		return gt.fields
+	if fields := gt.definedFields.Load(); fields != nil {
+		return *fields
+	}
+	gt.fieldsMu.Lock()
+	defer gt.fieldsMu.Unlock()
+	if fields := gt.definedFields.Load(); fields != nil {
+		return *fields
 	}
 
 	var configureFields Fields
@@ -460,12 +471,22 @@ func (gt *Object) Fields() FieldDefinitionMap {
 		configureFields = fields()
 	}
 
-	gt.fields, gt.err = defineFieldMap(gt, configureFields)
+	fields, err := defineFieldMap(gt, configureFields)
 	if gt.derivedErr != nil {
-		gt.err = gt.derivedErr
+		err = gt.derivedErr
 	}
-	gt.initialisedFields = true
-	return gt.fields
+	setTypeError(&gt.err, err)
+	gt.definedFields.Store(&fields)
+	return fields
+}
+
+// setTypeError sets *dst to err. It writes only when either is non-nil:
+// Error is read without a lock, also while another type defines its fields,
+// and a type whose fields stay valid must not be written as it is read.
+func setTypeError(dst *error, err error) {
+	if err != nil || *dst != nil {
+		*dst = err
+	}
 }
 
 func (gt *Object) Interfaces() []*Interface {
@@ -813,10 +834,11 @@ type Interface struct {
 	PrivateDescription string `json:"description"`
 	ResolveType        ResolveTypeFn
 
-	typeConfig        InterfaceConfig
-	initialisedFields bool
-	fields            FieldDefinitionMap
-	err               error
+	typeConfig InterfaceConfig
+	// fieldsMu and definedFields work as in Object.
+	fieldsMu      sync.Mutex
+	definedFields atomic.Pointer[FieldDefinitionMap]
+	err           error
 }
 type InterfaceConfig struct {
 	Name        string      `json:"name"`
@@ -867,9 +889,11 @@ func (it *Interface) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
+	it.fieldsMu.Lock()
+	defer it.fieldsMu.Unlock()
 	if fields, ok := it.typeConfig.Fields.(Fields); ok {
 		fields[fieldName] = fieldConfig
-		it.initialisedFields = false
+		it.definedFields.Store(nil)
 	}
 }
 
@@ -887,8 +911,13 @@ func (it *Interface) Metadata() Metadata {
 }
 
 func (it *Interface) Fields() (fields FieldDefinitionMap) {
-	if it.initialisedFields {
-		return it.fields
+	if defined := it.definedFields.Load(); defined != nil {
+		return *defined
+	}
+	it.fieldsMu.Lock()
+	defer it.fieldsMu.Unlock()
+	if defined := it.definedFields.Load(); defined != nil {
+		return *defined
 	}
 
 	var configureFields Fields
@@ -899,9 +928,10 @@ func (it *Interface) Fields() (fields FieldDefinitionMap) {
 		configureFields = fields()
 	}
 
-	it.fields, it.err = defineFieldMap(it, configureFields)
-	it.initialisedFields = true
-	return it.fields
+	fields, err := defineFieldMap(it, configureFields)
+	setTypeError(&it.err, err)
+	it.definedFields.Store(&fields)
+	return fields
 }
 
 func (it *Interface) String() string {
@@ -1293,9 +1323,12 @@ type InputObject struct {
 	PrivateDescription string `json:"description"`
 
 	typeConfig InputObjectConfig
-	fields     InputObjectFieldMap
-	init       bool
-	err        error
+	// fieldsMu serializes defining the fields; definedFields publishes them,
+	// so that concurrent requests read them without locking.
+	fieldsMu      sync.Mutex
+	definedFields atomic.Pointer[InputObjectFieldMap]
+	init          bool
+	err           error
 	// derivedErr is an error of InputOf, which building the fields must not
 	// clear.
 	derivedErr error
@@ -1416,25 +1449,41 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
+	gt.fieldsMu.Lock()
+	defer gt.fieldsMu.Unlock()
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
 	if gt.err = invariant(ok, "Cannot add field to a thunk"); gt.err != nil {
 		return
 	}
 	fieldMap[fieldName] = fieldConfig
-	gt.fields = gt.defineFieldMap()
-	if gt.derivedErr != nil {
-		gt.err = gt.derivedErr
-	}
+	gt.defineFields()
 }
 
 func (gt *InputObject) Fields() InputObjectFieldMap {
-	if !gt.init {
-		gt.fields = gt.defineFieldMap()
-		if gt.derivedErr != nil {
-			gt.err = gt.derivedErr
-		}
+	if fields := gt.definedFields.Load(); fields != nil {
+		return *fields
 	}
-	return gt.fields
+	gt.fieldsMu.Lock()
+	defer gt.fieldsMu.Unlock()
+	if fields := gt.definedFields.Load(); fields != nil {
+		return *fields
+	}
+	return gt.defineFields()
+}
+
+// defineFields defines the fields, and publishes them once they have been
+// defined without error, as init records; until then every call defines them
+// again. fieldsMu must be held.
+func (gt *InputObject) defineFields() InputObjectFieldMap {
+	gt.definedFields.Store(nil)
+	fields := gt.defineFieldMap()
+	if gt.derivedErr != nil {
+		gt.err = gt.derivedErr
+	}
+	if gt.init {
+		gt.definedFields.Store(&fields)
+	}
+	return fields
 }
 func (gt *InputObject) Name() string {
 	return gt.PrivateName

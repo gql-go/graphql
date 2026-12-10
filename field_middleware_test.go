@@ -289,9 +289,6 @@ func TestFieldMiddleware_LaterFields(t *testing.T) {
 		name := fmt.Sprintf("late%d", i)
 		query.AddFieldConfig(name, &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return name, nil }})
 	}
-	// Fields redefines the type's fields after AddFieldConfig; doing it here
-	// keeps that out of the requests, so that they race only on wrapping.
-	query.Fields()
 	built.Store(0)
 	var fields []string
 	for i := range n {
