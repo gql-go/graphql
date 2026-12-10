@@ -3,6 +3,7 @@ package graphql_test
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -324,4 +325,39 @@ func TestAddFieldConfig_WhileBuildingSchemas(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// NewSchema reports the error of a root type, of a union member and of an
+// implemented interface, read through Error.
+func TestNewSchema_ReportsTypeErrors(t *testing.T) {
+	valid := graphql.NewObject(graphql.ObjectConfig{Name: "Valid", Fields: graphql.Fields{"a": {Type: graphql.String}}})
+	unnamed := graphql.NewObject(graphql.ObjectConfig{})
+
+	member := graphql.NewObject(graphql.ObjectConfig{Name: "Member", Fields: graphql.Fields{"broken": {}}})
+	member.Fields()
+	union := graphql.NewUnion(graphql.UnionConfig{
+		Name:        "Either",
+		Types:       []*graphql.Object{member},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return member },
+	})
+
+	iface := graphql.NewInterface(graphql.InterfaceConfig{Name: "Broken", Fields: graphql.Fields{"broken": {}}})
+	iface.Fields()
+	implementer := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Implementer",
+		Interfaces: []*graphql.Interface{iface},
+		Fields:     graphql.Fields{"broken": {Type: graphql.String}},
+	})
+
+	for name, config := range map[string]graphql.SchemaConfig{
+		"query":     {Query: unnamed},
+		"mutation":  {Query: valid, Mutation: unnamed},
+		"member":    {Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"u": {Type: union}}})},
+		"interface": {Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"i": {Type: implementer}}})},
+	} {
+		_, err := graphql.NewSchema(config)
+		if err == nil || name == "member" && !strings.Contains(err.Error(), "Member.broken") {
+			t.Errorf("%s: error %v", name, err)
+		}
+	}
 }
