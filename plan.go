@@ -813,9 +813,12 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 		// dethunked depth-first; queries run all then dethunk
 		// breadth-first. The traversal here just runs the appropriate
 		// dethunker on the assembled map.
-		if plan.isMutation {
+		switch {
+		case !eCtx.thunks:
+			// Nothing to call: no resolver returned a function.
+		case plan.isMutation:
 			dethunkMapDepthFirst(data)
-		} else {
+		default:
 			dethunkMapWithBreadthFirstTraversal(data)
 		}
 		out.Data = data
@@ -1052,6 +1055,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 //
 //go:noinline
 func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) func() interface{} {
+	eCtx.thunks = true
 	// The thunk is completed after its field returns, so it carries the
 	// field's context, which extensions may have set, for its sub-fields.
 	var fieldCtx context.Context

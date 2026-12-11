@@ -434,6 +434,10 @@ var Float = NewScalar(ScalarConfig{
 })
 
 func coerceString(value interface{}) interface{} {
+	if v, ok := value.(string); ok {
+		// What fmt would return, without a copy.
+		return v
+	}
 	if v, ok := value.(*string); ok {
 		if v == nil {
 			return nil

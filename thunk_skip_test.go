@@ -1,0 +1,48 @@
+package graphql_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/gql-go/graphql"
+)
+
+// Results are the same whether resolvers return values or functions, at any
+// depth, in queries and in mutations, and with no function at all.
+func TestExecute_ThunksAtAnyDepth(t *testing.T) {
+	maybeThunk := func(thunk bool, v interface{}) interface{} {
+		if thunk {
+			return func() (interface{}, error) { return v, nil }
+		}
+		return v
+	}
+	for _, thunk := range []bool{false, true} {
+		item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+			"name": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return maybeThunk(thunk, p.Source.(string)), nil
+			}},
+		}})
+		fields := graphql.Fields{
+			"items": {Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []interface{}{"a", "b"}, nil
+			}},
+			"one": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return "x", nil
+			}},
+		}
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+			Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, request := range []string{`{ one items { name } }`, `mutation { one items { name } }`} {
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+			got, _ := json.Marshal(result)
+			if want := `{"data":{"items":[{"name":"a"},{"name":"b"}],"one":"x"}}`; string(got) != want {
+				t.Errorf("thunk %v, %s: %s", thunk, request, got)
+			}
+		}
+	}
+}
