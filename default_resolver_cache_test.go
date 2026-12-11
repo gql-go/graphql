@@ -19,6 +19,7 @@ type cacheOrder struct {
 	Other     string `json:"other,omitempty" graphql:"alias"`
 	Skipped   string `gql:"-" json:"skipped"`
 	LastTitle string `json:"title"`
+	NoOutput  string `gql:"name:secret;nooutput"`
 }
 
 // DefaultResolveFn reads the same field for a name every time, the first
@@ -26,7 +27,7 @@ type cacheOrder struct {
 func TestDefaultResolveFn_CachedLookup(t *testing.T) {
 	source := &cacheOrder{
 		hidden: "hidden", Title: "by json name", Name: "by Go name", Label: "by gql name",
-		Untagged: "untagged", Other: "other", Skipped: "skipped", LastTitle: "last",
+		Untagged: "untagged", Other: "other", Skipped: "skipped", LastTitle: "last", NoOutput: "secret",
 	}
 	cases := []struct {
 		field string
@@ -41,8 +42,10 @@ func TestDefaultResolveFn_CachedLookup(t *testing.T) {
 		{"skipped", "skipped"},
 		{"hidden", nil},
 		{"missing", nil},
-		// An empty name matches the first exported field without a json
-		// or a graphql tag, as it always has.
+		// A gql name left out of the output does not match.
+		{"secret", nil},
+		// An empty name matches the first exported field without a name
+		// in a gql tag, as it always has.
 		{"", "by json name"},
 	}
 	for round := range 2 {
