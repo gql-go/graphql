@@ -442,11 +442,12 @@ func TestDo_PlanCacheNormalizeEnums(t *testing.T) {
 		"name":  {Type: graphql.String},
 	}})
 	show := func(p graphql.ResolveParams) (interface{}, error) { return fmt.Sprint(p.Args), nil }
-	// upper parses a literal string in upper case, and a variable as it is.
+	// upper parses a literal string in upper case, and marks a variable, so
+	// that an extracted literal gives another result.
 	upper := graphql.NewScalar(graphql.ScalarConfig{
 		Name:       "Upper",
 		Serialize:  func(v interface{}) interface{} { return v },
-		ParseValue: func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} { return fmt.Sprint("var:", v) },
 		ParseLiteral: func(v ast.Value) interface{} {
 			if s, ok := v.(*ast.StringValue); ok {
 				return strings.ToUpper(s.Value)
