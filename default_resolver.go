@@ -82,8 +82,8 @@ type directFieldIndexes struct {
 // directFieldIndex returns the index of the first exported field of the
 // struct type t that stands for the GraphQL field name, by its Go name,
 // matched without regard to case, or its gql, json or graphql tag, or -1
-// when none does.
-func directFieldIndex(t reflect.Type, name string) int {
+// when none does. parent is the type of the field, which may be nil.
+func directFieldIndex(t reflect.Type, name string, parent Composite) int {
 	cached, ok := directFields.Load(t)
 	if !ok {
 		cached, _ = directFields.LoadOrStore(t, &directFieldIndexes{})
@@ -95,7 +95,7 @@ func directFieldIndex(t reflect.Type, name string) int {
 	i := findDirectField(t, name)
 	// Names beyond what a schema asks for, such as those of a caller that
 	// passes its own, are looked up without being kept.
-	for limit := int64(maxDirectFieldNames(t)); ; {
+	for limit := int64(maxDirectFieldNames(t, parent)); ; {
 		n := d.count.Load()
 		if n >= limit {
 			return i
@@ -112,10 +112,14 @@ func directFieldIndex(t reflect.Type, name string) int {
 }
 
 // maxDirectFieldNames is how many names directFieldIndex keeps for the
-// struct type t: room for each field under several names and for the names
-// of a schema type that the struct does not have.
-func maxDirectFieldNames(t reflect.Type) int {
-	return 4*t.NumField() + 64
+// struct type t when parent asks for one: room for each field under several
+// names, and for every field of parent, which the struct may not have.
+func maxDirectFieldNames(t reflect.Type, parent Composite) int {
+	limit := 4*t.NumField() + 64
+	if object, ok := parent.(*Object); ok && object != nil {
+		limit += len(object.Fields())
+	}
+	return limit
 }
 
 func findDirectField(t reflect.Type, name string) int {

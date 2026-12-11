@@ -536,7 +536,7 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 				return nil, err
 			}
 		}
-		if i := directFieldIndex(sourceVal.Type(), p.Info.FieldName); i >= 0 {
+		if i := directFieldIndex(sourceVal.Type(), p.Info.FieldName, p.Info.ParentType); i >= 0 {
 			return sourceVal.Field(i).Interface(), nil
 		}
 		if p.Info.Schema.embeddedFields() {
