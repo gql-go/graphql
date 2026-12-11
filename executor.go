@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -537,32 +536,8 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 				return nil, err
 			}
 		}
-		for i := 0; i < sourceVal.NumField(); i++ {
-			valueField := sourceVal.Field(i)
-			typeField := sourceVal.Type().Field(i)
-			// An unexported field cannot be read; skip it, as encoding/json
-			// does, so that a later field can still match.
-			if !typeField.IsExported() {
-				continue
-			}
-			// try matching the field name first
-			if strings.EqualFold(typeField.Name, p.Info.FieldName) {
-				return valueField.Interface(), nil
-			}
-			tag := typeField.Tag
-			checkTag := func(tagName string) bool {
-				t := tag.Get(tagName)
-				tOptions := strings.Split(t, ",")
-				if tOptions[0] != p.Info.FieldName {
-					return false
-				}
-				return true
-			}
-			if gqlName(typeField) == p.Info.FieldName || checkTag("json") || checkTag("graphql") {
-				return valueField.Interface(), nil
-			} else {
-				continue
-			}
+		if i := directFieldIndex(sourceVal.Type(), p.Info.FieldName, p.Info.ParentType); i >= 0 {
+			return sourceVal.Field(i).Interface(), nil
 		}
 		if p.Info.Schema.embeddedFields() {
 			if value, ok := promotedField(sourceVal, p.Info.FieldName); ok {
