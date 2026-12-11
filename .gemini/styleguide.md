@@ -33,7 +33,10 @@ section lists what a review checks. In short, most severe first:
    issue #233 changes it. A security fix may change the default.
 5. **Upgrading guide.** Any behaviour change that working code can observe, a
    fix included, needs an entry in `docs/content/docs/upgrading/next.md` in the
-   same pull request: flag it when missing.
+   same pull request: flag it when missing. An opt-in feature, which changes
+   nothing until it is enabled, is documented in the guide of its topic
+   instead, marked with the version that introduces it. A fix that no working
+   code can observe, such as one for a panic or a slow path, needs neither.
 6. **Inherited tests.** Tests inherited from upstream are not modified to make
    a change pass; new behaviour gets new tests. New cases may be added to an
    inherited table when every existing case stays as it is. The exception is
