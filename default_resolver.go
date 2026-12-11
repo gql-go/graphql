@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // DefaultResolverConfig configures how a schema resolves fields that have no
@@ -65,6 +66,76 @@ func (gq *Schema) embeddedFields() bool {
 func (gq *Schema) strictTags() bool {
 	config := gq.defaultResolverConfig()
 	return config != nil && config.StrictTags
+}
+
+// directFields caches, for a struct type, a *directFieldIndexes.
+var directFields sync.Map
+
+// directFieldIndexes holds, for the field names looked up so far in one
+// struct type, the index of the direct field DefaultResolveFn reads, or -1,
+// up to maxDirectFieldNames of them.
+type directFieldIndexes struct {
+	indexes sync.Map
+	count   atomic.Int64
+}
+
+// directFieldIndex returns the index of the first exported field of the
+// struct type t that stands for the GraphQL field name, by its Go name,
+// matched without regard to case, or its gql, json or graphql tag, or -1
+// when none does. parent is the type that the field belongs to, and may be
+// nil.
+func directFieldIndex(t reflect.Type, name string, parent Composite) int {
+	cached, ok := directFields.Load(t)
+	if !ok {
+		cached, _ = directFields.LoadOrStore(t, &directFieldIndexes{})
+	}
+	d := cached.(*directFieldIndexes)
+	if i, ok := d.indexes.Load(name); ok {
+		return i.(int)
+	}
+	i := findDirectField(t, name)
+	// Names beyond what a schema asks for, such as those of a caller that
+	// passes its own, are looked up without being kept.
+	for limit := int64(maxDirectFieldNames(t, parent)); ; {
+		n := d.count.Load()
+		if n >= limit {
+			return i
+		}
+		if d.count.CompareAndSwap(n, n+1) {
+			break
+		}
+	}
+	if _, loaded := d.indexes.LoadOrStore(name, i); loaded {
+		// Another lookup of the name stored it first; give the room back.
+		d.count.Add(-1)
+	}
+	return i
+}
+
+// maxDirectFieldNames is how many names directFieldIndex keeps for the
+// struct type t when parent asks for one: room for each field under several
+// names, and for the fields of parent, which the struct may not have.
+func maxDirectFieldNames(t reflect.Type, parent Composite) int {
+	limit := 4*t.NumField() + 64
+	if object, ok := parent.(*Object); ok && object != nil {
+		limit += len(object.Fields())
+	}
+	return limit
+}
+
+func findDirectField(t reflect.Type, name string) int {
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		// An unexported field cannot be read; skip it, as encoding/json
+		// does, so that a later field can still match.
+		if !field.IsExported() {
+			continue
+		}
+		if strings.EqualFold(field.Name, name) || gqlName(field) == name || tagName(field, "json") == name || tagName(field, "graphql") == name {
+			return i
+		}
+	}
+	return -1
 }
 
 // tagCheckKey identifies the check of the gql tags of a struct type in one
