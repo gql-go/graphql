@@ -32,7 +32,8 @@ fragment nested within a level.
 
 **What changed:** the parser stops at 1000 levels with `Document contains more
 than 1000 levels of nesting. Parsing aborted.` when `ParseOptions.MaxDepth` is
-zero, and an operation nested deeper than 1000 levels fails with `Operation is
+zero, in documents and in values parsed with `parser.ParseValue`, and an
+operation nested deeper than 1000 levels fails with `Operation is
 nested deeper than 1000 levels, counting fragment spreads.` and no `data`. The
 error comes from validation in `Do` and `ValidateDocument` when the fields
 rule that compares fragments goes that deep, and otherwise from planning, in

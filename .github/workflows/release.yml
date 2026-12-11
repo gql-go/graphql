@@ -38,10 +38,13 @@ jobs:
         run: |
           fail() { echo "::error::$1"; exit 1; }
           [[ "$VERSION" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] ||
-            fail "Version must look like v0.MINOR.PATCH, or v0.MINOR.PATCH-rc.N for a release candidate."
-          # A release candidate, vX.Y.Z-rc.N, goes through the checks of the
-          # release vX.Y.Z it is a candidate for.
+            fail "Version must look like v0.MINOR.PATCH, or v0.MINOR.0-rc.N for a release candidate."
+          # A release candidate, vX.Y.0-rc.N, goes through the checks of the
+          # release vX.Y.0 it is a candidate for. Patch releases carry fixes
+          # only and are released without a candidate.
           base="${VERSION%%-rc.*}"
+          [ "$VERSION" = "$base" ] || [ "${base##*.}" = 0 ] ||
+            fail "Only minor releases have candidates; release $base directly."
           # Releases come from master; release-X.Y branches ship patches of an
           # older line, compared with the latest tag of that line.
           line="${base%.*}"
@@ -168,7 +171,13 @@ jobs:
             else
               notes="**Behaviour changes:** none; code that works with the previous release works the same way."
             fi
-            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" --title "$VERSION" "${prerelease[@]}"
+            # Only the highest release is the latest; a patch of an older
+            # line, released from its release-X.Y branch, is not.
+            newest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            latest=--latest=false
+            [ "$VERSION" = "$newest" ] && latest=--latest
+            gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" --title "$VERSION" "$latest" "${prerelease[@]}"
           fi
 
       - name: Remind to announce a minor release

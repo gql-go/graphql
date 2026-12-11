@@ -265,8 +265,8 @@ func TestOperationDepthInSubscriptions(t *testing.T) {
 		results := 0
 		for r := range graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: doc}) {
 			results++
-			if len(r.Errors) != 1 || r.Errors[0].Message != operationTooDeep {
-				t.Errorf("%s: %v", name, r.Errors)
+			if len(r.Errors) != 1 || r.Errors[0].Message != operationTooDeep || r.Data != nil {
+				t.Errorf("%s: %+v", name, r)
 			}
 		}
 		if results != 1 {
@@ -316,7 +316,9 @@ func TestValidationOfLongFragmentChains(t *testing.T) {
 		fmt.Fprintf(&pairs, "fragment F%d on A { a { ...F%d } }\n", i, i+1)
 	}
 	fmt.Fprintf(&pairs, "fragment F%d on A { n }\n", n)
-	for _, query := range []string{spreadChain("Query", "%s", n), pairs.String()} {
+	// Two chains of spreads alone, side by side, which the rule compares
+	// fragment against fragment.
+	for _, query := range []string{spreadChain("Query", "%s", n), pairs.String(), twoChains(n, "...%s")} {
 		doc, err := parser.Parse(parser.ParseParams{Source: query})
 		if err != nil {
 			t.Fatal(err)
@@ -329,6 +331,54 @@ func TestValidationOfLongFragmentChains(t *testing.T) {
 		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 64 << 20})
 		if pr := cache.Get(&schema, query, ""); len(pr.Errors) != 1 || pr.Errors[0].Message != operationTooDeep {
 			t.Errorf("PlanCache: expected the depth error, got %v", pr.Errors)
+		}
+	}
+}
+
+// twoChains spreads two chains of n fragments side by side, each link
+// written by link with the next fragment's name, ending with a field.
+func twoChains(n int, link string) string {
+	var b strings.Builder
+	b.WriteString("{ a { ...F1 ...G1 } }\n")
+	for _, prefix := range []string{"F", "G"} {
+		for i := 1; i < n; i++ {
+			fmt.Fprintf(&b, "fragment %s%d on A { "+link+" }\n", prefix, i, fmt.Sprintf("%s%d", prefix, i+1))
+		}
+		fmt.Fprintf(&b, "fragment %s%d on A { n }\n", prefix, n)
+	}
+	return b.String()
+}
+
+func TestValidationStopsComparingDeepFragments(t *testing.T) {
+	resolved := 0
+	schema := depthSchema(t, &resolved)
+	// The overlapping fields rule compares the two chains link by link and
+	// stops at the limit; where it stopped tells which comparison reached it
+	// first: a fragment against the fields of its parent selection, or the
+	// selections of a field selected on both sides, when the comparison
+	// starts from such a pair.
+	for name, test := range map[string]struct {
+		root, link   string
+		line, column int
+	}{
+		"fragments":              {"{ a { ...F1 ...G1 } }", "...%s", 1002, 1},
+		"selections":             {"{ a { ...F1 ...G1 } }", "a { ...%s }", 1602, 1},
+		"selections from fields": {"{ a { x: a { ...F1 } x: a { ...G1 } } }", "a { ...%s }", 1601, 24},
+	} {
+		query := strings.Replace(twoChains(1100, test.link), "{ a { ...F1 ...G1 } }", test.root, 1)
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		result := graphql.ValidateDocument(&schema, doc, nil)
+		want := location.SourceLocation{Line: test.line, Column: test.column}
+		if len(result.Errors) != 1 || result.Errors[0].Message != operationTooDeep ||
+			len(result.Errors[0].Locations) != 1 || result.Errors[0].Locations[0] != want {
+			t.Errorf("%s: expected the depth error at %v, got %v", name, want, result.Errors)
+		}
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Errorf("%s: validation took %v", name, elapsed)
 		}
 	}
 }
