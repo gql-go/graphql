@@ -245,7 +245,7 @@ any other item leaves the list.
 
 - Parser limits: maximum tokens and nesting depth. In the next release. ([#18](https://github.com/gql-go/graphql/issues/18))
 - Validation limits: a cap on reported errors. ([#19](https://github.com/gql-go/graphql/issues/19))
-- Ready-made rules: maximum depth, maximum aliases, disable introspection. ([#20](https://github.com/gql-go/graphql/issues/20))
+- Ready-made rules: maximum depth, maximum aliases, disable introspection. In the next release. ([#20](https://github.com/gql-go/graphql/issues/20))
 - Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
 - Persisted and trusted documents: execute only operations registered in
   advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
