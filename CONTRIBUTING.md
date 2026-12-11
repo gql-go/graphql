@@ -54,9 +54,13 @@ of this library, clone both side by side and run `go work init ./graphql
    requests are squash-merged, so the title becomes the commit message.
 5. Fill in the template, including the compatibility section.
 
-CodeRabbit reviews every pull request automatically; its comments are
-suggestions. A maintainer reviews and approves before merging. Reply to each
-comment with a change or a reason.
+Before each push, review your change against the
+[code review rules](AGENTS.md#code-review-rules); when an AI agent wrote
+it, have a separate agent session do the review. State the result of the
+review in the pull request description. Sourcery reviews every pull request
+when it is opened; its comments are suggestions, and an `@sourcery-ai review`
+comment asks for a fresh review. A maintainer reviews and approves before
+merging. Reply to each comment with a change or a reason.
 
 ## Bringing a pull request from graphql-go
 
