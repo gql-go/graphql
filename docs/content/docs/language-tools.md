@@ -56,6 +56,14 @@ slicing the source with them. `ParseOptions{NoLocation: true}` leaves `Loc`
 out, and `NoSource: true` keeps the offsets without the source; both save memory
 when the positions are not needed.
 
+`ParseOptions` also bounds the input (`v0.17.0`): `MaxTokens` limits the
+number of tokens, comments not included, and `MaxDepth` the nesting of
+selection sets, list and object values, and list types. A document over a limit is a syntax error at the token that
+crosses it, such as `Document contains more than 64 levels of nesting. Parsing
+aborted.`, and the parser stops there. Zero means no limit. Use them for
+documents that come from clients; `graphql.Do` takes them in
+[`Params.ParseOptions`]({{< relref "execution/do-and-execute#parser-limits" >}}).
+
 `parser.ParseValue` parses a single value, such as `{a: [1, "two", $v]}`, into an
 `ast.Value`.
 

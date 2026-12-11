@@ -124,6 +124,9 @@ Resolvers then read the user from `p.Context`, as described in
 
 The handler is the place to add work around execution:
 
+- **Limits on the document**, its number of tokens and its nesting depth,
+  with `Params.ParseOptions`, as in
+  [Parser limits]({{< relref "../execution/do-and-execute#parser-limits" >}}).
 - **Caching** the parsed and validated document of repeated queries, with
   [`PlanCache`]({{< relref "../query-plans" >}}).
 - **Validation rules of your own**, such as a depth limit, by running the
