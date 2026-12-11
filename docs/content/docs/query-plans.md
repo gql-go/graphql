@@ -66,7 +66,7 @@ func (s *Server) Execute(ctx context.Context, req Request) *graphql.Result {
 | `MaxEntries` | 1024 | Number of queries kept; the least recently used ones are dropped. |
 | `MaxQueryBytes` | 64 KiB | Longer queries are not cached, and are parsed, validated and planned on every call. |
 | `Normalize` | off | Queries that differ only in literal arguments share a plan; see [Normalization](#normalization). |
-| `ParseOptions` | no limits | Options for parsing queries, such as `MaxTokens` and `MaxDepth` (`v0.17.0`); see [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}). |
+| `ParseOptions` | depth limit of 1000 | Options for parsing queries, such as `MaxTokens` and `MaxDepth` (`v0.17.0`); see [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}). |
 
 Things to know:
 
@@ -93,8 +93,8 @@ Things to know:
   `Get`; they do with [`graphql.Do`](#in-graphqldo).
 - **A nil cache works**: `Get` on a nil `*PlanCache` parses, validates and plans
   every time, which turns caching off without changing the code. A nil cache
-  has no options, so it parses without `ParseOptions` limits; to keep them with
-  little caching, use a cache with a small `MaxEntries` instead.
+  has no options, so it parses with the default `ParseOptions`; to keep other
+  limits with little caching, use a cache with a small `MaxEntries` instead.
 
 `HitsMisses` returns the number of lookups that found a plan and that did not,
 for metrics.

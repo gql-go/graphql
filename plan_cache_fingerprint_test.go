@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 func fingerprintSchema(t *testing.T) graphql.Schema {
@@ -148,7 +149,11 @@ func TestPlanCache_NormalizeKeysTheWholeDocument(t *testing.T) {
 // even when they hold deeply nested values.
 func TestPlanCache_NormalizeTypeDefinitionKeyIsLinear(t *testing.T) {
 	schema := fingerprintSchema(t)
-	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 20})
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{
+		Normalize:     true,
+		MaxQueryBytes: 1 << 20,
+		ParseOptions:  parser.ParseOptions{MaxDepth: -1},
+	})
 	depth := 3000
 	query := `{ g(v: 1) } type Extra @d(a: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) { a: Int }`
 	if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {

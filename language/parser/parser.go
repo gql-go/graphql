@@ -45,12 +45,18 @@ type ParseOptions struct {
 	// rest of it.
 	MaxTokens int
 
-	// MaxDepth, when positive, is the deepest nesting of selection sets, list
-	// and object values and list types a document may have, counted
-	// together. A document nested deeper is a syntax error, reported before
-	// the parser recurses further.
+	// MaxDepth is the deepest nesting of selection sets, list and object
+	// values and list types a document may have, counted together. Zero
+	// means DefaultMaxDepth and a negative value means no limit. A document
+	// nested deeper is a syntax error, reported before the parser recurses
+	// further.
 	MaxDepth int
 }
+
+// DefaultMaxDepth is the nesting depth ParseOptions.MaxDepth allows when it
+// is zero. It is far beyond what real documents use, and keeps the parser
+// and later stages from exhausting the stack on deeply nested input.
+const DefaultMaxDepth = 1000
 
 type ParseParams struct {
 	Source  interface{}
@@ -1558,7 +1564,11 @@ func setToken(parser *Parser, token lexer.Token) error {
 // when it returns.
 func nest(parser *Parser) error {
 	parser.depth++
-	if max := parser.Options.MaxDepth; max > 0 && parser.depth > max {
+	max := parser.Options.MaxDepth
+	if max == 0 {
+		max = DefaultMaxDepth
+	}
+	if max > 0 && parser.depth > max {
 		return gqlerrors.NewSyntaxError(parser.Source, parser.Token.Start,
 			fmt.Sprintf("Document contains more than %d levels of nesting. Parsing aborted.", max))
 	}

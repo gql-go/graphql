@@ -56,7 +56,8 @@ type PlanCacheOptions struct {
 
 	// ParseOptions are passed to the parser for every query the cache
 	// parses, for example to limit its tokens and nesting depth. The zero
-	// value, like a nil *PlanCache, parses without limits.
+	// value, like a nil *PlanCache, has no token limit and the default
+	// depth limit, parser.DefaultMaxDepth.
 	ParseOptions parser.ParseOptions
 }
 

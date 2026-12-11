@@ -40,7 +40,11 @@ func TestExecution_SkippedFieldsReportTheContextError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	eCtx := &executionContext{Schema: schema, Context: ctx, callerContext: ctx, plan: plan}
-	data := executePlannedSelection(eCtx, plan.rootFor(nil), nil, plan.rootType, nil)
+	root, err := plan.rootFor(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := executePlannedSelection(eCtx, root, nil, plan.rootType, nil)
 
 	if called {
 		t.Error("a resolver ran after the context was done")

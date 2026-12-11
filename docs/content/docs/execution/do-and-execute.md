@@ -41,8 +41,8 @@ field.
 
 ## Parser limits
 
-`Do` parses documents of any size and nesting depth. `ParseOptions`
-(`v0.17.0`) bounds both before validation or execution start:
+`Do` parses documents of any size, nested up to 1000 levels. `ParseOptions`
+(`v0.17.0`) sets both limits before validation or execution start:
 
 ```go
 result := graphql.Do(graphql.Params{
@@ -65,13 +65,25 @@ that crosses it, with a syntax error and no `data`:
 Syntax Error GraphQL request (1:16) Document contains more than 64 levels of nesting. Parsing aborted.
 ```
 
-The zero value has no limits. Parsing comes before validation, so these
-limits stop an oversized document before any rule walks it, and the depth
-limit also bounds the parser's recursion. A limit on the depth of the
-selections a query reaches, fragments included, is a validation rule instead;
-see [Adding rules]({{< relref "../validation#adding-rules" >}}).
-`Subscribe` takes the same field, and
+A `MaxTokens` of zero has no limit. A `MaxDepth` of zero allows
+[`parser.DefaultMaxDepth`](https://pkg.go.dev/github.com/gql-go/graphql/language/parser#DefaultMaxDepth),
+1000 levels, and a negative one removes the limit. Parsing comes before
+validation, so these limits stop an oversized document before any rule walks
+it, and the depth limit also bounds the parser's recursion. `Subscribe` takes
+the same field, and
 [`PlanCacheOptions`]({{< relref "../query-plans#plan-cache" >}}) has its own.
+
+Fragments can nest an operation deeper than its text: a fragment adds the
+levels of its selections where it is spread. An operation nested deeper than
+1000 levels once its fragments are expanded, counting each level of fields
+and each fragment spread or inline fragment nested within a level, fails
+before execution, in validation or planning, with `Operation is nested deeper
+than 1000 levels, counting fragment spreads.` and no `data`, whatever
+`ParseOptions` says. Below a field
+of an interface or union type, which is planned for each type the request
+meets, the error is a field error of that field. A lower limit on the depth
+of the selections a query reaches is a validation rule; see
+[Adding rules]({{< relref "../validation#adding-rules" >}}).
 
 ## Operations
 
