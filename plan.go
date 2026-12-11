@@ -1047,15 +1047,43 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	return nil
 }
 
-// noteFuncs returns the value of a leaf, and sets thunks when the value can
-// hold functions for the dethunk pass to call, as a scalar that serializes
+// noteFuncs returns the value of a leaf, and sets thunks when the value
+// holds a function for the dethunk pass to call, as a scalar that serializes
 // maps and lists of its own may return.
 func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
-	switch value.(type) {
-	case func() interface{}, map[string]interface{}, []interface{}:
+	if !eCtx.thunks && holdsFunc(value) {
 		eCtx.thunks = true
 	}
 	return value
+}
+
+// holdsFunc reports whether value is a function the dethunk pass calls, or
+// a map or list that holds one at any depth. It walks with a stack of its
+// own, so that a deeply nested value cannot exhaust the goroutine's.
+func holdsFunc(value interface{}) bool {
+	switch value.(type) {
+	case func() interface{}:
+		return true
+	case map[string]interface{}, []interface{}:
+	default:
+		return false
+	}
+	stack := []interface{}{value}
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch v := v.(type) {
+		case func() interface{}:
+			return true
+		case map[string]interface{}:
+			for _, e := range v {
+				stack = append(stack, e)
+			}
+		case []interface{}:
+			stack = append(stack, v...)
+		}
+	}
+	return false
 }
 
 // plannedThunk returns the function that completes result, a function a

@@ -71,3 +71,38 @@ func TestExecute_ScalarWithFuncs(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// A scalar that serializes to maps and lists gives its value whether or not
+// they hold functions, at any depth.
+func TestExecute_ScalarWithoutFuncs(t *testing.T) {
+	anything := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Anything",
+		Serialize: func(v interface{}) interface{} { return v },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"j": {Type: anything, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return map[string]interface{}{"a": []interface{}{1, map[string]interface{}{"b": "c"}}}, nil
+		}},
+		"deep": {Type: anything, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			var v interface{} = func() interface{} { return "end" }
+			for range 3 {
+				v = map[string]interface{}{"x": []interface{}{1, v}}
+			}
+			return v, nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ j }`})
+	got, _ := json.Marshal(result)
+	if want := `{"data":{"j":{"a":[1,{"b":"c"}]}}}`; string(got) != want {
+		t.Errorf("got %s", got)
+	}
+	// A function deep in a value is found and called.
+	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ deep }`})
+	got, _ = json.Marshal(result)
+	if want := `{"data":{"deep":{"x":[1,{"x":[1,{"x":[1,"end"]}]}]}}}`; string(got) != want {
+		t.Errorf("got %s", got)
+	}
+}
