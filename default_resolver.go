@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // DefaultResolverConfig configures how a schema resolves fields that have no
@@ -65,6 +66,68 @@ func (gq *Schema) embeddedFields() bool {
 func (gq *Schema) strictTags() bool {
 	config := gq.defaultResolverConfig()
 	return config != nil && config.StrictTags
+}
+
+// directFields caches, for a struct type, a *directFieldIndexes.
+var directFields sync.Map
+
+// directFieldIndexes holds, for the field names looked up so far in one
+// struct type, the index of the direct field DefaultResolveFn reads, or -1.
+// Lookups read the current map without locking; a new name copies it.
+type directFieldIndexes struct {
+	mu      sync.Mutex
+	indexes atomic.Pointer[map[string]int]
+}
+
+// directFieldIndex returns the index of the first exported field of the
+// struct type t that stands for the GraphQL field name, by its Go name,
+// matched without regard to case, or its gql, json or graphql tag, or -1
+// when none does.
+func directFieldIndex(t reflect.Type, name string) int {
+	cached, ok := directFields.Load(t)
+	if !ok {
+		cached, _ = directFields.LoadOrStore(t, &directFieldIndexes{})
+	}
+	d := cached.(*directFieldIndexes)
+	if m := d.indexes.Load(); m != nil {
+		if i, ok := (*m)[name]; ok {
+			return i
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old := d.indexes.Load()
+	if old != nil {
+		if i, ok := (*old)[name]; ok {
+			return i
+		}
+	}
+	i := findDirectField(t, name)
+	m := make(map[string]int, 1)
+	if old != nil {
+		m = make(map[string]int, len(*old)+1)
+		for k, v := range *old {
+			m[k] = v
+		}
+	}
+	m[name] = i
+	d.indexes.Store(&m)
+	return i
+}
+
+func findDirectField(t reflect.Type, name string) int {
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		// An unexported field cannot be read; skip it, as encoding/json
+		// does, so that a later field can still match.
+		if !field.IsExported() {
+			continue
+		}
+		if strings.EqualFold(field.Name, name) || gqlName(field) == name || tagName(field, "json") == name || tagName(field, "graphql") == name {
+			return i
+		}
+	}
+	return -1
 }
 
 // tagCheckKey identifies the check of the gql tags of a struct type in one
