@@ -65,8 +65,8 @@ type executionContext struct {
 	Errors         []gqlerrors.FormattedError
 	Context        context.Context
 
-	// thunks is set once a resolver returns a function, which only then
-	// leaves values in the result to call.
+	// thunks is set once the result may hold functions to call: a resolver
+	// returned one, or a leaf serialized to a function, map or list.
 	thunks bool
 
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
