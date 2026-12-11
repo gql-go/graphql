@@ -644,10 +644,11 @@ func TestPlanCache_ReusesValidationErrors(t *testing.T) {
 	for _, normalize := range []bool{false, true} {
 		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
 		first := cache.Get(&schema, `{ unknown }`, "")
+		// A caller that changes its errors does not change the cached ones.
+		first.Errors[0].Message = "changed"
 		again := cache.Get(&schema, `{ unknown }`, "")
-		// Get returns the cached errors themselves.
-		if len(first.Errors) != 1 || len(again.Errors) != 1 || &first.Errors[0] != &again.Errors[0] {
-			t.Errorf("normalize %v: validated again", normalize)
+		if hits, _ := cache.HitsMisses(); hits != 1 || len(again.Errors) != 1 || again.Errors[0].Message == "changed" {
+			t.Errorf("normalize %v: %d hits, %v", normalize, hits, again.Errors)
 		}
 	}
 }
@@ -692,9 +693,11 @@ func TestDo_PlanCacheExtensionsOfCopies(t *testing.T) {
 // rewriter changes the request in its Init hook.
 type rewriter struct {
 	hookCounter
+	inits int
 }
 
-func (*rewriter) Init(ctx context.Context, p *graphql.Params) context.Context {
+func (r *rewriter) Init(ctx context.Context, p *graphql.Params) context.Context {
+	r.inits++
 	p.RequestString = `{ b: echo(text: "rewritten") }`
 	return ctx
 }
@@ -702,7 +705,8 @@ func (*rewriter) Init(ctx context.Context, p *graphql.Params) context.Context {
 // Do runs the request it was given, with or without a cache, even when an
 // Init hook changes Params.RequestString.
 func TestDo_PlanCacheInitRewrite(t *testing.T) {
-	schema := doCacheSchema(t, &rewriter{})
+	r := &rewriter{}
+	schema := doCacheSchema(t, r)
 	request := `{ a: echo(text: "given") }`
 	want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request}))
 	for _, normalize := range []bool{false, true} {
@@ -710,5 +714,9 @@ func TestDo_PlanCacheInitRewrite(t *testing.T) {
 		if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache})); got != want {
 			t.Errorf("normalize %v:\n got %s\nwant %s", normalize, got, want)
 		}
+	}
+	// Init ran on each of the three calls.
+	if r.inits != 3 {
+		t.Errorf("Init ran %d times", r.inits)
 	}
 }

@@ -82,10 +82,10 @@ type PlanResult struct {
 	// parseFailed tells that Errors come from parsing, which Get caches
 	// and Do does again, so that its parse hooks receive the error.
 	parseFailed bool
-	// errorsFor is the hash of the query whose validation produced Errors:
-	// with Normalize, queries that share an entry may differ in layout, and
-	// the errors carry the locations of that one.
-	errorsFor uint64
+	// errorsFor is the query whose validation produced Errors: with
+	// Normalize, queries that share an entry may differ in layout, and the
+	// errors carry the locations of that one.
+	errorsFor string
 	// parsedWith holds the parser options the document was parsed with,
 	// whose limits a later hit, which does not parse, must not escape.
 	parsedWith parser.ParseOptions
@@ -104,14 +104,7 @@ func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions) bool {
 	if pr.parsedWith != opts {
 		return false
 	}
-	return !pr.validationFailed() || pr.errorsFor == queryHash(query)
-}
-
-// queryHash returns the hash that errorsFor records for query.
-func queryHash(query string) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(query))
-	return h.Sum64()
+	return !pr.validationFailed() || pr.errorsFor == query
 }
 
 // internal cache entry layout. Stored as the value of a list.Element;
@@ -195,6 +188,14 @@ func NewPlanCache(opts PlanCacheOptions) *PlanCache {
 // THIS call's parse+normalize step are returned in PlanResult.SynthArgs;
 // the cached *Plan itself is shared across all calls.
 func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult {
+	pr := c.get(schema, query, operationName)
+	// The cache keeps the errors; the caller gets its own copy.
+	pr.Errors = copyErrors(pr.Errors)
+	return pr
+}
+
+// get is Get without copying the errors.
+func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult {
 	if c == nil {
 		// Nil-receiver convenience: caller can pass nil and still
 		// get a working (uncached) path. Useful for tests +
@@ -243,7 +244,7 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	if vr := ValidateDocument(schema, normDoc, nil); !vr.IsValid {
 		// Kept for this query text only, since the errors carry its
 		// locations; repeating it, a costly query included, is a hit.
-		pr := PlanResult{Errors: vr.Errors, errorsFor: queryHash(query), parsedWith: c.opts.ParseOptions}
+		pr := PlanResult{Errors: vr.Errors, errorsFor: query, parsedWith: c.opts.ParseOptions}
 		c.store(gen, cacheKey, pr)
 		return pr
 	}
@@ -416,7 +417,7 @@ func doCached(p Params, c *PlanCache) *Result {
 		pr = validateAndPlan(&p.Schema, doc, p.OperationName)
 		pr.parsedWith = p.ParseOptions
 		if pr.validationFailed() {
-			pr.errorsFor = queryHash(p.RequestString)
+			pr.errorsFor = p.RequestString
 		}
 		if key != "" {
 			c.store(gen, key, pr)
@@ -536,7 +537,7 @@ func planAndValidate(schema *Schema, query, operationName string, opts parser.Pa
 	pr := validateAndPlan(schema, doc, operationName)
 	pr.parsedWith = opts
 	if pr.validationFailed() {
-		pr.errorsFor = queryHash(query)
+		pr.errorsFor = query
 	}
 	return pr
 }
