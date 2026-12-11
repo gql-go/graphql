@@ -283,6 +283,9 @@ type collectFieldsParams struct {
 	SelectionSet         *ast.SelectionSet
 	Fields               map[string][]*ast.Field
 	VisitedFragmentNames map[string]bool
+	// nesting counts the selection sets that led to SelectionSet, the
+	// first being 1, so that a chain of fragments cannot exhaust the stack.
+	nesting int
 }
 
 // Given a selectionSet, adds all of the fields in that selection to
@@ -302,6 +305,9 @@ func collectFields(p collectFieldsParams) (fields map[string][]*ast.Field) {
 	if p.VisitedFragmentNames == nil {
 		p.VisitedFragmentNames = map[string]bool{}
 	}
+	if p.nesting == 0 {
+		p.nesting = 1
+	}
 	for _, iSelection := range p.SelectionSet.Selections {
 		switch selection := iSelection.(type) {
 		case *ast.Field:
@@ -319,12 +325,14 @@ func collectFields(p collectFieldsParams) (fields map[string][]*ast.Field) {
 				!doesFragmentConditionMatch(p.ExeContext, selection, p.RuntimeType) {
 				continue
 			}
+			checkPlanDepth(p.nesting+1, selection)
 			innerParams := collectFieldsParams{
 				ExeContext:           p.ExeContext,
 				RuntimeType:          p.RuntimeType,
 				SelectionSet:         selection.SelectionSet,
 				Fields:               fields,
 				VisitedFragmentNames: p.VisitedFragmentNames,
+				nesting:              p.nesting + 1,
 			}
 			collectFields(innerParams)
 		case *ast.FragmentSpread:
@@ -346,12 +354,14 @@ func collectFields(p collectFieldsParams) (fields map[string][]*ast.Field) {
 				if !doesFragmentConditionMatch(p.ExeContext, fragment, p.RuntimeType) {
 					continue
 				}
+				checkPlanDepth(p.nesting+1, selection)
 				innerParams := collectFieldsParams{
 					ExeContext:           p.ExeContext,
 					RuntimeType:          p.RuntimeType,
 					SelectionSet:         fragment.GetSelectionSet(),
 					Fields:               fields,
 					VisitedFragmentNames: p.VisitedFragmentNames,
+					nesting:              p.nesting + 1,
 				}
 				collectFields(innerParams)
 			}
