@@ -83,9 +83,9 @@ type PlanResult struct {
 	// parseFailed tells that Errors come from parsing, which Get caches
 	// and Do does again, so that its parse hooks receive the error.
 	parseFailed bool
-	// errorsFor is, with Normalize, the hash of the query whose validation
-	// produced Errors: queries that share an entry may differ in layout,
-	// and the errors carry the locations of that one.
+	// errorsFor is the hash of the query whose validation produced Errors:
+	// with Normalize, queries that share an entry may differ in layout, and
+	// the errors carry the locations of that one.
 	errorsFor uint64
 	// parsedWith holds the parser options the document was parsed with,
 	// whose limits a later hit, which does not parse, must not escape.
@@ -401,7 +401,7 @@ func doCached(p Params, c *PlanCache) *Result {
 	if !hit {
 		pr = validateAndPlan(&p.Schema, doc, p.OperationName)
 		pr.parsedWith = p.ParseOptions
-		if c.opts.Normalize && pr.validationFailed() {
+		if pr.validationFailed() {
 			pr.errorsFor = queryHash(p.RequestString)
 		}
 		if key != "" {
@@ -500,5 +500,8 @@ func planAndValidate(schema *Schema, query, operationName string, opts parser.Pa
 	}
 	pr := validateAndPlan(schema, doc, operationName)
 	pr.parsedWith = opts
+	if pr.validationFailed() {
+		pr.errorsFor = queryHash(query)
+	}
 	return pr
 }

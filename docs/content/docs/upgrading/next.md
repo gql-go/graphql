@@ -26,9 +26,17 @@ it, instead of its internal value, which `ExecutePlan` coerced again as a
 variable and rejected; literals of custom scalars, or of lists and input
 objects that hold one, stay in the document, since a scalar's `ParseValue`
 need not accept what its `ParseLiteral` returns. So `PlanResult.SynthArgs`
-holds an enum's name where it held its internal value.
+holds an enum's name where it held its internal value. Also with
+`Normalize`: synthetic variable names skip every variable name the query
+declares or uses, so a query that uses `$__pcv0` no longer has it defined,
+or redefined, by a synthetic one; an input object literal with a repeated
+field, or that omits a required one, stays in the document, so validation
+rejects it as it does without a cache; and cached validation errors are
+reused only for the query text that produced them, since their locations
+depend on its layout.
 Results are the same, except that a query that `AppendType` made valid, or
-one with an enum literal, now succeeds; `HitsMisses` counts more hits for
+one with an enum literal, now succeeds, and that a query with an undefined
+variable or a malformed input literal is now rejected; `HitsMisses` counts more hits for
 copies, one miss per cached query after `AppendType`, and one entry per
 distinct custom scalar literal.
 

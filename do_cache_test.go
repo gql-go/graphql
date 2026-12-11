@@ -531,6 +531,8 @@ func TestDo_PlanCacheNormalizeNamesAndLayout(t *testing.T) {
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
 	for _, request := range []graphql.Params{
 		{RequestString: `query Q($__pcv0: String) { a: echo(text: $__pcv0) b: echo(text: "b") }`, VariableValues: map[string]interface{}{"__pcv0": "a"}},
+		// An undefined variable named like a synthetic one stays undefined.
+		{RequestString: `query { a: echo(text: $__pcv0) b: echo(text: "b") }`},
 		{RequestString: `{ unknown }`},
 		{RequestString: "{\n\n  unknown }"},
 	} {
@@ -585,6 +587,51 @@ func TestDo_PlanCacheParseOptions(t *testing.T) {
 		// Without limits, the request is valid.
 		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache}); len(result.Errors) > 0 {
 			t.Errorf("normalize %v, no limits: %v", normalize, result.Errors)
+		}
+	}
+}
+
+// A literal that omits a required input field stays in the document, so
+// validation rejects it as it does without a cache.
+func TestDo_PlanCacheNormalizeRequiredField(t *testing.T) {
+	// No field has a default, which would keep the literal in place on its
+	// own when omitted.
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Need", Fields: graphql.InputObjectConfigFieldMap{
+		"x": {Type: graphql.NewNonNull(graphql.Int)},
+		"z": {Type: graphql.Int},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type:    graphql.String,
+				Args:    graphql.FieldConfigArgument{"in": {Type: input}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return fmt.Sprint(p.Args["in"]), nil },
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, request := range []string{`{ f(in: {}) }`, `{ f(in: {x: 1}) }`, `{ f(in: {x: 1, z: 2}) }`} {
+		want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request}))
+		if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache})); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", request, got, want)
+		}
+	}
+}
+
+// A cached validation failure answers the same query again, without
+// validating it again, with and without Normalize.
+func TestPlanCache_ReusesValidationErrors(t *testing.T) {
+	schema := doCacheSchema(t)
+	for _, normalize := range []bool{false, true} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		first := cache.Get(&schema, `{ unknown }`, "")
+		again := cache.Get(&schema, `{ unknown }`, "")
+		// Get returns the cached errors themselves.
+		if len(first.Errors) != 1 || len(again.Errors) != 1 || &first.Errors[0] != &again.Errors[0] {
+			t.Errorf("normalize %v: validated again", normalize)
 		}
 	}
 }

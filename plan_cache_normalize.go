@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/visitor"
 )
 
 // normalizeDocument walks the given operation in `doc`, replacing
@@ -81,13 +83,10 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 		newVarDefs: nil,
 	}
 
-	// Synthetic names skip the names the operation declares.
-	ctx.taken = map[string]bool{}
-	for _, def := range op.VariableDefinitions {
-		if def.Variable != nil && def.Variable.Name != nil {
-			ctx.taken[def.Variable.Name.Value] = true
-		}
-	}
+	// Synthetic names skip every variable name the document declares or
+	// uses: one would otherwise define a reference that validation must
+	// reject as undefined.
+	ctx.taken = variableNames(doc)
 
 	newOp := cloneOperation(op)
 	ctx.normalizeSelectionSet(newOp.SelectionSet, rootType)
@@ -558,6 +557,24 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 	return ast.NewVariable(&ast.Variable{Name: ast.NewName(&ast.Name{Value: name})}), true
 }
 
+// variableNames returns the names of the variables doc declares or uses.
+func variableNames(doc *ast.Document) map[string]bool {
+	names := map[string]bool{}
+	visitor.Visit(doc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Variable: {
+				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+					if v, ok := p.Node.(*ast.Variable); ok && v.Name != nil {
+						names[v.Name.Value] = true
+					}
+					return visitor.ActionNoChange, nil
+				},
+			},
+		},
+	}, nil)
+	return names
+}
+
 // variableValue returns the value a client would send as a variable for the
 // literal value of type t, and whether there is one: for a built-in scalar,
 // the coerced value, which coercing as a variable keeps; for an enum, the
@@ -615,6 +632,15 @@ func variableValue(value ast.Value, t Input) (interface{}, bool) {
 				return nil, false
 			}
 			out[field.Name.Value] = v
+		}
+		for name, def := range fields {
+			if _, required := def.Type.(*NonNull); required && def.DefaultValue == nil {
+				if _, given := out[name]; !given {
+					// Validation reports the missing field against the
+					// literal.
+					return nil, false
+				}
+			}
 		}
 		return out, true
 	}

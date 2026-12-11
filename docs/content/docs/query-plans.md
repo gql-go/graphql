@@ -159,7 +159,9 @@ resolver as missing, without an error, and a non-null one fails the request with
 `Variable "$__pcv0" of required type "ID!" was not provided.`
 
 Normalizing also costs a parse on every call, hits included, since the query
-has to be parsed to be normalized.
+has to be parsed to be normalized. And since queries that share a plan may
+differ in layout, an error a field reports while executing carries the
+location of that field in the query the plan was made from.
 
 Only literal arguments are shared. Queries that differ in anything else, such
 as their directives (`@skip(if: true)` and `@skip(if: false)`), a variable's
