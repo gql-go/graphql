@@ -38,10 +38,13 @@ jobs:
         run: |
           fail() { echo "::error::$1"; exit 1; }
           [[ "$VERSION" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] ||
-            fail "Version must look like v0.MINOR.PATCH, or v0.MINOR.PATCH-rc.N for a release candidate."
-          # A release candidate, vX.Y.Z-rc.N, goes through the checks of the
-          # release vX.Y.Z it is a candidate for.
+            fail "Version must look like v0.MINOR.PATCH, or v0.MINOR.0-rc.N for a release candidate."
+          # A release candidate, vX.Y.0-rc.N, goes through the checks of the
+          # release vX.Y.0 it is a candidate for. Patch releases carry fixes
+          # only and are released without a candidate.
           base="${VERSION%%-rc.*}"
+          [ "$VERSION" = "$base" ] || [ "${base##*.}" = 0 ] ||
+            fail "Only minor releases have candidates; release $base directly."
           # Releases come from master; release-X.Y branches ship patches of an
           # older line, compared with the latest tag of that line.
           line="${base%.*}"
