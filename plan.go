@@ -1059,28 +1059,41 @@ func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
 
 // holdsFunc reports whether value is a function the dethunk pass calls, or
 // a map or list that holds one at any depth. It walks with a stack of its
-// own, so that a deeply nested value cannot exhaust the goroutine's.
+// own, so that a deeply nested value cannot exhaust the goroutine's, and
+// keeps on it only the maps and lists still to look into, not their other
+// values.
 func holdsFunc(value interface{}) bool {
-	switch value.(type) {
-	case func() interface{}:
-		return true
-	case map[string]interface{}, []interface{}:
-	default:
+	var stack []interface{}
+	// visit reports whether v is a function, and stacks it when it is a
+	// map or list.
+	visit := func(v interface{}) bool {
+		switch v.(type) {
+		case func() interface{}:
+			return true
+		case map[string]interface{}, []interface{}:
+			stack = append(stack, v)
+		}
 		return false
 	}
-	stack := []interface{}{value}
+	if visit(value) {
+		return true
+	}
 	for len(stack) > 0 {
 		v := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		switch v := v.(type) {
-		case func() interface{}:
-			return true
 		case map[string]interface{}:
 			for _, e := range v {
-				stack = append(stack, e)
+				if visit(e) {
+					return true
+				}
 			}
 		case []interface{}:
-			stack = append(stack, v...)
+			for _, e := range v {
+				if visit(e) {
+					return true
+				}
+			}
 		}
 	}
 	return false
