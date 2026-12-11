@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -41,8 +42,8 @@ func benchDefaultResolve(b *testing.B, source interface{}, field string) {
 	params := graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: field}}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := graphql.DefaultResolveFn(params); err != nil {
-			b.Fatal(err)
+		if value, err := graphql.DefaultResolveFn(params); err != nil || value != "x" {
+			b.Fatal(value, err)
 		}
 	}
 }
@@ -82,6 +83,10 @@ func BenchmarkDefaultResolveFn_List1K(b *testing.B) {
 		b.Fatal(err)
 	}
 	request := `{ items { id name email city score active created_at } }`
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+	if got := fmt.Sprint(result.Data); !strings.Contains(got, "map[active:true city:c created_at:t email:e id:999 name:n score:1]") {
+		b.Fatalf("data %.200s", got)
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: request}); len(result.Errors) > 0 {

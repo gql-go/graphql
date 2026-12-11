@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -59,6 +60,24 @@ func TestDefaultResolveFn_CachedLookup(t *testing.T) {
 	// A value and a pointer of the type share the lookup.
 	if got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: *source, Info: graphql.ResolveInfo{FieldName: "name"}}); got != "by json name" {
 		t.Errorf("value: %v", got)
+	}
+}
+
+// Names beyond what the cache keeps for a type are still looked up, with
+// the same result.
+func TestDefaultResolveFn_CachedLookupLimit(t *testing.T) {
+	type small struct{ A, B string }
+	source := small{A: "a", B: "b"}
+	for i := range 200 {
+		got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: fmt.Sprint("missing", i)}})
+		if got != nil {
+			t.Fatalf("missing%d: %v", i, got)
+		}
+	}
+	for _, name := range []string{"a", "B", "b"} {
+		if got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: name}}); got != strings.ToLower(name) {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 

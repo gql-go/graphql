@@ -103,6 +103,11 @@ func directFieldIndex(t reflect.Type, name string) int {
 		}
 	}
 	i := findDirectField(t, name)
+	if old != nil && len(*old) >= maxDirectFieldNames(t) {
+		// Names beyond what a schema asks for, such as those of a caller
+		// that passes its own, are looked up without being kept.
+		return i
+	}
 	m := make(map[string]int, 1)
 	if old != nil {
 		m = make(map[string]int, len(*old)+1)
@@ -113,6 +118,13 @@ func directFieldIndex(t reflect.Type, name string) int {
 	m[name] = i
 	d.indexes.Store(&m)
 	return i
+}
+
+// maxDirectFieldNames is how many names directFieldIndex keeps for the
+// struct type t: room for each field under several names and for the names
+// of a schema type that the struct does not have.
+func maxDirectFieldNames(t reflect.Type) int {
+	return 4*t.NumField() + 64
 }
 
 func findDirectField(t reflect.Type, name string) int {
