@@ -293,7 +293,7 @@ Divergences from the specification:
 ### 5. Performance
 
 - Document cache in `Do`: parse and validate a repeated operation once,
-  building on `PlanCache`. ([#33](https://github.com/gql-go/graphql/issues/33))
+  building on `PlanCache`. In the next release. ([#33](https://github.com/gql-go/graphql/issues/33))
 - Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
 - Opt-in parallel execution of sibling fields. ([#35](https://github.com/gql-go/graphql/issues/35))
 - Fewer allocations and less reflection in the default resolver and in list

@@ -36,6 +36,14 @@ type Params struct {
 	// the schema's SchemaConfig.ErrorPresenter.
 	ErrorPresenter ErrorPresenter
 
+	// PlanCache, when set, keeps the validated document and plan of the
+	// request, so that a later call with the same request and schema skips
+	// parsing, validation and planning. The extensions' parse and validation
+	// hooks still run, with the result the cache keeps. A cache may be
+	// shared by calls, schemas and ExecutePlan, and is safe for concurrent
+	// use.
+	PlanCache *PlanCache
+
 	// ParseOptions are passed to the parser for RequestString, for example
 	// to limit its tokens and nesting depth. The zero value has no token
 	// limit and the default depth limit, parser.DefaultMaxDepth.
@@ -53,7 +61,8 @@ func Do(p Params) *Result {
 
 // do is Do without presenting the errors.
 func do(p Params) *Result {
-
+	// Init hooks may change p, but the request is the one Do was given.
+	request := p.RequestString
 	source := source.NewSource(&source.Source{
 		Body: []byte(p.RequestString),
 		Name: "GraphQL request",
@@ -65,6 +74,10 @@ func do(p Params) *Result {
 		return &Result{
 			Errors: extErrs,
 		}
+	}
+	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
+		p.RequestString = request
+		return doCached(p, p.PlanCache)
 	}
 
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)

@@ -6,7 +6,9 @@ import (
 	"strconv"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
 )
 
 // normalizeDocument walks the given operation in `doc`, replacing
@@ -81,6 +83,11 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 		synthArgs: map[string]interface{}{},
 		newVarDefs: nil,
 	}
+
+	// Synthetic names skip every variable name the document declares or
+	// uses: one would otherwise define a reference that validation must
+	// reject as undefined.
+	ctx.taken = variableNames(doc)
 
 	newOp := cloneOperation(op)
 	ctx.normalizeSelectionSet(newOp.SelectionSet, rootType)
@@ -430,12 +437,18 @@ type normCtx struct {
 	counter    int
 	synthArgs  map[string]interface{}
 	newVarDefs []*ast.VariableDefinition
+	// taken holds the variable names the operation declares.
+	taken map[string]bool
 }
 
 func (c *normCtx) nextName() string {
-	n := fmt.Sprintf("__pcv%d", c.counter)
-	c.counter++
-	return n
+	for {
+		n := fmt.Sprintf("__pcv%d", c.counter)
+		c.counter++
+		if !c.taken[n] {
+			return n
+		}
+	}
 }
 
 // normalizeSelectionSet walks selections under the given parent type.
@@ -535,16 +548,12 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 		// and ArgumentState would read it as set.
 		return value, false
 	}
-	// Coerce literal once at extract time. We pass nil variableValues
-	// because we already know the value tree contains no variables.
-	var coerced interface{}
-	err := catchPanic(func() { coerced = valueFromAST(value, expected, nil) })
-	if err != nil || coerced == nil {
-		// valueFromAST returns nil for literals it can't coerce
-		// (typically a type mismatch the validator should have caught
-		// earlier). Don't extract; let the executor surface the
-		// downstream error against the original literal. A panic in a
-		// custom scalar is left for validation to report the same way.
+	// The executor coerces the extracted value as a variable, so it is
+	// stored as a client would send it. A literal that has no such value,
+	// or that does not fit its type, which validation reports against the
+	// original literal, is left in place.
+	coerced, ok := variableValue(value, expected)
+	if !ok {
 		return value, false
 	}
 	name := c.nextName()
@@ -554,6 +563,96 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 		Type:     typeASTFromGoType(expected),
 	}))
 	return ast.NewVariable(&ast.Variable{Name: ast.NewName(&ast.Name{Value: name})}), true
+}
+
+// variableNames returns the names of the variables doc declares or uses.
+func variableNames(doc *ast.Document) map[string]bool {
+	names := map[string]bool{}
+	visitor.Visit(doc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Variable: {
+				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+					if v, ok := p.Node.(*ast.Variable); ok && v.Name != nil {
+						names[v.Name.Value] = true
+					}
+					return visitor.ActionNoChange, nil
+				},
+			},
+		},
+	}, nil)
+	return names
+}
+
+// variableValue returns the value a client would send as a variable for the
+// literal value of type t, and whether there is one: for a built-in scalar,
+// the coerced value, which coercing as a variable keeps; for an enum, the
+// name of its value; and lists and input objects of those. A custom scalar
+// has none, since its ParseValue need not accept what its ParseLiteral
+// returns.
+func variableValue(value ast.Value, t Input) (interface{}, bool) {
+	switch t := t.(type) {
+	case *NonNull:
+		return variableValue(value, t.OfType.(Input))
+	case *List:
+		list, ok := value.(*ast.ListValue)
+		if !ok {
+			// A single value stands for a list of one.
+			item, ok := variableValue(value, t.OfType.(Input))
+			return []interface{}{item}, ok
+		}
+		items := make([]interface{}, 0, len(list.Values))
+		for _, item := range list.Values {
+			v, ok := variableValue(item, t.OfType.(Input))
+			if !ok {
+				return nil, false
+			}
+			items = append(items, v)
+		}
+		return items, true
+	case *Scalar:
+		if t != String && t != Int && t != Float && t != Boolean && t != ID {
+			return nil, false
+		}
+		v := t.ParseLiteral(value)
+		return v, v != nil
+	case *Enum:
+		enumValue, ok := value.(*ast.EnumValue)
+		if !ok || t.ParseLiteral(value) == nil {
+			return nil, false
+		}
+		return enumValue.Value, true
+	case *InputObject:
+		object, ok := value.(*ast.ObjectValue)
+		if !ok {
+			return nil, false
+		}
+		fields := t.Fields()
+		out := make(map[string]interface{}, len(object.Fields))
+		for _, field := range object.Fields {
+			def, ok := fields[field.Name.Value]
+			if _, dup := out[field.Name.Value]; !ok || dup {
+				// Validation reports an unknown or repeated field against
+				// the literal, which extraction would hide.
+				return nil, false
+			}
+			v, ok := variableValue(field.Value, def.Type)
+			if !ok {
+				return nil, false
+			}
+			out[field.Name.Value] = v
+		}
+		for name, def := range fields {
+			if _, required := def.Type.(*NonNull); required && def.DefaultValue == nil {
+				if _, given := out[name]; !given {
+					// Validation reports the missing field against the
+					// literal.
+					return nil, false
+				}
+			}
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // typeASTFromGoType maps a runtime Type to its AST form so we can

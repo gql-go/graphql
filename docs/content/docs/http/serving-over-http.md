@@ -128,7 +128,8 @@ The handler is the place to add work around execution:
   with `Params.ParseOptions`, as in
   [Parser limits]({{< relref "../execution/do-and-execute#parser-limits" >}}).
 - **Caching** the parsed and validated document of repeated queries, with
-  [`PlanCache`]({{< relref "../query-plans" >}}).
+  a [`PlanCache`]({{< relref "../query-plans" >}}), which `graphql.Do` takes
+  in `Params.PlanCache`.
 - **Validation rules of your own**, such as a depth limit, by running the
   parse, validate and execute steps yourself, as in
   [Adding rules]({{< relref "../validation#adding-rules" >}}).

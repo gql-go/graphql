@@ -513,7 +513,9 @@ func buildPossibleTypeMap(gq *Schema) map[string]possibleTypeEntry {
 
 // AddExtensions can be used to add additional extensions to the schema
 func (gq *Schema) AddExtensions(e ...Extension) {
-	gq.extensions = append(gq.extensions, e...)
+	// Always a new array: copies of a schema share the old one, and an
+	// append into its spare capacity would replace their extensions.
+	gq.extensions = append(gq.extensions[:len(gq.extensions):len(gq.extensions)], e...)
 }
 
 // map-reduce
