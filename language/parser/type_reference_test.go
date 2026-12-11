@@ -7,6 +7,7 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/printer"
 )
 
 func TestParseRejectsMalformedTypeReferences(t *testing.T) {
@@ -42,12 +43,27 @@ func TestParseRejectsMalformedTypeReferences(t *testing.T) {
 }
 
 func TestParseAcceptsTypeReferences(t *testing.T) {
-	for _, doc := range []string{
-		"query ($v: Int, $w: Int!, $x: [Int], $y: [Int!]!, $z: [[Int]!]) { a }",
-		"type T { f(a: [[Int!]]!): [T] }",
+	for _, test := range []struct {
+		doc   string
+		types []string
+	}{
+		{
+			"query ($v: Int, $w: Int!, $x: [Int], $y: [Int!]!, $z: [[Int]!]) { a }",
+			[]string{"$v: Int,", "$w: Int!,", "$x: [Int],", "$y: [Int!]!,", "$z: [[Int]!])"},
+		},
+		{"type T { f(a: [[Int!]]!): [T] }", []string{"f(a: [[Int!]]!): [T]\n"}},
 	} {
-		if _, err := parser.Parse(parser.ParseParams{Source: doc}); err != nil {
-			t.Errorf("%q: %v", doc, err)
+		doc, err := parser.Parse(parser.ParseParams{Source: test.doc})
+		if err != nil || doc == nil {
+			t.Errorf("%q: document %v, error %v", test.doc, doc, err)
+			continue
+		}
+		// Printing the document shows the types as they were parsed.
+		printed, _ := printer.Print(doc).(string)
+		for _, want := range test.types {
+			if !strings.Contains(printed, want) {
+				t.Errorf("%q: printed %q, want it to contain %q", test.doc, printed, want)
+			}
 		}
 	}
 }

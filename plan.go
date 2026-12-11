@@ -203,14 +203,21 @@ func checkPlanDepth(depth int, node ast.Node) {
 func (p *Plan) planRoot(vars map[string]interface{}) (root *selectionPlan, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			tooDeep, ok := r.(errPlanTooDeep)
-			if !ok {
-				panic(r)
-			}
+			tooDeep := planTooDeep(r)
 			err = NewLocatedError(tooDeep.Error(), []ast.Node{tooDeep.node})
 		}
 	}()
 	return p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars), nil
+}
+
+// planTooDeep returns r, recovered from planning, as the depth error, and
+// panics again with any other value.
+func planTooDeep(r interface{}) errPlanTooDeep {
+	tooDeep, ok := r.(errPlanTooDeep)
+	if !ok {
+		panic(r)
+	}
+	return tooDeep
 }
 
 // maxPlanVariants bounds the variants a plan keeps. Requests with other
@@ -398,10 +405,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[
 	defer func() {
 		// Too deep is a field error here, located at the field.
 		if r := recover(); r != nil {
-			if tooDeep, ok := r.(errPlanTooDeep); ok {
-				panic(errors.New(tooDeep.Error()))
-			}
-			panic(r)
+			panic(errors.New(planTooDeep(r).Error()))
 		}
 	}()
 	if fp.abstractAlternatives == nil {
