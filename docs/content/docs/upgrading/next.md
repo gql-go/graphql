@@ -51,7 +51,8 @@ lookup through the address of another copy missed, and a query rejected
 before `AppendType` stayed rejected. A plan runs with the extensions its
 schema had when it was planned: an `AddExtensions` on the caller's schema
 afterwards no longer reaches a plan already made, cached or kept by the
-caller. With `Normalize`, an enum literal becomes
+caller. `Get` returns its own copy of cached errors, so changing them no
+longer changes what later calls get. With `Normalize`, an enum literal becomes
 a synthetic variable holding the name of its value, as a client would send
 it, instead of its internal value, which `ExecutePlan` coerced again as a
 variable and rejected; literals of custom scalars, or of lists and input

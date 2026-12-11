@@ -186,7 +186,8 @@ func NewPlanCache(opts PlanCacheOptions) *PlanCache {
 //
 // On a hit with normalize=true, the synthetic arguments extracted at
 // THIS call's parse+normalize step are returned in PlanResult.SynthArgs;
-// the cached *Plan itself is shared across all calls.
+// the cached *Plan itself is shared across all calls. PlanResult.Errors is
+// the caller's own copy: changing it does not change the cache.
 func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult {
 	pr := c.get(schema, query, operationName)
 	// The cache keeps the errors; the caller gets its own copy.
