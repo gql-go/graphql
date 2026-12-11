@@ -29,7 +29,7 @@ line targets its `release-X.Y` branch). Start with
 
 ## What to check
 
-Check the items of the "Code Review Rules" section of `AGENTS.md`, most severe
+Check the items of the "Code review rules" section of `AGENTS.md`, most severe
 first, each only when its trigger is in the diff. To check inherited tests,
 look for `-` lines inside existing tests in
 `git diff <base>...HEAD -- '*_test.go'`.
