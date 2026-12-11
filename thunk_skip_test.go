@@ -46,3 +46,28 @@ func TestExecute_ThunksAtAnyDepth(t *testing.T) {
 		}
 	}
 }
+
+// A scalar whose values hold functions has them called, as before, whether
+// or not a resolver of the operation returned one.
+func TestExecute_ScalarWithFuncs(t *testing.T) {
+	anything := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Anything",
+		Serialize: func(v interface{}) interface{} { return v },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"j": {Type: anything, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return map[string]interface{}{"a": func() interface{} { return 1 }}, nil
+		}},
+		"list": {Type: anything, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return []interface{}{func() interface{} { return 2 }}, nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ j list }`})
+	got, _ := json.Marshal(result)
+	if want := `{"data":{"j":{"a":1},"list":[2]}}`; string(got) != want {
+		t.Errorf("got %s", got)
+	}
+}

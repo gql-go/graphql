@@ -1026,10 +1026,10 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		return completePlannedListValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Scalar); ok {
-		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
+		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Enum); ok {
-		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
+		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Union); ok {
 		return completePlannedAbstractValue(eCtx, rt, fp, info, path, result)
@@ -1045,6 +1045,17 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		panic(gqlerrors.FormatError(err))
 	}
 	return nil
+}
+
+// noteFuncs returns the value of a leaf, and sets thunks when the value can
+// hold functions for the dethunk pass to call, as a scalar that serializes
+// maps and lists of its own may return.
+func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
+	switch value.(type) {
+	case func() interface{}, map[string]interface{}, []interface{}:
+		eCtx.thunks = true
+	}
+	return value
 }
 
 // plannedThunk returns the function that completes result, a function a
