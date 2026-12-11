@@ -377,6 +377,13 @@ func TestDo_PlanCacheErrorsCopied(t *testing.T) {
 		}
 		wg.Wait()
 	}
+	// Without a presenter, changing the locations of a result leaves the
+	// next one as it was.
+	first := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ unknown }`, PlanCache: cache})
+	first.Errors[0].Locations[0].Line = 999
+	if next := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ unknown }`, PlanCache: cache}); next.Errors[0].Locations[0].Line != 1 {
+		t.Errorf("locations %v", next.Errors[0].Locations)
+	}
 }
 
 // executions counts the executions an extension sees.
@@ -463,6 +470,7 @@ func TestDo_PlanCacheNormalizeEnums(t *testing.T) {
 		`{ one(c: "BLUE") }`,
 		`{ filter(f: 1) }`,
 		`{ filter(f: {nope: 1}) }`,
+		`{ filter(f: {name: "a", name: "b"}) }`,
 	} {
 		want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request}))
 		for round := range 2 {
@@ -511,5 +519,42 @@ func TestPlanCache_NormalizeSingleValueList(t *testing.T) {
 		if !reflect.DeepEqual(value, []interface{}{1}) {
 			t.Errorf("value %#v", value)
 		}
+	}
+}
+
+// With Normalize, a request that declares a variable named like a synthetic
+// one, or that differs from a cached one only in layout, gives the result it
+// gives without a cache.
+func TestDo_PlanCacheNormalizeNamesAndLayout(t *testing.T) {
+	schema := doCacheSchema(t)
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, request := range []graphql.Params{
+		{RequestString: `query Q($__pcv0: String) { a: echo(text: $__pcv0) b: echo(text: "b") }`, VariableValues: map[string]interface{}{"__pcv0": "a"}},
+		{RequestString: `{ unknown }`},
+		{RequestString: "{\n\n  unknown }"},
+	} {
+		request.Schema = schema
+		want := resultJSON(t, graphql.Do(request))
+		request.PlanCache = cache
+		if got := resultJSON(t, graphql.Do(request)); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", request.RequestString, got, want)
+		}
+	}
+}
+
+// A plan keeps the extensions its schema had when it was planned, which its
+// cache entry records, whatever AddExtensions does to that schema later.
+func TestPlanCache_PlanKeepsExtensions(t *testing.T) {
+	schema := doCacheSchema(t)
+	copied := schema
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	request := `{ echo(text: "a") }`
+	cache.Get(&schema, request, "")
+	ext := &executions{}
+	schema.AddExtensions(ext)
+	pr := cache.Get(&copied, request, "")
+	graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: copied})
+	if ext.count != 0 {
+		t.Errorf("an extension added later ran %d times", ext.count)
 	}
 }

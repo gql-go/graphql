@@ -81,6 +81,14 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 		newVarDefs: nil,
 	}
 
+	// Synthetic names skip the names the operation declares.
+	ctx.taken = map[string]bool{}
+	for _, def := range op.VariableDefinitions {
+		if def.Variable != nil && def.Variable.Name != nil {
+			ctx.taken[def.Variable.Name.Value] = true
+		}
+	}
+
 	newOp := cloneOperation(op)
 	ctx.normalizeSelectionSet(newOp.SelectionSet, rootType)
 
@@ -422,12 +430,18 @@ type normCtx struct {
 	counter    int
 	synthArgs  map[string]interface{}
 	newVarDefs []*ast.VariableDefinition
+	// taken holds the variable names the operation declares.
+	taken map[string]bool
 }
 
 func (c *normCtx) nextName() string {
-	n := fmt.Sprintf("__pcv%d", c.counter)
-	c.counter++
-	return n
+	for {
+		n := fmt.Sprintf("__pcv%d", c.counter)
+		c.counter++
+		if !c.taken[n] {
+			return n
+		}
+	}
 }
 
 // normalizeSelectionSet walks selections under the given parent type.
@@ -591,7 +605,9 @@ func variableValue(value ast.Value, t Input) (interface{}, bool) {
 		out := make(map[string]interface{}, len(object.Fields))
 		for _, field := range object.Fields {
 			def, ok := fields[field.Name.Value]
-			if !ok {
+			if _, dup := out[field.Name.Value]; !ok || dup {
+				// Validation reports an unknown or repeated field against
+				// the literal, which extraction would hide.
 				return nil, false
 			}
 			v, ok := variableValue(field.Value, def.Type)

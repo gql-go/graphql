@@ -3,6 +3,7 @@ package graphql
 import (
 	"container/list"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -77,6 +78,28 @@ type PlanResult struct {
 	// parseFailed tells that Errors come from parsing, which Get caches
 	// and Do does again, so that its parse hooks receive the error.
 	parseFailed bool
+	// errorsFor is, with Normalize, the hash of the query whose validation
+	// produced Errors: queries that share an entry may differ in layout,
+	// and the errors carry the locations of that one.
+	errorsFor uint64
+}
+
+// validationFailed reports whether pr holds validation errors.
+func (pr PlanResult) validationFailed() bool {
+	return pr.Plan == nil && !pr.planFailed && !pr.parseFailed
+}
+
+// reusableFor reports whether a cached pr answers query: validation errors
+// recorded for another query text carry that query's locations.
+func (pr PlanResult) reusableFor(query string) bool {
+	return !pr.validationFailed() || pr.errorsFor == queryHash(query)
+}
+
+// queryHash returns the hash that errorsFor records for query.
+func queryHash(query string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(query))
+	return h.Sum64()
 }
 
 // internal cache entry layout. Stored as the value of a list.Element;
@@ -150,7 +173,10 @@ func NewPlanCache(opts PlanCacheOptions) *PlanCache {
 //     collapse to one entry.
 //  3. Validate the (normalized) document against the schema.
 //     Validation errors → PlanResult{Errors}, cached so
-//     repeat-bad-queries don't hammer the validator.
+//     repeat-bad-queries don't hammer the validator. With Normalize
+//     they are reused for the same query text only, since queries
+//     that share an entry may differ in layout and the errors carry
+//     locations.
 //  4. Plan the operation. Plan errors → cached as PlanResult{Errors}.
 //
 // On a hit with normalize=true, the synthetic arguments extracted at
@@ -192,7 +218,7 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	if normErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
-	if pr, ok := c.lookup(schema, cacheKey); ok {
+	if pr, ok := c.lookup(schema, cacheKey); ok && pr.reusableFor(query) {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
 		// — those are per-call, derived freshly from the literals
@@ -201,11 +227,13 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 		return pr
 	}
 	if vr := ValidateDocument(schema, normDoc, nil); !vr.IsValid {
-		pr := PlanResult{Errors: vr.Errors}
+		// Kept for this query text only, since the errors carry its
+		// locations; repeating it, a costly query included, is a hit.
+		pr := PlanResult{Errors: vr.Errors, errorsFor: queryHash(query)}
 		c.store(schema, cacheKey, pr)
 		return pr
 	}
-	plan, err := PlanQuery(schema, normDoc, operationName)
+	plan, err := planSnapshot(schema, normDoc, operationName)
 	if err != nil {
 		pr := PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true}
 		c.store(schema, cacheKey, pr)
@@ -332,6 +360,8 @@ func doCached(p Params, c *PlanCache) *Result {
 			if normErr == nil {
 				doc, synthArgs, key = normDoc, args, normKey
 				pr, hit = c.lookup(&p.Schema, key)
+				// Another layout of the query is validated again.
+				hit = hit && pr.reusableFor(p.RequestString)
 			}
 		}
 	} else {
@@ -355,6 +385,9 @@ func doCached(p Params, c *PlanCache) *Result {
 	}
 	if !hit {
 		pr = validateAndPlan(&p.Schema, doc, p.OperationName)
+		if c.opts.Normalize && pr.validationFailed() {
+			pr.errorsFor = queryHash(p.RequestString)
+		}
 		if key != "" {
 			c.store(&p.Schema, key, pr)
 		}
@@ -363,7 +396,7 @@ func doCached(p Params, c *PlanCache) *Result {
 	// copy, which the error presenter, for one, changes.
 	var validationErrs []gqlerrors.FormattedError
 	if !pr.planFailed {
-		validationErrs = slices.Clone(pr.Errors)
+		validationErrs = copyErrors(pr.Errors)
 	}
 	extErrs = validationFinishFn(validationErrs)
 	if len(validationErrs) != 0 {
@@ -373,7 +406,7 @@ func doCached(p Params, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 	if pr.planFailed {
-		return &Result{Errors: slices.Clone(pr.Errors)}
+		return &Result{Errors: copyErrors(pr.Errors)}
 	}
 
 	args := p.VariableValues
@@ -396,6 +429,31 @@ func doCached(p Params, c *PlanCache) *Result {
 	})
 }
 
+// copyErrors returns a copy of errs whose slices and maps can be changed
+// without changing errs.
+func copyErrors(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
+	if errs == nil {
+		return nil
+	}
+	out := make([]gqlerrors.FormattedError, len(errs))
+	for i, err := range errs {
+		err.Locations = slices.Clone(err.Locations)
+		err.Path = slices.Clone(err.Path)
+		err.Extensions = maps.Clone(err.Extensions)
+		out[i] = err
+	}
+	return out
+}
+
+// planSnapshot plans doc against a copy of schema, so that the plan runs
+// with the extensions the schema has now, which its cache key records,
+// whatever AddExtensions does later to the caller's schema. schema is not
+// nil: validation, which comes first, rejects a nil schema.
+func planSnapshot(schema *Schema, doc *ast.Document, operationName string) (*Plan, error) {
+	snapshot := *schema
+	return PlanQuery(&snapshot, doc, operationName)
+}
+
 // parseRequest parses a request string, as Do and the cache name it.
 func parseRequest(query string) (*ast.Document, error) {
 	src := source.NewSource(&source.Source{Body: []byte(query), Name: "GraphQL request"})
@@ -407,7 +465,7 @@ func validateAndPlan(schema *Schema, doc *ast.Document, operationName string) Pl
 	if vr := ValidateDocument(schema, doc, nil); !vr.IsValid {
 		return PlanResult{Errors: vr.Errors}
 	}
-	plan, err := PlanQuery(schema, doc, operationName)
+	plan, err := planSnapshot(schema, doc, operationName)
 	if err != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true}
 	}
