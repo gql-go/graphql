@@ -61,7 +61,8 @@ func Do(p Params) *Result {
 
 // do is Do without presenting the errors.
 func do(p Params) *Result {
-
+	// Init hooks may change p, but the request is the one Do was given.
+	request := p.RequestString
 	source := source.NewSource(&source.Source{
 		Body: []byte(p.RequestString),
 		Name: "GraphQL request",
@@ -74,7 +75,8 @@ func do(p Params) *Result {
 			Errors: extErrs,
 		}
 	}
-	if p.PlanCache != nil && p.PlanCache.shouldCache(len(p.RequestString)) {
+	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
+		p.RequestString = request
 		return doCached(p, p.PlanCache)
 	}
 

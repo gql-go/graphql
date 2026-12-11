@@ -624,11 +624,16 @@ func TestDo_PlanCacheNormalizeRequiredField(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
-	for _, request := range []string{`{ f(in: {}) }`, `{ f(in: {x: 1}) }`, `{ f(in: {x: 1, z: 2}) }`} {
+	for _, request := range []string{`{ f(in: {}) }`, `{ f(in: {x: 1}) }`, `{ f(in: {x: 1, z: 2}) }`, `{ f(in: {x: 3, z: 4}) }`} {
 		want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request}))
 		if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache})); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", request, got, want)
 		}
+	}
+	// The three complete literals are extracted, so their requests share an
+	// entry.
+	if hits, _ := cache.HitsMisses(); hits != 2 {
+		t.Errorf("%d hits", hits)
 	}
 }
 
@@ -680,6 +685,30 @@ func TestDo_PlanCacheExtensionsOfCopies(t *testing.T) {
 		}
 		if got := strings.Join(runs, " "); got != "base first base second base first base second" {
 			t.Errorf("cache %v: %s", cache != nil, got)
+		}
+	}
+}
+
+// rewriter changes the request in its Init hook.
+type rewriter struct {
+	hookCounter
+}
+
+func (*rewriter) Init(ctx context.Context, p *graphql.Params) context.Context {
+	p.RequestString = `{ b: echo(text: "rewritten") }`
+	return ctx
+}
+
+// Do runs the request it was given, with or without a cache, even when an
+// Init hook changes Params.RequestString.
+func TestDo_PlanCacheInitRewrite(t *testing.T) {
+	schema := doCacheSchema(t, &rewriter{})
+	request := `{ a: echo(text: "given") }`
+	want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request}))
+	for _, normalize := range []bool{false, true} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache})); got != want {
+			t.Errorf("normalize %v:\n got %s\nwant %s", normalize, got, want)
 		}
 	}
 }

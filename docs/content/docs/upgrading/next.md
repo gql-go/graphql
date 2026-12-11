@@ -38,8 +38,9 @@ to the last copy replaced the one added to the others.
 
 **Who is affected:** code that calls `PlanCache.Get` with the addresses of
 different copies of one schema, that calls `Schema.AppendType` on a schema
-whose queries are cached, or that caches with `Normalize` queries with enum
-or custom scalar literals.
+whose queries are cached, that keeps a plan `Get` returned and calls
+`AddExtensions` on its schema before running it, or that caches with
+`Normalize` queries with enum or custom scalar literals.
 
 **What changed:** an entry is reused for copies of the schema it was planned
 against that have the same extensions, not only for the same
@@ -47,7 +48,10 @@ against that have the same extensions, not only for the same
 the schema is not reused, so the query is validated again against the new
 types ([#33](https://github.com/gql-go/graphql/issues/33)). Before, every
 lookup through the address of another copy missed, and a query rejected
-before `AppendType` stayed rejected. With `Normalize`, an enum literal becomes
+before `AppendType` stayed rejected. A plan runs with the extensions its
+schema had when it was planned: an `AddExtensions` on the caller's schema
+afterwards no longer reaches a plan already made, cached or kept by the
+caller. With `Normalize`, an enum literal becomes
 a synthetic variable holding the name of its value, as a client would send
 it, instead of its internal value, which `ExecutePlan` coerced again as a
 variable and rejected; literals of custom scalars, or of lists and input
@@ -67,4 +71,5 @@ variable or a malformed input literal is now rejected; `HitsMisses` counts
 more hits for copies, one miss per cached query after `AppendType`, and one
 entry per distinct custom scalar literal.
 
-**How to adjust:** nothing, unless a metric depends on those counts.
+**How to adjust:** nothing, unless a metric depends on those counts. To run
+extensions added after a plan was made, call `Get` again for a new plan.
