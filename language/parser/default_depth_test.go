@@ -25,6 +25,20 @@ func TestParseDefaultMaxDepth(t *testing.T) {
 	}
 }
 
+func TestParseDefaultMaxDepthOfEachNesting(t *testing.T) {
+	const message = "Document contains more than 1000 levels of nesting. Parsing aborted."
+	for name, doc := range map[string]string{
+		"selection sets": strings.Repeat("{ a ", 1001) + strings.Repeat("}", 1001),
+		"object values":  "{ a(x: " + strings.Repeat("{a: ", 1000) + "1" + strings.Repeat("}", 1000) + ") }",
+		"list types":     "query ($v: " + strings.Repeat("[", 1001) + "Int" + strings.Repeat("]", 1001) + ") { a }",
+	} {
+		_, err := parser.Parse(parser.ParseParams{Source: doc})
+		if err == nil || !strings.Contains(err.Error(), message) {
+			t.Errorf("%s: expected the depth error, got %v", name, err)
+		}
+	}
+}
+
 func TestParseValueDefaultMaxDepth(t *testing.T) {
 	// A value on its own has no enclosing selection set, so it can nest 1000
 	// levels.
