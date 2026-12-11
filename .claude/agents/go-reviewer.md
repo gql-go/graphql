@@ -14,8 +14,10 @@ You have no Write or Edit tool, and you must not commit, push, tag, or run
 prompt. Never `cat` or `Read` it: judge directly against the rules you hold, and
 never from general Go knowledge where a rule there covers the point.
 
-The exception is a change **to** `AGENTS.md`: the copy you hold is the
-post-change text, so read the base with `git show <base>:AGENTS.md`.
+The exception is a change **to** `AGENTS.md`. The copy you hold comes from the
+session's working directory, which may be another checkout than the one under
+review: read the changed sections from the reviewed tree, and the base with
+`git show <base>:AGENTS.md`.
 
 ## Read the diff, then the code around it, by excerpt
 

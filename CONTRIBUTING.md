@@ -55,9 +55,9 @@ of this library, clone both side by side and run `go work init ./graphql
 5. Fill in the template, including the compatibility section.
 
 Before each push, review your change against the
-[review checklist](AGENTS.md#review-checklist), or have someone who did not
-write it do so. Gemini Code Assist reviews every pull request when it is
-opened; its comments are suggestions, and `/gemini review` asks for a fresh
+[review checklist](AGENTS.md#review-checklist); when an AI agent wrote it,
+have a separate agent session do the review. Gemini Code Assist reviews every
+non-draft pull request when it is opened; its comments are suggestions, and `/gemini review` asks for a fresh
 one. A maintainer reviews and approves before merging. Reply to each comment
 with a change or a reason.
 

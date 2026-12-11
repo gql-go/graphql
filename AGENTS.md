@@ -252,14 +252,14 @@ how to use the library and link there instead of repeating signatures.
 - Exception: a pull request that brings over commits from
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
-- Before each push to a pull request, the change gets an independent review
-  against the [review checklist](#review-checklist), by a session or subagent
-  that did not write it, or by a person. With Claude Code, the `go-reviewer`
-  agent in `.claude/agents/` does it; with another agent, run the checklist in
-  a separate session. Fix or answer each finding before pushing, and state the
+- Before each push to a pull request, review the change against the
+  [review checklist](#review-checklist). A change an AI agent wrote is
+  reviewed by a session or subagent that did not write it: with Claude Code,
+  the `go-reviewer` agent in `.claude/agents/`; with another agent, a
+  separate session. Fix or answer each finding before pushing, and state the
   result in the pull request description.
 - [Gemini Code Assist](https://github.com/apps/gemini-code-assist) reviews
-  each pull request when it is opened, following `.gemini/styleguide.md`. Ask
+  each non-draft pull request when it is opened, following `.gemini/styleguide.md`. Ask
   it for a fresh review with a `/gemini review` comment. Its review is
   advisory: it is not a required check and does not replace a maintainer's
   approval.
@@ -300,7 +300,7 @@ fix; a suspicion with no such scenario is reported as unverified.
    to a comparable struct that makes it non-comparable (a slice, map or func
    field); anything in rule 3's list of usage patterns touched without a test
    that pins it. Run `.github/scripts/apidiff.sh` against the base branch
-   rather than judging by hand.
+   and report its output rather than judging by hand.
 3. **Fix or opt-in.** A behaviour change that working code can observe is a fix
    by rule 1's definition, a security fix, or opt-in behind new configuration
    with the default unchanged. A default changed for valid behaviour without a
@@ -314,7 +314,8 @@ fix; a suspicion with no such scenario is reported as unverified.
    needs neither.
 5. **Inherited tests.** No existing case or assertion changed or removed,
    except under the specification exception in rule 1, with the test, the
-   specification change and the `graphql-js` reference named. New cases in an
+   specification change and the `graphql-js` reference named in the pull
+   request. New cases in an
    inherited table keep every existing case as it is.
 6. **Specification compliance** (rule 2). New or changed behaviour that differs
    from the specification or from `graphql-js` without saying so.
