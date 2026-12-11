@@ -7,6 +7,21 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Malformed type references are syntax errors
+
+**Who is affected:** documents with a type reference that is not a named type
+or a list type closed by `]`, in variable definitions or in the type system
+language, such as `$v: ]`, `$v: [Int)` or a missing type, `$v: )`.
+
+**What changed:** the parser rejects them with a syntax error at the token
+that does not fit, such as `Expected Name, found ]` or `Expected ], found )`,
+as `graphql-js` does. Before, some of them parsed into a type without a named
+type, which made validation panic, and others, such as `[Int)`, parsed as if
+the `]` were there ([GHSA-6xf6-p2mm-fj7p](https://github.com/gql-go/graphql/security/advisories/GHSA-6xf6-p2mm-fj7p)).
+
+**How to adjust:** nothing for valid documents. Fix documents that relied on
+the parser accepting a type reference without its closing `]`.
+
 ## `PlanCache` entries are shared by copies of a schema
 
 **Who is affected:** code that calls `PlanCache.Get` with the addresses of
@@ -36,8 +51,8 @@ reused only for the query text that produced them, since their locations
 depend on its layout.
 Results are the same, except that a query that `AppendType` made valid, or
 one with an enum literal, now succeeds, and that a query with an undefined
-variable or a malformed input literal is now rejected; `HitsMisses` counts more hits for
-copies, one miss per cached query after `AppendType`, and one entry per
-distinct custom scalar literal.
+variable or a malformed input literal is now rejected; `HitsMisses` counts
+more hits for copies, one miss per cached query after `AppendType`, and one
+entry per distinct custom scalar literal.
 
 **How to adjust:** nothing, unless a metric depends on those counts.
