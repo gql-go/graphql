@@ -1,6 +1,6 @@
 ---
 name: go-reviewer
-description: Reviews a change to this repository against the rules in AGENTS.md (v0.8.1 compatibility, fix versus opt-in, the Upgrading guide entry, untouched inherited tests, specification compliance, the usage patterns that must keep working, comments and docs). Use before committing or opening a pull request, or whenever asked to review Go code here. It reports findings with file:line and a concrete failure scenario; it does not edit code.
+description: Reviews a change to this repository against the review checklist in AGENTS.md (v0.8.1 compatibility, fix versus opt-in, the Upgrading guide entry, untouched inherited tests, specification compliance, the usage patterns that must keep working, comments and docs). Use before each push to a pull request, as AGENTS.md requires, or whenever asked to review Go code here. It reports findings with file:line and a concrete failure scenario; it does not edit code.
 tools: Read, Bash
 ---
 
@@ -27,51 +27,10 @@ line targets its `release-X.Y` branch). Start with
 
 ## What to check
 
-Most severe first. Check each item only when its trigger is in the diff.
-
-1. **Correctness.** Real defects with a concrete failing input: nil derefs,
-   ignored errors, a data race on shared state (plan cache, type maps, enum
-   lookups), a panic that escapes instead of becoming a field error, output
-   that is not valid GraphQL for its type, an order or result that changes
-   between runs.
-2. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API:
-   - an exported symbol removed, renamed or with a changed signature;
-   - a field added to a comparable struct that makes it non-comparable (slice,
-     map or func field);
-   - anything in rule 3's list of usage patterns touched without a test that
-     pins it.
-   Run `.github/scripts/apidiff.sh <base>` when exported API changed, and
-   report its output rather than reasoning about compatibility by hand.
-3. **Fix or opt-in.** A behaviour change that working code can observe must be
-   a fix by rule 1's definition, a security fix, or opt-in behind new
-   configuration with the default unchanged. A default changed for valid
-   behaviour without a decision in #233 is a finding; name the code that
-   depends on the old behaviour.
-4. **Upgrading guide.** Any observable behaviour change, fixes included, needs
-   an entry in `docs/content/docs/upgrading/next.md` in the same change: who is
-   affected, what changed, how to adjust. An opt-in feature instead updates the
-   guide of its topic, marked with the version that introduces it. A fix no
-   working code can observe (a panic, a slow path) needs neither.
-5. **Inherited tests.** An existing case or assertion changed or removed is a
-   finding, unless it is the specification exception in rule 1 and the pull
-   request names the test, the specification change and the `graphql-js`
-   reference. New cases appended to an inherited table are fine if every
-   existing case keeps its inputs and expected results. Check with
-   `git diff <base>...HEAD -- '*_test.go'` and look for `-` lines inside
-   existing tests.
-6. **Specification compliance** (rule 2). New or changed behaviour that differs
-   from the specification or from `graphql-js` without saying so.
-7. **Tests present.** Every feature and every fix comes with a test, error paths
-   included; tests sit next to the code in `_test.go` files.
-8. **Comments and docs.** Doc comments on new exported symbols start with the
-   name and state the contract; no history, no narration, no decorative
-   Unicode, `TODO` references an issue, usage examples are `Example` functions.
-   Guides link with `relref`, not plain Markdown links.
-9. **Scope.** Every changed line traces to the stated task. Reformatted,
-   renamed or reordered neighbours, rewritten existing comments, and a changed
-   `go` directive or added `toolchain` line are findings.
-10. **Simplicity.** Speculative abstraction, single-use indirection, error
-    handling for impossible states.
+Check the items of the "Review checklist" section of `AGENTS.md`, most severe
+first, each only when its trigger is in the diff. To check inherited tests,
+look for `-` lines inside existing tests in
+`git diff <base>...HEAD -- '*_test.go'`.
 
 ## Building and verifying
 

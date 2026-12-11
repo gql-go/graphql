@@ -1,0 +1,13 @@
+# Gemini Code Assist reviews are advisory: a maintainer's approval decides the
+# merge. Review rules are in styleguide.md, which summarizes AGENTS.md.
+have_fun: false
+code_review:
+  disable: false
+  comment_severity_threshold: MEDIUM
+  max_review_comments: -1
+  pull_request_opened:
+    help: false
+    summary: false
+    code_review: true
+    include_drafts: false
+ignore_patterns: []

@@ -54,9 +54,12 @@ of this library, clone both side by side and run `go work init ./graphql
    requests are squash-merged, so the title becomes the commit message.
 5. Fill in the template, including the compatibility section.
 
-CodeRabbit reviews every pull request automatically; its comments are
-suggestions. A maintainer reviews and approves before merging. Reply to each
-comment with a change or a reason.
+Before each push, review your change against the
+[review checklist](AGENTS.md#review-checklist), or have someone who did not
+write it do so. Gemini Code Assist reviews every pull request when it is
+opened; its comments are suggestions, and `/gemini review` asks for a fresh
+one. A maintainer reviews and approves before merging. Reply to each comment
+with a change or a reason.
 
 ## Bringing a pull request from graphql-go
 
