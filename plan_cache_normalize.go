@@ -158,6 +158,11 @@ type fingerprintWriter struct {
 	h         interface{ Write([]byte) (int, error) }
 	fragments map[string]*ast.FragmentDefinition
 	visited   map[string]bool
+	// expanding counts the fragment bodies being written inside each
+	// other, which stop at maxOperationDepth so that a long chain of
+	// fragments cannot exhaust the stack. The key stays distinct, since
+	// every fragment definition is also written on its own.
+	expanding int
 }
 
 func (w *fingerprintWriter) writeString(s string) { _, _ = w.h.Write([]byte(s)) }
@@ -246,10 +251,12 @@ func (w *fingerprintWriter) writeFragmentBody(name string) {
 	if w.visited == nil {
 		w.visited = map[string]bool{}
 	}
-	if w.visited[name] {
+	if w.visited[name] || w.expanding >= maxOperationDepth {
 		return
 	}
 	w.visited[name] = true
+	w.expanding++
+	defer func() { w.expanding-- }()
 	frag, ok := w.fragments[name]
 	if !ok {
 		return

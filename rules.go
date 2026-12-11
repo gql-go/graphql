@@ -833,24 +833,47 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 
 	// This does a straight-forward DFS to find cycles.
 	// It does not terminate when a cycle was found but continues to explore
-	// the graph to find all possible cycles.
-	var detectCycleRecursive func(fragment *ast.FragmentDefinition)
-	detectCycleRecursive = func(fragment *ast.FragmentDefinition) {
+	// the graph to find all possible cycles. The DFS keeps its own stack
+	// instead of recursing, so that a long chain of fragments cannot exhaust
+	// the goroutine's stack.
+	type cycleFrame struct {
+		name    string
+		spreads []*ast.FragmentSpread
+		next    int
+	}
+	detectCycles := func(fragment *ast.FragmentDefinition) {
+		var stack []*cycleFrame
+		// enter marks fragment as visited and pushes a frame for its
+		// spreads, if it has any.
+		enter := func(fragment *ast.FragmentDefinition) bool {
+			fragmentName := ""
+			if fragment.Name != nil {
+				fragmentName = fragment.Name.Value
+			}
+			visitedFrags[fragmentName] = true
 
-		fragmentName := ""
-		if fragment.Name != nil {
-			fragmentName = fragment.Name.Value
+			spreadNodes := context.FragmentSpreads(fragment.SelectionSet)
+			if len(spreadNodes) == 0 {
+				return false
+			}
+			spreadPathIndexByName[fragmentName] = len(spreadPath)
+			stack = append(stack, &cycleFrame{name: fragmentName, spreads: spreadNodes})
+			return true
 		}
-		visitedFrags[fragmentName] = true
-
-		spreadNodes := context.FragmentSpreads(fragment.SelectionSet)
-		if len(spreadNodes) == 0 {
-			return
-		}
-
-		spreadPathIndexByName[fragmentName] = len(spreadPath)
-
-		for _, spreadNode := range spreadNodes {
+		enter(fragment)
+		for len(stack) > 0 {
+			frame := stack[len(stack)-1]
+			if frame.next == len(frame.spreads) {
+				delete(spreadPathIndexByName, frame.name)
+				stack = stack[:len(stack)-1]
+				if len(stack) > 0 {
+					// The spread that led to the finished fragment.
+					spreadPath = spreadPath[:len(spreadPath)-1]
+				}
+				continue
+			}
+			spreadNode := frame.spreads[frame.next]
+			frame.next++
 
 			spreadName := ""
 			if spreadNode.Name != nil {
@@ -861,8 +884,8 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 				spreadPath = append(spreadPath, spreadNode)
 				if visited, ok := visitedFrags[spreadName]; !ok || !visited {
 					spreadFragment := context.Fragment(spreadName)
-					if spreadFragment != nil {
-						detectCycleRecursive(spreadFragment)
+					if spreadFragment != nil && enter(spreadFragment) {
+						continue
 					}
 				}
 				spreadPath = spreadPath[:len(spreadPath)-1]
@@ -890,10 +913,7 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 					nodes,
 				)
 			}
-
 		}
-		delete(spreadPathIndexByName, fragmentName)
-
 	}
 
 	visitorOpts := &visitor.VisitorOptions{
@@ -911,7 +931,7 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 							nodeName = node.Name.Value
 						}
 						if _, ok := visitedFrags[nodeName]; !ok {
-							detectCycleRecursive(node)
+							detectCycles(node)
 						}
 					}
 					return visitor.ActionSkip, nil

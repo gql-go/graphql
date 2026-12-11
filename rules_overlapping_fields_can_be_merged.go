@@ -61,6 +61,11 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 	// times, so this improves the performance of this validator.
 	cacheMap := map[*ast.SelectionSet]*fieldsAndFragmentNames{}
 
+	// The comparison of a selection set stops past maxOperationDepth
+	// levels of its recursion, and the operation is reported as too deep
+	// once, as planning would reject it.
+	reportedTooDeep := false
+
 	visitorOpts := &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.SelectionSet: {
@@ -75,6 +80,14 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 							cacheMap:                     cacheMap,
 						}
 						conflicts := rule.findConflictsWithinSelectionSet(parentType, selectionSet)
+						if rule.tooDeep && !reportedTooDeep {
+							reportedTooDeep = true
+							var nodes []ast.Node
+							if rule.tooDeepAt != nil {
+								nodes = []ast.Node{rule.tooDeepAt}
+							}
+							reportError(context, errPlanTooDeep{}.Error(), nodes)
+						}
 						if len(conflicts) > 0 {
 							for _, c := range conflicts {
 								responseName := c.Reason.Name
@@ -167,6 +180,12 @@ type overlappingFieldsCanBeMergedRule struct {
 	// re-walking the fragment.
 	comparedFieldsAndFragmentSet *fieldsAndFragmentSet
 
+	// depth counts the levels of recursion of the comparison, and tooDeep
+	// tells that it went past maxOperationDepth at tooDeepAt.
+	depth     int
+	tooDeep   bool
+	tooDeepAt ast.Node
+
 	// A cache for the "field map" and list of fragment names found in any given
 	// selection set. Selection sets may be asked for this information multiple
 	// times, so this improves the performance of this validator.
@@ -202,9 +221,42 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflictsWithinSelectionSet(pa
 	return conflicts
 }
 
+// enter counts one more level of the comparison's recursion and reports
+// whether it may go on; past maxOperationDepth it records node and the
+// caller returns, so that a long chain of fragments cannot exhaust the
+// stack. Every call is paired with a deferred leave.
+func (rule *overlappingFieldsCanBeMergedRule) enter(node ast.Node) bool {
+	rule.depth++
+	if rule.depth <= maxOperationDepth {
+		return true
+	}
+	if !rule.tooDeep {
+		rule.tooDeep, rule.tooDeepAt = true, node
+	}
+	return false
+}
+
+func (rule *overlappingFieldsCanBeMergedRule) leave() {
+	rule.depth--
+}
+
+// fragmentNode returns the definition of a fragment as a node to report, or
+// nil when there is none.
+func (rule *overlappingFieldsCanBeMergedRule) fragmentNode(name string) ast.Node {
+	if fragment := rule.context.Fragment(name); fragment != nil {
+		return fragment
+	}
+	return nil
+}
+
 // Collect all conflicts found between a set of fields and a fragment reference
 // including via spreading in any nested fragments.
 func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFieldsAndFragment(conflicts []conflict, areMutuallyExclusive bool, fieldsInfo *fieldsAndFragmentNames, fragmentName string) []conflict {
+	ok := rule.enter(rule.fragmentNode(fragmentName))
+	defer rule.leave()
+	if !ok {
+		return conflicts
+	}
 	// Skip if this fields/fragment pair has already been compared.
 	if rule.comparedFieldsAndFragmentSet.Has(fieldsInfo, fragmentName, areMutuallyExclusive) {
 		return conflicts
@@ -240,6 +292,11 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFieldsAndFr
 // Collect all conflicts found between two fragments, including via spreading in
 // any nested fragments.
 func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFragments(conflicts []conflict, areMutuallyExclusive bool, fragmentName1 string, fragmentName2 string) []conflict {
+	ok := rule.enter(rule.fragmentNode(fragmentName2))
+	defer rule.leave()
+	if !ok {
+		return conflicts
+	}
 	fragment1 := rule.context.Fragment(fragmentName1)
 	fragment2 := rule.context.Fragment(fragmentName2)
 
@@ -285,6 +342,11 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFragments(c
 // between the sub-fields of two overlapping fields.
 func (rule *overlappingFieldsCanBeMergedRule) findConflictsBetweenSubSelectionSets(areMutuallyExclusive bool, parentType1 Named, selectionSet1 *ast.SelectionSet, parentType2 Named, selectionSet2 *ast.SelectionSet) []conflict {
 	conflicts := []conflict{}
+	ok := rule.enter(selectionSet2)
+	defer rule.leave()
+	if !ok {
+		return conflicts
+	}
 
 	fieldsInfo1 := rule.getFieldsAndFragmentNames(parentType1, selectionSet1)
 	fieldsInfo2 := rule.getFieldsAndFragmentNames(parentType2, selectionSet2)
