@@ -1,0 +1,280 @@
+package graphql_test
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/testutil"
+)
+
+func TestMaxDepthRule_Passes(t *testing.T) {
+	for _, query := range []string{
+		`{ human { name } }`,
+		`{ human { relatives { name } } }`,
+		// Fragments and inline fragments add no level of their own.
+		`{ human { ...F } } fragment F on Human { relatives { name } }`,
+		`{ human { ... on Human { relatives { name } } } }`,
+		`query A { human { relatives { name } } } query B { dog { name } }`,
+		// An unknown fragment is left to KnownFragmentNamesRule.
+		`{ human { ...Missing } }`,
+	} {
+		testutil.ExpectPassesRule(t, graphql.MaxDepthRule(3), query)
+	}
+}
+
+func TestMaxDepthRule_Fails(t *testing.T) {
+	message := "Operation is nested more than 2 levels deep."
+	for _, test := range []struct {
+		query        string
+		line, column int
+	}{
+		// The first field past the limit.
+		{`{ human { relatives { name } } }`, 1, 23},
+		// Inside an inline fragment, the field itself.
+		{`{ human { ... on Human { relatives { name } } } }`, 1, 38},
+		// Inside a fragment, the spread that leads to it.
+		{`{ human { ...F } } fragment F on Human { relatives { name } }`, 1, 11},
+		// The deepest of the selections, after one within the limit.
+		{`{ dog { name } human { relatives { name } } }`, 1, 36},
+	} {
+		testutil.ExpectFailsRule(t, graphql.MaxDepthRule(2), test.query, []gqlerrors.FormattedError{
+			testutil.RuleError(message, test.line, test.column),
+		})
+	}
+}
+
+func TestMaxDepthRule_EachOperation(t *testing.T) {
+	testutil.ExpectFailsRule(t, graphql.MaxDepthRule(2),
+		`query A { human { relatives { name } } } query B { dog { name } } query C { human { relatives { pets { name } } } }`,
+		[]gqlerrors.FormattedError{
+			testutil.RuleError("Operation is nested more than 2 levels deep.", 1, 31),
+			testutil.RuleError("Operation is nested more than 2 levels deep.", 1, 97),
+		})
+}
+
+func TestMaxAliasesRule(t *testing.T) {
+	testutil.ExpectPassesRule(t, graphql.MaxAliasesRule(2), `{ a: human { b: name } dog { name } }`)
+	testutil.ExpectFailsRule(t, graphql.MaxAliasesRule(1), `{ a: human { b: name } }`, []gqlerrors.FormattedError{
+		testutil.RuleError("Operation has more than 1 aliases.", 1, 1),
+	})
+	// A fragment counts its aliases each time it is spread: 2 + 2 * 2.
+	query := `{ x: human { ...F } y: human { ...F } } fragment F on Human { a: name b: name }`
+	testutil.ExpectPassesRule(t, graphql.MaxAliasesRule(6), query)
+	testutil.ExpectFailsRule(t, graphql.MaxAliasesRule(5), query, []gqlerrors.FormattedError{
+		testutil.RuleError("Operation has more than 5 aliases.", 1, 1),
+	})
+}
+
+func TestMaxAliasesRule_CountsEachOperation(t *testing.T) {
+	testutil.ExpectFailsRule(t, graphql.MaxAliasesRule(1),
+		`query A { a: dog { name } } query B { b: dog { c: name } }`,
+		[]gqlerrors.FormattedError{
+			testutil.RuleError("Operation has more than 1 aliases.", 1, 29),
+		})
+}
+
+func TestNoSchemaIntrospectionRule(t *testing.T) {
+	testutil.ExpectPassesRule(t, graphql.NoSchemaIntrospectionRule,
+		`{ __typename human { __typename name pets { ... on Cat { furColor } } } }`)
+	message := func(field string) string {
+		return fmt.Sprintf(`GraphQL introspection has been disabled, but the requested query contained the field "%s".`, field)
+	}
+	// Every field of an introspection type is reported, as in graphql-js.
+	testutil.ExpectFailsRule(t, graphql.NoSchemaIntrospectionRule, `{ __schema { queryType { name } } }`, []gqlerrors.FormattedError{
+		testutil.RuleError(message("__schema"), 1, 3),
+		testutil.RuleError(message("queryType"), 1, 14),
+	})
+	// An aliased field is reported by its name, and an introspection enum too.
+	testutil.ExpectFailsRule(t, graphql.NoSchemaIntrospectionRule, `{ t: __type(name: "Human") { name kind } }`, []gqlerrors.FormattedError{
+		testutil.RuleError(message("__type"), 1, 3),
+		testutil.RuleError(message("kind"), 1, 35),
+	})
+}
+
+// Fragments that each spread the next one twice expand to 2^40 selections;
+// measuring each fragment once keeps the rules linear in the document.
+func TestLimitRulesMeasureEachFragmentOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("{ human { ...F1 } }\n")
+	for i := 1; i < 40; i++ {
+		fmt.Fprintf(&b, "fragment F%d on Human { a%d: name ...F%d relatives { ...F%d } }\n", i, i, i+1, i+1)
+	}
+	b.WriteString("fragment F40 on Human { name }\n")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rule := range map[string]graphql.ValidationRuleFn{
+		"depth":   graphql.MaxDepthRule(10),
+		"aliases": graphql.MaxAliasesRule(1000),
+	} {
+		start := time.Now()
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{rule})
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Errorf("%s: validation took %v", name, elapsed)
+		}
+		if result.IsValid {
+			t.Errorf("%s: expected the limit to be reported", name)
+		}
+	}
+}
+
+// A fragment cycle, which NoFragmentCyclesRule reports, and a chain of
+// spreads longer than the parser's depth limit end the measure.
+func TestLimitRulesTerminate(t *testing.T) {
+	var chain strings.Builder
+	chain.WriteString("{ human { ...F1 } }\n")
+	for i := 1; i < 5000; i++ {
+		fmt.Fprintf(&chain, "fragment F%d on Human { ...F%d }\n", i, i+1)
+	}
+	chain.WriteString("fragment F5000 on Human { name }\n")
+	for _, query := range []string{
+		`{ human { ...F } } fragment F on Human { relatives { ...F } }`,
+		chain.String(),
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Both are two levels deep, without aliases.
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{
+			graphql.MaxDepthRule(2), graphql.MaxAliasesRule(0),
+		})
+		if !result.IsValid {
+			t.Errorf("unexpected errors: %v", result.Errors)
+		}
+	}
+}
+
+// A fragment spread without a name, as a hand-built document may have, adds
+// nothing.
+func TestLimitRulesSpreadWithoutName(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ human { name ...F } } fragment F on Human { name }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.SelectionSet.Selections = append(field.SelectionSet.Selections, ast.NewFragmentSpread(&ast.FragmentSpread{}))
+	// The same inside a fragment.
+	fragment := doc.Definitions[1].(*ast.FragmentDefinition)
+	fragment.SelectionSet.Selections = append(fragment.SelectionSet.Selections, ast.NewFragmentSpread(&ast.FragmentSpread{}))
+	result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{
+		graphql.MaxDepthRule(2), graphql.MaxAliasesRule(0),
+	})
+	if !result.IsValid {
+		t.Errorf("unexpected errors: %v", result.Errors)
+	}
+}
+
+// A fragment reached at the end of a long chain in one operation is measured
+// as it is when another operation spreads it directly.
+func TestLimitRulesMeasureFragmentsWhereverSpread(t *testing.T) {
+	chain := func(head string) string {
+		var b strings.Builder
+		b.WriteString(head)
+		for i := 1; i < 996; i++ {
+			fmt.Fprintf(&b, "fragment F%d on Human { ...F%d }\n", i, i+1)
+		}
+		b.WriteString("fragment F996 on Human { ...X }\n")
+		return b.String()
+	}
+	depth := chain("query A { human { relatives { ...F1 } } }\nquery B { human { ...X } }\n") +
+		"fragment X on Human { relatives { relatives { relatives { name } } } }\n"
+	aliases := chain("query A { human { ...F1 } }\nquery B { human { ...X } }\n") +
+		"fragment X on Human { a1: name a2: name a3: name }\n"
+	for name, test := range map[string]struct {
+		query string
+		rule  graphql.ValidationRuleFn
+	}{
+		"depth":   {depth, graphql.MaxDepthRule(3)},
+		"aliases": {aliases, graphql.MaxAliasesRule(2)},
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: test.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{test.rule})
+		if len(result.Errors) != 2 {
+			t.Errorf("%s: expected an error for each operation, got %v", name, result.Errors)
+		}
+	}
+}
+
+func TestLimitRulesZeroAndNegativeLimits(t *testing.T) {
+	for _, limit := range []int{0, -1} {
+		testutil.ExpectFailsRule(t, graphql.MaxDepthRule(limit), `{ human { name } }`, []gqlerrors.FormattedError{
+			testutil.RuleError("Operation is nested more than 0 levels deep.", 1, 3),
+		})
+		testutil.ExpectPassesRule(t, graphql.MaxAliasesRule(limit), `{ human { name } }`)
+		testutil.ExpectFailsRule(t, graphql.MaxAliasesRule(limit), `{ h: human { name } }`, []gqlerrors.FormattedError{
+			testutil.RuleError("Operation has more than 0 aliases.", 1, 1),
+		})
+	}
+}
+
+// TestLimitRulesLongFragmentChains measures chains of fragments far longer
+// than the parser's depth limit with a small stack, in a process of its own,
+// since exhausting the stack ends the process.
+func TestLimitRulesLongFragmentChains(t *testing.T) {
+	if os.Getenv("GQL_LIMIT_RULE_CHAINS") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestLimitRulesLongFragmentChains$")
+		cmd.Env = append(os.Environ(), "GQL_LIMIT_RULE_CHAINS=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%.2000s", err, out)
+		}
+		return
+	}
+	debug.SetMaxStack(8 << 20)
+	const n = 60000
+	var b strings.Builder
+	b.WriteString("{ human { ...F1 } }\n")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, "fragment F%d on Human { a%d: name ...F%d }\n", i, i, i+1)
+	}
+	fmt.Fprintf(&b, "fragment F%d on Human { relatives { relatives { name } } }\n", n)
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{
+		graphql.MaxDepthRule(2), graphql.MaxAliasesRule(100),
+	})
+	if len(result.Errors) != 2 {
+		t.Errorf("expected the depth and alias errors, got %v", result.Errors)
+	}
+}
+
+// Fragments that each spread the next one twice expand to 2^69 aliases, more
+// than an int holds; the count saturates instead of overflowing.
+func TestLimitRulesDoNotOverflow(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("{ human { ...F1 } }\n")
+	for i := 1; i < 70; i++ {
+		fmt.Fprintf(&b, "fragment F%d on Human { ...F%d ... on Human { ...F%d } }\n", i, i+1, i+1)
+	}
+	b.WriteString("fragment F70 on Human { a: name }\n")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{math.MaxInt - 1, math.MaxInt} {
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{graphql.MaxAliasesRule(limit)})
+		if result.IsValid {
+			t.Errorf("limit %d: expected the alias error", limit)
+		}
+	}
+	result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{graphql.MaxDepthRule(math.MaxInt)})
+	if !result.IsValid {
+		t.Errorf("unexpected depth error: %v", result.Errors)
+	}
+}
