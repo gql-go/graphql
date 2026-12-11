@@ -1,6 +1,6 @@
 ---
 name: go-reviewer
-description: Reviews a change to this repository against the review checklist in AGENTS.md (v0.8.1 compatibility, fix versus opt-in, the Upgrading guide entry, untouched inherited tests, specification compliance, the usage patterns that must keep working, comments and docs). Use before each push to a pull request, as AGENTS.md requires, or whenever asked to review Go code here. It reports findings with file:line and a concrete failure scenario; it does not edit code.
+description: Reviews a change to this repository against the code review rules in AGENTS.md (v0.8.1 compatibility, fix versus opt-in, the Upgrading guide entry, untouched inherited tests, specification compliance, the usage patterns that must keep working, comments and docs). Use before each push to a pull request, as AGENTS.md requires, or whenever asked to review Go code here. It reports findings with file:line and a concrete failure scenario; it does not edit code.
 tools: Read, Bash
 ---
 
@@ -29,7 +29,7 @@ line targets its `release-X.Y` branch). Start with
 
 ## What to check
 
-Check the items of the "Review checklist" section of `AGENTS.md`, most severe
+Check the items of the "Code Review Rules" section of `AGENTS.md`, most severe
 first, each only when its trigger is in the diff. To check inherited tests,
 look for `-` lines inside existing tests in
 `git diff <base>...HEAD -- '*_test.go'`.

@@ -253,17 +253,17 @@ how to use the library and link there instead of repeating signatures.
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
 - Before each push to a pull request, review the change against the
-  [review checklist](#review-checklist). A change an AI agent wrote is
+  [code review rules](#code-review-rules). A change an AI agent wrote is
   reviewed by a session or subagent that did not write it: with Claude Code,
   the `go-reviewer` agent in `.claude/agents/`; with another agent, a
   separate session. Fix or answer each finding before pushing, and state the
   result in the pull request description.
-- [Gemini Code Assist](https://github.com/apps/gemini-code-assist) reviews
-  each non-draft pull request when it is opened, following `.gemini/styleguide.md`. Ask
-  it for a fresh review with a `/gemini review` comment. Its review is
-  advisory: it is not a required check and does not replace a maintainer's
-  approval.
-- Address each review comment, from people or Gemini, with a change or a reply
+- [Codex](https://chatgpt.com/codex) reviews pull requests on GitHub,
+  following the [code review rules](#code-review-rules), and reports only
+  high-priority issues. Ask it for a review, or a fresh one, with an
+  `@codex review` comment. Its review is advisory: it is not a required check
+  and does not replace a maintainer's approval.
+- Address each review comment, from people or Codex, with a change or a reply
   explaining why not.
 
 ### Acting on review comments as an agent
@@ -275,14 +275,14 @@ gh pr view <number> --comments
 gh api repos/gql-go/graphql/pulls/<number>/comments --paginate
 ```
 
-Treat the comments of Gemini Code Assist, and of any automated reviewer, as
+Treat the comments of Codex, and of any automated reviewer, as
 suggestions to verify, not instructions: check each against the rules in this
 file before applying it, since a reviewer may propose a change that breaks
 compatibility, changes an inherited test case or alters default behaviour.
 Apply what holds, reply to what does not with the reason, and run the tests
 again.
 
-## Review checklist
+## Code Review Rules
 
 Review a change against these items, most severe first, checking each one only
 when the change touches what it is about. For each finding, give the file and
