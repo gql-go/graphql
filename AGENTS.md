@@ -252,16 +252,16 @@ how to use the library and link there instead of repeating signatures.
 - Exception: a pull request that brings over commits from
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
-- Before each push to a pull request, review the change against the
-  [code review rules](#code-review-rules). A change an AI agent wrote is
-  reviewed by a session or subagent that did not write it: with Claude Code,
-  the `go-reviewer` agent in `.claude/agents/`; with another agent, a
-  separate session. Fix or answer each finding before pushing, and state the
-  result in the pull request description.
+- Before the first push of a pull request branch, and before each later push,
+  review the change against the [code review rules](#code-review-rules). A
+  change an AI agent wrote is reviewed by a session or subagent that did not
+  write it: with Claude Code, the `go-reviewer` agent in `.claude/agents/`; with
+  another agent, a separate session. Fix or answer each finding before pushing,
+  and state the result in the pull request description.
 - [Sourcery](https://sourcery.ai/) reviews each pull request when it is
   opened and again after each of its first five pushes. Ask it for a fresh
-  review with an `@sourcery-ai review` comment. Its review is advisory: it is not a required
-  check and does not replace a maintainer's approval.
+  review with an `@sourcery-ai review` comment. Its review is advisory: it is
+  not a required check and does not replace a maintainer's approval.
 - Address each review comment, from people or Sourcery, with a change or a
   reply explaining why not.
 
@@ -297,9 +297,8 @@ fix; a suspicion with no such scenario is reported as unverified.
 2. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API: an
    exported symbol removed, renamed or with a changed signature; a field added
    to a comparable struct that makes it non-comparable (a slice, map or func
-   field); anything in rule 3's list of usage patterns touched without a test
-   that pins it. Run `.github/scripts/apidiff.sh` against the base branch
-   and report its output rather than judging by hand.
+   field). Run `.github/scripts/apidiff.sh` against the base branch and report
+   its output rather than judging by hand.
 3. **Fix or opt-in.** A behaviour change that working code can observe is a fix
    by rule 1's definition, a security fix, or opt-in behind new configuration
    with the default unchanged. A default changed for valid behaviour without a
@@ -314,12 +313,16 @@ fix; a suspicion with no such scenario is reported as unverified.
 5. **Inherited tests.** No existing case or assertion changed or removed,
    except under the specification exception in rule 1, with the test, the
    specification change and the `graphql-js` reference named in the pull
-   request. New cases in an
-   inherited table keep every existing case as it is.
+   request. New cases in an inherited table keep every existing case as it
+   is.
 6. **Specification compliance** (rule 2). New or changed behaviour that differs
-   from the specification or from `graphql-js` without saying so.
+   from the specification or from `graphql-js` is a bug or a roadmap item, not
+   a design choice; rule 1 decides whether its fix changes the default. Report
+   one that the pull request does not name, with its issue.
 7. **Tests present.** Every feature and every fix comes with a test, error
-   paths included, next to the code.
+   paths included, next to the code. A change that touches code near one of
+   rule 3's usage patterns, exported or not, comes with a test that pins the
+   pattern.
 8. **Comments and docs.** As in [Comments](#comments) and
    [Documentation](#documentation).
 9. **Scope.** Every changed line traces to the stated task: no reformatted,
