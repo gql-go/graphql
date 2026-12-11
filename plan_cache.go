@@ -3,7 +3,6 @@ package graphql
 import (
 	"container/list"
 	"hash/fnv"
-	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -210,11 +209,12 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	if !c.opts.Normalize {
 		// Plain cache: raw query string is the key.
 		key := operationName + "\x00" + query
-		if pr, ok := c.lookup(schema, key); ok && pr.reusableFor(query, c.opts.ParseOptions) {
+		gen := schemaGeneration(schema)
+		if pr, ok := c.lookup(gen, key, c.reusable(query, c.opts.ParseOptions)); ok {
 			return pr
 		}
 		pr := planAndValidate(schema, query, operationName, c.opts.ParseOptions)
-		c.store(schema, key, pr)
+		c.store(gen, key, pr)
 		return pr
 	}
 
@@ -231,7 +231,8 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 	if normErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
-	if pr, ok := c.lookup(schema, cacheKey); ok && pr.reusableFor(query, c.opts.ParseOptions) {
+	gen := schemaGeneration(schema)
+	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions)); ok {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
 		// — those are per-call, derived freshly from the literals
@@ -243,16 +244,16 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 		// Kept for this query text only, since the errors carry its
 		// locations; repeating it, a costly query included, is a hit.
 		pr := PlanResult{Errors: vr.Errors, errorsFor: queryHash(query), parsedWith: c.opts.ParseOptions}
-		c.store(schema, cacheKey, pr)
+		c.store(gen, cacheKey, pr)
 		return pr
 	}
 	plan, err := planSnapshot(schema, normDoc, operationName)
 	if err != nil {
 		pr := PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true, parsedWith: c.opts.ParseOptions}
-		c.store(schema, cacheKey, pr)
+		c.store(gen, cacheKey, pr)
 		return pr
 	}
-	c.store(schema, cacheKey, PlanResult{Plan: plan, parsedWith: c.opts.ParseOptions})
+	c.store(gen, cacheKey, PlanResult{Plan: plan, parsedWith: c.opts.ParseOptions})
 	return PlanResult{Plan: plan, SynthArgs: synthArgs}
 }
 
@@ -303,7 +304,14 @@ func (c *PlanCache) shouldCache(querySize int) bool {
 	return c.opts.MaxQueryBytes <= 0 || querySize <= c.opts.MaxQueryBytes
 }
 
-func (c *PlanCache) lookup(schema *Schema, key string) (PlanResult, bool) {
+// reusable reports whether an entry answers query parsed with opts.
+func (c *PlanCache) reusable(query string, opts parser.ParseOptions) func(PlanResult) bool {
+	return func(pr PlanResult) bool { return pr.reusableFor(query, opts) }
+}
+
+// lookup returns the entry for key made against schema generation gen, if
+// reuse accepts it; an entry it rejects counts as a miss.
+func (c *PlanCache) lookup(gen interface{}, key string, reuse func(PlanResult) bool) (PlanResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.entries[key]
@@ -312,9 +320,13 @@ func (c *PlanCache) lookup(schema *Schema, key string) (PlanResult, bool) {
 		return PlanResult{}, false
 	}
 	item := el.Value.(*planCacheItem)
-	if item.e.schema != schemaGeneration(schema) {
+	if item.e.schema != gen {
 		c.order.Remove(el)
 		delete(c.entries, key)
+		c.misses.Add(1)
+		return PlanResult{}, false
+	}
+	if !reuse(item.e.result) {
 		c.misses.Add(1)
 		return PlanResult{}, false
 	}
@@ -323,17 +335,19 @@ func (c *PlanCache) lookup(schema *Schema, key string) (PlanResult, bool) {
 	return item.e.result, true
 }
 
-func (c *PlanCache) store(schema *Schema, key string, pr PlanResult) {
+// store keeps pr for key, made against schema generation gen, which the
+// caller takes before the work: a schema changed during it does not match.
+func (c *PlanCache) store(gen interface{}, key string, pr PlanResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.entries[key]; ok {
 		item := el.Value.(*planCacheItem)
-		item.e.schema = schemaGeneration(schema)
+		item.e.schema = gen
 		item.e.result = pr
 		c.order.MoveToFront(el)
 		return
 	}
-	item := &planCacheItem{key: key, e: &planCacheEntry{schema: schemaGeneration(schema), result: pr}}
+	item := &planCacheItem{key: key, e: &planCacheEntry{schema: gen, result: pr}}
 	el := c.order.PushFront(item)
 	c.entries[key] = el
 	for c.order.Len() > c.opts.MaxEntries {
@@ -363,6 +377,8 @@ func doCached(p Params, c *PlanCache) *Result {
 		synthArgs map[string]interface{}
 		parseErr  error
 	)
+	gen := schemaGeneration(&p.Schema)
+	reuse := c.reusable(p.RequestString, p.ParseOptions)
 	if c.opts.Normalize {
 		// The cache key is the normalized document, so the request is
 		// parsed on every call.
@@ -372,17 +388,15 @@ func doCached(p Params, c *PlanCache) *Result {
 			// A document that cannot be normalized is run as it is, uncached.
 			if normErr == nil {
 				doc, synthArgs, key = normDoc, args, normKey
-				pr, hit = c.lookup(&p.Schema, key)
 				// Another layout of the query is validated again.
-				hit = hit && pr.reusableFor(p.RequestString, p.ParseOptions)
+				pr, hit = c.lookup(gen, key, reuse)
 			}
 		}
 	} else {
 		key = p.OperationName + "\x00" + p.RequestString
-		pr, hit = c.lookup(&p.Schema, key)
 		// A document Get could not parse is parsed again, so that the
 		// parse hooks receive the error.
-		if hit = hit && !pr.parseFailed && pr.reusableFor(p.RequestString, p.ParseOptions); !hit {
+		if pr, hit = c.lookup(gen, key, func(pr PlanResult) bool { return !pr.parseFailed && reuse(pr) }); !hit {
 			doc, parseErr = parseRequest(p.RequestString, p.ParseOptions)
 		}
 	}
@@ -405,7 +419,7 @@ func doCached(p Params, c *PlanCache) *Result {
 			pr.errorsFor = queryHash(p.RequestString)
 		}
 		if key != "" {
-			c.store(&p.Schema, key, pr)
+			c.store(gen, key, pr)
 		}
 	}
 	// The cache keeps the errors; callers and extensions get their own
@@ -455,10 +469,31 @@ func copyErrors(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
 	for i, err := range errs {
 		err.Locations = slices.Clone(err.Locations)
 		err.Path = slices.Clone(err.Path)
-		err.Extensions = maps.Clone(err.Extensions)
+		if err.Extensions != nil {
+			err.Extensions = copyValue(err.Extensions).(map[string]interface{})
+		}
 		out[i] = err
 	}
 	return out
+}
+
+// copyValue returns v with its maps and slices copied, at any depth.
+func copyValue(v interface{}) interface{} {
+	switch v := v.(type) {
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(v))
+		for k, e := range v {
+			out[k] = copyValue(e)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(v))
+		for i, e := range v {
+			out[i] = copyValue(e)
+		}
+		return out
+	}
+	return v
 }
 
 // planSnapshot plans doc against a copy of schema, so that the plan runs

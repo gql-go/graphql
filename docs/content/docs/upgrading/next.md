@@ -22,6 +22,18 @@ the `]` were there ([GHSA-6xf6-p2mm-fj7p](https://github.com/gql-go/graphql/secu
 **How to adjust:** nothing for valid documents. Fix documents that relied on
 the parser accepting a type reference without its closing `]`.
 
+## `AddExtensions` on a copy of a schema keeps the other copies' extensions
+
+**Who is affected:** code that copies a `graphql.Schema` value and calls
+`AddExtensions` on more than one copy.
+
+**What changed:** each copy keeps the extensions added to it. Before, copies
+whose extensions shared spare capacity, as a `SchemaConfig.Extensions` slice
+with room left gives them, wrote into the same array, so the extension added
+to the last copy replaced the one added to the others.
+
+**How to adjust:** nothing.
+
 ## `PlanCache` entries are shared by copies of a schema
 
 **Who is affected:** code that calls `PlanCache.Get` with the addresses of

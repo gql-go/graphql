@@ -274,6 +274,11 @@ func TestDo_PlanCacheSharedWithGet(t *testing.T) {
 	if n := len(counter.parseErrs); n != 6 || counter.parseErrs[4] == nil || counter.parseErrs[5] == nil {
 		t.Errorf("parse hooks %v", counter.parseErrs)
 	}
+	// Do answered the two requests Get cached from the cache; the malformed
+	// one, parsed again, is a miss.
+	if hits, misses := cache.HitsMisses(); hits != 2 || misses != 4 {
+		t.Errorf("hits %d, misses %d", hits, misses)
+	}
 }
 
 // panicking panics in one of the parse and validation hooks.
@@ -588,6 +593,11 @@ func TestDo_PlanCacheParseOptions(t *testing.T) {
 		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache}); len(result.Errors) > 0 {
 			t.Errorf("normalize %v, no limits: %v", normalize, result.Errors)
 		}
+		// Only that last call reused the entry; the ones that rejected it
+		// are not hits.
+		if hits, _ := cache.HitsMisses(); hits != 1 {
+			t.Errorf("normalize %v: %d hits", normalize, hits)
+		}
 	}
 }
 
@@ -632,6 +642,43 @@ func TestPlanCache_ReusesValidationErrors(t *testing.T) {
 		// Get returns the cached errors themselves.
 		if len(first.Errors) != 1 || len(again.Errors) != 1 || &first.Errors[0] != &again.Errors[0] {
 			t.Errorf("normalize %v: validated again", normalize)
+		}
+	}
+}
+
+// named counts the requests it sees under its name.
+type named struct {
+	hookCounter
+	name string
+	runs *[]string
+}
+
+func (n *named) Name() string { return n.name }
+func (n *named) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	*n.runs = append(*n.runs, n.name)
+	return ctx, func(*graphql.Result) {}
+}
+
+// Copies of a schema that add different extensions keep their own, even
+// when they share spare capacity, and a cached plan runs those of the copy
+// it was made for.
+func TestDo_PlanCacheExtensionsOfCopies(t *testing.T) {
+	var runs []string
+	// Spare capacity that the copies share.
+	extensions := make([]graphql.Extension, 1, 4)
+	extensions[0] = &named{name: "base", runs: &runs}
+	base := doCacheSchema(t, extensions...)
+	first, second := base, base
+	first.AddExtensions(&named{name: "first", runs: &runs})
+	second.AddExtensions(&named{name: "second", runs: &runs})
+	for _, cache := range []*graphql.PlanCache{nil, graphql.NewPlanCache(graphql.PlanCacheOptions{})} {
+		runs = nil
+		for range 2 {
+			graphql.Do(graphql.Params{Schema: first, RequestString: `{ echo }`, PlanCache: cache})
+			graphql.Do(graphql.Params{Schema: second, RequestString: `{ echo }`, PlanCache: cache})
+		}
+		if got := strings.Join(runs, " "); got != "base first base second base first base second" {
+			t.Errorf("cache %v: %s", cache != nil, got)
 		}
 	}
 }
