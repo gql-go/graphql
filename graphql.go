@@ -37,8 +37,8 @@ type Params struct {
 	ErrorPresenter ErrorPresenter
 
 	// ParseOptions are passed to the parser for RequestString, for example
-	// to limit its tokens and nesting depth. The zero value parses without
-	// limits.
+	// to limit its tokens and nesting depth. The zero value has no token
+	// limit and the default depth limit, parser.DefaultMaxDepth.
 	ParseOptions parser.ParseOptions
 }
 

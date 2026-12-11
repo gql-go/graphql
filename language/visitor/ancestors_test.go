@@ -111,7 +111,10 @@ func TestVisit_DeeplyNested(t *testing.T) {
 	// Linear visiting takes milliseconds at this depth, even under the race
 	// detector; the quadratic version took about 30 seconds without it.
 	depth := 20000
-	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) }`})
+	doc, err := parser.Parse(parser.ParseParams{
+		Source:  `{ a(x: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) }`,
+		Options: parser.ParseOptions{MaxDepth: -1},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
