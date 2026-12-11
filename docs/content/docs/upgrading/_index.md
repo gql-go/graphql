@@ -31,14 +31,17 @@ Each entry has the same parts:
 
 ## Release candidates
 
-Each release of `gql-go/graphql` is published first as a release candidate
-(from `v0.15.0`), a version with an `-rc.N` suffix such as `v0.15.0-rc.1`, so
-that you can run your code against it before the release is tagged;
-`gql-go/handler` releases directly:
+Each minor release of `gql-go/graphql` is published first as a release
+candidate (from `v0.15.0`), a version with an `-rc.N` suffix such as
+`v0.15.0-rc.1`, so that you can run your code against it before the release
+is tagged:
 
 ```sh
 go get github.com/gql-go/graphql@v0.15.0-rc.1
 ```
+
+Patch releases, which carry fixes only, are published directly, without a
+candidate, and so is every release of `gql-go/handler`.
 
 - A candidate is the release as it is meant to ship: its code has passed the
   same checks, and its page in this guide already lists the behaviour changes
