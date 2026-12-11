@@ -131,10 +131,12 @@ func TestPrint_ValueFollowsQueryDocumentKeys(t *testing.T) {
 
 // Printing a deeply nested value used to be quadratic in its depth.
 func TestPrint_DeeplyNestedValue(t *testing.T) {
+	// The parser stops at 1000 levels, so the value is built by hand, as a
+	// program building a document may do.
 	depth := 50000
-	value, err := parser.ParseValue(parser.ParseParams{Source: strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth)})
-	if err != nil {
-		t.Fatal(err)
+	var value ast.Value = ast.NewIntValue(&ast.IntValue{Value: "1"})
+	for i := 0; i < depth; i++ {
+		value = ast.NewListValue(&ast.ListValue{Values: []ast.Value{value}})
 	}
 	start := time.Now()
 	printed, _ := Print(value).(string)

@@ -2,7 +2,6 @@ package visitor_test
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -110,10 +109,16 @@ func TestVisit_AncestorsAreCopiesByDefault(t *testing.T) {
 func TestVisit_DeeplyNested(t *testing.T) {
 	// Linear visiting takes milliseconds at this depth, even under the race
 	// detector; the quadratic version took about 30 seconds without it.
+	// The parser stops at 1000 levels, so the value is built by hand, as a
+	// program building a document may do.
 	depth := 20000
-	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) }`})
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: 1) }`})
 	if err != nil {
 		t.Fatal(err)
+	}
+	arg := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).Arguments[0]
+	for i := 0; i < depth; i++ {
+		arg.Value = ast.NewListValue(&ast.ListValue{Values: []ast.Value{arg.Value}})
 	}
 	deepest := 0
 	start := time.Now()

@@ -149,7 +149,8 @@ func TestPlanCache_NormalizeKeysTheWholeDocument(t *testing.T) {
 func TestPlanCache_NormalizeTypeDefinitionKeyIsLinear(t *testing.T) {
 	schema := fingerprintSchema(t)
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 20})
-	depth := 3000
+	// The deepest value the parser accepts.
+	depth := 1000
 	query := `{ g(v: 1) } type Extra @d(a: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) { a: Int }`
 	if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {
 		t.Fatalf("result = %s, want a validation error", got)

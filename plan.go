@@ -86,6 +86,9 @@ type fieldPlan struct {
 	// back to runtime collectFields).
 	sub                  *selectionPlan
 	abstractAlternatives map[*Object]*selectionPlan
+	// subDepth is the depth of the field's own selection set, with which
+	// abstractAlternatives are planned.
+	subDepth int
 }
 
 // argPlan separates static arg values (resolvable once, at plan
@@ -169,9 +172,57 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 	}
 	plan.directiveVars = directiveVariables(operation, fragments)
 	if len(plan.directiveVars) == 0 {
-		plan.root = plan.planSelectionSet(rootType, operation.GetSelectionSet(), nil, nil)
+		if plan.root, err = plan.planRoot(nil); err != nil {
+			return nil, err
+		}
 	}
 	return plan, nil
+}
+
+// maxOperationDepth bounds how deeply planning and execution recurse into
+// an operation: its levels of fields once fragments are expanded, plus the
+// fragment spreads and inline fragments nested within a level. It matches the
+// parser's limit on the nesting of a document.
+const maxOperationDepth = 1000
+
+// errPlanTooDeep is the panic value with which planning stops at
+// maxOperationDepth levels; node is where it stopped.
+type errPlanTooDeep struct{ node ast.Node }
+
+func (e errPlanTooDeep) Error() string {
+	return fmt.Sprintf("Operation is nested deeper than %d levels, counting fragment spreads.", maxOperationDepth)
+}
+
+// checkPlanDepth stops planning past maxOperationDepth levels. Planning
+// and execution recurse once per level, and fragments can nest an operation
+// far deeper than the parser's limit on its text, so without a bound a
+// document could exhaust the stack, which ends the process.
+func checkPlanDepth(depth int, node ast.Node) {
+	if depth > maxOperationDepth {
+		panic(errPlanTooDeep{node: node})
+	}
+}
+
+// planRoot plans the operation's selection set, returning the depth error as
+// a located error.
+func (p *Plan) planRoot(vars map[string]interface{}) (root *selectionPlan, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			tooDeep := planTooDeep(r)
+			err = NewLocatedError(tooDeep.Error(), []ast.Node{tooDeep.node})
+		}
+	}()
+	return p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars), nil
+}
+
+// planTooDeep returns r, recovered from planning, as the depth error, and
+// panics again with any other value.
+func planTooDeep(r interface{}) errPlanTooDeep {
+	tooDeep, ok := r.(errPlanTooDeep)
+	if !ok {
+		panic(r)
+	}
+	return tooDeep
 }
 
 // maxPlanVariants bounds the variants a plan keeps. Requests with other
@@ -179,9 +230,9 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 const maxPlanVariants = 32
 
 // rootFor returns the root selection plan for a request's variables.
-func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
+func (p *Plan) rootFor(vars map[string]interface{}) (*selectionPlan, error) {
 	if len(p.directiveVars) == 0 {
-		return p.root
+		return p.root, nil
 	}
 	key := variantKey(p.directiveVars, vars)
 	p.variantsMu.RLock()
@@ -189,15 +240,15 @@ func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
 	full := len(p.variants) >= maxPlanVariants
 	p.variantsMu.RUnlock()
 	if ok {
-		return root
+		return root, nil
 	}
 	// Plan outside the lock, so that requests for stored variants never
 	// wait for a new one. Concurrent first requests may plan the same
 	// variant twice; the plans are equivalent and the first one stored is
 	// kept.
-	root = p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars)
-	if full {
-		return root
+	root, err := p.planRoot(vars)
+	if err != nil || full {
+		return root, err
 	}
 	p.variantsMu.Lock()
 	defer p.variantsMu.Unlock()
@@ -207,7 +258,7 @@ func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
 		}
 		p.variants[key] = root
 	}
-	return root
+	return root, nil
 }
 
 // variantKey identifies the values of the directive variables. Requests
@@ -309,7 +360,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 	}
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, vars)
+	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, vars, 1)
 	if len(sp.fields) == 0 {
 		return nil
 	}
@@ -318,7 +369,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp, vars)
+		p.planMergedFieldChildren(fp, vars, 2)
 	}
 	return sp
 }
@@ -328,11 +379,12 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 // abstract alternatives). Mirrors completeObjectValue's loop over
 // fieldASTs, but at plan time so the executor can use the result
 // directly.
-func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{}) {
+func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{}, depth int) {
+	fp.subDepth = depth
 	// Object returns resolve to a single concrete type, so plan their
 	// sub-selection eagerly.
 	if obj, ok := unwrapNamedType(fp.returnType).(*Object); ok {
-		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, vars)
+		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, vars, depth)
 		return
 	}
 	// Abstract returns (Interface / Union) are planned lazily, per
@@ -355,13 +407,19 @@ func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{
 func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[string]interface{}) *selectionPlan {
 	p.abstractMu.Lock()
 	defer p.abstractMu.Unlock()
+	defer func() {
+		// Too deep is a field error here, located at the field.
+		if r := recover(); r != nil {
+			panic(errors.New(planTooDeep(r).Error()))
+		}
+	}()
 	if fp.abstractAlternatives == nil {
 		fp.abstractAlternatives = map[*Object]*selectionPlan{}
 	}
 	if sub, ok := fp.abstractAlternatives[runtimeType]; ok {
 		return sub
 	}
-	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, vars)
+	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, vars, fp.subDepth)
 	fp.abstractAlternatives[runtimeType] = sub
 	return sub
 }
@@ -370,7 +428,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[
 // SelectionSet under one concrete parent type, returning a
 // selectionPlan that mirrors what completeObjectValue's runtime
 // collectFields loop would produce.
-func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, vars map[string]interface{}) *selectionPlan {
+func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, vars map[string]interface{}, depth int) *selectionPlan {
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
 	visited := map[string]bool{}
@@ -378,7 +436,8 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if f == nil || f.SelectionSet == nil {
 			continue
 		}
-		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, vars)
+		checkPlanDepth(depth, f)
+		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, vars, depth)
 	}
 	if len(sp.fields) == 0 {
 		return nil
@@ -387,7 +446,7 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp, vars)
+		p.planMergedFieldChildren(fp, vars, depth+1)
 	}
 	return sp
 }
@@ -396,8 +455,10 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 // follows fragment spreads and inline fragments, evaluating @include and
 // @skip with the variant's variables, so each selection is kept or
 // dropped on its own. keyed maps responseKey to its index in sp.fields
-// so repeated selections of a response key merge their fieldASTs.
-func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, vars map[string]interface{}) {
+// so repeated selections of a response key merge their fieldASTs. nesting
+// is the depth of selectionSet, counting the inline fragments and fragment
+// spreads that led to it.
+func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, vars map[string]interface{}, nesting int) {
 	eCtx := &executionContext{VariableValues: vars}
 	for _, iSelection := range selectionSet.Selections {
 		switch sel := iSelection.(type) {
@@ -447,7 +508,8 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				continue
 			}
 			if sel.SelectionSet != nil {
-				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, vars)
+				checkPlanDepth(nesting+1, sel)
+				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, vars, nesting+1)
 			}
 
 		case *ast.FragmentSpread:
@@ -471,7 +533,8 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				continue
 			}
 			if fragDef.GetSelectionSet() != nil {
-				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, vars)
+				checkPlanDepth(nesting+1, sel)
+				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, vars, nesting+1)
 			}
 		}
 	}
@@ -745,7 +808,12 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			callerContext:  ctx,
 		}
 
-		data := executePlannedSelection(eCtx, plan.rootFor(variableValues), p.Root, plan.rootType, nil)
+		root, err := plan.rootFor(variableValues)
+		if err != nil {
+			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+			return
+		}
+		data := executePlannedSelection(eCtx, root, p.Root, plan.rootType, nil)
 		// Mutations run serially with each field's result
 		// dethunked depth-first; queries run all then dethunk
 		// breadth-first. The traversal here just runs the appropriate
