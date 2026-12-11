@@ -72,11 +72,11 @@ func (gq *Schema) strictTags() bool {
 var directFields sync.Map
 
 // directFieldIndexes holds, for the field names looked up so far in one
-// struct type, the index of the direct field DefaultResolveFn reads, or -1.
-// Lookups read the current map without locking; a new name copies it.
+// struct type, the index of the direct field DefaultResolveFn reads, or -1,
+// up to maxDirectFieldNames of them.
 type directFieldIndexes struct {
-	mu      sync.Mutex
-	indexes atomic.Pointer[map[string]int]
+	indexes sync.Map
+	count   atomic.Int64
 }
 
 // directFieldIndex returns the index of the first exported field of the
@@ -89,34 +89,22 @@ func directFieldIndex(t reflect.Type, name string) int {
 		cached, _ = directFields.LoadOrStore(t, &directFieldIndexes{})
 	}
 	d := cached.(*directFieldIndexes)
-	if m := d.indexes.Load(); m != nil {
-		if i, ok := (*m)[name]; ok {
-			return i
-		}
-		if len(*m) >= maxDirectFieldNames(t) {
-			// Names beyond what a schema asks for, such as those of a
-			// caller that passes its own, are looked up without being kept.
-			return findDirectField(t, name)
-		}
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	old := d.indexes.Load()
-	if old != nil {
-		if i, ok := (*old)[name]; ok {
-			return i
-		}
+	if i, ok := d.indexes.Load(name); ok {
+		return i.(int)
 	}
 	i := findDirectField(t, name)
-	m := make(map[string]int, 1)
-	if old != nil {
-		m = make(map[string]int, len(*old)+1)
-		for k, v := range *old {
-			m[k] = v
+	// Names beyond what a schema asks for, such as those of a caller that
+	// passes its own, are looked up without being kept.
+	for limit := int64(maxDirectFieldNames(t)); ; {
+		n := d.count.Load()
+		if n >= limit {
+			return i
+		}
+		if d.count.CompareAndSwap(n, n+1) {
+			break
 		}
 	}
-	m[name] = i
-	d.indexes.Store(&m)
+	d.indexes.Store(name, i)
 	return i
 }
 

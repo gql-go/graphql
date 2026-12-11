@@ -2,7 +2,6 @@ package graphql_test
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -84,8 +83,15 @@ func BenchmarkDefaultResolveFn_List1K(b *testing.B) {
 	}
 	request := `{ items { id name email city score active created_at } }`
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
-	if got := fmt.Sprint(result.Data); !strings.Contains(got, "map[active:true city:c created_at:t email:e id:999 name:n score:1]") {
-		b.Fatalf("data %.200s", got)
+	got, _ := result.Data.(map[string]interface{})["items"].([]interface{})
+	if len(got) != len(items) {
+		b.Fatalf("%d items, %v", len(got), result.Errors)
+	}
+	for i, item := range got {
+		want := fmt.Sprintf("map[active:true city:c created_at:t email:e id:%d name:n score:1]", i)
+		if fmt.Sprint(item) != want {
+			b.Fatalf("item %d: %v", i, item)
+		}
 	}
 	b.ReportAllocs()
 	for b.Loop() {
