@@ -104,7 +104,10 @@ func directFieldIndex(t reflect.Type, name string) int {
 			break
 		}
 	}
-	d.indexes.Store(name, i)
+	if _, loaded := d.indexes.LoadOrStore(name, i); loaded {
+		// Another lookup of the name stored it first; give the room back.
+		d.count.Add(-1)
+	}
 	return i
 }
 
