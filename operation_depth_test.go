@@ -265,8 +265,8 @@ func TestOperationDepthInSubscriptions(t *testing.T) {
 		results := 0
 		for r := range graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: doc}) {
 			results++
-			if len(r.Errors) != 1 || r.Errors[0].Message != operationTooDeep {
-				t.Errorf("%s: %v", name, r.Errors)
+			if len(r.Errors) != 1 || r.Errors[0].Message != operationTooDeep || r.Data != nil {
+				t.Errorf("%s: %+v", name, r)
 			}
 		}
 		if results != 1 {
