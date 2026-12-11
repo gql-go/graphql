@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
@@ -13,9 +14,10 @@ import (
 // is two levels deep, and fragment spreads and inline fragments add no level
 // of their own. The error is located at the first field past the limit, or at
 // the fragment spread that leads to it. A limit of zero rejects every
-// operation, and a negative one counts as zero.
+// operation, a negative one counts as zero, and one above math.MaxInt-1 counts
+// as math.MaxInt-1.
 func MaxDepthRule(limit int) ValidationRuleFn {
-	limit = max(limit, 0)
+	limit = clampLimit(limit)
 	return func(context *ValidationContext) *ValidationRuleInstance {
 		m := &fragmentMeasure{context: context, limit: limit, levels: true}
 		return operationRule(func(op *ast.OperationDefinition) {
@@ -32,10 +34,10 @@ func MaxDepthRule(limit int) ValidationRuleFn {
 // MaxAliasesRule returns a validation rule that rejects an operation with more
 // than limit aliases once its fragments are expanded, so that a fragment with
 // five aliases spread ten times counts fifty. The error is located at the
-// operation. A limit of zero rejects every alias, and a negative one counts as
-// zero.
+// operation. A limit of zero rejects every alias, a negative one counts as
+// zero, and one above math.MaxInt-1 counts as math.MaxInt-1.
 func MaxAliasesRule(limit int) ValidationRuleFn {
-	limit = max(limit, 0)
+	limit = clampLimit(limit)
 	return func(context *ValidationContext) *ValidationRuleInstance {
 		m := &fragmentMeasure{context: context, limit: limit}
 		return operationRule(func(op *ast.OperationDefinition) {
@@ -127,10 +129,8 @@ func (m *fragmentMeasure) selectionSet(set *ast.SelectionSet) int {
 		switch s := selection.(type) {
 		case *ast.Field:
 			n = m.selectionSet(s.SelectionSet)
-			if m.levels {
-				n++
-			} else if s.Alias != nil {
-				n++
+			if m.levels || s.Alias != nil {
+				n = m.add(n, 1)
 			}
 		case *ast.InlineFragment:
 			n = m.selectionSet(s.SelectionSet)
@@ -140,13 +140,29 @@ func (m *fragmentMeasure) selectionSet(set *ast.SelectionSet) int {
 		if m.levels {
 			total = max(total, n)
 		} else {
-			total += n
+			total = m.add(total, n)
 		}
 		if total > m.limit {
-			return m.limit + 1
+			return total
 		}
 	}
 	return total
+}
+
+// add returns a+b, or limit+1 when the sum goes past the limit, without
+// overflowing: measures are between zero and limit+1, which stands for any
+// count past the limit.
+func (m *fragmentMeasure) add(a, b int) int {
+	if a > m.limit || b > m.limit-a {
+		return m.limit + 1
+	}
+	return a + b
+}
+
+// clampLimit makes a negative limit zero, and keeps limit+1, which stands for
+// any count past the limit, an int.
+func clampLimit(limit int) int {
+	return min(max(limit, 0), math.MaxInt-1)
 }
 
 func (m *fragmentMeasure) fragment(spread *ast.FragmentSpread) int {

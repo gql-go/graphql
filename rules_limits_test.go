@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -247,5 +248,30 @@ func TestLimitRulesLongFragmentChains(t *testing.T) {
 	})
 	if len(result.Errors) != 2 {
 		t.Errorf("expected the depth and alias errors, got %v", result.Errors)
+	}
+}
+
+// Fragments that each spread the next one twice expand to 2^69 aliases, more
+// than an int holds; the count saturates instead of overflowing.
+func TestLimitRulesDoNotOverflow(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("{ human { ...F1 } }\n")
+	for i := 1; i < 70; i++ {
+		fmt.Fprintf(&b, "fragment F%d on Human { ...F%d ... on Human { ...F%d } }\n", i, i+1, i+1)
+	}
+	b.WriteString("fragment F70 on Human { a: name }\n")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{math.MaxInt - 1, math.MaxInt} {
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{graphql.MaxAliasesRule(limit)})
+		if result.IsValid {
+			t.Errorf("limit %d: expected the alias error", limit)
+		}
+	}
+	result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{graphql.MaxDepthRule(math.MaxInt)})
+	if !result.IsValid {
+		t.Errorf("unexpected depth error: %v", result.Errors)
 	}
 }
