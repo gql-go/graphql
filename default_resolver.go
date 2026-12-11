@@ -93,6 +93,11 @@ func directFieldIndex(t reflect.Type, name string) int {
 		if i, ok := (*m)[name]; ok {
 			return i
 		}
+		if len(*m) >= maxDirectFieldNames(t) {
+			// Names beyond what a schema asks for, such as those of a
+			// caller that passes its own, are looked up without being kept.
+			return findDirectField(t, name)
+		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -103,11 +108,6 @@ func directFieldIndex(t reflect.Type, name string) int {
 		}
 	}
 	i := findDirectField(t, name)
-	if old != nil && len(*old) >= maxDirectFieldNames(t) {
-		// Names beyond what a schema asks for, such as those of a caller
-		// that passes its own, are looked up without being kept.
-		return i
-	}
 	m := make(map[string]int, 1)
 	if old != nil {
 		m = make(map[string]int, len(*old)+1)
