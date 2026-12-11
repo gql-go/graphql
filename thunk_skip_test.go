@@ -54,9 +54,16 @@ func TestExecute_ScalarWithFuncs(t *testing.T) {
 		Name:      "Anything",
 		Serialize: func(v interface{}) interface{} { return v },
 	})
+	lazy := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Lazy",
+		Serialize: func(v interface{}) interface{} { return func() interface{} { return v } },
+	})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
 		"j": {Type: anything, Resolve: func(graphql.ResolveParams) (interface{}, error) {
 			return map[string]interface{}{"a": func() interface{} { return 1 }}, nil
+		}},
+		"lazy": {Type: lazy, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return "v", nil
 		}},
 		"list": {Type: anything, Resolve: func(graphql.ResolveParams) (interface{}, error) {
 			return []interface{}{func() interface{} { return 2 }}, nil
@@ -65,10 +72,14 @@ func TestExecute_ScalarWithFuncs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ j list }`})
-	got, _ := json.Marshal(result)
-	if want := `{"data":{"j":{"a":1},"list":[2]}}`; string(got) != want {
-		t.Errorf("got %s", got)
+	for request, want := range map[string]string{
+		`{ j list }`: `{"data":{"j":{"a":1},"list":[2]}}`,
+		`{ lazy }`:   `{"data":{"lazy":"v"}}`,
+	} {
+		got, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: request}))
+		if string(got) != want {
+			t.Errorf("%s: got %s", request, got)
+		}
 	}
 }
 
