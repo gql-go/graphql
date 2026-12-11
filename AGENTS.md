@@ -260,8 +260,8 @@ how to use the library and link there instead of repeating signatures.
   state the result in the pull request description.
 - [Sourcery](https://sourcery.ai/) reviews each pull request when it is
   opened and again after each of its first five pushes. Ask it for a fresh
-  review with an `@sourcery-ai review` comment. Its review is advisory: it is not a required
-  check and does not replace a maintainer's approval.
+  review with an `@sourcery-ai review` comment. Its review is advisory: it is
+  not a required check and does not replace a maintainer's approval.
 - Address each review comment, from people or Sourcery, with a change or a
   reply explaining why not.
 
@@ -313,8 +313,8 @@ fix; a suspicion with no such scenario is reported as unverified.
 5. **Inherited tests.** No existing case or assertion changed or removed,
    except under the specification exception in rule 1, with the test, the
    specification change and the `graphql-js` reference named in the pull
-   request. New cases in an
-   inherited table keep every existing case as it is.
+   request. New cases in an inherited table keep every existing case as it
+   is.
 6. **Specification compliance** (rule 2). New or changed behaviour that differs
    from the specification or from `graphql-js` is a bug or a roadmap item, not
    a design choice; rule 1 decides whether its fix changes the default. Report
