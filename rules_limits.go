@@ -237,5 +237,7 @@ func (m *fragmentMeasure) past(set *ast.SelectionSet, level int) ast.Node {
 			}
 		}
 	}
+	// Reached only if no selection goes past the limit, which the caller's
+	// check rules out.
 	return set
 }

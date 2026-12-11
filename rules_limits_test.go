@@ -159,12 +159,15 @@ func TestLimitRulesTerminate(t *testing.T) {
 // A fragment spread without a name, as a hand-built document may have, adds
 // nothing.
 func TestLimitRulesSpreadWithoutName(t *testing.T) {
-	doc, err := parser.Parse(parser.ParseParams{Source: `{ human { name } }`})
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ human { name ...F } } fragment F on Human { name }`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	field := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
 	field.SelectionSet.Selections = append(field.SelectionSet.Selections, ast.NewFragmentSpread(&ast.FragmentSpread{}))
+	// The same inside a fragment.
+	fragment := doc.Definitions[1].(*ast.FragmentDefinition)
+	fragment.SelectionSet.Selections = append(fragment.SelectionSet.Selections, ast.NewFragmentSpread(&ast.FragmentSpread{}))
 	result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{
 		graphql.MaxDepthRule(2), graphql.MaxAliasesRule(0),
 	})
