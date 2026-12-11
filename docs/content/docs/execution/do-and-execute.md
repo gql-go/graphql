@@ -28,6 +28,7 @@ result := graphql.Do(graphql.Params{
 | `VariableValues` | The values of the operation's variables, usually decoded from JSON. |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
+| `ParseOptions`   | Options for parsing `RequestString`; see [Parser limits](#parser-limits). |
 
 `Do` parses the document, validates it with the
 [specified rules](https://pkg.go.dev/github.com/gql-go/graphql#SpecifiedRules),
@@ -37,6 +38,40 @@ variables stops the request before any resolver runs: `data` is `null` and
 the rest of `data` is returned with it; when the field is non-null, the `null`
 moves up to the nearest nullable parent, which is `data` itself for a root
 field.
+
+## Parser limits
+
+`Do` parses documents of any size and nesting depth. `ParseOptions`
+(`v0.17.0`) bounds both before validation or execution start:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:        schema,
+	RequestString: document,
+	ParseOptions: parser.ParseOptions{
+		MaxTokens: 10000,
+		MaxDepth:  64,
+	},
+})
+```
+
+`MaxTokens` counts the document's tokens, such as names, punctuation and
+values, but not comments. `MaxDepth` counts the nesting of selection sets,
+list and object values, and list types, together. `{ books { title } }`
+has a depth of 2 and 6 tokens. A document over either limit stops at the token
+that crosses it, with a syntax error and no `data`:
+
+```text
+Syntax Error GraphQL request (1:16) Document contains more than 64 levels of nesting. Parsing aborted.
+```
+
+The zero value has no limits. Parsing comes before validation, so these
+limits stop an oversized document before any rule walks it, and the depth
+limit also bounds the parser's recursion. A limit on the depth of the
+selections a query reaches, fragments included, is a validation rule instead;
+see [Adding rules]({{< relref "../validation#adding-rules" >}}).
+`Subscribe` takes the same field, and
+[`PlanCacheOptions`]({{< relref "../query-plans#plan-cache" >}}) has its own.
 
 ## Operations
 

@@ -34,7 +34,7 @@ func Subscribe(p Params) chan *Result {
 	// TODO run extensions hooks
 
 	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source})
+	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
 	if err != nil {
 
 		// merge the errors from extensions and the original error from parser

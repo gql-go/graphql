@@ -38,6 +38,18 @@ func init() {
 type ParseOptions struct {
 	NoLocation bool
 	NoSource   bool
+
+	// MaxTokens, when positive, is the largest number of tokens a document
+	// may have; comments and the end of the document are not counted. A
+	// document with more is a syntax error, reported without parsing the
+	// rest of it.
+	MaxTokens int
+
+	// MaxDepth, when positive, is the deepest nesting of selection sets, list
+	// and object values and list types a document may have, counted
+	// together. A document nested deeper is a syntax error, reported before
+	// the parser recurses further.
+	MaxDepth int
 }
 
 type ParseParams struct {
@@ -51,6 +63,9 @@ type Parser struct {
 	Options  ParseOptions
 	PrevEnd  int
 	Token    lexer.Token
+
+	tokens int
+	depth  int
 }
 
 func Parse(p ParseParams) (*ast.Document, error) {
@@ -113,13 +128,16 @@ func makeParser(s *source.Source, opts ParseOptions) (*Parser, error) {
 	if err != nil {
 		return &Parser{}, err
 	}
-	return &Parser{
+	parser := &Parser{
 		LexToken: lexToken,
 		Source:   s,
 		Options:  opts,
 		PrevEnd:  0,
-		Token:    token,
-	}, nil
+	}
+	if err := setToken(parser, token); err != nil {
+		return &Parser{}, err
+	}
+	return parser, nil
 }
 
 /* Implements the parsing rules in the Document section. */
@@ -315,6 +333,10 @@ func parseVariable(parser *Parser) (*ast.Variable, error) {
  * SelectionSet : { Selection+ }
  */
 func parseSelectionSet(parser *Parser) (*ast.SelectionSet, error) {
+	if err := nest(parser); err != nil {
+		return nil, err
+	}
+	defer func() { parser.depth-- }()
 	start := parser.Token.Start
 	selections := []ast.Selection{}
 	if iSelections, err := reverse(parser,
@@ -649,6 +671,10 @@ func parseValueValue(parser *Parser) (interface{}, error) {
  *   - [ Value[?Const]+ ]
  */
 func parseList(parser *Parser, isConst bool) (*ast.ListValue, error) {
+	if err := nest(parser); err != nil {
+		return nil, err
+	}
+	defer func() { parser.depth-- }()
 	start := parser.Token.Start
 	var item parseFn = parseValueValue
 	if isConst {
@@ -677,6 +703,10 @@ func parseList(parser *Parser, isConst bool) (*ast.ListValue, error) {
  *   - { ObjectField[?Const]+ }
  */
 func parseObject(parser *Parser, isConst bool) (*ast.ObjectValue, error) {
+	if err := nest(parser); err != nil {
+		return nil, err
+	}
+	defer func() { parser.depth-- }()
 	start := parser.Token.Start
 	if _, err := expect(parser, lexer.BRACE_L); err != nil {
 		return nil, err
@@ -782,6 +812,10 @@ func parseType(parser *Parser) (ttype ast.Type, err error) {
 	// [ String! ]!
 	switch token.Kind {
 	case lexer.BRACKET_L:
+		if err = nest(parser); err != nil {
+			return nil, err
+		}
+		defer func() { parser.depth-- }()
 		if err = advance(parser); err != nil {
 			return nil, err
 		}
@@ -1504,7 +1538,33 @@ func advance(parser *Parser) error {
 	if err != nil {
 		return err
 	}
+	return setToken(parser, token)
+}
+
+// setToken makes token the current one, enforcing MaxTokens.
+func setToken(parser *Parser, token lexer.Token) error {
 	parser.Token = token
+	if token.Kind == lexer.EOF {
+		return nil
+	}
+	parser.tokens++
+	if max := parser.Options.MaxTokens; max > 0 && parser.tokens > max {
+		return gqlerrors.NewSyntaxError(parser.Source, token.Start,
+			fmt.Sprintf("Document contains more than %d tokens. Parsing aborted.", max))
+	}
+	return nil
+}
+
+// nest enters one more level of nesting at the current token, enforcing
+// MaxDepth. It is called where the parser recurses, so that the limit bounds
+// the recursion whatever the tokens are; the caller decrements parser.depth
+// when it returns.
+func nest(parser *Parser) error {
+	parser.depth++
+	if max := parser.Options.MaxDepth; max > 0 && parser.depth > max {
+		return gqlerrors.NewSyntaxError(parser.Source, parser.Token.Start,
+			fmt.Sprintf("Document contains more than %d levels of nesting. Parsing aborted.", max))
+	}
 	return nil
 }
 

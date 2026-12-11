@@ -43,6 +43,11 @@ type Params struct {
 	// shared by calls, schemas and ExecutePlan, and is safe for concurrent
 	// use.
 	PlanCache *PlanCache
+
+	// ParseOptions are passed to the parser for RequestString, for example
+	// to limit its tokens and nesting depth. The zero value parses without
+	// limits.
+	ParseOptions parser.ParseOptions
 }
 
 func Do(p Params) *Result {
@@ -81,7 +86,7 @@ func do(p Params) *Result {
 	}
 
 	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source})
+	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
 	if err != nil {
 		// run parseFinishFuncs for extensions
 		extErrs = parseFinishFn(err)

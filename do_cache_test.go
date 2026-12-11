@@ -12,6 +12,7 @@ import (
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // hookCounter records the parse and validation hooks that Do runs.
@@ -556,5 +557,34 @@ func TestPlanCache_PlanKeepsExtensions(t *testing.T) {
 	graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: copied})
 	if ext.count != 0 {
 		t.Errorf("an extension added later ran %d times", ext.count)
+	}
+}
+
+// Do parses with its own ParseOptions and does not reuse an entry parsed
+// with others, so a document that Get cached under the cache's laxer
+// options is rejected by a Do whose limits it exceeds.
+func TestDo_PlanCacheParseOptions(t *testing.T) {
+	schema := doCacheSchema(t)
+	request := `{ a: echo(text: "a") b: echo(text: "b") c: echo(text: "c") }`
+	strict := parser.ParseOptions{MaxTokens: 5}
+	want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request, ParseOptions: strict}))
+	if !strings.Contains(want, "Syntax Error") {
+		t.Fatalf("the limit does not reject the request: %s", want)
+	}
+	for _, normalize := range []bool{false, true} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		if pr := cache.Get(&schema, request, ""); len(pr.Errors) > 0 {
+			t.Fatal(pr.Errors)
+		}
+		for round := range 2 {
+			got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: request, ParseOptions: strict, PlanCache: cache}))
+			if got != want {
+				t.Errorf("normalize %v, round %d:\n got %s\nwant %s", normalize, round, got, want)
+			}
+		}
+		// Without limits, the request is valid.
+		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache}); len(result.Errors) > 0 {
+			t.Errorf("normalize %v, no limits: %v", normalize, result.Errors)
+		}
 	}
 }

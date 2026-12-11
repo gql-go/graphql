@@ -66,6 +66,7 @@ func (s *Server) Execute(ctx context.Context, req Request) *graphql.Result {
 | `MaxEntries` | 1024 | Number of queries kept; the least recently used ones are dropped. |
 | `MaxQueryBytes` | 64 KiB | Longer queries are not cached, and are parsed, validated and planned on every call. |
 | `Normalize` | off | Queries that differ only in literal arguments share a plan; see [Normalization](#normalization). |
+| `ParseOptions` | no limits | Options for parsing queries, such as `MaxTokens` and `MaxDepth` (`v0.17.0`); see [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}). |
 
 Things to know:
 
@@ -91,7 +92,9 @@ Things to know:
   hooks of [extensions]({{< relref "execution/extensions" >}}) do not run with
   `Get`; they do with [`graphql.Do`](#in-graphqldo).
 - **A nil cache works**: `Get` on a nil `*PlanCache` parses, validates and plans
-  every time, which turns caching off without changing the code.
+  every time, which turns caching off without changing the code. A nil cache
+  has no options, so it parses without `ParseOptions` limits; to keep them with
+  little caching, use a cache with a small `MaxEntries` instead.
 
 `HitsMisses` returns the number of lookups that found a plan and that did not,
 for metrics.
@@ -117,8 +120,11 @@ is the one `graphql.Do` gives without a cache. Unlike `Get`, it runs the
 `Init`, parse and validation hooks of
 [extensions]({{< relref "execution/extensions" >}}): a cached request still
 calls the parse and validation hooks, whose finish functions receive the
-result the cache keeps, so tracing and metrics see the same events. With
-`Normalize`, it merges the synthetic arguments into the variables itself. One
+result the cache keeps, so tracing and metrics see the same events. It
+parses with `Params.ParseOptions`, not the cache's, and reuses an entry only
+if it was parsed with the same options, so a hit never runs a document that
+those limits would reject. With `Normalize`, it merges the synthetic
+arguments into the variables itself. One
 cache can serve `graphql.Do` and `Get` together; schemas that share a cache
 replace each other's entries, so give each its own.
 
