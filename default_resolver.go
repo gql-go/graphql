@@ -82,7 +82,8 @@ type directFieldIndexes struct {
 // directFieldIndex returns the index of the first exported field of the
 // struct type t that stands for the GraphQL field name, by its Go name,
 // matched without regard to case, or its gql, json or graphql tag, or -1
-// when none does. parent is the type of the field, which may be nil.
+// when none does. parent is the type that the field belongs to, and may be
+// nil.
 func directFieldIndex(t reflect.Type, name string, parent Composite) int {
 	cached, ok := directFields.Load(t)
 	if !ok {
@@ -113,7 +114,7 @@ func directFieldIndex(t reflect.Type, name string, parent Composite) int {
 
 // maxDirectFieldNames is how many names directFieldIndex keeps for the
 // struct type t when parent asks for one: room for each field under several
-// names, and for every field of parent, which the struct may not have.
+// names, and for the fields of parent, which the struct may not have.
 func maxDirectFieldNames(t reflect.Type, parent Composite) int {
 	limit := 4*t.NumField() + 64
 	if object, ok := parent.(*Object); ok && object != nil {
