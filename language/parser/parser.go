@@ -810,8 +810,9 @@ func parseDirective(parser *Parser) (*ast.Directive, error) {
 func parseType(parser *Parser) (ttype ast.Type, err error) {
 	token := parser.Token
 	// [ String! ]!
-	switch token.Kind {
-	case lexer.BRACKET_L:
+	// As in graphql-js, a type is a list type or a named type: anything else
+	// is a syntax error, so that no type node is left without a type.
+	if token.Kind == lexer.BRACKET_L {
 		if err = nest(parser); err != nil {
 			return nil, err
 		}
@@ -822,19 +823,15 @@ func parseType(parser *Parser) (ttype ast.Type, err error) {
 		if ttype, err = parseType(parser); err != nil {
 			return nil, err
 		}
-		fallthrough
-	case lexer.BRACKET_R:
-		if err = advance(parser); err != nil {
+		if _, err = expect(parser, lexer.BRACKET_R); err != nil {
 			return nil, err
 		}
 		ttype = ast.NewList(&ast.List{
 			Type: ttype,
 			Loc:  loc(parser, token.Start),
 		})
-	case lexer.NAME:
-		if ttype, err = parseNamed(parser); err != nil {
-			return nil, err
-		}
+	} else if ttype, err = parseNamed(parser); err != nil {
+		return nil, err
 	}
 
 	// BANG must be executed
