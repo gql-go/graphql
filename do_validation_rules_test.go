@@ -1,0 +1,228 @@
+package graphql_test
+
+import (
+	"fmt"
+	"strconv"
+	"testing"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/visitor"
+)
+
+func validationRulesSchema(t *testing.T) graphql.Schema {
+	t.Helper()
+	var person *graphql.Object
+	person = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Person",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{
+				"name":   &graphql.Field{Type: graphql.String},
+				"friend": &graphql.Field{Type: person},
+			}
+		}),
+	})
+	me := map[string]interface{}{"name": "Ged"}
+	me["friend"] = me
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"me": &graphql.Field{
+					Type:    person,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return me, nil },
+				},
+				"people": &graphql.Field{
+					Type: graphql.NewList(person),
+					Args: graphql.FieldConfigArgument{"limit": &graphql.ArgumentConfig{Type: graphql.Int}},
+					Resolve: func(graphql.ResolveParams) (interface{}, error) {
+						return []interface{}{me}, nil
+					},
+				},
+			},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"me": &graphql.Field{
+				Type:    person,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					c := make(chan interface{}, 1)
+					c <- me
+					close(c)
+					return c, nil
+				},
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+const deepQuery = `{ me { friend { friend { name } } } }`
+
+var depthTwo = []graphql.ValidationRuleFn{graphql.MaxDepthRule(2)}
+
+func TestDoValidationRules(t *testing.T) {
+	schema := validationRulesSchema(t)
+	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery}); len(r.Errors) != 0 {
+		t.Fatalf("without rules: %v", r.Errors)
+	}
+	r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery, ValidationRules: depthTwo})
+	if len(r.Errors) != 1 || r.Errors[0].Message != "Operation is nested more than 2 levels deep." || r.Data != nil {
+		t.Fatalf("with rules: %+v", r)
+	}
+}
+
+func TestDoValidationRulesWithSpecifiedRules(t *testing.T) {
+	schema := validationRulesSchema(t)
+	r := graphql.Do(graphql.Params{
+		Schema:          schema,
+		RequestString:   `{ me { friend { friend { nme } } } }`,
+		ValidationRules: depthTwo,
+	})
+	// The rules walk the document together, so their errors come in the
+	// order of the document.
+	messages := map[string]bool{}
+	for _, err := range r.Errors {
+		messages[err.Message] = true
+	}
+	if len(r.Errors) != 2 ||
+		!messages[`Cannot query field "nme" on type "Person". Did you mean "name"?`] ||
+		!messages["Operation is nested more than 2 levels deep."] {
+		t.Fatalf("expected the errors of the specified rule and of the added one: %v", r.Errors)
+	}
+}
+
+func TestSubscribeValidationRules(t *testing.T) {
+	schema := validationRulesSchema(t)
+	results := 0
+	for r := range graphql.Subscribe(graphql.Params{
+		Schema:          schema,
+		RequestString:   `subscription { me { friend { friend { name } } } }`,
+		ValidationRules: depthTwo,
+	}) {
+		results++
+		if len(r.Errors) != 1 || r.Errors[0].Message != "Operation is nested more than 2 levels deep." {
+			t.Errorf("unexpected result: %+v", r)
+		}
+	}
+	if results != 1 {
+		t.Errorf("got %d results, want 1", results)
+	}
+}
+
+func TestDoValidationRulesWithPlanCache(t *testing.T) {
+	schema := validationRulesSchema(t)
+	for _, normalize := range []bool{false, true} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		do := func(rules []graphql.ValidationRuleFn) *graphql.Result {
+			return graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery, PlanCache: cache, ValidationRules: rules})
+		}
+		valid := func(r *graphql.Result) bool { return len(r.Errors) == 0 && r.Data != nil }
+
+		// An entry validated without rules does not answer a call with them,
+		// and the other way around.
+		if r := do(nil); !valid(r) {
+			t.Fatalf("normalize %v, without rules: %v", normalize, r.Errors)
+		}
+		if r := do(depthTwo); valid(r) {
+			t.Fatalf("normalize %v: the entry made without rules was reused with them", normalize)
+		}
+		if r := do(nil); !valid(r) {
+			t.Fatalf("normalize %v: the entry made with rules was reused without them: %v", normalize, r.Errors)
+		}
+		// The same slice reuses the entry it made.
+		do(depthTwo)
+		hits, _ := cache.HitsMisses()
+		if r := do(depthTwo); valid(r) {
+			t.Fatalf("normalize %v: the cached rejection was lost", normalize)
+		}
+		if after, _ := cache.HitsMisses(); after != hits+1 {
+			t.Errorf("normalize %v: hits = %d, want %d", normalize, after, hits+1)
+		}
+		// Another slice with the same rules is validated again, and stays
+		// correct.
+		if r := do([]graphql.ValidationRuleFn{graphql.MaxDepthRule(2)}); valid(r) {
+			t.Fatalf("normalize %v: another slice of the same rules passed", normalize)
+		}
+		if r := do([]graphql.ValidationRuleFn{graphql.MaxDepthRule(5)}); !valid(r) {
+			t.Fatalf("normalize %v: a looser rule reused a stricter entry: %v", normalize, r.Errors)
+		}
+		// A prefix of the same array is another slice of rules.
+		all := []graphql.ValidationRuleFn{graphql.MaxDepthRule(5), graphql.MaxDepthRule(2)}
+		if r := do(all[:1]); !valid(r) {
+			t.Fatalf("normalize %v, prefix: %v", normalize, r.Errors)
+		}
+		if r := do(all); valid(r) {
+			t.Fatalf("normalize %v: the whole slice reused the entry of its prefix", normalize)
+		}
+	}
+}
+
+// maxLimit rejects a literal limit argument above 100, as a rule on the cost
+// of a query may.
+func maxLimit(context *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+	return &graphql.ValidationRuleInstance{
+		VisitorOpts: &visitor.VisitorOptions{
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.Argument: {
+					Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+						arg := p.Node.(*ast.Argument)
+						v, ok := arg.Value.(*ast.IntValue)
+						if !ok || arg.Name.Value != "limit" {
+							return visitor.ActionNoChange, nil
+						}
+						if n, err := strconv.Atoi(v.Value); err == nil && n > 100 {
+							context.ReportError(graphql.NewLocatedError("limit too large", []ast.Node{arg}))
+						}
+						return visitor.ActionNoChange, nil
+					},
+				},
+			},
+		},
+	}
+}
+
+var limitRule = []graphql.ValidationRuleFn{maxLimit}
+
+// Normalization would turn the literals into variables, so requests that
+// come with rules are cached as they are, and the rules see the literals.
+func TestDoValidationRulesSeeLiterals(t *testing.T) {
+	schema := validationRulesSchema(t)
+	for _, normalize := range []bool{false, true} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		for i, test := range []struct {
+			limit    int
+			rejected bool
+		}{{1000, true}, {10, false}, {1000, true}, {10, false}} {
+			r := graphql.Do(graphql.Params{
+				Schema:          schema,
+				RequestString:   fmt.Sprintf(`{ people(limit: %d) { name } }`, test.limit),
+				PlanCache:       cache,
+				ValidationRules: limitRule,
+			})
+			rejected := len(r.Errors) == 1 && r.Errors[0].Message == "limit too large"
+			if rejected != test.rejected || (!rejected && len(r.Errors) != 0) {
+				t.Errorf("normalize %v, request %d (limit %d): %v", normalize, i, test.limit, r.Errors)
+			}
+		}
+	}
+}
+
+// An entry stored by PlanCache.Get, validated with the specified rules only,
+// does not answer a call with rules.
+func TestDoValidationRulesAfterGet(t *testing.T) {
+	schema := validationRulesSchema(t)
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	if pr := cache.Get(&schema, deepQuery, ""); len(pr.Errors) != 0 {
+		t.Fatalf("Get: %v", pr.Errors)
+	}
+	r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery, PlanCache: cache, ValidationRules: depthTwo})
+	if len(r.Errors) != 1 || r.Data != nil {
+		t.Fatalf("the entry stored by Get was reused with rules: %+v", r)
+	}
+}

@@ -28,6 +28,7 @@ result := graphql.Do(graphql.Params{
 | `VariableValues` | The values of the operation's variables, usually decoded from JSON. |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
+| `ValidationRules` | Rules validated with the specified ones (`v0.17.0`); see [Adding rules]({{< relref "../validation#adding-rules" >}}). |
 | `ParseOptions`   | Options for parsing `RequestString`; see [Parser limits](#parser-limits). |
 
 `Do` parses the document, validates it with the

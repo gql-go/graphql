@@ -114,43 +114,43 @@ reach it like any other:
 
 ## Adding rules
 
-To keep the specified rules and add your own, copy the list before appending, so
-that `graphql.SpecifiedRules` itself never changes:
+`graphql.Do` and `graphql.Subscribe` take rules of your own in
+`Params.ValidationRules` (`v0.17.0`). They validate the document together with
+the specified rules, and a document any of them rejects is not executed:
 
 ```go
-// rules are the specified rules plus a depth limit. The specified rules are
-// copied so that appending never changes graphql.SpecifiedRules.
-var rules = append(
-	append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
-	graphql.MaxDepthRule(3),
-)
+// rules are added to the specified rules.
+var rules = []graphql.ValidationRuleFn{graphql.MaxDepthRule(3)}
+
+result := graphql.Do(graphql.Params{
+	Schema:          schema,
+	RequestString:   request,
+	ValidationRules: rules,
+})
 ```
 
-`graphql.Do` always uses the specified rules; passing your own is on the roadmap
-([#17](https://github.com/gql-go/graphql/issues/17)). Until then, run the three
-steps yourself:
+All the rules walk the document together, so their errors come roughly in
+the order of the document. No element of the slice may be nil.
+
+Define the slice once, as above. With
+[`Params.PlanCache`]({{< relref "query-plans#plan-cache" >}}), an entry is
+reused only by calls that pass the same slice, since functions cannot be
+compared, and the request is cached as it is, without
+[normalization]({{< relref "query-plans#normalization" >}}), so that rules
+that read literals see them. A slice built for each request is validated
+every time. Change neither the slice nor its backing array after using it,
+appending to a shared prefix included: calls could then reuse what other
+rules accepted or rejected. A query keeps one entry, so calls with different
+rules replace each other's; use a cache for each set of rules.
+
+`graphql.ValidateDocument` takes the whole list instead, for a document you
+run with `graphql.Execute`. To keep the specified rules there, copy them
+before appending, so that `graphql.SpecifiedRules` itself never changes:
 
 ```go
-// do runs a request like graphql.Do, validating it with rules.
-func do(schema graphql.Schema, request string) *graphql.Result {
-	doc, err := parser.Parse(parser.ParseParams{
-		Source: source.NewSource(&source.Source{Body: []byte(request), Name: "GraphQL request"}),
-	})
-	if err != nil {
-		return &graphql.Result{Errors: gqlerrors.FormatErrors(err)}
-	}
-	if v := graphql.ValidateDocument(&schema, doc, rules); !v.IsValid {
-		return &graphql.Result{Errors: v.Errors}
-	}
-	return graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
-}
+all := append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...), rules...)
+result := graphql.ValidateDocument(&schema, doc, all)
 ```
-
-This keeps the same responses as `graphql.Do` for parse and validation errors.
-It does not call the `Init`, parse and validation hooks of
-[extensions]({{< relref "execution/extensions" >}}), so execution hooks do not
-get the context that `Init` would have returned; `graphql.Execute` calls the
-execution hooks as usual.
 
 ## Limits and introspection
 
@@ -196,33 +196,14 @@ import (
 	"log"
 
 	"github.com/gql-go/graphql"
-	"github.com/gql-go/graphql/gqlerrors"
-	"github.com/gql-go/graphql/language/parser"
-	"github.com/gql-go/graphql/language/source"
 )
 
-// rules are the specified rules plus limits on depth and aliases and a ban on
-// introspection. The specified rules are copied so that appending never
-// changes graphql.SpecifiedRules.
-var rules = append(
-	append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
+// rules are added to the specified rules: limits on depth and aliases and a
+// ban on introspection.
+var rules = []graphql.ValidationRuleFn{
 	graphql.MaxDepthRule(3),
 	graphql.MaxAliasesRule(2),
 	graphql.NoSchemaIntrospectionRule,
-)
-
-// do runs a request like graphql.Do, validating it with rules.
-func do(schema graphql.Schema, request string) *graphql.Result {
-	doc, err := parser.Parse(parser.ParseParams{
-		Source: source.NewSource(&source.Source{Body: []byte(request), Name: "GraphQL request"}),
-	})
-	if err != nil {
-		return &graphql.Result{Errors: gqlerrors.FormatErrors(err)}
-	}
-	if v := graphql.ValidateDocument(&schema, doc, rules); !v.IsValid {
-		return &graphql.Result{Errors: v.Errors}
-	}
-	return graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
 }
 
 type Author struct {
@@ -279,7 +260,8 @@ func main() {
 		`{ __schema { queryType { name } } }`,
 		`{ author { nme } }`,
 	} {
-		out, _ := json.Marshal(do(schema, request))
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, ValidationRules: rules})
+		out, _ := json.Marshal(result)
 		fmt.Println(string(out))
 	}
 }
@@ -287,7 +269,7 @@ func main() {
 
 {{% /details %}}
 
-The program runs six requests through `do`, with a depth limit of three and an
+The program runs six requests through `graphql.Do`, with a depth limit of three and an
 alias limit of two: one within the limits, one four levels deep, one four
 levels deep through fragments, one with three aliases, one that asks for the
 schema, and one with a misspelled field, which the specified rules reject:

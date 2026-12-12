@@ -84,10 +84,13 @@ Things to know:
   again, since the errors carry its locations. That includes
   a literal a custom scalar's `ParseLiteral` rejected by returning `nil` or
   panicking, so its result should depend only on the value.
-- **Only the specified rules are applied**: `Get` validates with
-  `graphql.SpecifiedRules`. To add [rules of your own]({{< relref "validation#adding-rules" >}}),
-  validate and plan yourself, and keep the plans as described in
-  [Plans you keep](#plans-you-keep).
+- **Only the specified rules are applied by `Get`**, which validates with
+  `graphql.SpecifiedRules`. `graphql.Do` with `Params.PlanCache` also applies
+  `Params.ValidationRules`, reuses an entry only for the same slice of rules,
+  and does not normalize requests that come with rules; see
+  [Adding rules]({{< relref "validation#adding-rules" >}}). To use
+  rules of your own with `Get`, validate and plan yourself, and keep the plans
+  as described in [Plans you keep](#plans-you-keep).
 - **Extensions.** As with `graphql.Execute`, the `Init`, parse and validation
   hooks of [extensions]({{< relref "execution/extensions" >}}) do not run with
   `Get`; they do with [`graphql.Do`](#in-graphqldo).

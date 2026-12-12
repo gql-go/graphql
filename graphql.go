@@ -44,6 +44,16 @@ type Params struct {
 	// use.
 	PlanCache *PlanCache
 
+	// ValidationRules are added to graphql.SpecifiedRules, and all of them
+	// validate the document in one walk, so that a document any of them
+	// rejects is not executed; without them, only the specified rules apply.
+	// No element may be nil. With PlanCache, an entry is reused only by calls
+	// that pass the same slice, and the request is not normalized, so that
+	// the rules see its literals: define the rules once, and change neither
+	// the slice nor its backing array after using it, appending to a shared
+	// prefix included, or calls may reuse what other rules validated.
+	ValidationRules []ValidationRuleFn
+
 	// ParseOptions are passed to the parser for RequestString, for example
 	// to limit its tokens and nesting depth. The zero value has no token
 	// limit and the default depth limit, parser.DefaultMaxDepth.
@@ -117,7 +127,7 @@ func do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, nil)
+	validationResult := ValidateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules))
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
