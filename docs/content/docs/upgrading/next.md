@@ -7,6 +7,30 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Validation stops after 100 errors
+
+**Who is affected:** clients or tests that rely on every error of a document
+with more than 100 validation errors.
+
+**What changed:** validation reports the first 100 errors and then stops, with
+one more error, `Too many validation errors, error limit reached. Validation
+aborted.`, as `graphql-js` does. Before, it reported every error, so a small
+document could produce a response of megabytes.
+
+**How to adjust:** nothing, unless the full list is needed. To raise the
+limit, or to remove it for documents from trusted sources, set
+`ValidationOptions.MaxErrors`:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:            schema,
+	RequestString:     document,
+	ValidationOptions: graphql.ValidationOptions{MaxErrors: -1},
+})
+```
+
+See [Validation limits]({{< relref "../validation#validation-limits" >}}).
+
 ## `AddExtensions` on a copy of a schema keeps the other copies' extensions
 
 **Who is affected:** code that copies a `graphql.Schema` value and calls

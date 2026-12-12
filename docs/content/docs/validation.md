@@ -179,6 +179,55 @@ stops at 1000 levels of nesting and planning rejects operations deeper than
 Query cost analysis ([#21](https://github.com/gql-go/graphql/issues/21)) is on
 the roadmap.
 
+## Validation limits
+
+Validation itself has limits (`v0.16.2`), on by default, so that a document
+written to be costly to validate cannot keep a server busy. The rule that
+requires fields of the same response name to be mergeable,
+`OverlappingFieldsCanBeMergedRule`, merges the selections of fields that share
+a response name instead of comparing every pair of them. Its work grows when
+the same selection is merged in many places, such as a fragment of many fields
+spread under many aliases, so it stops after examining
+`graphql.DefaultMaxMergedFields` fields and fragment spreads, counting each
+selection once for the shapes of its fields, once for their names and
+arguments, and again each time it is merged with others. The document is
+rejected with one error, at the operation or fragment it was checking:
+
+```text
+Validating the document examines more than 1000000 fields; it is too costly to validate.
+```
+
+When the fields cannot be merged, the rule compares pairs of them to report
+each conflict, and stops after 100,000 comparisons in the document. An
+operation or fragment left without an error then reports one conflict, or,
+when none was found, the document is rejected with
+`Document has too many fields of the same response name to compare; it is too
+costly to validate.` This bound is fixed.
+
+Validation also stops after `graphql.DefaultMaxErrors`, 100, errors
+(`v0.17.0`), as `graphql-js` does, so that a small document cannot produce a
+response of megabytes; the last error then reads `Too many validation errors,
+error limit reached. Validation aborted.`
+
+Real documents stay far below these limits. `ValidationOptions` (`v0.17.0`)
+sets the merged fields with `MaxMergedFields` and the errors with
+`MaxErrors`, in `graphql.Params` for `Do` and `Subscribe`, in
+`graphql.PlanCacheOptions` for `PlanCache.Get`, and in
+`graphql.ValidateDocumentWithOptions`; zero keeps the default, a negative
+value removes the limit, and `graphql.NoValidationLimits()` removes both, for
+documents from trusted sources only:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:            schema,
+	RequestString:     document,
+	ValidationOptions: graphql.ValidationOptions{MaxMergedFields: 500000},
+})
+```
+
+With `Params.PlanCache`, an entry is reused only by requests with the same
+`ValidationOptions` as the request that validated it.
+
 ## Cost
 
 `graphql.Do` parses and validates every request, even when clients send the

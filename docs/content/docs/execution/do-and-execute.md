@@ -30,6 +30,7 @@ result := graphql.Do(graphql.Params{
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
 | `ValidationRules` | Rules validated with the specified ones (`v0.17.0`); see [Adding rules]({{< relref "../validation#adding-rules" >}}). |
 | `ParseOptions`   | Options for parsing `RequestString`; see [Parser limits](#parser-limits). |
+| `ValidationOptions` | Limits of validating `RequestString` (`v0.17.0`); see [Validation limits]({{< relref "../validation#validation-limits" >}}). |
 
 `Do` parses the document, validates it with the
 [specified rules](https://pkg.go.dev/github.com/gql-go/graphql#SpecifiedRules),

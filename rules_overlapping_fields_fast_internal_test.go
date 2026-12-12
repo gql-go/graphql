@@ -1,0 +1,453 @@
+package graphql
+
+import (
+	"fmt"
+	"math/rand"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gql-go/graphql/language/parser"
+)
+
+// overlapTestSchema has interfaces, a union, fields of the same name with
+// different types and arguments, and lists and non-null types, so that random
+// documents reach every kind of conflict.
+func overlapTestSchema(t testing.TB) *Schema {
+	t.Helper()
+	pet := NewInterface(InterfaceConfig{
+		Name: "Pet",
+		Fields: Fields{
+			"name": &Field{Type: String},
+			"tag":  &Field{Type: String, Args: FieldConfigArgument{"x": &ArgumentConfig{Type: Int}}},
+		},
+	})
+	var human, dog, cat *Object
+	human = NewObject(ObjectConfig{Name: "Human", Fields: FieldsThunk(func() Fields {
+		return Fields{
+			"name":   &Field{Type: String},
+			"size":   &Field{Type: Int},
+			"friend": &Field{Type: human},
+			"pets":   &Field{Type: NewList(pet)},
+			"best":   &Field{Type: dog},
+		}
+	})})
+	dog = NewObject(ObjectConfig{Name: "Dog", Interfaces: []*Interface{pet}, IsTypeOf: func(IsTypeOfParams) bool { return true }, Fields: FieldsThunk(func() Fields {
+		return Fields{
+			"name":  &Field{Type: String},
+			"tag":   &Field{Type: String, Args: FieldConfigArgument{"x": &ArgumentConfig{Type: Int}}},
+			"size":  &Field{Type: Int},
+			"bark":  &Field{Type: NewNonNull(String)},
+			"owner": &Field{Type: human},
+			"kids":  &Field{Type: NewList(dog)},
+		}
+	})})
+	cat = NewObject(ObjectConfig{Name: "Cat", Interfaces: []*Interface{pet}, IsTypeOf: func(IsTypeOfParams) bool { return true }, Fields: FieldsThunk(func() Fields {
+		return Fields{
+			"name":  &Field{Type: String},
+			"tag":   &Field{Type: String, Args: FieldConfigArgument{"x": &ArgumentConfig{Type: Int}}},
+			"size":  &Field{Type: String},
+			"bark":  &Field{Type: String},
+			"owner": &Field{Type: human},
+			"kids":  &Field{Type: NewList(NewNonNull(cat))},
+		}
+	})})
+	catOrDog := NewUnion(UnionConfig{Name: "CatOrDog", Types: []*Object{cat, dog}})
+	schema, err := NewSchema(SchemaConfig{
+		Query: NewObject(ObjectConfig{Name: "Query", Fields: Fields{
+			"pet":      &Field{Type: pet},
+			"dog":      &Field{Type: dog},
+			"cat":      &Field{Type: cat},
+			"human":    &Field{Type: human},
+			"catOrDog": &Field{Type: catOrDog},
+		}}),
+		Types: []Type{dog, cat},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &schema
+}
+
+// overlapDocument writes a random document of a few fragments and one
+// operation, made of the fields of the schema, with aliases chosen from a few
+// names so that response names collide, arguments, inline fragments on
+// possible types, and spreads of later fragments only, so that it has no
+// cycle.
+type overlapDocument struct {
+	r      *rand.Rand
+	schema *Schema
+	// rare makes colliding aliases and differing arguments rare, so that
+	// more documents reach the merged sub-selections before a conflict.
+	rare      bool
+	fragments []string // type condition of fragment Fi, as "Dog"
+}
+
+func (d *overlapDocument) selection(parent Type, depth int, fragmentFrom int) string {
+	var s strings.Builder
+	s.WriteString("{")
+	n := 1 + d.r.Intn(4)
+	for i := 0; i < n; i++ {
+		switch k := d.r.Intn(10); {
+		case k < 6:
+			d.field(&s, parent, depth, fragmentFrom)
+		case k < 8:
+			types := d.possible(parent)
+			t := types[d.r.Intn(len(types))]
+			fmt.Fprintf(&s, " ... on %s %s", t.Name(), d.selection(t, depth, fragmentFrom))
+		default:
+			if fragmentFrom < len(d.fragments) {
+				f := fragmentFrom + d.r.Intn(len(d.fragments)-fragmentFrom)
+				fmt.Fprintf(&s, " ...F%d", f)
+			} else {
+				d.field(&s, parent, depth, fragmentFrom)
+			}
+		}
+	}
+	s.WriteString(" }")
+	return s.String()
+}
+
+func (d *overlapDocument) field(s *strings.Builder, parent Type, depth, fragmentFrom int) {
+	var fields FieldDefinitionMap
+	switch p := parent.(type) {
+	case *Object:
+		fields = p.Fields()
+	case *Interface:
+		fields = p.Fields()
+	}
+	names := []string{"__typename"}
+	for name := range fields {
+		names = append(names, name)
+	}
+	// Map order is random; sort for a reproducible document.
+	sortStrings(names)
+	name := names[d.r.Intn(len(names))]
+	if d.r.Intn(3) == 0 && (!d.rare || d.r.Intn(8) == 0) {
+		fmt.Fprintf(s, " %s:", []string{"a", "b", "name", "size"}[d.r.Intn(4)])
+	}
+	s.WriteString(" " + name)
+	if def, ok := fields[name]; ok {
+		if len(def.Args) > 0 && d.r.Intn(2) == 0 {
+			x := d.r.Intn(2)
+			if d.rare && d.r.Intn(8) != 0 {
+				x = 0
+			}
+			fmt.Fprintf(s, "(x: %d)", x)
+		}
+		named := GetNamed(def.Type).(Type)
+		if !IsLeafType(named) && depth > 0 {
+			s.WriteString(" " + d.selection(named, depth-1, fragmentFrom))
+		} else if !IsLeafType(named) {
+			s.WriteString(" { __typename }")
+		}
+	}
+}
+
+func (d *overlapDocument) possible(parent Type) []Type {
+	switch p := parent.(type) {
+	case *Interface, *Union:
+		var out []Type
+		out = append(out, parent)
+		for _, o := range d.schema.PossibleTypes(p.(Abstract)) {
+			out = append(out, o)
+		}
+		return out
+	}
+	return []Type{parent}
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+func (d *overlapDocument) generate() string {
+	roots := []string{"Dog", "Cat", "Human", "Pet", "CatOrDog"}
+	nFragments := d.r.Intn(4)
+	d.fragments = make([]string, nFragments)
+	for i := range d.fragments {
+		d.fragments[i] = roots[d.r.Intn(len(roots))]
+	}
+	var b strings.Builder
+	query := d.schema.QueryType()
+	b.WriteString(d.selection(query, 3, 0))
+	b.WriteString("\n")
+	for i := len(d.fragments) - 1; i >= 0; i-- {
+		t := d.schema.Type(d.fragments[i])
+		fmt.Fprintf(&b, "fragment F%d on %s %s\n", i, t.Name(), d.selection(t, 2, i+1))
+	}
+	return b.String()
+}
+
+func overlapErrors(schema *Schema, query string, fast bool) []string {
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		panic(err)
+	}
+	overlapFastCheck = fast
+	defer func() { overlapFastCheck = true }()
+	result := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule})
+	var messages []string
+	for _, e := range result.Errors {
+		messages = append(messages, fmt.Sprintf("%s %v", e.Message, e.Locations))
+	}
+	return messages
+}
+
+// TestOverlapFastCheckAgreesWithPairwise compares the rule with the fast check
+// and the rule comparing every pair on random documents: they must report the
+// same errors, so that the fast check never lets a conflict through.
+func TestOverlapFastCheckAgreesWithPairwise(t *testing.T) {
+	schema := overlapTestSchema(t)
+	n := overlapDifferentialDocuments
+	if testing.Short() {
+		n /= 10
+	}
+	for _, rare := range []bool{false, true} {
+		r := rand.New(rand.NewSource(1))
+		conflicts := 0
+		for i := 0; i < n; i++ {
+			d := &overlapDocument{r: r, schema: schema, rare: rare}
+			query := d.generate()
+			fast, pairwise := overlapErrors(schema, query, true), overlapErrors(schema, query, false)
+			if !reflect.DeepEqual(fast, pairwise) {
+				t.Fatalf("rare %v, document %d:\n%s\nfast:     %v\npairwise: %v", rare, i, query, fast, pairwise)
+			}
+			if len(pairwise) > 0 {
+				conflicts++
+			}
+		}
+		// The documents must exercise both outcomes.
+		if conflicts == 0 || conflicts == n {
+			t.Fatalf("rare %v: %d of %d documents have conflicts", rare, conflicts, n)
+		}
+		t.Logf("rare %v: %d of %d documents have conflicts", rare, conflicts, n)
+	}
+}
+
+// overlapDifferentialDocuments is the number of random documents of each
+// kind TestOverlapFastCheckAgreesWithPairwise compares; raise it to search
+// longer.
+var overlapDifferentialDocuments = 2000
+
+// TestOverlapCostIsLinear validates documents that repeat a field, or a
+// field and its sub-selection, many times, and requires four times the
+// repetitions to cost less than eight times as much, where comparing every
+// pair costs sixteen times as much. It runs without the limits of
+// ValidationOptions, to measure the check alone.
+func TestOverlapCostIsLinear(t *testing.T) {
+	schema := overlapTestSchema(t)
+	documents := []struct {
+		name     string
+		generate func(n int) string
+		invalid  bool
+	}{
+		{name: "repeated field", generate: func(n int) string {
+			return "{ dog {" + strings.Repeat(" name", n) + " } }"
+		}},
+		{name: "repeated sub-selection", generate: func(n int) string {
+			return "{" + strings.Repeat(" dog { name }", n) + " }"
+		}},
+		{name: "distinct aliases in sub-selections", generate: func(n int) string {
+			var b strings.Builder
+			b.WriteString("{")
+			for i := 0; i < n; i++ {
+				fmt.Fprintf(&b, " dog { x%d: name }", i)
+			}
+			b.WriteString(" }")
+			return b.String()
+		}},
+		{name: "repeated spread", generate: func(n int) string {
+			return "{ dog {" + strings.Repeat(" ...F", n) + " } } fragment F on Dog { name }"
+		}},
+		{name: "inline fragments on possible types", generate: func(n int) string {
+			return "{ pet {" + strings.Repeat(" ... on Dog { name } ... on Cat { name }", n/2) + " } }"
+		}},
+		{name: "fragment spread under the same name", generate: func(n int) string {
+			return "{" + strings.Repeat(" dog { ...F }", n) + " }" + overlapFragmentOfAliases(n)
+		}},
+		{name: "fragments spreading the next one twice", generate: func(n int) string {
+			var b strings.Builder
+			b.WriteString("{ dog { ...F0 } }")
+			for i := 0; i < n/100; i++ {
+				fmt.Fprintf(&b, " fragment F%d on Dog { name ...F%d ...F%d }", i, i+1, i+1)
+			}
+			fmt.Fprintf(&b, " fragment F%d on Dog { name }", n/100)
+			return b.String()
+		}},
+		{name: "fragment spread many times in a merged selection", generate: func(n int) string {
+			var b strings.Builder
+			b.WriteString("{ human {")
+			for i := 0; i < n/5; i++ {
+				fmt.Fprintf(&b, " k%d: friend { ...G s: friend { name } }", i)
+			}
+			b.WriteString(" } } fragment G on Human { s: friend {")
+			b.WriteString(strings.Repeat(" ...F", n/5))
+			b.WriteString(" } } fragment F on Human { name }")
+			return b.String()
+		}},
+		{name: "conflict next to fields with a large argument", invalid: true, generate: func(n int) string {
+			// The fields of x are compared in pairs, each with the same list.
+			list := "[" + strings.Repeat("0, ", 99) + "0]"
+			return "{ dog { c: name c: bark" + strings.Repeat(" x: tag(x: "+list+")", n/50) + " } }"
+		}},
+		{name: "conflict next to a large fragment and many small ones", invalid: true, generate: func(n int) string {
+			var b strings.Builder
+			b.WriteString("{ dog { c: name c: bark ...A")
+			for i := 0; i < n/10; i++ {
+				fmt.Fprintf(&b, " ...B%d", i)
+			}
+			b.WriteString(" } } fragment A on Dog {")
+			for i := 0; i < n/10; i++ {
+				fmt.Fprintf(&b, " a%d: name", i)
+			}
+			b.WriteString(" }")
+			for i := 0; i < n/10; i++ {
+				fmt.Fprintf(&b, " fragment B%d on Dog { z%d: name }", i, i)
+			}
+			return b.String()
+		}},
+		{name: "conflict next to many fragments", invalid: true, generate: func(n int) string {
+			var b strings.Builder
+			b.WriteString("{ dog { x: name x: bark")
+			for i := 0; i < n/5; i++ {
+				fmt.Fprintf(&b, " ...F%d", i)
+			}
+			b.WriteString(" } }")
+			for i := 0; i < n/5; i++ {
+				fmt.Fprintf(&b, " fragment F%d on Dog { a%d: name }", i, i)
+			}
+			return b.String()
+		}},
+		{name: "conflict after many fields", invalid: true, generate: func(n int) string {
+			return "{ dog {" + strings.Repeat(" a: name", n) + " a: bark } }"
+		}},
+	}
+	measure := func(query string) (time.Duration, int) {
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		best, errors := time.Duration(0), 0
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			result := ValidateDocumentWithOptions(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}, NoValidationLimits())
+			if elapsed := time.Since(start); i == 0 || elapsed < best {
+				best = elapsed
+			}
+			errors = len(result.Errors)
+		}
+		return best, errors
+	}
+	const n = 5000
+	for _, d := range documents {
+		t.Run(d.name, func(t *testing.T) {
+			small, smallErrors := measure(d.generate(n))
+			large, largeErrors := measure(d.generate(4 * n))
+			if (smallErrors > 0) != d.invalid || (largeErrors > 0) != d.invalid {
+				t.Fatalf("errors: %d and %d", smallErrors, largeErrors)
+			}
+			if large > 8*small && large > 50*time.Millisecond {
+				t.Fatalf("%d fields took %v, %d took %v", n, small, 4*n, large)
+			}
+			t.Logf("%d fields took %v, %d took %v", n, small, 4*n, large)
+		})
+	}
+}
+
+// TestOverlapBudgetReportsTheFastCheckConflict runs out of comparisons
+// before the comparison of every pair reaches the conflict, which is then
+// reported as the fast check found it.
+func TestOverlapBudgetReportsTheFastCheckConflict(t *testing.T) {
+	schema := overlapTestSchema(t)
+	defer func(budget int) { overlapCompareBudget = budget }(overlapCompareBudget)
+	overlapCompareBudget = 10
+	query := "{ dog {" + strings.Repeat(" a: name", 20) + " a: bark } }"
+	errors := overlapErrors(schema, query, true)
+	want := []string{`Fields "a" conflict because they return conflicting types String and String!. Use different aliases on the fields to fetch both if this was intentional. [{1 9} {1 169}]`}
+	if !reflect.DeepEqual(errors, want) {
+		t.Fatalf("got %v, want %v", errors, want)
+	}
+}
+
+// overlapFragmentOfAliases defines fragment F on Dog with n fields, each with
+// its own alias.
+func overlapFragmentOfAliases(n int) string {
+	var b strings.Builder
+	b.WriteString(" fragment F on Dog {")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, " x%d: name", i)
+	}
+	b.WriteString(" }")
+	return b.String()
+}
+
+// TestOverlapConflictAfterTheFastCheckGaveUp makes the fast check give up on
+// a chain of fragments deeper than the depth limit, then spends the
+// comparisons on a valid operation before one with a conflict: the document
+// must not be accepted.
+func TestOverlapConflictAfterTheFastCheckGaveUp(t *testing.T) {
+	schema := overlapTestSchema(t)
+	var b strings.Builder
+	b.WriteString("query A { human { ...F0 } }\n")
+	for i := 0; i < 1100; i++ {
+		fmt.Fprintf(&b, "fragment F%d on Human { friend { ...F%d } }\n", i, i+1)
+	}
+	b.WriteString("fragment F1100 on Human { name }\n")
+	b.WriteString("query B { dog {" + strings.Repeat(" name", 460) + " } }\n")
+	b.WriteString("query C { dog { x: name x: bark } }\n")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}); r.IsValid {
+		t.Fatal("the document was accepted")
+	}
+}
+
+// TestOverlapCountsAbstractFieldsForEachType merges fields of an unknown
+// parent with the fields of each object type, and expects that work to count
+// towards ValidationOptions.MaxMergedFields.
+func TestOverlapCountsAbstractFieldsForEachType(t *testing.T) {
+	schema := overlapTestSchema(t)
+	types := []string{"Dog", "Cat", "Human", "Query", "__Type", "__Field", "__Schema", "__Directive", "__EnumValue", "__InputValue"}
+	var b strings.Builder
+	b.WriteString("{ nope {" + strings.Repeat(" __typename", 1000))
+	for _, name := range types {
+		fmt.Fprintf(&b, " ... on %s { __typename }", name)
+	}
+	b.WriteString(" } }")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}
+	if r := ValidateDocumentWithOptions(schema, doc, rules, ValidationOptions{MaxMergedFields: 8000}); r.IsValid {
+		t.Fatal("the merged fields of each type were not counted")
+	}
+	if r := ValidateDocumentWithOptions(schema, doc, rules, ValidationOptions{MaxMergedFields: 100000}); !r.IsValid {
+		t.Fatalf("got %v", r.Errors)
+	}
+}
+
+// TestOverlapConflictFoundInAnEarlierDefinition checks a fragment with a
+// conflict from one operation, then from another that spends the comparisons:
+// the conflict is reported, not hidden by an error on the cost.
+func TestOverlapConflictFoundInAnEarlierDefinition(t *testing.T) {
+	schema := overlapTestSchema(t)
+	query := "query A { ...F } query B { ...F" + strings.Repeat(" __typename", 460) + " } fragment F on Query { d: human { x: name x: size } }"
+	errors := overlapErrors(schema, query, true)
+	if len(errors) == 0 {
+		t.Fatal("the document was accepted")
+	}
+	for _, e := range errors {
+		if strings.Contains(e, "too costly") {
+			t.Errorf("got %v", errors)
+		}
+	}
+}

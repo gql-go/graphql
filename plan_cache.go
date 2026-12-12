@@ -59,6 +59,12 @@ type PlanCacheOptions struct {
 	// value, like a nil *PlanCache, has no token limit and the default
 	// depth limit, parser.DefaultMaxDepth.
 	ParseOptions parser.ParseOptions
+
+	// ValidationOptions limit the work of validating the queries Get
+	// validates; Do with Params.PlanCache validates with
+	// Params.ValidationOptions instead. The zero value, like a nil
+	// *PlanCache, has the default limits, and NoValidationLimits removes them.
+	ValidationOptions ValidationOptions
 }
 
 const (
@@ -93,6 +99,9 @@ type PlanResult struct {
 	// validatedWith identifies the rules, besides the specified ones, the
 	// document was validated with, which a later hit must not escape either.
 	validatedWith validationRulesID
+	// validatedWithin holds the validation options the document was
+	// validated with, whose limits a later hit must not escape.
+	validatedWithin ValidationOptions
 }
 
 // validationRulesID identifies a slice of validation rules by its first
@@ -119,8 +128,8 @@ func (pr PlanResult) validationFailed() bool {
 // it was parsed with the same options, whose limits a hit does not check
 // again, and validation errors recorded for another query text, which
 // carry that query's locations, do not answer it.
-func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions, rules validationRulesID) bool {
-	if pr.parsedWith != opts || pr.validatedWith != rules {
+func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions, rules validationRulesID, within ValidationOptions) bool {
+	if pr.parsedWith != opts || pr.validatedWith != rules || pr.validatedWithin != within {
 		return false
 	}
 	return !pr.validationFailed() || pr.errorsFor == query
@@ -220,21 +229,21 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		// Nil-receiver convenience: caller can pass nil and still
 		// get a working (uncached) path. Useful for tests +
 		// "off by default" deployments.
-		return planAndValidate(schema, query, operationName, parser.ParseOptions{})
+		return planAndValidate(schema, query, operationName, parser.ParseOptions{}, ValidationOptions{})
 	}
 	if !c.shouldCache(len(query)) {
 		// Over-cap queries bypass the cache entirely.
-		return planAndValidate(schema, query, operationName, c.opts.ParseOptions)
+		return planAndValidate(schema, query, operationName, c.opts.ParseOptions, c.opts.ValidationOptions)
 	}
 
 	if !c.opts.Normalize {
 		// Plain cache: raw query string is the key.
 		key := operationName + "\x00" + query
 		gen := schemaGeneration(schema)
-		if pr, ok := c.lookup(gen, key, c.reusable(query, c.opts.ParseOptions, validationRulesID{})); ok {
+		if pr, ok := c.lookup(gen, key, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions)); ok {
 			return pr
 		}
-		pr := planAndValidate(schema, query, operationName, c.opts.ParseOptions)
+		pr := planAndValidate(schema, query, operationName, c.opts.ParseOptions, c.opts.ValidationOptions)
 		c.store(gen, key, pr)
 		return pr
 	}
@@ -253,7 +262,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
 	gen := schemaGeneration(schema)
-	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions, validationRulesID{})); ok {
+	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions)); ok {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
 		// — those are per-call, derived freshly from the literals
@@ -261,20 +270,20 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		pr.SynthArgs = synthArgs
 		return pr
 	}
-	if vr := ValidateDocument(schema, normDoc, nil); !vr.IsValid {
+	if vr := validateDocument(schema, normDoc, nil, c.opts.ValidationOptions); !vr.IsValid {
 		// Kept for this query text only, since the errors carry its
 		// locations; repeating it, a costly query included, is a hit.
-		pr := PlanResult{Errors: vr.Errors, errorsFor: query, parsedWith: c.opts.ParseOptions}
+		pr := PlanResult{Errors: vr.Errors, errorsFor: query, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions}
 		c.store(gen, cacheKey, pr)
 		return pr
 	}
 	plan, err := planSnapshot(schema, normDoc, operationName)
 	if err != nil {
-		pr := PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true, parsedWith: c.opts.ParseOptions}
+		pr := PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions}
 		c.store(gen, cacheKey, pr)
 		return pr
 	}
-	c.store(gen, cacheKey, PlanResult{Plan: plan, parsedWith: c.opts.ParseOptions})
+	c.store(gen, cacheKey, PlanResult{Plan: plan, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions})
 	return PlanResult{Plan: plan, SynthArgs: synthArgs}
 }
 
@@ -327,8 +336,8 @@ func (c *PlanCache) shouldCache(querySize int) bool {
 
 // reusable reports whether an entry answers query parsed with opts and
 // validated with rules.
-func (c *PlanCache) reusable(query string, opts parser.ParseOptions, rules validationRulesID) func(PlanResult) bool {
-	return func(pr PlanResult) bool { return pr.reusableFor(query, opts, rules) }
+func (c *PlanCache) reusable(query string, opts parser.ParseOptions, rules validationRulesID, within ValidationOptions) func(PlanResult) bool {
+	return func(pr PlanResult) bool { return pr.reusableFor(query, opts, rules, within) }
 }
 
 // lookup returns the entry for key made against schema generation gen, if
@@ -400,7 +409,7 @@ func doCached(p Params, c *PlanCache) *Result {
 		parseErr  error
 	)
 	gen := schemaGeneration(&p.Schema)
-	reuse := c.reusable(p.RequestString, p.ParseOptions, rulesID(p.ValidationRules))
+	reuse := c.reusable(p.RequestString, p.ParseOptions, rulesID(p.ValidationRules), p.ValidationOptions)
 	// Rules of the caller's may read the literals that normalization turns
 	// into variables, so with them the request is cached as it is.
 	if c.opts.Normalize && len(p.ValidationRules) == 0 {
@@ -437,9 +446,10 @@ func doCached(p Params, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 	if !hit {
-		pr = validateAndPlan(&p.Schema, doc, p.OperationName, p.ValidationRules)
+		pr = validateAndPlan(&p.Schema, doc, p.OperationName, p.ValidationRules, p.ValidationOptions)
 		pr.parsedWith = p.ParseOptions
 		pr.validatedWith = rulesID(p.ValidationRules)
+		pr.validatedWithin = p.ValidationOptions
 		if pr.validationFailed() {
 			pr.errorsFor = p.RequestString
 		}
@@ -539,8 +549,8 @@ func parseRequest(query string, opts parser.ParseOptions) (*ast.Document, error)
 
 // validateAndPlan validates doc against schema, with the specified rules and
 // rules, and plans its operation.
-func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, rules []ValidationRuleFn) PlanResult {
-	if vr := ValidateDocument(schema, doc, withSpecifiedRules(rules)); !vr.IsValid {
+func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, rules []ValidationRuleFn, within ValidationOptions) PlanResult {
+	if vr := validateDocument(schema, doc, withSpecifiedRules(rules), within); !vr.IsValid {
 		return PlanResult{Errors: vr.Errors}
 	}
 	plan, err := planSnapshot(schema, doc, operationName)
@@ -554,13 +564,14 @@ func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, ru
 // returning a PlanResult ready to store. Exposed as a free function
 // (no receiver) so the nil-receiver Get can fall through to it
 // without re-implementing the pipeline.
-func planAndValidate(schema *Schema, query, operationName string, opts parser.ParseOptions) PlanResult {
+func planAndValidate(schema *Schema, query, operationName string, opts parser.ParseOptions, within ValidationOptions) PlanResult {
 	doc, parseErr := parseRequest(query, opts)
 	if parseErr != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr), parseFailed: true, parsedWith: opts}
+		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr), parseFailed: true, parsedWith: opts, validatedWithin: within}
 	}
-	pr := validateAndPlan(schema, doc, operationName, nil)
+	pr := validateAndPlan(schema, doc, operationName, nil, within)
 	pr.parsedWith = opts
+	pr.validatedWithin = within
 	if pr.validationFailed() {
 		pr.errorsFor = query
 	}

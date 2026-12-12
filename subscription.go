@@ -44,7 +44,7 @@ func Subscribe(p Params) chan *Result {
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules))
+	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions

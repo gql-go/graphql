@@ -61,6 +61,10 @@ type Params struct {
 	// to limit its tokens and nesting depth. The zero value has no token
 	// limit and the default depth limit, parser.DefaultMaxDepth.
 	ParseOptions parser.ParseOptions
+
+	// ValidationOptions limit the work of validating RequestString. The zero
+	// value has the default limits, and NoValidationLimits removes them.
+	ValidationOptions ValidationOptions
 }
 
 func Do(p Params) *Result {
@@ -130,7 +134,7 @@ func do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules))
+	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions

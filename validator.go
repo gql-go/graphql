@@ -38,6 +38,10 @@ func withSpecifiedRules(rules []ValidationRuleFn) []ValidationRuleFn {
 }
 
 func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn) (vr ValidationResult) {
+	return validateDocument(schema, astDoc, rules, ValidationOptions{})
+}
+
+func validateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) (vr ValidationResult) {
 	// The library's rules read the ancestors only during their visit
 	// functions, so they can share the visitor's stack instead of a copy per
 	// node. Rules from the caller, including any an application put in
@@ -60,7 +64,7 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
 		Schema: schema,
 	})
-	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, shareAncestors)
+	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, shareAncestors, options)
 	if len(vr.Errors) == 0 {
 		vr.IsValid = true
 	}
@@ -74,7 +78,7 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 // Had to expose it to unit test experimental customizable validation feature,
 // but not meant for public consumption
 func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn) []gqlerrors.FormattedError {
-	return visitUsingRules(schema, typeInfo, astDoc, rules, false)
+	return visitUsingRules(schema, typeInfo, astDoc, rules, false, ValidationOptions{})
 }
 
 // libraryRules holds the code pointers of the rules SpecifiedRules starts
@@ -100,8 +104,9 @@ func onlyLibraryRules(rules []ValidationRuleFn) bool {
 	return true
 }
 
-func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, shareAncestors bool) []gqlerrors.FormattedError {
+func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, shareAncestors bool, options ValidationOptions) []gqlerrors.FormattedError {
 	context := NewValidationContext(schema, astDoc, typeInfo)
+	context.options = options
 	visitors := []*visitor.VisitorOptions{}
 
 	for _, rule := range rules {
@@ -112,6 +117,20 @@ func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 	// Visit the whole document with each instance of all provided rules.
 	opts := visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...))
 	opts.ShareAncestors = shareAncestors
+	// Past ValidationOptions.MaxErrors the visit stops.
+	enter, leave := opts.Enter, opts.Leave
+	opts.Enter = func(p visitor.VisitFuncParams) (string, interface{}) {
+		if context.aborted {
+			return visitor.ActionBreak, nil
+		}
+		return enter(p)
+	}
+	opts.Leave = func(p visitor.VisitFuncParams) (string, interface{}) {
+		if context.aborted {
+			return visitor.ActionBreak, nil
+		}
+		return leave(p)
+	}
 	visitor.Visit(astDoc, opts, nil)
 	return context.Errors()
 }
@@ -144,6 +163,13 @@ type ValidationContext struct {
 	recursiveVariableUsages        map[*ast.OperationDefinition][]*VariableUsage
 	recursivelyReferencedFragments map[*ast.OperationDefinition][]*ast.FragmentDefinition
 	fragmentSpreads                map[*ast.SelectionSet][]*ast.FragmentSpread
+	options                        ValidationOptions
+	aborted                        bool
+
+	// valueIDs and printedIDs number the argument values that the rule on
+	// overlapping fields compares, each printed once.
+	valueIDs   map[ast.Value]int
+	printedIDs map[interface{}]int
 }
 
 func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeInfo) *ValidationContext {
@@ -160,6 +186,14 @@ func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeIn
 }
 
 func (ctx *ValidationContext) ReportError(err error) {
+	if ctx.aborted {
+		return
+	}
+	if limit := ctx.options.maxErrors(); limit >= 0 && len(ctx.errors) >= limit {
+		ctx.aborted = true
+		ctx.errors = append(ctx.errors, gqlerrors.NewFormattedError(tooManyErrors))
+		return
+	}
 	formattedErr := gqlerrors.FormatError(err)
 	ctx.errors = append(ctx.errors, formattedErr)
 }
