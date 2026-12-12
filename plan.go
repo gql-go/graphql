@@ -90,6 +90,8 @@ type fieldPlan struct {
 	// subDepth is the depth of the field's own selection set, with which
 	// abstractAlternatives are planned.
 	subDepth int
+	// pathKey is responseKey as the Key of a ResponsePath, converted once.
+	pathKey interface{}
 }
 
 // argPlan separates static arg values (resolvable once, at plan
@@ -477,6 +479,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			// ExecutePlan can skip its response key, as executeFields does.
 			fp := &fieldPlan{
 				responseKey: responseKey,
+				pathKey:     responseKey,
 				fieldName:   fieldName,
 				fieldDef:    fieldDef,
 				fieldASTs:   []*ast.Field{sel},
@@ -850,14 +853,15 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 		source = map[string]interface{}{}
 	}
 	finalResults := make(map[string]interface{}, len(sp.fields))
-	for _, fp := range sp.fields {
+	var paths pathBlock
+	for i, fp := range sp.fields {
 		if fp.fieldDef == nil {
 			// Mirrors executeSubFields' hasNoFieldDefs branch: silently
 			// skip unknown fields. Validation should have rejected
 			// these but we match runtime behavior for safety.
 			continue
 		}
-		fieldPath := path.WithKey(fp.responseKey)
+		fieldPath := paths.next(len(sp.fields)-i, path, fp.pathKey)
 		resolved, ok := resolvePlannedField(eCtx, parentType, source, fp, fieldPath)
 		if !ok {
 			continue
@@ -865,6 +869,27 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 		finalResults[fp.responseKey] = resolved
 	}
 	return finalResults
+}
+
+// pathBlockSize is the most paths a pathBlock allocates at once, which a
+// path that a resolver keeps after the execution keeps alive with it.
+const pathBlockSize = 64
+
+// pathBlock hands out the paths of the fields of a selection or the items
+// of a list from blocks of up to pathBlockSize, allocated as needed. A
+// block is never reused, so a path that a resolver keeps stays valid.
+type pathBlock []ResponsePath
+
+// next returns a path with prev and key, from the current block or from a
+// new one sized for the remaining paths still to hand out.
+func (b *pathBlock) next(remaining int, prev *ResponsePath, key interface{}) *ResponsePath {
+	if len(*b) == 0 {
+		*b = make([]ResponsePath, max(1, min(remaining, pathBlockSize)))
+	}
+	p := &(*b)[0]
+	*b = (*b)[1:]
+	p.Prev, p.Key = prev, key
+	return p
 }
 
 // stopIfCallerDone fails the field with the context's error, through the
@@ -1182,9 +1207,12 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 	}
 	itemType := returnType.OfType
 	completedResults := make([]interface{}, 0, resultVal.Len())
+	var paths pathBlock
 	for i := 0; i < resultVal.Len(); i++ {
 		val := resultVal.Index(i).Interface()
-		fieldPath := path.WithKey(i)
+		// The length is read again: an item may grow a list it reaches
+		// through a pointer, and the loop completes the new items too.
+		fieldPath := paths.next(resultVal.Len()-i, path, i)
 		completedItem := completePlannedValueCatchingError(eCtx, itemType, fp, info, fieldPath, val)
 		completedResults = append(completedResults, completedItem)
 	}
