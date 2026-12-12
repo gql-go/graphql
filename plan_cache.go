@@ -90,6 +90,24 @@ type PlanResult struct {
 	// parsedWith holds the parser options the document was parsed with,
 	// whose limits a later hit, which does not parse, must not escape.
 	parsedWith parser.ParseOptions
+	// validatedWith identifies the rules, besides the specified ones, the
+	// document was validated with, which a later hit must not escape either.
+	validatedWith validationRulesID
+}
+
+// validationRulesID identifies a slice of validation rules by its first
+// element and its length, since functions cannot be compared by value; the
+// zero value stands for no rules.
+type validationRulesID struct {
+	first *ValidationRuleFn
+	n     int
+}
+
+func rulesID(rules []ValidationRuleFn) validationRulesID {
+	if len(rules) == 0 {
+		return validationRulesID{}
+	}
+	return validationRulesID{first: &rules[0], n: len(rules)}
 }
 
 // validationFailed reports whether pr holds validation errors.
@@ -101,8 +119,8 @@ func (pr PlanResult) validationFailed() bool {
 // it was parsed with the same options, whose limits a hit does not check
 // again, and validation errors recorded for another query text, which
 // carry that query's locations, do not answer it.
-func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions) bool {
-	if pr.parsedWith != opts {
+func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions, rules validationRulesID) bool {
+	if pr.parsedWith != opts || pr.validatedWith != rules {
 		return false
 	}
 	return !pr.validationFailed() || pr.errorsFor == query
@@ -213,7 +231,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		// Plain cache: raw query string is the key.
 		key := operationName + "\x00" + query
 		gen := schemaGeneration(schema)
-		if pr, ok := c.lookup(gen, key, c.reusable(query, c.opts.ParseOptions)); ok {
+		if pr, ok := c.lookup(gen, key, c.reusable(query, c.opts.ParseOptions, validationRulesID{})); ok {
 			return pr
 		}
 		pr := planAndValidate(schema, query, operationName, c.opts.ParseOptions)
@@ -235,7 +253,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
 	gen := schemaGeneration(schema)
-	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions)); ok {
+	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions, validationRulesID{})); ok {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
 		// — those are per-call, derived freshly from the literals
@@ -307,9 +325,10 @@ func (c *PlanCache) shouldCache(querySize int) bool {
 	return c.opts.MaxQueryBytes <= 0 || querySize <= c.opts.MaxQueryBytes
 }
 
-// reusable reports whether an entry answers query parsed with opts.
-func (c *PlanCache) reusable(query string, opts parser.ParseOptions) func(PlanResult) bool {
-	return func(pr PlanResult) bool { return pr.reusableFor(query, opts) }
+// reusable reports whether an entry answers query parsed with opts and
+// validated with rules.
+func (c *PlanCache) reusable(query string, opts parser.ParseOptions, rules validationRulesID) func(PlanResult) bool {
+	return func(pr PlanResult) bool { return pr.reusableFor(query, opts, rules) }
 }
 
 // lookup returns the entry for key made against schema generation gen, if
@@ -381,8 +400,10 @@ func doCached(p Params, c *PlanCache) *Result {
 		parseErr  error
 	)
 	gen := schemaGeneration(&p.Schema)
-	reuse := c.reusable(p.RequestString, p.ParseOptions)
-	if c.opts.Normalize {
+	reuse := c.reusable(p.RequestString, p.ParseOptions, rulesID(p.ValidationRules))
+	// Rules of the caller's may read the literals that normalization turns
+	// into variables, so with them the request is cached as it is.
+	if c.opts.Normalize && len(p.ValidationRules) == 0 {
 		// The cache key is the normalized document, so the request is
 		// parsed on every call.
 		doc, parseErr = parseRequest(p.RequestString, p.ParseOptions)
@@ -416,8 +437,9 @@ func doCached(p Params, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 	if !hit {
-		pr = validateAndPlan(&p.Schema, doc, p.OperationName)
+		pr = validateAndPlan(&p.Schema, doc, p.OperationName, p.ValidationRules)
 		pr.parsedWith = p.ParseOptions
+		pr.validatedWith = rulesID(p.ValidationRules)
 		if pr.validationFailed() {
 			pr.errorsFor = p.RequestString
 		}
@@ -515,9 +537,10 @@ func parseRequest(query string, opts parser.ParseOptions) (*ast.Document, error)
 	return parser.Parse(parser.ParseParams{Source: src, Options: opts})
 }
 
-// validateAndPlan validates doc against schema and plans its operation.
-func validateAndPlan(schema *Schema, doc *ast.Document, operationName string) PlanResult {
-	if vr := ValidateDocument(schema, doc, nil); !vr.IsValid {
+// validateAndPlan validates doc against schema, with the specified rules and
+// rules, and plans its operation.
+func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, rules []ValidationRuleFn) PlanResult {
+	if vr := ValidateDocument(schema, doc, withSpecifiedRules(rules)); !vr.IsValid {
 		return PlanResult{Errors: vr.Errors}
 	}
 	plan, err := planSnapshot(schema, doc, operationName)
@@ -536,7 +559,7 @@ func planAndValidate(schema *Schema, query, operationName string, opts parser.Pa
 	if parseErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr), parseFailed: true, parsedWith: opts}
 	}
-	pr := validateAndPlan(schema, doc, operationName)
+	pr := validateAndPlan(schema, doc, operationName, nil)
 	pr.parsedWith = opts
 	if pr.validationFailed() {
 		pr.errorsFor = query
