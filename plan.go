@@ -1085,12 +1085,18 @@ func holdsFunc(value interface{}) bool {
 	if visit(value) {
 		return true
 	}
+	// Map values are read into one reusable value, which allocates none.
+	var mapValue reflect.Value
 	for len(stack) > 0 {
 		top := &stack[len(stack)-1]
 		var e interface{}
 		switch {
 		case top.iter != nil && top.iter.Next():
-			e = top.iter.Value().Interface()
+			if !mapValue.IsValid() {
+				mapValue = reflect.New(reflect.TypeFor[interface{}]()).Elem()
+			}
+			mapValue.SetIterValue(top.iter)
+			e = mapValue.Interface()
 		case top.iter == nil && top.next < len(top.list):
 			e = top.list[top.next]
 			top.next++

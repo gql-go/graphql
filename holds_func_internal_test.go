@@ -31,3 +31,15 @@ func TestHoldsFunc(t *testing.T) {
 		}
 	}
 }
+
+// Walking a wide map allocates nothing per entry.
+func TestHoldsFunc_WideMapAllocations(t *testing.T) {
+	wide := map[string]interface{}{}
+	for i := range 100 {
+		wide[string(rune('a'+i%26))+string(rune('0'+i/26))] = i
+	}
+	value := []interface{}{wide}
+	if n := testing.AllocsPerRun(10, func() { holdsFunc(value) }); n > 5 {
+		t.Errorf("%v allocations", n)
+	}
+}
