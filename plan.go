@@ -1059,19 +1059,26 @@ func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
 
 // holdsFunc reports whether value is a function the dethunk pass calls, or
 // a map or list that holds one at any depth. It walks with a stack of its
-// own, so that a deeply nested value cannot exhaust the goroutine's, and
-// keeps on it only the maps and lists still to look into, not their other
-// values.
+// own, one frame per level of nesting, so that neither a deep nor a wide
+// value can exhaust memory or the goroutine's stack.
 func holdsFunc(value interface{}) bool {
-	var stack []interface{}
-	// visit reports whether v is a function, and stacks it when it is a
-	// map or list.
+	// holdsFuncFrame is the position of the walk in one map or list.
+	type holdsFuncFrame struct {
+		list []interface{}
+		next int
+		iter *reflect.MapIter
+	}
+	var stack []holdsFuncFrame
+	// visit reports whether v is a function, and stacks a frame when it is
+	// a map or list.
 	visit := func(v interface{}) bool {
-		switch v.(type) {
+		switch v := v.(type) {
 		case func() interface{}:
 			return true
-		case map[string]interface{}, []interface{}:
-			stack = append(stack, v)
+		case map[string]interface{}:
+			stack = append(stack, holdsFuncFrame{iter: reflect.ValueOf(v).MapRange()})
+		case []interface{}:
+			stack = append(stack, holdsFuncFrame{list: v})
 		}
 		return false
 	}
@@ -1079,21 +1086,20 @@ func holdsFunc(value interface{}) bool {
 		return true
 	}
 	for len(stack) > 0 {
-		v := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		switch v := v.(type) {
-		case map[string]interface{}:
-			for _, e := range v {
-				if visit(e) {
-					return true
-				}
-			}
-		case []interface{}:
-			for _, e := range v {
-				if visit(e) {
-					return true
-				}
-			}
+		top := &stack[len(stack)-1]
+		var e interface{}
+		switch {
+		case top.iter != nil && top.iter.Next():
+			e = top.iter.Value().Interface()
+		case top.iter == nil && top.next < len(top.list):
+			e = top.list[top.next]
+			top.next++
+		default:
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		if visit(e) {
+			return true
 		}
 	}
 	return false
