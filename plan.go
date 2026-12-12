@@ -90,6 +90,8 @@ type fieldPlan struct {
 	// subDepth is the depth of the field's own selection set, with which
 	// abstractAlternatives are planned.
 	subDepth int
+	// pathKey is responseKey as the Key of a ResponsePath, converted once.
+	pathKey interface{}
 }
 
 // argPlan separates static arg values (resolvable once, at plan
@@ -477,6 +479,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			// ExecutePlan can skip its response key, as executeFields does.
 			fp := &fieldPlan{
 				responseKey: responseKey,
+				pathKey:     responseKey,
 				fieldName:   fieldName,
 				fieldDef:    fieldDef,
 				fieldASTs:   []*ast.Field{sel},
@@ -850,14 +853,18 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 		source = map[string]interface{}{}
 	}
 	finalResults := make(map[string]interface{}, len(sp.fields))
-	for _, fp := range sp.fields {
+	// The paths of the fields share one allocation. A resolver may keep
+	// its Info.Path; the block is never reused, so the path stays valid.
+	paths := make([]ResponsePath, len(sp.fields))
+	for i, fp := range sp.fields {
 		if fp.fieldDef == nil {
 			// Mirrors executeSubFields' hasNoFieldDefs branch: silently
 			// skip unknown fields. Validation should have rejected
 			// these but we match runtime behavior for safety.
 			continue
 		}
-		fieldPath := path.WithKey(fp.responseKey)
+		paths[i] = ResponsePath{Prev: path, Key: fp.pathKey}
+		fieldPath := &paths[i]
 		resolved, ok := resolvePlannedField(eCtx, parentType, source, fp, fieldPath)
 		if !ok {
 			continue
@@ -1182,9 +1189,13 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 	}
 	itemType := returnType.OfType
 	completedResults := make([]interface{}, 0, resultVal.Len())
+	// The paths of the items share one allocation, as those of the fields
+	// of an object do.
+	paths := make([]ResponsePath, resultVal.Len())
 	for i := 0; i < resultVal.Len(); i++ {
 		val := resultVal.Index(i).Interface()
-		fieldPath := path.WithKey(i)
+		paths[i] = ResponsePath{Prev: path, Key: i}
+		fieldPath := &paths[i]
 		completedItem := completePlannedValueCatchingError(eCtx, itemType, fp, info, fieldPath, val)
 		completedResults = append(completedResults, completedItem)
 	}
