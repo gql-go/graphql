@@ -234,7 +234,7 @@ any other item leaves the list.
   requested below it, enough for an ORM to load only those. ([#15](https://github.com/gql-go/graphql/issues/15))
 - Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
 - Custom validation rules in `Do`, so adding a rule no longer means
-  rewriting the parse-validate-execute pipeline. ([#17](https://github.com/gql-go/graphql/issues/17))
+  rewriting the parse-validate-execute pipeline. In the next release. ([#17](https://github.com/gql-go/graphql/issues/17))
 - A hook to observe panics recovered in resolvers, for logging, metrics and
   crash reporting. ([#67](https://github.com/gql-go/graphql/issues/67))
 - The information a resolver needs reachable in one call: arguments of

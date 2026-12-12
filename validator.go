@@ -28,6 +28,15 @@ type ValidationResult struct {
  * GraphQLErrors, or Arrays of GraphQLErrors when invalid.
  */
 
+// withSpecifiedRules returns SpecifiedRules followed by rules, or nil, which
+// stands for SpecifiedRules, when there are none.
+func withSpecifiedRules(rules []ValidationRuleFn) []ValidationRuleFn {
+	if len(rules) == 0 {
+		return nil
+	}
+	return append(append(make([]ValidationRuleFn, 0, len(SpecifiedRules)+len(rules)), SpecifiedRules...), rules...)
+}
+
 func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn) (vr ValidationResult) {
 	// The library's rules read the ancestors only during their visit
 	// functions, so they can share the visitor's stack instead of a copy per
