@@ -2,7 +2,6 @@ package graphql_test
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 
@@ -88,7 +87,12 @@ func TestCompleteList_Growing(t *testing.T) {
 	if got := result.Data.(map[string]interface{})["items"].([]interface{}); len(got) != 100 {
 		t.Fatalf("%d items", len(got))
 	}
-	if len(paths) != 100 || paths[99] != "[items 99 n]" || !strings.HasPrefix(paths[64], "[items 64 ") {
-		t.Errorf("paths %v", paths)
+	if len(paths) != 100 {
+		t.Fatalf("%d paths", len(paths))
+	}
+	for i, path := range paths {
+		if want := fmt.Sprintf("[items %d n]", i); path != want {
+			t.Errorf("item %d: path %s", i, path)
+		}
 	}
 }
