@@ -813,9 +813,12 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 		// dethunked depth-first; queries run all then dethunk
 		// breadth-first. The traversal here just runs the appropriate
 		// dethunker on the assembled map.
-		if plan.isMutation {
+		switch {
+		case !eCtx.thunks:
+			// Nothing to call: no resolver returned a function.
+		case plan.isMutation:
 			dethunkMapDepthFirst(data)
-		} else {
+		default:
 			dethunkMapWithBreadthFirstTraversal(data)
 		}
 		out.Data = data
@@ -1023,10 +1026,10 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		return completePlannedListValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Scalar); ok {
-		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
+		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Enum); ok {
-		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
+		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Union); ok {
 		return completePlannedAbstractValue(eCtx, rt, fp, info, path, result)
@@ -1044,6 +1047,70 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	return nil
 }
 
+// noteFuncs returns the value of a leaf, and sets thunks when the value
+// holds a function for the dethunk pass to call, as a scalar that serializes
+// maps and lists of its own may return.
+func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
+	if !eCtx.thunks && holdsFunc(value) {
+		eCtx.thunks = true
+	}
+	return value
+}
+
+// holdsFunc reports whether value is a function the dethunk pass calls, or
+// a map or list that holds one at any depth. It walks with a stack of its
+// own, one frame per level of nesting, so that neither a deep nor a wide
+// value can exhaust memory or the goroutine's stack.
+func holdsFunc(value interface{}) bool {
+	// holdsFuncFrame is the position of the walk in one map or list.
+	type holdsFuncFrame struct {
+		list []interface{}
+		next int
+		iter *reflect.MapIter
+	}
+	var stack []holdsFuncFrame
+	// visit reports whether v is a function, and stacks a frame when it is
+	// a map or list.
+	visit := func(v interface{}) bool {
+		switch v := v.(type) {
+		case func() interface{}:
+			return true
+		case map[string]interface{}:
+			stack = append(stack, holdsFuncFrame{iter: reflect.ValueOf(v).MapRange()})
+		case []interface{}:
+			stack = append(stack, holdsFuncFrame{list: v})
+		}
+		return false
+	}
+	if visit(value) {
+		return true
+	}
+	// Map values are read into one reusable value, which allocates none.
+	var mapValue reflect.Value
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		var e interface{}
+		switch {
+		case top.iter != nil && top.iter.Next():
+			if !mapValue.IsValid() {
+				mapValue = reflect.New(reflect.TypeFor[interface{}]()).Elem()
+			}
+			mapValue.SetIterValue(top.iter)
+			e = mapValue.Interface()
+		case top.iter == nil && top.next < len(top.list):
+			e = top.list[top.next]
+			top.next++
+		default:
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		if visit(e) {
+			return true
+		}
+	}
+	return false
+}
+
 // plannedThunk returns the function that completes result, a function a
 // resolver returned, once its field has returned. It is a function of its
 // own so that only its copies of info and path, which the returned function
@@ -1052,6 +1119,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 //
 //go:noinline
 func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) func() interface{} {
+	eCtx.thunks = true
 	// The thunk is completed after its field returns, so it carries the
 	// field's context, which extensions may have set, for its sub-fields.
 	var fieldCtx context.Context
