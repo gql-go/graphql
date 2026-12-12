@@ -51,7 +51,10 @@ type Params struct {
 	// that pass the same slice, and the request is not normalized, so that
 	// the rules see its literals: define the rules once, and change neither
 	// the slice nor its backing array after using it, appending to a shared
-	// prefix included, or calls may reuse what other rules validated.
+	// prefix included, or calls may reuse what other rules validated. A hit
+	// does not run the rules again, so with PlanCache a rule must decide from
+	// the document and the schema alone, not from state that changes between
+	// requests, such as the caller's role.
 	ValidationRules []ValidationRuleFn
 
 	// ParseOptions are passed to the parser for RequestString, for example

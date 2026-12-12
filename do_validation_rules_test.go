@@ -68,8 +68,9 @@ var depthTwo = []graphql.ValidationRuleFn{graphql.MaxDepthRule(2)}
 
 func TestDoValidationRules(t *testing.T) {
 	schema := validationRulesSchema(t)
-	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery}); len(r.Errors) != 0 {
-		t.Fatalf("without rules: %v", r.Errors)
+	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery}); len(r.Errors) != 0 ||
+		fmt.Sprint(r.Data) != "map[me:map[friend:map[friend:map[name:Ged]]]]" {
+		t.Fatalf("without rules: %+v", r)
 	}
 	r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery, ValidationRules: depthTwo})
 	if len(r.Errors) != 1 || r.Errors[0].Message != "Operation is nested more than 2 levels deep." || r.Data != nil {
@@ -146,8 +147,12 @@ func TestDoValidationRulesWithPlanCache(t *testing.T) {
 		}
 		// Another slice with the same rules is validated again, and stays
 		// correct.
+		_, misses := cache.HitsMisses()
 		if r := do([]graphql.ValidationRuleFn{graphql.MaxDepthRule(2)}); valid(r) {
 			t.Fatalf("normalize %v: another slice of the same rules passed", normalize)
+		}
+		if _, after := cache.HitsMisses(); after != misses+1 {
+			t.Errorf("normalize %v: misses = %d, want %d: another slice reused the entry", normalize, after, misses+1)
 		}
 		if r := do([]graphql.ValidationRuleFn{graphql.MaxDepthRule(5)}); !valid(r) {
 			t.Fatalf("normalize %v: a looser rule reused a stricter entry: %v", normalize, r.Errors)

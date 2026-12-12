@@ -141,7 +141,11 @@ that read literals see them. A slice built for each request is validated
 every time. Change neither the slice nor its backing array after using it,
 appending to a shared prefix included: calls could then reuse what other
 rules accepted or rejected. A query keeps one entry, so calls with different
-rules replace each other's; use a cache for each set of rules.
+rules replace each other's; use a cache for each set of rules. A hit does not
+run the rules again, so a rule used with a cache must decide from the document
+and the schema alone, not from state that changes between requests, such as
+the caller's role; check that in a resolver or a
+[field middleware]({{< relref "resolvers/field-middleware" >}}) instead.
 
 `graphql.ValidateDocument` takes the whole list instead, for a document you
 run with `graphql.Execute`. To keep the specified rules there, copy them
