@@ -56,7 +56,8 @@ func TestErrorLocationCostIsLinear(t *testing.T) {
 		best := time.Duration(0)
 		for i := 0; i < 3; i++ {
 			start := time.Now()
-			result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+			// Every error is located, past the limit of validation errors.
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.ValidationOptions{MaxErrors: -1}})
 			elapsed := time.Since(start)
 			if len(result.Errors) != n {
 				t.Fatalf("%d errors, want %d", len(result.Errors), n)
