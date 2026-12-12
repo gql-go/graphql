@@ -48,6 +48,12 @@ type Params struct {
 	// to limit its tokens and nesting depth. The zero value has no token
 	// limit and the default depth limit, parser.DefaultMaxDepth.
 	ParseOptions parser.ParseOptions
+
+	// ValidationRules are validation rules of the caller, run after
+	// SpecifiedRules on every request. An error from any of them makes the
+	// result invalid. Do not change the slice after the call: a PlanCache
+	// compares it by the address of its first element and its length.
+	ValidationRules []ValidationRuleFn
 }
 
 func Do(p Params) *Result {
@@ -117,7 +123,11 @@ func do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, nil)
+	rules := SpecifiedRules
+	if len(p.ValidationRules) > 0 {
+		rules = append(append([]ValidationRuleFn{}, SpecifiedRules...), p.ValidationRules...)
+	}
+	validationResult := ValidateDocument(&p.Schema, AST, rules)
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
