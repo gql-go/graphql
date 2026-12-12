@@ -181,7 +181,7 @@ the roadmap.
 
 ## Validation limits
 
-Validation itself has limits (`v0.16.2`), on by default, so that a document
+Validation itself has limits (`v0.16.2` and `v0.9.3`), on by default, so that a document
 written to be costly to validate cannot keep a server busy. The rule that
 requires fields of the same response name to be mergeable,
 `OverlappingFieldsCanBeMergedRule`, merges the selections of fields that share
