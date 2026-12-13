@@ -1,0 +1,187 @@
+package graphql_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
+)
+
+func ancestorsSchema(t *testing.T) graphql.Schema {
+	t.Helper()
+	var human *graphql.Object
+	human = graphql.NewObject(graphql.ObjectConfig{Name: "Human", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		return graphql.Fields{
+			"name":   &graphql.Field{Type: graphql.String},
+			"friend": &graphql.Field{Type: human},
+		}
+	})})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"human":  &graphql.Field{Type: human},
+		"person": &graphql.Field{Type: human},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// fieldRule returns a rule of the application's that visits fields, with
+// visit called for each.
+func fieldRule(visit func(p visitor.VisitFuncParams)) graphql.ValidationRuleFn {
+	return func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+					visit(p)
+					return visitor.ActionNoChange, nil
+				}},
+			},
+		}}
+	}
+}
+
+func withSpecifiedRules(rules ...graphql.ValidationRuleFn) []graphql.ValidationRuleFn {
+	return append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...), rules...)
+}
+
+// TestValidationAncestorsCostIsLinear validates documents nested deep with
+// many fields at the bottom, with the library's rules, and requires four
+// times the document to cost less than eight times as much, where copying the
+// ancestors at each node costs sixteen times as much.
+func TestValidationAncestorsCostIsLinear(t *testing.T) {
+	schema := ancestorsSchema(t)
+	document := func(n int) string {
+		depth := n / 40
+		return "{ human {" + strings.Repeat(" friend {", depth) + strings.Repeat(" a: name", n) + strings.Repeat(" }", depth) + " } }"
+	}
+	cases := []struct {
+		name  string
+		rules []graphql.ValidationRuleFn
+	}{
+		{"specified rules", nil},
+		{"with the specified rules given", withSpecifiedRules()},
+	}
+	measure := func(rules []graphql.ValidationRuleFn, query string) time.Duration {
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		best := time.Duration(0)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			graphql.ValidateDocument(&schema, doc, rules)
+			if elapsed := time.Since(start); i == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+		return best
+	}
+	n := 5000
+	if raceEnabled {
+		n = 2000
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			small, large := measure(c.rules, document(n)), measure(c.rules, document(4*n))
+			if large > 8*small && large > 50*time.Millisecond {
+				t.Fatalf("%d fields took %v, %d took %v", n, small, 4*n, large)
+			}
+			t.Logf("%d fields took %v, %d took %v", n, small, 4*n, large)
+		})
+	}
+}
+
+// TestValidationRuleKeepsItsAncestors keeps the ancestors a rule of the
+// application's gets for each field, and expects them to stay as they were,
+// since such a rule gets its own copy.
+func TestValidationRuleKeepsItsAncestors(t *testing.T) {
+	schema := ancestorsSchema(t)
+	// A deep branch first, so that the visitor's stack has grown and is not
+	// reallocated later; then the friend of human, whose ancestors are kept
+	// until the friend of the last person takes the same depth in the stack.
+	query := "{ person { friend { friend { friend { name } } } } human { friend { name } } person { friend { name } } }"
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fieldNames := func(nodes []ast.Node) []string {
+		var names []string
+		for _, node := range nodes {
+			if field, ok := node.(*ast.Field); ok {
+				names = append(names, field.Name.Value)
+			}
+		}
+		return names
+	}
+	var first []ast.Node
+	rule := fieldRule(func(p visitor.VisitFuncParams) {
+		if p.Node.(*ast.Field).Name.Value == "friend" && strings.Join(fieldNames(p.Ancestors), ".") == "human" {
+			first = p.Ancestors
+		}
+	})
+	if r := graphql.ValidateDocument(&schema, doc, withSpecifiedRules(rule)); !r.IsValid {
+		t.Fatal(r.Errors)
+	}
+	if got := fieldNames(first); strings.Join(got, ".") != "human" {
+		t.Errorf("the ancestors of the friend of human changed after its visit: %v", got)
+	}
+}
+
+// TestValidationRuleChangesItsOptions checks that a rule of the
+// application's whose visit function adds to its options during the walk
+// gets the added visit functions called, as the visitor calls them.
+func TestValidationRuleChangesItsOptions(t *testing.T) {
+	schema := ancestorsSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: "{ human { name } person { name } }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := 0
+	rule := func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		opts := &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{}}
+		opts.KindFuncMap[kinds.OperationDefinition] = visitor.NamedVisitFuncs{Kind: func(visitor.VisitFuncParams) (string, interface{}) {
+			opts.KindFuncMap[kinds.Field] = visitor.NamedVisitFuncs{Kind: func(visitor.VisitFuncParams) (string, interface{}) {
+				fields++
+				return visitor.ActionNoChange, nil
+			}}
+			return visitor.ActionNoChange, nil
+		}}
+		return &graphql.ValidationRuleInstance{VisitorOpts: opts}
+	}
+	if r := graphql.ValidateDocument(&schema, doc, withSpecifiedRules(rule)); !r.IsValid {
+		t.Fatal(r.Errors)
+	}
+	if fields != 4 {
+		t.Errorf("visited %d fields, want 4", fields)
+	}
+}
+
+// TestValidationRulesShareOneCopy checks that the rules of the
+// application's get the same copy of the ancestors at a node, made once.
+func TestValidationRulesShareOneCopy(t *testing.T) {
+	schema := ancestorsSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: "{ human { name } }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, second *ast.Node
+	keep := func(into **ast.Node) graphql.ValidationRuleFn {
+		return fieldRule(func(p visitor.VisitFuncParams) {
+			if p.Node.(*ast.Field).Name.Value == "name" {
+				*into = &p.Ancestors[0]
+			}
+		})
+	}
+	if r := graphql.ValidateDocument(&schema, doc, withSpecifiedRules(keep(&first), keep(&second))); !r.IsValid {
+		t.Fatal(r.Errors)
+	}
+	if first == nil || first != second {
+		t.Errorf("the rules got different copies of the ancestors")
+	}
+}

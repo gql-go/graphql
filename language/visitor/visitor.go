@@ -2,6 +2,7 @@ package visitor
 
 import (
 	"fmt"
+	"github.com/gql-go/graphql/internal/visitshare"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/typeInfo"
 	"reflect"
@@ -197,6 +198,10 @@ func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{
 		path           = []interface{}{}
 		ancestors      = []interface{}{}
 		ancestorsSlice = [][]interface{}{}
+		// ancestorsConcrete mirrors ancestors as ast.Node values, kept in step
+		// with it, so that a visit does not rebuild it for each node.
+		ancestorsConcrete = []ast.Node{}
+		shareAncestors    = visitshare.Shared(visitorOpts)
 	)
 	// these algorithm must be simple!!!
 	// abstract algorithm
@@ -217,6 +222,7 @@ Loop:
 
 			node = parent
 			parent, ancestors = pop(ancestors)
+			ancestorsConcrete = ancestorsConcrete[:len(ancestors)]
 			nodeSlice = parentSlice
 			parentSlice, ancestorsSlice = popNodeSlice(ancestorsSlice)
 
@@ -311,14 +317,6 @@ Loop:
 			// Note that since user can potentially return a non-ast.Node from visit functions.
 			// if not exist map type for node, nodes implement ast.Node
 			parentConcrete, _ := parent.(ast.Node)
-			ancestorsConcrete := []ast.Node{}
-			for _, ancestor := range ancestors {
-				if ancestorConcrete, ok := ancestor.(ast.Node); ok {
-					ancestorsConcrete = append(ancestorsConcrete, ancestorConcrete)
-				} else {
-					ancestorsConcrete = append(ancestorsConcrete, nil) // map for nil
-				}
-			}
 
 			var kind string
 			switch tmp := node.(type) {
@@ -330,12 +328,19 @@ Loop:
 
 			visitFn := GetVisitFn(visitorOpts, kind, isLeaving)
 			if visitFn != nil {
+				// Each call gets its own copy of the ancestors, unless the
+				// caller asked to share them; the view's capacity is capped so
+				// that an append in the visit function cannot write to the stack.
+				ancestorsView := ancestorsConcrete[:len(ancestorsConcrete):len(ancestorsConcrete)]
+				if !shareAncestors {
+					ancestorsView = append([]ast.Node{}, ancestorsConcrete...)
+				}
 				p := VisitFuncParams{
 					Node:      node,
 					Key:       key,
 					Parent:    parentConcrete,
 					Path:      path,
-					Ancestors: ancestorsConcrete,
+					Ancestors: ancestorsView,
 				}
 				var action string
 				switch action, result = visitFn(p); action {
@@ -404,6 +409,9 @@ Loop:
 				}
 			}
 			ancestors = append(ancestors, parent)
+			// A parent that is not an ast.Node, such as a map an edit left, is nil.
+			ancestorConcrete, _ := parent.(ast.Node)
+			ancestorsConcrete = append(ancestorsConcrete, ancestorConcrete)
 			parent = node
 			ancestorsSlice = append(ancestorsSlice, parentSlice)
 			parentSlice = nodeSlice

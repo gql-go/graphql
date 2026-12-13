@@ -1,7 +1,10 @@
 package graphql
 
 import (
+	"reflect"
+
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/visitshare"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/visitor"
@@ -60,15 +63,60 @@ func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 
 	context := NewValidationContext(schema, astDoc, typeInfo)
 	visitors := []*visitor.VisitorOptions{}
+	ancestors := &ancestorsCopy{}
 
 	for _, rule := range rules {
 		instance := rule(context)
-		visitors = append(visitors, instance.VisitorOpts)
+		opts := instance.VisitorOpts
+		// The library's rules read the ancestors only during their visit
+		// functions; any other rule, including one an application put in
+		// SpecifiedRules, gets its own copy, at the nodes it visits only.
+		if opts != nil && !onlyLibraryRules([]ValidationRuleFn{rule}) {
+			opts = copyingAncestors(opts, ancestors)
+		}
+		visitors = append(visitors, opts)
 	}
 
-	// Visit the whole document with each instance of all provided rules.
-	visitor.Visit(astDoc, visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...)), nil)
+	// Visit the whole document with each instance of all provided rules. The
+	// visitor's stack of ancestors is shared, so that a copy of it, which
+	// costs the depth of the node, is made only for the rules above.
+	opts := visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...))
+	visitshare.Share(opts)
+	defer visitshare.Unshare(opts)
+	enter, leave := opts.Enter, opts.Leave
+	opts.Enter = func(p visitor.VisitFuncParams) (string, interface{}) {
+		ancestors.reset()
+		return enter(p)
+	}
+	opts.Leave = func(p visitor.VisitFuncParams) (string, interface{}) {
+		ancestors.reset()
+		return leave(p)
+	}
+	visitor.Visit(astDoc, opts, nil)
 	return context.Errors()
+}
+
+// libraryRules holds the code pointers of the rules SpecifiedRules starts
+// with, so that onlyLibraryRules can tell them from rules an application
+// added to or replaced in the exported slice.
+var libraryRules = rulePointers(SpecifiedRules)
+
+func rulePointers(rules []ValidationRuleFn) map[uintptr]bool {
+	pointers := make(map[uintptr]bool, len(rules))
+	for _, rule := range rules {
+		pointers[reflect.ValueOf(rule).Pointer()] = true
+	}
+	return pointers
+}
+
+// onlyLibraryRules reports whether every rule is one this package defines.
+func onlyLibraryRules(rules []ValidationRuleFn) bool {
+	for _, rule := range rules {
+		if rule == nil || !libraryRules[reflect.ValueOf(rule).Pointer()] {
+			return false
+		}
+	}
+	return true
 }
 
 type HasSelectionSet interface {
@@ -233,7 +281,8 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 		Schema: ctx.schema,
 	})
 
-	visitor.Visit(node, visitor.VisitWithTypeInfo(typeInfo, &visitor.VisitorOptions{
+	// This visit reads no ancestors, so they are shared rather than copied.
+	opts := visitor.VisitWithTypeInfo(typeInfo, &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.VariableDefinition: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -252,7 +301,10 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 				},
 			},
 		},
-	}), nil)
+	})
+	visitshare.Share(opts)
+	defer visitshare.Unshare(opts)
+	visitor.Visit(node, opts, nil)
 
 	ctx.variableUsages[node] = usages
 	return usages
@@ -289,4 +341,48 @@ func (ctx *ValidationContext) Directive() *Directive {
 }
 func (ctx *ValidationContext) Argument() *Argument {
 	return ctx.typeInfo.Argument()
+}
+
+// ancestorsCopy holds one copy of the ancestors of the node being visited,
+// made when a rule that copies them first needs it and shared by the others,
+// as the visitor shares one copy among the rules it runs in parallel.
+type ancestorsCopy struct {
+	nodes []ast.Node
+	made  bool
+}
+
+func (a *ancestorsCopy) reset() {
+	a.nodes, a.made = nil, false
+}
+
+func (a *ancestorsCopy) of(stack []ast.Node) []ast.Node {
+	if !a.made {
+		a.nodes, a.made = append([]ast.Node{}, stack...), true
+	}
+	return a.nodes
+}
+
+// copyingAncestors returns visitor options that call the visit functions of
+// opts, looked up at each node as the visitor does, so that a rule may change
+// its options during the walk, with a copy of VisitFuncParams.Ancestors
+// instead of the visitor's stack.
+func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *visitor.VisitorOptions {
+	visit := func(isLeaving bool) visitor.VisitFunc {
+		return func(p visitor.VisitFuncParams) (string, interface{}) {
+			var kind string
+			switch node := p.Node.(type) {
+			case map[string]interface{}:
+				kind, _ = node["Kind"].(string)
+			case ast.Node:
+				kind = node.GetKind()
+			}
+			fn := visitor.GetVisitFn(opts, kind, isLeaving)
+			if fn == nil {
+				return visitor.ActionNoChange, nil
+			}
+			p.Ancestors = ancestors.of(p.Ancestors)
+			return fn(p)
+		}
+	}
+	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
 }

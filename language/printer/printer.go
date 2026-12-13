@@ -7,6 +7,7 @@ import (
 
 	"reflect"
 
+	"github.com/gql-go/graphql/internal/visitshare"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/visitor"
 )
@@ -948,8 +949,13 @@ func Print(astNode ast.Node) (printed interface{}) {
 		}
 		return printed
 	}()
-	printed = visitor.Visit(astNode, &visitor.VisitorOptions{
+	// The printer reads no ancestors, so they are shared rather than copied
+	// at each node, which would cost the depth of the document at each one.
+	opts := &visitor.VisitorOptions{
 		LeaveKindMap: printDocASTReducer,
-	}, nil)
+	}
+	visitshare.Share(opts)
+	defer visitshare.Unshare(opts)
+	printed = visitor.Visit(astNode, opts, nil)
 	return printed
 }
