@@ -135,6 +135,11 @@ type ValidationContext struct {
 	recursiveVariableUsages        map[*ast.OperationDefinition][]*VariableUsage
 	recursivelyReferencedFragments map[*ast.OperationDefinition][]*ast.FragmentDefinition
 	fragmentSpreads                map[*ast.SelectionSet][]*ast.FragmentSpread
+
+	// valueIDs and printedIDs number the argument values that the rule on
+	// overlapping fields compares, each printed once.
+	valueIDs   map[ast.Value]int
+	printedIDs map[interface{}]int
 }
 
 func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeInfo) *ValidationContext {
