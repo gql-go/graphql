@@ -55,33 +55,34 @@ func validateWith(t *testing.T, schema *graphql.Schema, query string, options gr
 
 func TestMaxMergedFields(t *testing.T) {
 	schema := mergedFieldsSchema(t)
-	costly := aliasesOfOneFragment(1000)
-	tooMany := fmt.Sprintf("Validating the document examines more than %d fields; it is too costly to validate.", graphql.DefaultMaxMergedFields)
 
-	r := validateWith(t, &schema, costly, graphql.ValidationOptions{})
+	// ValidateDocument has the default limit, which this document exceeds.
+	doc, err := parser.Parse(parser.ParseParams{Source: aliasesOfOneFragment(1000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := graphql.ValidateDocument(&schema, doc, nil)
+	tooMany := fmt.Sprintf("Validating the document examines more than %d fields; it is too costly to validate.", graphql.DefaultMaxMergedFields)
 	if r.IsValid || len(r.Errors) != 1 || r.Errors[0].Message != tooMany {
 		t.Fatalf("default limit: %v", r.Errors)
 	}
 	if loc := r.Errors[0].Locations; len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != 1 {
 		t.Errorf("the error is located at the operation, got %v", loc)
 	}
-	// ValidateDocument has the default limit.
-	doc, _ := parser.Parse(parser.ParseParams{Source: costly})
-	if r := graphql.ValidateDocument(&schema, doc, nil); r.IsValid {
-		t.Errorf("ValidateDocument accepted the document")
+	// A limit above the default lets it through.
+	if r := graphql.ValidateDocumentWithOptions(&schema, doc, nil, graphql.ValidationOptions{MaxMergedFields: 10 * graphql.DefaultMaxMergedFields}); !r.IsValid {
+		t.Errorf("a limit above the default: %v", r.Errors)
 	}
-	if r := validateWith(t, &schema, costly, graphql.NoValidationLimits()); !r.IsValid {
-		t.Errorf("NoValidationLimits: %v", r.Errors)
-	}
-	if r := validateWith(t, &schema, costly, graphql.ValidationOptions{MaxMergedFields: 10000000}); !r.IsValid {
-		t.Errorf("a higher limit: %v", r.Errors)
-	}
-	small := "{ a: dog { name } b: dog { name } }"
-	if r := validateWith(t, &schema, small, graphql.ValidationOptions{MaxMergedFields: 2}); r.IsValid || !strings.Contains(r.Errors[0].Message, "more than 2 fields") {
+
+	// A smaller document against a lower limit, raised, defaulted and removed.
+	query := aliasesOfOneFragment(20)
+	if r := validateWith(t, &schema, query, graphql.ValidationOptions{MaxMergedFields: 100}); r.IsValid || !strings.Contains(r.Errors[0].Message, "more than 100 fields") {
 		t.Errorf("a lower limit: %v", r.Errors)
 	}
-	if r := validateWith(t, &schema, small, graphql.ValidationOptions{}); !r.IsValid {
-		t.Errorf("a small document: %v", r.Errors)
+	for _, options := range []graphql.ValidationOptions{{MaxMergedFields: 100000}, {}, graphql.NoValidationLimits()} {
+		if r := validateWith(t, &schema, query, options); !r.IsValid {
+			t.Errorf("%+v: %v", options, r.Errors)
+		}
 	}
 }
 
@@ -102,13 +103,16 @@ func TestMaxMergedFieldsReportsOnce(t *testing.T) {
 	}
 }
 
+// limited is a limit on merged fields that aliasesOfOneFragment(20) exceeds.
+var limited = graphql.ValidationOptions{MaxMergedFields: 100}
+
 func TestParamsValidationOptions(t *testing.T) {
 	schema := mergedFieldsSchema(t)
-	costly := aliasesOfOneFragment(1000)
-	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: costly}); len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, "too costly to validate") {
-		t.Errorf("Do with the default limit: %v", r.Errors)
+	query := aliasesOfOneFragment(20)
+	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: limited}); len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, "too costly to validate") {
+		t.Errorf("Do with a limit: %v", r.Errors)
 	}
-	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: costly, ValidationOptions: graphql.NoValidationLimits()}); len(r.Errors) != 0 {
+	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.NoValidationLimits()}); len(r.Errors) != 0 {
 		t.Errorf("Do without limits: %v", r.Errors)
 	}
 	subscription := "subscription { a: dog { name } b: dog { name } }"
@@ -124,26 +128,24 @@ func TestParamsValidationOptions(t *testing.T) {
 // some options is not reused for others.
 func TestPlanCacheValidationOptions(t *testing.T) {
 	schema := mergedFieldsSchema(t)
-	costly := aliasesOfOneFragment(1000)
+	query := aliasesOfOneFragment(20)
 
-	limited := graphql.NewPlanCache(graphql.PlanCacheOptions{MaxQueryBytes: 1 << 20})
-	if pr := limited.Get(&schema, costly, ""); len(pr.Errors) != 1 {
+	if pr := graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: limited}).Get(&schema, query, ""); len(pr.Errors) != 1 {
+		t.Errorf("Get with a limit: %v", pr.Errors)
+	}
+	if pr := graphql.NewPlanCache(graphql.PlanCacheOptions{}).Get(&schema, query, ""); len(pr.Errors) != 0 || pr.Plan == nil {
 		t.Errorf("Get with the default limit: %v", pr.Errors)
 	}
-	unlimited := graphql.NewPlanCache(graphql.PlanCacheOptions{MaxQueryBytes: 1 << 20, ValidationOptions: graphql.NoValidationLimits()})
-	if pr := unlimited.Get(&schema, costly, ""); len(pr.Errors) != 0 || pr.Plan == nil {
-		t.Errorf("Get without limits: %v", pr.Errors)
-	}
 
-	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{MaxQueryBytes: 1 << 20})
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
 	do := func(options graphql.ValidationOptions) *graphql.Result {
-		return graphql.Do(graphql.Params{Schema: schema, RequestString: costly, PlanCache: cache, ValidationOptions: options})
+		return graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache, ValidationOptions: options})
 	}
 	if r := do(graphql.NoValidationLimits()); len(r.Errors) != 0 {
 		t.Fatalf("without limits: %v", r.Errors)
 	}
-	if r := do(graphql.ValidationOptions{}); len(r.Errors) != 1 {
-		t.Errorf("the entry validated without limits answered a request with the default limit: %v", r.Errors)
+	if r := do(limited); len(r.Errors) != 1 {
+		t.Errorf("the entry validated without limits answered a request with a limit: %v", r.Errors)
 	}
 	if r := do(graphql.NoValidationLimits()); len(r.Errors) != 0 {
 		t.Errorf("without limits again: %v", r.Errors)
