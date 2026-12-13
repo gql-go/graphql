@@ -207,6 +207,8 @@ func TestOverlapFastCheckAgreesWithPairwise(t *testing.T) {
 	n := overlapDifferentialDocuments
 	if testing.Short() {
 		n /= 10
+	} else if raceEnabled {
+		n /= 4
 	}
 	for _, rare := range []bool{false, true} {
 		r := rand.New(rand.NewSource(1))
@@ -272,12 +274,19 @@ func TestOverlapCostIsLinear(t *testing.T) {
 			return "{" + strings.Repeat(" dog { ...F }", n) + " }" + overlapFragmentOfAliases(n)
 		}},
 		{name: "fragments spreading the next one twice", generate: func(n int) string {
+			// A fixed depth, with more fields at each level; copying the
+			// spreads is caught by TestOverlapGathersDoubledSpreadsOnce.
+			const levels = 20
+			var fields strings.Builder
+			for i := 0; i < n/levels; i++ {
+				fmt.Fprintf(&fields, " x%d: name", i)
+			}
 			var b strings.Builder
 			b.WriteString("{ dog { ...F0 } }")
-			for i := 0; i < n/100; i++ {
-				fmt.Fprintf(&b, " fragment F%d on Dog { name ...F%d ...F%d }", i, i+1, i+1)
+			for i := 0; i < levels; i++ {
+				fmt.Fprintf(&b, " fragment F%d on Dog {%s ...F%d ...F%d }", i, fields.String(), i+1, i+1)
 			}
-			fmt.Fprintf(&b, " fragment F%d on Dog { name }", n/100)
+			fmt.Fprintf(&b, " fragment F%d on Dog {%s }", levels, fields.String())
 			return b.String()
 		}},
 		{name: "fragment spread many times in a merged selection", generate: func(n int) string {
@@ -344,7 +353,10 @@ func TestOverlapCostIsLinear(t *testing.T) {
 		}
 		return best, errors
 	}
-	const n = 5000
+	n := 5000
+	if raceEnabled {
+		n = 2000
+	}
 	for _, d := range documents {
 		t.Run(d.name, func(t *testing.T) {
 			small, smallErrors := measure(d.generate(n))
@@ -449,5 +461,27 @@ func TestOverlapConflictFoundInAnEarlierDefinition(t *testing.T) {
 		if strings.Contains(e, "too costly") {
 			t.Errorf("got %v", errors)
 		}
+	}
+}
+
+// TestOverlapGathersDoubledSpreadsOnce spreads each of forty fragments twice
+// in the one before it, which would gather 2^40 fields if spreads were
+// copied, and requires the document to stay within a small limit.
+func TestOverlapGathersDoubledSpreadsOnce(t *testing.T) {
+	schema := overlapTestSchema(t)
+	const levels = 40
+	var b strings.Builder
+	b.WriteString("{ dog { ...F0 } }")
+	for i := 0; i < levels; i++ {
+		fmt.Fprintf(&b, " fragment F%d on Dog { name ...F%d ...F%d }", i, i+1, i+1)
+	}
+	fmt.Fprintf(&b, " fragment F%d on Dog { name }", levels)
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ValidateDocumentWithOptions(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}, ValidationOptions{MaxMergedFields: 100000})
+	if !r.IsValid {
+		t.Fatalf("got %v", r.Errors)
 	}
 }
