@@ -585,4 +585,15 @@ func TestSameArguments(t *testing.T) {
 			t.Errorf("(%s) and (%s): got %v, want %v", c.args1, c.args2, got, c.same)
 		}
 	}
+	// An argument built without a name, which the parser never makes, has
+	// the empty name.
+	nameless := func() *ast.Argument {
+		return ast.NewArgument(&ast.Argument{Value: ast.NewIntValue(&ast.IntValue{Value: "1"})})
+	}
+	if !sameArguments(context, []*ast.Argument{nameless()}, []*ast.Argument{nameless()}) {
+		t.Error("two nameless arguments of the same value differ")
+	}
+	if sameArguments(context, []*ast.Argument{nameless()}, arguments("a: 1")) {
+		t.Error("a nameless argument is the same as a named one")
+	}
 }
