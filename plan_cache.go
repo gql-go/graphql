@@ -392,9 +392,10 @@ func (c *PlanCache) store(gen interface{}, key string, pr PlanResult) {
 	}
 }
 
-// doCached is do with a plan cache: a request seen before skips parsing,
-// validation and planning, and the extensions' parse and validation hooks
-// see the result the cache keeps, as they would see the work.
+// doCached is do with a plan cache: a request seen before skips validation
+// and planning, and parsing unless the cache normalizes, and the extensions'
+// parse and validation hooks see the result the cache keeps, as they would
+// see the work.
 func doCached(p Params, c *PlanCache) *Result {
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
 	if len(extErrs) != 0 {

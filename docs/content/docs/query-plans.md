@@ -1,6 +1,6 @@
 ---
 title: Query plans and caching
-description: "Cache validated GraphQL query plans in Go so that repeated queries skip parsing and validation."
+description: "Cache validated GraphQL query plans in Go so that repeated queries skip validation and planning."
 weight: 8
 ---
 
@@ -8,7 +8,8 @@ Most of the time `graphql.Do` spends on a small request goes to parsing and
 validating the document, which is the same every time a client sends the same
 query. A **plan** is a document that is already validated and analysed for one
 operation, and a **plan cache** keeps plans for the queries a server receives,
-so repeated queries skip that work. This page shows both; the
+so repeated queries skip validation and planning, and parsing too without
+normalization. This page shows both; the
 [complete program](#complete-program) serves requests through a cache.
 
 ## What each call does
@@ -118,8 +119,9 @@ result := graphql.Do(graphql.Params{
 })
 ```
 
-A request seen before skips parsing, validation and planning, and its result
-is the one `graphql.Do` gives without a cache. Unlike `Get`, it runs the
+A request seen before skips validation and planning, and parsing too unless
+the cache normalizes, and its result is the one `graphql.Do` gives without a
+cache. Unlike `Get`, it runs the
 `Init`, parse and validation hooks of
 [extensions]({{< relref "execution/extensions" >}}): a cached request still
 calls the parse and validation hooks, whose finish functions receive the

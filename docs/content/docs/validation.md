@@ -22,11 +22,11 @@ names, a suggestion:
 {"message":"Cannot query field \"nme\" on type \"Author\". Did you mean \"name\"?","locations":[{"line":1,"column":12}]}
 ```
 
-Validation reports every problem it finds, without a limit, and suggestions name
-fields and types of the schema. A cap on the number of errors
-([#19](https://github.com/gql-go/graphql/issues/19)) and an option to turn
-suggestions off ([#74](https://github.com/gql-go/graphql/issues/74)) are on the
-roadmap.
+Validation reports the first 100 problems it finds (`v0.17.0`), as
+`graphql-js` does, and then stops with one more error saying so; see
+[Validation limits](#validation-limits) to change the cap. Suggestions name
+fields and types of the schema; an option to turn them off
+([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
 
 Three rules of the specification are not implemented yet, so documents that
 break them pass validation:
@@ -241,11 +241,11 @@ With `Params.PlanCache`, an entry is reused only by requests with the same
 
 ## Cost
 
-`graphql.Do` parses and validates every request, even when clients send the
-same document again and again. Validating once, when a document is first seen
-or registered, and executing the parsed document after that saves the work; a
-document cache in `graphql.Do` is on the roadmap
-([#33](https://github.com/gql-go/graphql/issues/33)).
+Without a cache, `graphql.Do` parses and validates every request, even when
+clients send the same document again and again. With
+[`Params.PlanCache`]({{< relref "query-plans#in-graphqldo" >}}) (`v0.17.0`),
+a repeated document is validated and planned once, and later requests reuse
+the result.
 
 ## Complete program
 
