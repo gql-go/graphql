@@ -147,23 +147,28 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 
 ### Inherited from `graphql-go/graphql`
 
-- **Operations:** queries, mutations and subscriptions (`Do`, `Execute`,
-  `Subscribe`).
-- **Type system:** objects, interfaces, unions, enums, input objects, lists and
-  non-null, defined in Go code.
-- **Scalars:** `Int`, `Float`, `String`, `Boolean`, `ID` and `DateTime`, plus
-  custom scalars.
-- **Directives:** `@include`, `@skip` and `@deprecated`; custom directives can be
-  declared in the schema.
-- **Introspection** and **validation**, with custom rules through
-  `ValidateDocument`.
-- **Language tools:** lexer, parser, printer and visitor for queries and schema
-  definition language (`language/`).
-- **Resolvers:** `context.Context` propagation, a default resolver for structs
+- [Operations](https://gql-go.github.io/graphql/docs/execution/do-and-execute/):
+  queries and mutations (`Do`, `Execute`) and
+  [subscriptions](https://gql-go.github.io/graphql/docs/subscriptions/) (`Subscribe`).
+- [Type system](https://gql-go.github.io/graphql/docs/schema/):
+  objects, interfaces, unions, enums, input objects, lists and non-null,
+  defined in Go code.
+- [Scalars](https://gql-go.github.io/graphql/docs/schema/custom-scalars/):
+  `Int`, `Float`, `String`, `Boolean`, `ID` and `DateTime`, plus custom scalars.
+- [Directives](https://gql-go.github.io/graphql/docs/schema/directives/):
+  `@include`, `@skip` and `@deprecated`, plus custom directives declared in the schema.
+- [Introspection](https://graphql.org/learn/introspection/) and
+  [validation](https://gql-go.github.io/graphql/docs/validation/), with custom
+  rules through `ValidateDocument`.
+- [Language tools](https://gql-go.github.io/graphql/docs/language-tools/):
+  lexer, parser, printer and visitor for queries and schema definition
+  language (`language/`).
+- [Resolvers](https://gql-go.github.io/graphql/docs/resolvers/):
+  `context.Context` propagation, a default resolver for structs
   and maps, lazily defined fields for circular types, and resolvers that return
   a function to run concurrently.
-- **Extensions:** hooks around parsing, validation, execution and field
-  resolution.
+- [Extensions](https://gql-go.github.io/graphql/docs/execution/extensions/):
+  hooks around parsing, validation, execution and field resolution.
 
 ### Added in gql-go
 
