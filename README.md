@@ -24,9 +24,12 @@ It is a solid library that many production systems depend on, and every line of
 it is their work and that of its contributors. Thank you.
 
 The original project is in maintenance mode. Its last release, `v0.8.1`, is from
-April 2023, fixes merged since then have not been released, and the GraphQL
-specification has moved on by two editions. Pull requests for long-requested
-features have been open for years.
+April 2023. Fixes merged since then have not been released, and pull requests
+for long-requested features have been open for years. The library still lacks
+features from three editions of the GraphQL specification
+([October 2021](https://spec.graphql.org/October2021/),
+[September 2025](https://spec.graphql.org/September2025/) and
+[September 2026](https://spec.graphql.org/September2026/)).
 
 This repository exists to keep the library moving:
 
@@ -273,8 +276,16 @@ September 2025 edition:
 - Descriptions on executable documents. ([#30](https://github.com/gql-go/graphql/issues/30))
 - Full Unicode support in the lexer. ([#31](https://github.com/gql-go/graphql/issues/31))
 
-Introspection for all of the above (`isRepeatable`, `specifiedByURL`, `isOneOf`,
-`includeDeprecated` on arguments and input fields).
+September 2026 edition:
+
+- Directives on directive definitions, including `@deprecated`, and directive
+  extensions. ([#328](https://github.com/gql-go/graphql/issues/328))
+- Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
+- Reject recursive `@oneOf` input objects that have no finite value. ([#330](https://github.com/gql-go/graphql/issues/330))
+
+Introspection for these features includes `isRepeatable`, `specifiedByURL`,
+`isOneOf`, `includeDeprecated` on arguments, input fields and directives, and
+`isDeprecated` and `deprecationReason` on directives.
 
 Divergences from the specification:
 
