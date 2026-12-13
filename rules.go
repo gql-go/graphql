@@ -1869,9 +1869,63 @@ func (s suggestionListResult) Len() int {
 }
 func (s suggestionListResult) Swap(i, j int) {
 	s.Options[i], s.Options[j] = s.Options[j], s.Options[i]
+	s.Distances[i], s.Distances[j] = s.Distances[j], s.Distances[i]
 }
 func (s suggestionListResult) Less(i, j int) bool {
-	return s.Distances[i] < s.Distances[j]
+	if s.Distances[i] != s.Distances[j] {
+		return s.Distances[i] < s.Distances[j]
+	}
+	// The options come from maps, in random order: names at the same
+	// distance are ordered by name, as graphql-js does, so that the
+	// suggestions are the same on every run.
+	return naturalCompare(s.Options[i], s.Options[j]) < 0
+}
+
+// naturalCompare compares a and b as graphql-js does, with runs of digits
+// compared by their value, so that "a2" comes before "a10". It returns a
+// negative number when a comes first, a positive one when b does, and zero
+// when neither does.
+func naturalCompare(a, b string) int {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		ca, cb := a[i], b[j]
+		if isDigit(ca) && isDigit(cb) {
+			na, nb := 0.0, 0.0
+			for {
+				na = na*10 + float64(ca-'0')
+				i++
+				if i == len(a) || !isDigit(a[i]) || na == 0 {
+					break
+				}
+				ca = a[i]
+			}
+			for {
+				nb = nb*10 + float64(cb-'0')
+				j++
+				if j == len(b) || !isDigit(b[j]) || nb == 0 {
+					break
+				}
+				cb = b[j]
+			}
+			if na != nb {
+				if na < nb {
+					return -1
+				}
+				return 1
+			}
+			continue
+		}
+		if ca != cb {
+			return int(ca) - int(cb)
+		}
+		i++
+		j++
+	}
+	return len(a) - len(b)
+}
+
+func isDigit(c byte) bool {
+	return c >= '0' && c <= '9'
 }
 
 // suggestionList Given an invalid input string and a list of valid options, returns a filtered
