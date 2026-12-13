@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/internal/linebreaks"
 	"github.com/gql-go/graphql/language/source"
 )
 
@@ -96,6 +97,8 @@ type Lexer func(resetPosition int) (Token, error)
 // A resetPosition equal to the End of one of the last two tokens returned
 // resumes right after that token.
 func Lex(s *source.Source) Lexer {
+	// A caller may lex a source again after changing its body in place.
+	linebreaks.Forget(s)
 	var prevByteEnd int
 	// A name token after a byte order mark reports offsets that count the
 	// mark as one position, so its End is not the byte offset where lexing

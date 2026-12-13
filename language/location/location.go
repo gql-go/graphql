@@ -1,13 +1,11 @@
 package location
 
 import (
-	"regexp"
+	"sort"
 
+	"github.com/gql-go/graphql/language/internal/linebreaks"
 	"github.com/gql-go/graphql/language/source"
 )
-
-// lineBreak matches a line terminator.
-var lineBreak = regexp.MustCompile("\r\n|[\n\r]")
 
 type SourceLocation struct {
 	Line   int `json:"line"`
@@ -15,23 +13,19 @@ type SourceLocation struct {
 }
 
 func GetLocation(s *source.Source, position int) SourceLocation {
-	body := []byte{}
-	if s != nil {
-		body = s.Body
+	if s == nil {
+		return SourceLocation{Line: 1, Column: position + 1}
 	}
-	line := 1
-	column := position + 1
-	matches := lineBreak.FindAllIndex(body, -1)
-	for _, match := range matches {
-		matchIndex := match[0]
-		if matchIndex < position {
-			line++
-			l := len(s.Body[match[0]:match[1]])
-			column = position + 1 - (matchIndex + l)
-			continue
-		} else {
-			break
-		}
+	starts := linebreaks.Of(s)
+	// Line terminators that start before position end the lines above it.
+	above := sort.SearchInts(starts, position)
+	if above == 0 {
+		return SourceLocation{Line: 1, Column: position + 1}
 	}
-	return SourceLocation{Line: line, Column: column}
+	start := starts[above-1]
+	end := start + 1
+	if s.Body[start] == '\r' && start+1 < len(s.Body) && s.Body[start+1] == '\n' {
+		end++
+	}
+	return SourceLocation{Line: above + 1, Column: position + 1 - end}
 }
