@@ -207,6 +207,8 @@ func TestOverlapFastCheckAgreesWithPairwise(t *testing.T) {
 	n := overlapDifferentialDocuments
 	if testing.Short() {
 		n /= 10
+	} else if raceEnabled {
+		n /= 4
 	}
 	for _, rare := range []bool{false, true} {
 		r := rand.New(rand.NewSource(1))
@@ -353,7 +355,10 @@ func TestOverlapCostIsLinear(t *testing.T) {
 		}
 		return best, errors
 	}
-	const n = 5000
+	n := 5000
+	if raceEnabled {
+		n = 2000
+	}
 	for _, d := range documents {
 		t.Run(d.name, func(t *testing.T) {
 			small, smallErrors := measure(d.generate(n))

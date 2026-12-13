@@ -70,7 +70,10 @@ func TestErrorLocationCostIsLinear(t *testing.T) {
 		}
 		return best
 	}
-	const n = 2000
+	n := 2000
+	if raceEnabled {
+		n = 500
+	}
 	for _, d := range documents {
 		t.Run(d.name, func(t *testing.T) {
 			small := measure(d.generate(n), n)
