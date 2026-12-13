@@ -1877,8 +1877,12 @@ func (s suggestionListResult) Less(i, j int) bool {
 	}
 	// The options come from maps, in random order: names at the same
 	// distance are ordered by name, as graphql-js does, so that the
-	// suggestions are the same on every run.
-	return naturalCompare(s.Options[i], s.Options[j]) < 0
+	// suggestions are the same on every run. Names whose digits differ past
+	// the precision of a float64 compare equal there and fall back to bytes.
+	if c := naturalCompare(s.Options[i], s.Options[j]); c != 0 {
+		return c < 0
+	}
+	return s.Options[i] < s.Options[j]
 }
 
 // naturalCompare compares a and b as graphql-js does, with runs of digits

@@ -34,10 +34,20 @@ func TestSuggestionList_ReturnsOptionsSortedBasedOnSimilarity(t *testing.T) {
 func TestSuggestionListOrdersTiesByName(t *testing.T) {
 	expected := []string{"dog", "dag", "dig", "dob", "doe", "dot", "dug"}
 	options := []string{"dug", "dot", "doe", "dob", "dig", "dag", "dog", "cat"}
+	assertSameOrderForEveryRotation(t, "dog", options, expected)
+
+	// Numbers past 2^53 are equal as float64, and still ordered.
+	assertSameOrderForEveryRotation(t, "f9007199254740990",
+		[]string{"f9007199254740993", "f9007199254740992"},
+		[]string{"f9007199254740992", "f9007199254740993"})
+}
+
+func assertSameOrderForEveryRotation(t *testing.T, input string, options, expected []string) {
+	t.Helper()
 	for i := range options {
 		rotated := append(append([]string{}, options[i:]...), options[:i]...)
 		for _, opts := range [][]string{rotated, reversed(rotated)} {
-			result := suggestionList("dog", opts)
+			result := suggestionList(input, opts)
 			if !reflect.DeepEqual(expected, result) {
 				t.Fatalf("options %v: expected %v, got: %v", opts, expected, result)
 			}
