@@ -36,7 +36,7 @@ func TestSuggestionListOrdersTiesByName(t *testing.T) {
 	options := []string{"dug", "dot", "doe", "dob", "dig", "dag", "dog", "cat"}
 	assertSameOrderForEveryRotation(t, "dog", options, expected)
 
-	// Numbers past 2^53 are equal as float64, and still ordered.
+	// Numbers past 2^53, which are equal as float64, are still ordered.
 	assertSameOrderForEveryRotation(t, "f9007199254740990",
 		[]string{"f9007199254740993", "f9007199254740992"},
 		[]string{"f9007199254740992", "f9007199254740993"})
@@ -82,6 +82,10 @@ func TestNaturalCompare(t *testing.T) {
 		{"a01", "a1", -1},
 		{"a1b", "a01b", 1},
 		{"1", "a", -1},
+		{"a9007199254740993", "a9007199254740992", 1},
+		{"a9007199254740993b", "a9007199254740992c", 1},
+		{"a123456789012345678901", "a99999999999999999999", 1},
+		{"a10", "a010", 1},
 	}
 	for _, test := range tests {
 		got := naturalCompare(test.a, test.b)
