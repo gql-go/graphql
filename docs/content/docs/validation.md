@@ -106,6 +106,14 @@ like any other:
   computes each fragment's depth once and reuses it, so its work grows with the
   size of the document, not with the number of paths.
 
+Each visit function of a rule gets the ancestors of its node in
+`p.Ancestors`, as a copy shared with the other rules that get one at that
+node, which costs as much as the node is deep and adds up over a deeply
+nested document. A rule that reads the ancestors
+only during the call, and keeps none of them, sets `ShareAncestors: true` in
+its `VisitorOptions` and gets a view of the walk's stack instead, for free,
+as the library's rules do; validation honours it since `v0.16.3`.
+
 ## Adding rules
 
 To keep the specified rules and add your own, copy the list before appending, so
