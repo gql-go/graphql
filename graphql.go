@@ -38,10 +38,11 @@ type Params struct {
 
 	// PlanCache, when set, keeps the validated document and plan of the
 	// request, so that a later call with the same request and schema skips
-	// parsing, validation and planning. The extensions' parse and validation
-	// hooks still run, with the result the cache keeps. A cache may be
-	// shared by calls, schemas and ExecutePlan, and is safe for concurrent
-	// use.
+	// validation and planning, and parsing too unless the cache normalizes,
+	// which parses each request to compute its key. The extensions' parse
+	// and validation hooks still run, with the result the cache keeps. A
+	// cache may be shared by calls, schemas and ExecutePlan, and is safe for
+	// concurrent use.
 	PlanCache *PlanCache
 
 	// ValidationRules are added to graphql.SpecifiedRules, and all of them

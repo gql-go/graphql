@@ -23,10 +23,10 @@ names, a suggestion:
 ```
 
 Validation reports the first 100 problems it finds (`v0.17.0`), as
-`graphql-js` does, and then stops; see [Validation limits](#validation-limits)
-to change the cap. Suggestions name fields and types of the schema; an option
-to turn them off ([#74](https://github.com/gql-go/graphql/issues/74)) is on the
-roadmap.
+`graphql-js` does, and then stops with one more error saying so; see
+[Validation limits](#validation-limits) to change the cap. Suggestions name
+fields and types of the schema; an option to turn them off
+([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
 
 Three rules of the specification are not implemented yet, so documents that
 break them pass validation:
