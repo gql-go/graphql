@@ -169,7 +169,8 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 
 - [Query plans and caching](https://gql-go.github.io/graphql/docs/query-plans/):
   `PlanQuery`, `ExecutePlan` and `PlanCache`, to reuse the planning work of a
-  repeated operation.
+  repeated operation, and [`Params.PlanCache`](https://gql-go.github.io/graphql/docs/query-plans/#in-graphqldo)
+  to parse and validate a repeated operation once in `graphql.Do`.
 - [Strict serialization](https://gql-go.github.io/graphql/docs/execution/serialization/)
   of scalars and enums, with a report mode to find the values it would change.
 - [Null arguments](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#null-and-omitted-arguments):
@@ -195,6 +196,13 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 - An [error presenter](https://gql-go.github.io/graphql/docs/execution/errors/#presenting-errors)
   that presents or masks every error of a result in one place, and
   `FormattedError.Cause` to reach the error a resolver returned.
+- [Parser limits](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#parser-limits)
+  on the tokens and the nesting of a document.
+- [Custom validation rules in `Do`](https://gql-go.github.io/graphql/docs/validation/#adding-rules),
+  and [ready-made rules](https://gql-go.github.io/graphql/docs/validation/#limits-and-introspection)
+  for maximum depth, maximum aliases and disabling introspection.
+- [Validation limits](https://gql-go.github.io/graphql/docs/validation/#validation-limits)
+  on the work of validating a document and on the errors it reports.
 
 ## Roadmap
 
@@ -233,8 +241,6 @@ any other item leaves the list.
 - Selection look-ahead: a simple API for a resolver to see which fields were
   requested below it, enough for an ORM to load only those. ([#15](https://github.com/gql-go/graphql/issues/15))
 - Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
-- Custom validation rules in `Do`, so adding a rule no longer means
-  rewriting the parse-validate-execute pipeline. In the next release. ([#17](https://github.com/gql-go/graphql/issues/17))
 - A hook to observe panics recovered in resolvers, for logging, metrics and
   crash reporting. ([#67](https://github.com/gql-go/graphql/issues/67))
 - The information a resolver needs reachable in one call: arguments of
@@ -243,9 +249,6 @@ any other item leaves the list.
 
 ### 3. Security
 
-- Parser limits: maximum tokens and nesting depth. In the next release. ([#18](https://github.com/gql-go/graphql/issues/18))
-- Validation limits: a cap on reported errors. ([#19](https://github.com/gql-go/graphql/issues/19))
-- Ready-made rules: maximum depth, maximum aliases, disable introspection. In the next release. ([#20](https://github.com/gql-go/graphql/issues/20))
 - Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
 - Persisted and trusted documents: execute only operations registered in
   advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
@@ -292,14 +295,8 @@ Divergences from the specification:
 
 ### 5. Performance
 
-- Document cache in `Do`: parse and validate a repeated operation once,
-  building on `PlanCache`. In the next release. ([#33](https://github.com/gql-go/graphql/issues/33))
 - Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
 - Opt-in parallel execution of sibling fields. ([#35](https://github.com/gql-go/graphql/issues/35))
-- Fewer allocations and less reflection in the default resolver and in list
-  completion. In the next release. ([#36](https://github.com/gql-go/graphql/issues/36))
-- `ResolveInfo` kept off the heap in the planned executor. In the next
-  release. ([#121](https://github.com/gql-go/graphql/issues/121))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 
