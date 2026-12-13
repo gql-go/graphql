@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/internal/linebreaks"
 	"github.com/gql-go/graphql/language/source"
 )
 
@@ -92,6 +93,8 @@ type Token struct {
 type Lexer func(resetPosition int) (Token, error)
 
 func Lex(s *source.Source) Lexer {
+	// A caller may lex a source again after changing its body in place.
+	linebreaks.Forget(s)
 	var prevPosition int
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
