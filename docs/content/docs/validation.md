@@ -198,7 +198,10 @@ Validating the document examines more than 1000000 fields; it is too costly to v
 ```
 
 When the fields cannot be merged, the rule compares pairs of them to report
-each conflict, and stops after 100,000 comparisons in the document. An
+each conflict, and stops after 100,000 steps in the document: each pair of
+fields compared, each fragment reached against a set of fields or another
+fragment, and each response name walked when comparing two sets of fields
+counts as one. An
 operation or fragment left without an error then reports one conflict, or,
 when none was found, the document is rejected with
 `Document has too many fields of the same response name to compare; it is too
