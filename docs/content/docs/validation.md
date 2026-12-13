@@ -181,7 +181,7 @@ the roadmap.
 
 ## Validation limits
 
-Validation itself has limits (`v0.16.2`), on by default, so that a document
+Validation itself has limits (`v0.16.2` and `v0.9.3`), on by default, so that a document
 written to be costly to validate cannot keep a server busy. The rule that
 requires fields of the same response name to be mergeable,
 `OverlappingFieldsCanBeMergedRule`, merges the selections of fields that share
@@ -198,7 +198,10 @@ Validating the document examines more than 1000000 fields; it is too costly to v
 ```
 
 When the fields cannot be merged, the rule compares pairs of them to report
-each conflict, and stops after 100,000 comparisons in the document. An
+each conflict, and stops after 100,000 steps in the document: each pair of
+fields compared, each fragment reached against a set of fields or another
+fragment, and each response name walked when comparing two sets of fields
+counts as one. An
 operation or fragment left without an error then reports one conflict, or,
 when none was found, the document is rejected with
 `Document has too many fields of the same response name to compare; it is too
