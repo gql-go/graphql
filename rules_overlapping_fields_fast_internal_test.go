@@ -545,3 +545,44 @@ func TestOverlapGathersDoubledSpreadsOnce(t *testing.T) {
 		t.Fatalf("got %v", r.Errors)
 	}
 }
+
+// TestSameArguments compares argument lists below and above the size at
+// which arguments are found by name.
+func TestSameArguments(t *testing.T) {
+	schema := overlapTestSchema(t)
+	context := NewValidationContext(schema, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
+	arguments := func(list string) []*ast.Argument {
+		doc, err := parser.Parse(parser.ParseParams{Source: "{ f(" + list + ") }"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).Arguments
+	}
+	many := func(last string) string {
+		var b strings.Builder
+		for i := 0; i < 12; i++ {
+			fmt.Fprintf(&b, "a%d: %d ", i, i)
+		}
+		return b.String() + last
+	}
+	for _, c := range []struct {
+		args1, args2 string
+		same         bool
+	}{
+		{"a: 1 b: 2", "b: 2 a: 1", true},
+		{"a: 1 b: 2", "a: 1 b: 3", false},
+		{"a: 1 b: 2", "a: 1 c: 2", false},
+		{"a: 1", "a: 1 b: 2", false},
+		{"a: 1 a: 2", "a: 1 b: 1", false},
+		{"a: 1 a: 1", "a: 1 a: 9", true},
+		{many("z: 1"), many("z: 1"), true},
+		{many("z: 1"), many("z: 2"), false},
+		{many("z: 1"), many("y: 1"), false},
+		// The first argument of a name is the one compared, as in a search.
+		{many("a0: 0"), many("a0: 9"), true},
+	} {
+		if got := sameArguments(context, arguments(c.args1), arguments(c.args2)); got != c.same {
+			t.Errorf("(%s) and (%s): got %v, want %v", c.args1, c.args2, got, c.same)
+		}
+	}
+}
