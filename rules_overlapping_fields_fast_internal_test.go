@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -413,13 +414,72 @@ func TestOverlapConflictAfterTheFastCheckGaveUp(t *testing.T) {
 	b.WriteString("fragment F1100 on Human { name }\n")
 	b.WriteString("query B { dog {" + strings.Repeat(" name", 460) + " } }\n")
 	b.WriteString("query C { dog { x: name x: bark } }\n")
+	lineOfC := strings.Count(b.String(), "\n")
 	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}); r.IsValid {
-		t.Fatal("the document was accepted")
+	// Besides any error about the depth of A, the document gets the conflict
+	// of C, at C, or the error that rejects it as too costly to compare.
+	r := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule})
+	for _, e := range r.Errors {
+		if strings.Contains(e.Message, "too costly to validate") {
+			return
+		}
+		for _, l := range e.Locations {
+			if l.Line == lineOfC {
+				return
+			}
+		}
 	}
+	t.Fatalf("neither an error at query C, line %d, nor the cost error: %v", lineOfC, r.Errors)
+}
+
+// TestSameArgumentsCostIsLinear compares two lists of many arguments, as the
+// rule on overlapping fields does for fields of the same name, and requires
+// four times the arguments to cost less than eight times as much, where
+// looking each argument up by a search of the other list costs sixteen times
+// as much.
+func TestSameArgumentsCostIsLinear(t *testing.T) {
+	schema := overlapTestSchema(t)
+	arguments := func(n int) ([]*ast.Argument, []*ast.Argument) {
+		var args strings.Builder
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&args, "a%d: 1 ", i)
+		}
+		doc, err := parser.Parse(parser.ParseParams{Source: "{ f(" + args.String() + ") g(" + args.String() + ") }"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		selections := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections
+		return selections[0].(*ast.Field).Arguments, selections[1].(*ast.Field).Arguments
+	}
+	measure := func(n int) time.Duration {
+		args1, args2 := arguments(n)
+		context := NewValidationContext(schema, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
+		// The values are printed once; then each comparison reads them.
+		if !sameArguments(context, args1, args2) {
+			t.Fatal("the arguments differ")
+		}
+		best := time.Duration(0)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			sameArguments(context, args1, args2)
+			if elapsed := time.Since(start); i == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+		return best
+	}
+	n := 4000
+	if raceEnabled {
+		n = 1000
+	}
+	small, large := measure(n), measure(4*n)
+	if large > 8*small && large > 20*time.Millisecond {
+		t.Fatalf("%d arguments took %v, %d took %v", n, small, 4*n, large)
+	}
+	t.Logf("%d arguments took %v, %d took %v", n, small, 4*n, large)
 }
 
 // TestOverlapCountsAbstractFieldsForEachType merges fields of an unknown
