@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -417,9 +419,69 @@ func TestOverlapConflictAfterTheFastCheckGaveUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}); r.IsValid {
-		t.Fatal("the document was accepted")
+	queryC := doc.Definitions[len(doc.Definitions)-1].(*ast.OperationDefinition)
+	lineOfC := location.GetLocation(queryC.Loc.Source, queryC.Loc.Start).Line
+	// Besides any error about the depth of A, the document gets the conflict
+	// of C, at C, or the error that rejects it as too costly to compare.
+	r := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule})
+	for _, e := range r.Errors {
+		if strings.Contains(e.Message, "too costly to validate") {
+			return
+		}
+		for _, l := range e.Locations {
+			if l.Line == lineOfC {
+				return
+			}
+		}
 	}
+	t.Fatalf("neither an error at query C, line %d, nor the cost error: %v", lineOfC, r.Errors)
+}
+
+// TestSameArgumentsCostIsLinear compares two lists of many arguments, as the
+// rule on overlapping fields does for fields of the same name, and requires
+// four times the arguments to cost less than eight times as much, where
+// looking each argument up by a search of the other list costs sixteen times
+// as much.
+func TestSameArgumentsCostIsLinear(t *testing.T) {
+	schema := overlapTestSchema(t)
+	arguments := func(n int) ([]*ast.Argument, []*ast.Argument) {
+		var args strings.Builder
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&args, "a%d: 1 ", i)
+		}
+		doc, err := parser.Parse(parser.ParseParams{Source: "{ f(" + args.String() + ") g(" + args.String() + ") }"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		selections := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections
+		return selections[0].(*ast.Field).Arguments, selections[1].(*ast.Field).Arguments
+	}
+	measure := func(n int) time.Duration {
+		args1, args2 := arguments(n)
+		context := NewValidationContext(schema, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
+		// The values are printed once; then each comparison reads them.
+		if !sameArguments(context, args1, args2) {
+			t.Fatal("the arguments differ")
+		}
+		best := time.Duration(0)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			sameArguments(context, args1, args2)
+			if elapsed := time.Since(start); i == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+		return best
+	}
+	n := 4000
+	if raceEnabled {
+		n = 1000
+	}
+	small, large := measure(n), measure(4*n)
+	if large > 8*small && large > 20*time.Millisecond {
+		t.Fatalf("%d arguments took %v, %d took %v", n, small, 4*n, large)
+	}
+	t.Logf("%d arguments took %v, %d took %v", n, small, 4*n, large)
 }
 
 // TestOverlapCountsAbstractFieldsForEachType merges fields of an unknown
@@ -483,5 +545,57 @@ func TestOverlapGathersDoubledSpreadsOnce(t *testing.T) {
 	r := ValidateDocumentWithOptions(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}, ValidationOptions{MaxMergedFields: 100000})
 	if !r.IsValid {
 		t.Fatalf("got %v", r.Errors)
+	}
+}
+
+// TestSameArguments compares argument lists below and above the size at
+// which arguments are found by name.
+func TestSameArguments(t *testing.T) {
+	schema := overlapTestSchema(t)
+	context := NewValidationContext(schema, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
+	arguments := func(list string) []*ast.Argument {
+		doc, err := parser.Parse(parser.ParseParams{Source: "{ f(" + list + ") }"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).Arguments
+	}
+	many := func(last string) string {
+		var b strings.Builder
+		for i := 0; i < 12; i++ {
+			fmt.Fprintf(&b, "a%d: %d ", i, i)
+		}
+		return b.String() + last
+	}
+	for _, c := range []struct {
+		args1, args2 string
+		same         bool
+	}{
+		{"a: 1 b: 2", "b: 2 a: 1", true},
+		{"a: 1 b: 2", "a: 1 b: 3", false},
+		{"a: 1 b: 2", "a: 1 c: 2", false},
+		{"a: 1", "a: 1 b: 2", false},
+		{"a: 1 a: 2", "a: 1 b: 1", false},
+		{"a: 1 a: 1", "a: 1 a: 9", true},
+		{many("z: 1"), many("z: 1"), true},
+		{many("z: 1"), many("z: 2"), false},
+		{many("z: 1"), many("y: 1"), false},
+		// The first argument of a name is the one compared, as in a search.
+		{many("a0: 0"), many("a0: 9"), true},
+	} {
+		if got := sameArguments(context, arguments(c.args1), arguments(c.args2)); got != c.same {
+			t.Errorf("(%s) and (%s): got %v, want %v", c.args1, c.args2, got, c.same)
+		}
+	}
+	// An argument built without a name, which the parser never makes, has
+	// the empty name.
+	nameless := func() *ast.Argument {
+		return ast.NewArgument(&ast.Argument{Value: ast.NewIntValue(&ast.IntValue{Value: "1"})})
+	}
+	if !sameArguments(context, []*ast.Argument{nameless()}, []*ast.Argument{nameless()}) {
+		t.Error("two nameless arguments of the same value differ")
+	}
+	if sameArguments(context, []*ast.Argument{nameless()}, arguments("a: 1")) {
+		t.Error("a nameless argument is the same as a named one")
 	}
 }

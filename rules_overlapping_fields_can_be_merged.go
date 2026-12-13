@@ -881,21 +881,31 @@ func sameArguments(context *ValidationContext, args1 []*ast.Argument, args2 []*a
 		return false
 	}
 
-	for _, arg1 := range args1 {
-		arg1Name := ""
-		if arg1.Name != nil {
-			arg1Name = arg1.Name.Value
+	// Each argument of args1 is compared with the first of args2 with its
+	// name; past a few arguments they are found by name rather than by a
+	// search of args2 for each one, which would cost the square of their
+	// number.
+	var byName map[string]*ast.Argument
+	if len(args2) > 8 {
+		byName = make(map[string]*ast.Argument, len(args2))
+		for _, arg2 := range args2 {
+			if _, ok := byName[argumentName(arg2)]; !ok {
+				byName[argumentName(arg2)] = arg2
+			}
 		}
+	}
+	for _, arg1 := range args1 {
+		arg1Name := argumentName(arg1)
 
 		var foundArgs2 *ast.Argument
-		for _, arg2 := range args2 {
-			arg2Name := ""
-			if arg2.Name != nil {
-				arg2Name = arg2.Name.Value
-			}
-			if arg1Name == arg2Name {
-				foundArgs2 = arg2
-				break
+		if byName != nil {
+			foundArgs2 = byName[arg1Name]
+		} else {
+			for _, arg2 := range args2 {
+				if argumentName(arg2) == arg1Name {
+					foundArgs2 = arg2
+					break
+				}
 			}
 		}
 		if foundArgs2 == nil {
@@ -907,6 +917,13 @@ func sameArguments(context *ValidationContext, args1 []*ast.Argument, args2 []*a
 	}
 
 	return true
+}
+
+func argumentName(arg *ast.Argument) string {
+	if arg.Name == nil {
+		return ""
+	}
+	return arg.Name.Value
 }
 
 func sameValue(context *ValidationContext, value1 ast.Value, value2 ast.Value) bool {
