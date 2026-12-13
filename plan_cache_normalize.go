@@ -569,6 +569,9 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 func variableNames(doc *ast.Document) map[string]bool {
 	names := map[string]bool{}
 	visitor.Visit(doc, &visitor.VisitorOptions{
+		// The visit reads no ancestors; a copy of them for each variable
+		// would cost the depth of the document at each one.
+		ShareAncestors: true,
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.Variable: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
