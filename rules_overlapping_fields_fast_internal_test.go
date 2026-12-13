@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -414,11 +415,12 @@ func TestOverlapConflictAfterTheFastCheckGaveUp(t *testing.T) {
 	b.WriteString("fragment F1100 on Human { name }\n")
 	b.WriteString("query B { dog {" + strings.Repeat(" name", 460) + " } }\n")
 	b.WriteString("query C { dog { x: name x: bark } }\n")
-	lineOfC := strings.Count(b.String(), "\n")
 	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
 	if err != nil {
 		t.Fatal(err)
 	}
+	queryC := doc.Definitions[len(doc.Definitions)-1].(*ast.OperationDefinition)
+	lineOfC := location.GetLocation(queryC.Loc.Source, queryC.Loc.Start).Line
 	// Besides any error about the depth of A, the document gets the conflict
 	// of C, at C, or the error that rejects it as too costly to compare.
 	r := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule})
