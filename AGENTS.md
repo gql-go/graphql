@@ -256,7 +256,8 @@ how to use the library and link there instead of repeating signatures.
   review the change against the [code review rules](#code-review-rules). A
   change an AI agent wrote is reviewed by a session or subagent that did not
   write it: with Claude Code, the `go-reviewer` agent in `.claude/agents/`; with
-  another agent, a separate session. Fix or answer each finding before pushing,
+  Codex, the `go-reviewer` agent in `.codex/agents/`; with another agent, a
+  separate session. Fix or answer each finding before pushing,
   and state the result in the pull request description.
 - [Sourcery](https://sourcery.ai/) reviews each pull request when it is
   opened and again after each of its first five pushes. Ask it for a fresh
