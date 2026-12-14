@@ -472,6 +472,15 @@ func init() {
 					return nil, nil
 				},
 			},
+			"description": &Field{
+				Type: String,
+				Resolve: func(p ResolveParams) (interface{}, error) {
+					if schema, ok := p.Source.(Schema); ok && schema.Description() != "" {
+						return schema.Description(), nil
+					}
+					return nil, nil
+				},
+			},
 			"directives": &Field{
 				Description: `A list of all directives supported by this server.`,
 				Type: NewNonNull(NewList(

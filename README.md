@@ -271,7 +271,7 @@ October 2021 edition:
 - Interfaces implementing interfaces. ([#23](https://github.com/gql-go/graphql/issues/23))
 - Repeatable directives. ([#24](https://github.com/gql-go/graphql/issues/24))
 - `@specifiedBy` on custom scalars. ([#25](https://github.com/gql-go/graphql/issues/25))
-- Description on the schema definition. ([#26](https://github.com/gql-go/graphql/issues/26))
+- Description on the schema definition. In the next release. ([#26](https://github.com/gql-go/graphql/issues/26))
 
 September 2025 edition:
 

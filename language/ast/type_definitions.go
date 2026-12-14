@@ -44,6 +44,7 @@ type SchemaDefinition struct {
 	Loc            *Location
 	Directives     []*Directive
 	OperationTypes []*OperationTypeDefinition
+	Description    *StringValue
 }
 
 func NewSchemaDefinition(def *SchemaDefinition) *SchemaDefinition {
@@ -55,7 +56,13 @@ func NewSchemaDefinition(def *SchemaDefinition) *SchemaDefinition {
 		Loc:            def.Loc,
 		Directives:     def.Directives,
 		OperationTypes: def.OperationTypes,
+		Description:    def.Description,
 	}
+}
+
+// GetDescription returns the description of the schema definition, or nil.
+func (def *SchemaDefinition) GetDescription() *StringValue {
+	return def.Description
 }
 
 func (def *SchemaDefinition) GetKind() string {
