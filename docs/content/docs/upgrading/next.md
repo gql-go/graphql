@@ -18,3 +18,15 @@ back the same way. It was a syntax error
 ([#26](https://github.com/gql-go/graphql/issues/26)).
 
 **How to adjust:** nothing.
+
+## `__Schema` has a `description` field
+
+**Who is affected:** code that snapshots or compares full introspection
+results, such as schema exporters and snapshot tests.
+
+**What changed:** the `__Schema` introspection type has a nullable
+`description: String` field, as in the October 2021 edition of the
+specification. It is `null` unless `SchemaConfig.Description` is set
+([#26](https://github.com/gql-go/graphql/issues/26)).
+
+**How to adjust:** update introspection snapshots once.
