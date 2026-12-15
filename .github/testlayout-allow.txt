@@ -70,6 +70,7 @@ plan_unknown_fragment_test.go
 possible_types_test.go
 quoted_or_list_internal_test.go
 race_test.go
+repeatable_directives_test.go
 resolve_info_extension_test.go
 response_path_kept_test.go
 rules_arguments_of_correct_type_test.go
