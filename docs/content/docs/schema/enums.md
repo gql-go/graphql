@@ -43,7 +43,9 @@ formatType := graphql.NewEnum(graphql.EnumConfig{
 Value names follow the same rule as type names, `[_a-zA-Z][_a-zA-Z0-9]*`, and are
 written in upper case by convention. An enum needs at least one value;
 `NewSchema` reports `Format values must be an object with value names as keys.`
-otherwise.
+otherwise. A value cannot be named `true`, `false` or `null`, which a query
+could not tell from those literals: `NewSchema` reports `Enum type Truth
+cannot include value: true.` (`v0.18.0`).
 
 A `Value` must be comparable and not a pointer: use constants, strings or
 numbers. The executor looks values up in a map, so a slice or map value fails
