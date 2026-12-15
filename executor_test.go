@@ -11,6 +11,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/testutil"
 )
@@ -2849,30 +2850,21 @@ func TestDefaultResolveTypeFn_NoMatch(t *testing.T) {
 func TestDefaultResolveFn_ReflectMapWithFunc(t *testing.T) {
 	// DefaultResolveFn when source is a reflect.Map (not map[string]interface{})
 	// where the value is a func() interface{}.
-	type customMap map[string]interface{}
-	source := customMap{
+	// The element type is a function type, so the reflected value is a
+	// function. Called directly, since execution would call a returned
+	// function as a thunk and hide a resolver that does not call it.
+	source := map[string]func() interface{}{
 		"greeting": func() interface{} { return "hello" },
 	}
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"greeting": &graphql.Field{Type: graphql.String},
-		},
+	got, err := graphql.DefaultResolveFn(graphql.ResolveParams{
+		Source: source,
+		Info:   graphql.ResolveInfo{FieldName: "greeting"},
 	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("unexpected error: %v", err)
 	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ greeting }`,
-		RootObject:    map[string]interface{}(source),
-	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-	if result.Data.(map[string]interface{})["greeting"] != "hello" {
-		t.Fatal("expected greeting from reflect.Map with func")
+	if got != "hello" {
+		t.Fatalf("expected the function to be called and give hello, got %#v", got)
 	}
 }
 
@@ -2902,29 +2894,19 @@ func TestDefaultResolveFn_InvalidSource(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetFieldDef_NilParentType(t *testing.T) {
-	// When parentType is nil, getFieldDef returns nil immediately.
-	// We exercise this via a query that resolves to a non-object type
-	// which would cause the parentType to be nil somewhere in the chain.
-	// The simpler path: an unknown field on a leaf type is silently skipped.
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"name": &graphql.Field{Type: graphql.String},
-		},
-	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ name }`,
+	// A zero Schema has no query type, so the root fields are looked up on
+	// a nil parent type and skipped as unknown.
+	result := graphql.Execute(graphql.ExecuteParams{
+		Schema: graphql.Schema{},
+		AST:    testutil.TestParse(t, `{ name }`),
+		Root:   map[string]interface{}{"name": "unused"},
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
-	if result.Data.(map[string]interface{})["name"] != nil {
-		t.Fatal("expected nil result for missing source")
+	data, ok := result.Data.(map[string]interface{})
+	if !ok || len(data) != 0 {
+		t.Fatalf("expected empty data, got %#v", result.Data)
 	}
 }
 
@@ -2960,9 +2942,8 @@ func TestExecute_PlanQueryError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestShouldIncludeNode_NilDirectiveName(t *testing.T) {
-	// A field with a custom (unknown) directive should not crash.
-	// Unknown directives are ignored by shouldIncludeNode.
-	// We bypass validation by using graphql.Execute directly.
+	// A document built by hand can hold a directive without a name; Execute
+	// does not validate, so the directive is skipped and the field kept.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -2973,14 +2954,19 @@ func TestShouldIncludeNode_NilDirectiveName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ast := testutil.TestParse(t, `{ a }`)
+	doc := testutil.TestParse(t, `{ a }`)
+	field := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Directives = []*ast.Directive{ast.NewDirective(nil)}
 	result := graphql.Execute(graphql.ExecuteParams{
 		Schema: schema,
-		AST:    ast,
+		AST:    doc,
 		Root:   map[string]interface{}{"a": "aye"},
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "aye"}) {
+		t.Fatalf("expected a to be included, got %#v", result.Data)
 	}
 }
 
@@ -3391,8 +3377,8 @@ func TestDethunkListDepthFirst_WithFuncThunk(t *testing.T) {
 }
 
 func TestDethunkListDepthFirst_NestedStringList(t *testing.T) {
-	// A mutation returning [[String]] where inner items are plain strings
-	// exercises the nested-list branch (line 235-236).
+	// A mutation returning [[String]] with a thunk inside the inner list: the
+	// thunk is called only when dethunking descends into the nested list.
 	mutationType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Mutation",
 		Fields: graphql.Fields{
@@ -3400,7 +3386,7 @@ func TestDethunkListDepthFirst_NestedStringList(t *testing.T) {
 				Type: graphql.NewList(graphql.NewList(graphql.String)),
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					return []interface{}{
-						[]interface{}{"a", "b"},
+						[]interface{}{func() (interface{}, error) { return "a", nil }, "b"},
 						[]interface{}{"c", "d"},
 					}, nil
 				},
@@ -3424,6 +3410,13 @@ func TestDethunkListDepthFirst_NestedStringList(t *testing.T) {
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{"items": []interface{}{
+		[]interface{}{"a", "b"},
+		[]interface{}{"c", "d"},
+	}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 

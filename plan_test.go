@@ -1286,10 +1286,19 @@ func TestCollectFields_FragmentSpreadOnUnion(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `{ search { ... on Human { name } } }`,
+		RequestString: `{ search { ...H } } fragment H on Human { name }`,
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	// Both values resolve to Human, the first possible type whose IsTypeOf
+	// accepts a map.
+	want := map[string]interface{}{"search": []interface{}{
+		map[string]interface{}{"name": "Luke"},
+		map[string]interface{}{"name": "R2-D2"},
+	}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
@@ -1457,10 +1466,14 @@ func TestDoesFragmentConditionMatch_FragmentSpreadOnUnion(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `{ result { ... on Human { name } } }`,
+		RequestString: `{ result { ...R } } fragment R on SearchResult { ... on Human { name } }`,
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{"result": map[string]interface{}{"name": "Human result"}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
@@ -1570,27 +1583,42 @@ func TestAndPredicates_NilInput(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestValueHasVariables_NilValue(t *testing.T) {
-	// argument with a nil value is only reachable through malformed AST;
-	// we exercise the normal path here.
+	// An argument without a value only comes from a document built by hand,
+	// which Execute runs without validation. It holds no variable, and the
+	// argument is left out.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
-			"a": &graphql.Field{Type: graphql.String, Args: graphql.FieldConfigArgument{
-				"x": &graphql.ArgumentConfig{Type: graphql.String},
-			}},
+			"a": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"x": &graphql.ArgumentConfig{Type: graphql.String},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					if x, ok := p.Args["x"]; ok {
+						return fmt.Sprintf("x=%v", x), nil
+					}
+					return "no x", nil
+				},
+			},
 		},
 	})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ a(x: "hello") }`,
-		RootObject:    map[string]interface{}{"a": "val"},
-	})
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ a(x: "hello") }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Arguments[0].Value = nil
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "no x"}) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
@@ -1738,34 +1766,42 @@ func TestCompletePlannedValue_NonNullReturnsNull(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCompletePlannedValue_UnknownType(t *testing.T) {
-	// The "Cannot complete value of unexpected type" path in
-	// completePlannedValue is the default case after all known Type
-	// assertions. It can be reached by completing a value whose returnType
-	// is a completely unexpected type. We exercise it through the
-	// ExecutePlan path directly. That said, this is a true invariant and
-	// shouldn't happen in practice – we just ensure coverage.
-	// We'll use a scalar type via the Do API and verify the normal path
-	// works, since constructing a fake Output type through the public API
-	// is not possible.
+	// A field type that implements Output but is none of the GraphQL types
+	// is accepted by NewSchema; completing a value of it is a field error.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
-			"s": &graphql.Field{Type: graphql.String},
+			"s": &graphql.Field{
+				Type: unknownOutput{},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return "ok", nil
+				},
+			},
 		},
 	})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ s }`,
-		RootObject:    map[string]interface{}{"s": "ok"},
+	result := graphql.Execute(graphql.ExecuteParams{
+		Schema: schema,
+		AST:    testutil.TestParse(t, `{ s }`),
 	})
-	if len(result.Errors) > 0 {
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"s": nil}) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
+	if len(result.Errors) != 1 || result.Errors[0].Message != `Cannot complete value of unexpected type "Unknown."` {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
 }
+
+// unknownOutput is an Output that is none of the GraphQL types.
+type unknownOutput struct{}
+
+func (unknownOutput) Name() string        { return "Unknown" }
+func (unknownOutput) Description() string { return "" }
+func (unknownOutput) String() string      { return "Unknown" }
+func (unknownOutput) Error() error        { return nil }
 
 // ---------------------------------------------------------------------------
 // plan.go – completePlannedObjectValue IsTypeOf panic
@@ -1810,20 +1846,30 @@ func TestCompletePlannedObjectValue_IsTypeOfMismatch(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCompletePlannedAbstractValue_NotPossibleType(t *testing.T) {
+	// ResolveType returns Other, an object in the schema that does not
+	// implement Character.
+	otherType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Other",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+		},
+	})
 	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
 		Name: "Character",
 		Fields: graphql.Fields{
 			"name": &graphql.Field{Type: graphql.String},
 		},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+			return otherType
+		},
 	})
-	graphql.NewObject(graphql.ObjectConfig{
+	humanType := graphql.NewObject(graphql.ObjectConfig{
 		Name:       "Human",
 		Interfaces: []*graphql.Interface{charInterface},
 		Fields: graphql.Fields{
 			"name": &graphql.Field{Type: graphql.String},
 		},
 	})
-	// No IsTypeOf, so defaultResolveTypeFn will not match anything
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -1835,7 +1881,10 @@ func TestCompletePlannedAbstractValue_NotPossibleType(t *testing.T) {
 			},
 		},
 	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: queryType,
+		Types: []graphql.Type{humanType, otherType},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1843,9 +1892,12 @@ func TestCompletePlannedAbstractValue_NotPossibleType(t *testing.T) {
 		Schema:        schema,
 		RequestString: `{ hero { name } }`,
 	})
-	// Should get an error because defaultResolveTypeFn can't find matching type
-	if len(result.Errors) == 0 {
-		t.Fatal("expected error for unresolved abstract type")
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"hero": nil}) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
+	want := `Runtime Object type "Other" is not a possible type for "Character".`
+	if len(result.Errors) != 1 || result.Errors[0].Message != want {
+		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
 }
 
@@ -2229,23 +2281,31 @@ func TestCompletePlannedValue_NonNullResolveError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCompletePlannedAbstractValue_FallbackEmptyMap(t *testing.T) {
-	// An interface where the runtime type is valid but the plan doesn't
-	// have an entry for it with a nil sub-plan.
-	subType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Sub",
+	// The value resolves to Human, a possible type, but the selection only
+	// has a fragment on Droid, so Human contributes no field.
+	var humanType *graphql.Object
+	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
+		Name: "Character",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+		},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+			return humanType
+		},
+	})
+	humanType = graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Human",
+		Interfaces: []*graphql.Interface{charInterface},
 		Fields: graphql.Fields{
 			"name": &graphql.Field{Type: graphql.String},
 		},
 	})
-	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
-		Name: "Character",
+	droidType := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Droid",
+		Interfaces: []*graphql.Interface{charInterface},
 		Fields: graphql.Fields{
-			"sub": &graphql.Field{
-				Type: subType,
-				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					return map[string]interface{}{"name": "val"}, nil
-				},
-			},
+			"name":            &graphql.Field{Type: graphql.String},
+			"primaryFunction": &graphql.Field{Type: graphql.String},
 		},
 	})
 	queryType := graphql.NewObject(graphql.ObjectConfig{
@@ -2259,15 +2319,22 @@ func TestCompletePlannedAbstractValue_FallbackEmptyMap(t *testing.T) {
 			},
 		},
 	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: queryType,
+		Types: []graphql.Type{humanType, droidType},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `{ hero { sub { name } } }`,
+		RequestString: `{ hero { ... on Droid { primaryFunction } } }`,
 	})
-	if len(result.Errors) == 0 {
-		t.Fatal("expected error for unresolved abstract type")
+	if len(result.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{"hero": map[string]interface{}{}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
