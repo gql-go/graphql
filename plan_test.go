@@ -931,7 +931,7 @@ func parseQuery(t testing.TB, query string) *ast.Document {
 //
 // A naive planner that eagerly expands every possible type for every
 // abstract field, at every nesting level, does O(numTypes ^ depth) work
-// — even though a single request only ever resolves one concrete type
+// even though a single request only ever resolves one concrete type
 // per level. This is the shape that made a real, deeply-nested
 // polymorphic query take minutes to plan.
 func buildAbstractFanSchema(t testing.TB, numTypes int) graphql.Schema {
@@ -1052,7 +1052,7 @@ func TestPlanQueryAbstractFanCorrectness(t *testing.T) {
 	if start["id"] != "root" {
 		t.Fatalf("expected start.id=root, got %#v", start["id"])
 	}
-	// next resolves to nil (no resolver returns a child) → null.
+	// next resolves to nil (no resolver returns a child), so it is null.
 	if v, ok := start["next"]; ok && v != nil {
 		t.Fatalf("expected start.next=nil, got %#v", v)
 	}
@@ -1563,6 +1563,9 @@ func TestPlanQuery_NoDirectiveVariables(t *testing.T) {
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
+	if want := map[string]interface{}{"a": "val"}; !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
 }
 
 func TestValueHasVariables_NilValue(t *testing.T) {
@@ -1897,7 +1900,7 @@ func TestExecutePlannedSelection_NilSource(t *testing.T) {
 
 func TestCompletePlannedThunkValue_InvalidSignature(t *testing.T) {
 	// A thunk that returns (interface{}, error) where the actual value is
-	// a func() interface{} (wrong signature) → error.
+	// a func() interface{} (wrong signature), which is an error.
 	subType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Sub",
 		Fields: graphql.Fields{
@@ -1971,7 +1974,7 @@ func TestCollectInto_FragmentSpreadVisited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Fragment spread used twice – second occurrence should be skipped
+	// Fragment spread used twice: the second occurrence should be skipped
 	// by visitedFragmentNames.
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
@@ -1987,7 +1990,7 @@ func TestCollectInto_FragmentSpreadVisited(t *testing.T) {
 }
 
 func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
-	// Querying a leaf field (String) with no sub-selection → selectionSet
+	// Querying a leaf field (String) with no sub-selection: selectionSet
 	// is nil for that field, testing planSelectionSet's early return.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -2116,6 +2119,9 @@ func TestCollectInto_ConstantInclude(t *testing.T) {
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if want := map[string]interface{}{"a": "aye"}; !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
