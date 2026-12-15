@@ -487,6 +487,12 @@ func TestSameArgumentsCostIsLinear(t *testing.T) {
 	}
 	small, large := measure(n), measure(4*n)
 	if large > 8*small && large > 20*time.Millisecond {
+		// A busy machine can slow down every run of one size; a quadratic
+		// comparison grows again.
+		t.Logf("%d arguments took %v, %d took %v; measuring again", n, small, 4*n, large)
+		small, large = measure(n), measure(4*n)
+	}
+	if large > 8*small && large > 20*time.Millisecond {
 		t.Fatalf("%d arguments took %v, %d took %v", n, small, 4*n, large)
 	}
 	t.Logf("%d arguments took %v, %d took %v", n, small, 4*n, large)
