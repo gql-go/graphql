@@ -42,6 +42,12 @@ func TestNewSchema_TypePositions(t *testing.T) {
 				Args: graphql.FieldConfigArgument{"o": {Type: obj}},
 			})},
 		}, `The type of @d(o:) must be Input Type but got: Obj.`},
+		{"directive argument without a type", graphql.SchemaConfig{Query: query(graphql.Fields{"f": {Type: graphql.String}}),
+			Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
+				Name: "d", Locations: []string{graphql.DirectiveLocationField},
+				Args: graphql.FieldConfigArgument{"o": {}},
+			})},
+		}, `The type of @d(o:) must be Input Type but got: <nil>.`},
 		{"enum value named true", graphql.SchemaConfig{Query: query(graphql.Fields{
 			"f": {Type: graphql.NewEnum(graphql.EnumConfig{Name: "Truth", Values: graphql.EnumValueConfigMap{"true": {}, "maybe": {}}})},
 		})}, `Enum type Truth cannot include value: true.`},

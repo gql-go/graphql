@@ -10,8 +10,9 @@ import (
 // with the message graphql-js's validateSchema gives: a field whose type is
 // not an output type, an argument or input field whose type is not an input
 // type, and an enum value named true, false or null. Names are checked in
-// sorted order, so the error does not change between runs; a nil type is
-// left to the checks that already report it.
+// sorted order, so the error does not change between runs. A field, argument
+// or input field without a type is rejected when it is defined; a directive
+// argument without one is rejected here.
 func assertTypePositions(typeMap TypeMap, names []string, directives []*Directive) error {
 	slices.Sort(names)
 	for _, name := range names {
@@ -42,7 +43,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 	}
 	for _, directive := range directives {
 		for _, arg := range directive.Args {
-			if arg.Type != nil && !IsInputType(arg.Type) {
+			if !IsInputType(arg.Type) {
 				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 			}
 		}

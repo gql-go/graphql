@@ -10,9 +10,9 @@ of its minor version.
 ## `NewSchema` checks where input and output types are used
 
 **Who is affected:** a schema with an argument, input object field or
-directive argument whose type is an object, interface or union; a field
-whose type is an input object; or an enum with a value named `true`,
-`false` or `null`. The Go types allow all of these, since `*Object`
+directive argument whose type is an object, interface or union; a directive
+argument with no type; a field whose type is an input object; or an enum
+with a value named `true`, `false` or `null`. The Go types allow all of these, since `*Object`
 satisfies `Input` and `*InputObject` satisfies `Output`.
 
 **What changed:** `NewSchema` and `AppendType` return an error for the first
