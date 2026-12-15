@@ -51,6 +51,9 @@ type Directive struct {
 	// Metadata is the metadata of the directive's DirectiveConfig.
 	Metadata Metadata `json:"-"`
 
+	// IsRepeatable is DirectiveConfig.IsRepeatable.
+	IsRepeatable bool `json:"isRepeatable"`
+
 	err error
 }
 
@@ -64,6 +67,11 @@ type DirectiveConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// IsRepeatable lets the directive appear more than once at a location,
+	// as one declared repeatable in SDL; validation otherwise rejects a
+	// second use. Introspection reports it in __Directive.isRepeatable.
+	IsRepeatable bool `json:"isRepeatable"`
 }
 
 func NewDirective(config DirectiveConfig) *Directive {
@@ -106,6 +114,7 @@ func NewDirective(config DirectiveConfig) *Directive {
 	dir.Locations = config.Locations
 	dir.Args = args
 	dir.Metadata = config.Metadata
+	dir.IsRepeatable = config.IsRepeatable
 	return dir
 }
 

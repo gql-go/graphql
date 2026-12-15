@@ -997,7 +997,11 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			} else {
 				argsStr = wrap("(", join(args, ", "), ")")
 			}
-			str := fmt.Sprintf("directive @%v%v on %v", node.Name, argsStr, join(toSliceString(node.Locations), " | "))
+			repeatable := ""
+			if node.Repeatable {
+				repeatable = " repeatable"
+			}
+			str := fmt.Sprintf("directive @%v%v%v on %v", node.Name, argsStr, repeatable, join(toSliceString(node.Locations), " | "))
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
 			}
@@ -1020,7 +1024,11 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			} else {
 				argsStr = wrap("(", join(args, ", "), ")")
 			}
-			str := fmt.Sprintf("directive @%v%v on %v", name, argsStr, join(locations, " | "))
+			repeatable := ""
+			if getMapValue(node, "Repeatable") == true {
+				repeatable = " repeatable"
+			}
+			str := fmt.Sprintf("directive @%v%v%v on %v", name, argsStr, repeatable, join(locations, " | "))
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
 			}

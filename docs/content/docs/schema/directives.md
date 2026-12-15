@@ -77,8 +77,26 @@ Argument "length" has invalid value "5".
 Expected type "Int", found "5".
 ```
 
-Introspection lists the directive with its locations and arguments, so tools
-such as GraphiQL offer it.
+A directive appears at most once at each location: `title @truncate(length:
+5) @truncate(length: 3)` fails with `The directive "@truncate" can only be
+used once at this location.` (`v0.18.0`). One meant to repeat, such as a tag
+or a rule applied several times, is declared repeatable (`v0.18.0`), as
+`repeatable` does in SDL:
+
+```go
+var tagDirective = graphql.NewDirective(graphql.DirectiveConfig{
+	Name:         "tag",
+	Locations:    []string{graphql.DirectiveLocationField},
+	Args:         graphql.FieldConfigArgument{"name": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
+	IsRepeatable: true,
+})
+```
+
+Then `title @tag(name: "a") @tag(name: "b")` validates, and the resolver
+finds both in `Info.FieldASTs`, in the order of the document.
+
+Introspection lists the directive with its locations and arguments, and
+whether it is repeatable in `isRepeatable`, so tools such as GraphiQL offer it.
 
 The types of the directive's arguments are part of the schema, even when no
 field uses them, so a variable can pass the argument:
@@ -143,12 +161,6 @@ fixed in `v0.12.1` ([#107](https://github.com/gql-go/graphql/issues/107)).
 Running custom directives in the executor, through field middleware, is on the
 roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
 [#13](https://github.com/gql-go/graphql/issues/13)).
-
-## Current limitations
-
-- **Repeatable directives.** No directive can be declared repeatable yet, so a
-  directive used twice in one place fails validation (`v0.18.0`)
-  ([#24](https://github.com/gql-go/graphql/issues/24)).
 
 ## Complete program
 
