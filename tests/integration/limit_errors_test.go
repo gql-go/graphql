@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"errors"
@@ -199,3 +199,62 @@ func TestLimitErrorsNilFormattedError(t *testing.T) {
 		}
 	}
 }
+
+func mergedFieldsSchema(t *testing.T) graphql.Schema {
+	t.Helper()
+	dog := graphql.NewObject(graphql.ObjectConfig{Name: "Dog", Fields: graphql.Fields{
+		"name": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "Rex", nil }},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"dog": &graphql.Field{Type: dog, Resolve: func(graphql.ResolveParams) (interface{}, error) { return struct{}{}, nil }},
+		}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+			"dog": &graphql.Field{Type: dog},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// aliasesOfOneFragment spreads a fragment of n fields under n aliases, which
+// the overlapping fields check examines n times n fields for.
+func aliasesOfOneFragment(n int) string {
+	var b strings.Builder
+	b.WriteString("{")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, " a%d: dog { ...F }", i)
+	}
+	b.WriteString(" } fragment F on Dog {")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, " x%d: name", i)
+	}
+	b.WriteString(" }")
+	return b.String()
+}
+
+func validateWith(t *testing.T, schema *graphql.Schema, query string, options graphql.ValidationOptions) graphql.ValidationResult {
+	t.Helper()
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return graphql.ValidateDocumentWithOptions(schema, doc, nil, options)
+}
+
+// limited is a limit on merged fields that aliasesOfOneFragment(20) exceeds.
+var limited = graphql.ValidationOptions{MaxMergedFields: 100}
+
+func unknownFields(n int) string {
+	var b strings.Builder
+	b.WriteString("{ dog {")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, " u%d", i)
+	}
+	b.WriteString(" } }")
+	return b.String()
+}
+
+const tooManyErrors = "Too many validation errors, error limit reached. Validation aborted."
