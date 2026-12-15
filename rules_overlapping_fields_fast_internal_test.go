@@ -367,6 +367,14 @@ func TestOverlapCostIsLinear(t *testing.T) {
 				t.Fatalf("errors: %d and %d", smallErrors, largeErrors)
 			}
 			if large > 8*small && large > 50*time.Millisecond {
+				// A busy machine, such as one running the tests of other
+				// packages, can slow down every run of one size; a
+				// quadratic check grows again.
+				t.Logf("%d fields took %v, %d took %v; measuring again", n, small, 4*n, large)
+				small, _ = measure(d.generate(n))
+				large, _ = measure(d.generate(4 * n))
+			}
+			if large > 8*small && large > 50*time.Millisecond {
 				t.Fatalf("%d fields took %v, %d took %v", n, small, 4*n, large)
 			}
 			t.Logf("%d fields took %v, %d took %v", n, small, 4*n, large)

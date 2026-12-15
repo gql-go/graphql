@@ -176,8 +176,9 @@ func TestParseCostIsLinear(t *testing.T) {
 			testutil.ExpectLinearCost(t, test.n, func(n int) func() {
 				source := test.document(n)
 				return func() {
-					if _, err := parser.Parse(parser.ParseParams{Source: source}); err != nil {
-						t.Fatal(err)
+					document, err := parser.Parse(parser.ParseParams{Source: source})
+					if err != nil || document == nil || len(document.Definitions) == 0 {
+						t.Fatalf("size %d: %v, %v", n, document, err)
 					}
 				}
 			})
