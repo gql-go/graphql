@@ -194,6 +194,8 @@ type DirectiveDefinition struct {
 	Description *StringValue
 	Arguments   []*InputValueDefinition
 	Locations   []*Name
+	// Repeatable is set when the definition says repeatable.
+	Repeatable bool
 }
 
 func NewDirectiveDefinition(def *DirectiveDefinition) *DirectiveDefinition {
@@ -207,6 +209,7 @@ func NewDirectiveDefinition(def *DirectiveDefinition) *DirectiveDefinition {
 		Description: def.Description,
 		Arguments:   def.Arguments,
 		Locations:   def.Locations,
+		Repeatable:  def.Repeatable,
 	}
 }
 

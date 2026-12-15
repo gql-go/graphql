@@ -353,6 +353,9 @@ func init() {
 					NewNonNull(InputValueType),
 				)),
 			},
+			"isRepeatable": &Field{
+				Type: NewNonNull(Boolean),
+			},
 			// NOTE: the following three fields are deprecated and are no longer part
 			// of the GraphQL specification.
 			"onOperation": &Field{
