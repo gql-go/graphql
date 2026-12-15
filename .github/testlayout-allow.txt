@@ -12,7 +12,6 @@ do_validation_rules_test.go
 enum_type_test.go
 error_extensions_regression_test.go
 error_locations_cost_test.go
-executor_extended_test.go
 executor_resolve_test.go
 executor_schema_test.go
 field_context_test.go
@@ -67,7 +66,6 @@ scalars_serialization_test.go
 schema_description_test.go
 specified_by_test.go
 strict_tags_test.go
-subscription_cancel_test.go
 suggested_list_internal_test.go
 tag_default_test.go
 tag_equivalence_test.go
