@@ -21,12 +21,14 @@ type ruleFile struct {
 }
 
 // ruleCase is one validation of Query against a schema with a single rule.
-// An empty Errors list means the query must pass.
+// An empty Schema means testutil.TestSchema, and an empty Errors list means
+// the query must pass. Comment explains the case and is not used.
 type ruleCase struct {
-	Name   string      `json:"name"`
-	Schema string      `json:"schema"`
-	Query  []string    `json:"query"`
-	Errors []ruleError `json:"errors"`
+	Name    string      `json:"name"`
+	Comment string      `json:"comment"`
+	Schema  string      `json:"schema"`
+	Query   []string    `json:"query"`
+	Errors  []ruleError `json:"errors"`
 }
 
 type ruleError struct {
@@ -38,29 +40,35 @@ type ruleError struct {
 }
 
 var rules = map[string]graphql.ValidationRuleFn{
-	"ArgumentsOfCorrectTypeRule":     graphql.ArgumentsOfCorrectTypeRule,
-	"DefaultValuesOfCorrectTypeRule": graphql.DefaultValuesOfCorrectTypeRule,
-	"FieldsOnCorrectTypeRule":        graphql.FieldsOnCorrectTypeRule,
-	"FragmentsOnCompositeTypesRule":  graphql.FragmentsOnCompositeTypesRule,
-	"KnownArgumentNamesRule":         graphql.KnownArgumentNamesRule,
-	"KnownDirectivesRule":            graphql.KnownDirectivesRule,
-	"KnownFragmentNamesRule":         graphql.KnownFragmentNamesRule,
-	"KnownTypeNamesRule":             graphql.KnownTypeNamesRule,
-	"LoneAnonymousOperationRule":     graphql.LoneAnonymousOperationRule,
-	"NoFragmentCyclesRule":           graphql.NoFragmentCyclesRule,
-	"NoUndefinedVariablesRule":       graphql.NoUndefinedVariablesRule,
-	"NoUnusedFragmentsRule":          graphql.NoUnusedFragmentsRule,
-	"NoUnusedVariablesRule":          graphql.NoUnusedVariablesRule,
-	"PossibleFragmentSpreadsRule":    graphql.PossibleFragmentSpreadsRule,
-	"ProvidedNonNullArgumentsRule":   graphql.ProvidedNonNullArgumentsRule,
-	"ScalarLeafsRule":                graphql.ScalarLeafsRule,
-	"UniqueArgumentNamesRule":        graphql.UniqueArgumentNamesRule,
-	"UniqueFragmentNamesRule":        graphql.UniqueFragmentNamesRule,
-	"UniqueInputFieldNamesRule":      graphql.UniqueInputFieldNamesRule,
-	"UniqueOperationNamesRule":       graphql.UniqueOperationNamesRule,
-	"UniqueVariableNamesRule":        graphql.UniqueVariableNamesRule,
-	"VariablesAreInputTypesRule":     graphql.VariablesAreInputTypesRule,
-	"VariablesInAllowedPositionRule": graphql.VariablesInAllowedPositionRule,
+	"ArgumentsOfCorrectTypeRule":       graphql.ArgumentsOfCorrectTypeRule,
+	"DefaultValuesOfCorrectTypeRule":   graphql.DefaultValuesOfCorrectTypeRule,
+	"FieldsOnCorrectTypeRule":          graphql.FieldsOnCorrectTypeRule,
+	"FragmentsOnCompositeTypesRule":    graphql.FragmentsOnCompositeTypesRule,
+	"KnownArgumentNamesRule":           graphql.KnownArgumentNamesRule,
+	"KnownDirectivesRule":              graphql.KnownDirectivesRule,
+	"KnownFragmentNamesRule":           graphql.KnownFragmentNamesRule,
+	"KnownTypeNamesRule":               graphql.KnownTypeNamesRule,
+	"LoneAnonymousOperationRule":       graphql.LoneAnonymousOperationRule,
+	"NoFragmentCyclesRule":             graphql.NoFragmentCyclesRule,
+	"NoUndefinedVariablesRule":         graphql.NoUndefinedVariablesRule,
+	"NoUnusedFragmentsRule":            graphql.NoUnusedFragmentsRule,
+	"NoUnusedVariablesRule":            graphql.NoUnusedVariablesRule,
+	"OverlappingFieldsCanBeMergedRule": graphql.OverlappingFieldsCanBeMergedRule,
+	"PossibleFragmentSpreadsRule":      graphql.PossibleFragmentSpreadsRule,
+	"ProvidedNonNullArgumentsRule":     graphql.ProvidedNonNullArgumentsRule,
+	"ScalarLeafsRule":                  graphql.ScalarLeafsRule,
+	"UniqueArgumentNamesRule":          graphql.UniqueArgumentNamesRule,
+	"UniqueFragmentNamesRule":          graphql.UniqueFragmentNamesRule,
+	"UniqueInputFieldNamesRule":        graphql.UniqueInputFieldNamesRule,
+	"UniqueOperationNamesRule":         graphql.UniqueOperationNamesRule,
+	"UniqueVariableNamesRule":          graphql.UniqueVariableNamesRule,
+	"VariablesAreInputTypesRule":       graphql.VariablesAreInputTypesRule,
+	"VariablesInAllowedPositionRule":   graphql.VariablesInAllowedPositionRule,
+}
+
+// schemas maps the non-empty schema names of the cases to their schemas.
+var schemas = map[string]*graphql.Schema{
+	"box": &schema,
 }
 
 func TestRules(t *testing.T) {
@@ -89,7 +97,8 @@ func TestRules(t *testing.T) {
 				t.Fatalf("%s: case %q already defined in %s", path, c.Name, prev)
 			}
 			seen[c.Name] = path
-			if c.Schema != "" {
+			named, ok := schemas[c.Schema]
+			if c.Schema != "" && !ok {
 				t.Fatalf("%s: case %q: unknown schema %q", path, c.Name, c.Schema)
 			}
 			if c.Query == nil || c.Errors == nil {
@@ -97,6 +106,14 @@ func TestRules(t *testing.T) {
 			}
 			t.Run(c.Name, func(t *testing.T) {
 				query := strings.Join(c.Query, "\n")
+				if named != nil {
+					if len(c.Errors) == 0 {
+						testutil.ExpectPassesRuleWithSchema(t, named, rule, query)
+						return
+					}
+					testutil.ExpectFailsRuleWithSchema(t, named, rule, query, expectedErrors(c.Errors))
+					return
+				}
 				if len(c.Errors) == 0 {
 					testutil.ExpectPassesRule(t, rule, query)
 					return
