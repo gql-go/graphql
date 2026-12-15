@@ -97,6 +97,21 @@ scalar and return `nil` for the others. A `null`, written in the query or sent i
 a variable, never reaches `ParseLiteral` or `ParseValue`: the library handles it
 before calling them.
 
+`SpecifiedByURL` links the scalar to a specification of its format, which
+introspection reports in `specifiedByURL`, as `@specifiedBy` does in SDL
+(`v0.18.0`). Clients and code generators can read it to handle the values.
+It is `null` for a scalar without one, the built-in scalars included.
+
+```go
+var UUID = graphql.NewScalar(graphql.ScalarConfig{
+	Name:           "UUID",
+	SpecifiedByURL: "https://www.rfc-editor.org/rfc/rfc9562",
+	Serialize:      serializeUUID,
+	ParseValue:     parseUUID,
+	ParseLiteral:   parseUUIDLiteral,
+})
+```
+
 ## Serializing
 
 `Serialize` receives exactly what the resolver returned, with no unwrapping: the

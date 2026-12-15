@@ -17,6 +17,7 @@ resolvers decide what they do. This page adds both to the catalogue; the
 | `@include(if: Boolean!)` | fields, fragment spreads, inline fragments | Keeps the selection only when `if` is `true`. |
 | `@skip(if: Boolean!)`    | fields, fragment spreads, inline fragments | Removes the selection when `if` is `true`. |
 | `@deprecated(reason: String)` | field definitions, enum values | Marks part of the schema as deprecated. |
+| `@specifiedBy(url: String!)` | scalars | Links a custom scalar to the specification of its format (`v0.18.0`). |
 
 `@include` and `@skip` are usually driven by variables, so one document serves
 several cases:
@@ -35,6 +36,9 @@ not run.
 `DeprecationReason` of a field or enum value, which introspection reports; see
 [Objects and fields]({{< relref "objects-and-fields" >}}) and
 [Enums]({{< relref "enums" >}}).
+`@specifiedBy` belongs to the schema too: in Go code it is the
+`SpecifiedByURL` of a scalar; see
+[Custom scalars]({{< relref "custom-scalars" >}}).
 
 ## Declaring a directive
 
