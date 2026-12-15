@@ -75,6 +75,35 @@ it, and the depth limit also bounds the parser's recursion. `Subscribe` takes
 the same field, and
 [`PlanCacheOptions`]({{< relref "../query-plans#plan-cache" >}}) has its own.
 
+Each limit error matches a sentinel with `errors.Is` (`v0.18.0`), so that a
+server can tell a document that is too large or too costly from one that is
+malformed or invalid without comparing messages: `parser.ErrMaxTokens`,
+`parser.ErrMaxDepth`, and, for the [validation limits]({{< relref "../validation#validation-limits" >}}),
+`graphql.ErrMaxMergedFields` and `graphql.ErrMaxErrors`. All four match
+`gqlerrors.ErrLimit`. They match the error `parser.Parse` returns and each
+`FormattedError` in `Result.Errors` or `PlanResult.Errors`, a cached result
+included:
+
+```go
+result := graphql.Do(params)
+for _, err := range result.Errors {
+	if len(err.Path) == 0 && errors.Is(err, gqlerrors.ErrLimit) {
+		// The document went past a limit: answer it without logging it.
+	}
+}
+```
+
+The errors keep their message, location and cause, so an
+[error presenter]({{< relref "errors#presenting-errors" >}}) classifies them as
+it did before; the parser limits and `MaxMergedFields` are errors of the
+client's document, without an original error. A field error also matches when its resolver
+returned such an error, for example from its own call to `parser.Parse`;
+check that the error has no `Path` to look only at the request's document.
+`errors.Is` matches only errors that wrap `gqlerrors.ErrLimit`, such as these
+sentinels, through the `gqlerrors` types; any
+other error a `FormattedError` was built from is reached with `Cause` or
+`Result.ErrorsJoined`, as before.
+
 Fragments can nest an operation deeper than its text: a fragment adds the
 levels of its selections where it is spread. An operation nested deeper than
 1000 levels once its fragments are expanded, counting each level of fields

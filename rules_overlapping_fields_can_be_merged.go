@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gql-go/graphql/internal/errlimit"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
@@ -123,7 +124,9 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 								fastGaveUp = true
 							case overlapTooMany:
 								tooMany = true
-								reportError(context, mergedFieldsMessage(context.options.maxMergedFields()), []ast.Node{definition})
+								err := newValidationError(mergedFieldsMessage(context.options.maxMergedFields()), []ast.Node{definition})
+								errlimit.Tag(err, ErrMaxMergedFields)
+								context.ReportError(err)
 								return visitor.ActionNoChange, nil
 							}
 						}

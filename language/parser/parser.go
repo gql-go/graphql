@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errlimit"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/lexer"
 	"github.com/gql-go/graphql/language/source"
@@ -35,6 +36,9 @@ func init() {
 	}
 }
 
+// ParseOptions configure Parse and ParseValue. The syntax error of each
+// limit matches its sentinel, ErrMaxTokens or ErrMaxDepth, and
+// gqlerrors.ErrLimit with errors.Is.
 type ParseOptions struct {
 	NoLocation bool
 	NoSource   bool
@@ -42,16 +46,28 @@ type ParseOptions struct {
 	// MaxTokens, when positive, is the largest number of tokens a document
 	// may have; comments and the end of the document are not counted. A
 	// document with more is a syntax error, reported without parsing the
-	// rest of it.
+	// rest of it, that errors.Is matches with ErrMaxTokens.
 	MaxTokens int
 
 	// MaxDepth is the deepest nesting of selection sets, list and object
 	// values and list types a document may have, counted together. Zero
 	// means DefaultMaxDepth and a negative value means no limit. A document
 	// nested deeper is a syntax error, reported before the parser recurses
-	// further.
+	// further, that errors.Is matches with ErrMaxDepth.
 	MaxDepth int
 }
+
+// ErrMaxTokens is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the syntax error for a document with more tokens
+// than ParseOptions.MaxTokens and on the gqlerrors.FormattedError made from
+// it.
+var ErrMaxTokens = fmt.Errorf("%w: more tokens than ParseOptions.MaxTokens", gqlerrors.ErrLimit)
+
+// ErrMaxDepth is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the syntax error for a document nested deeper than
+// ParseOptions.MaxDepth allows and on the gqlerrors.FormattedError made from
+// it.
+var ErrMaxDepth = fmt.Errorf("%w: deeper than ParseOptions.MaxDepth", gqlerrors.ErrLimit)
 
 // DefaultMaxDepth is the nesting depth ParseOptions.MaxDepth allows when it
 // is zero. It is far beyond what real documents use, and keeps the parser
@@ -1557,8 +1573,10 @@ func setToken(parser *Parser, token lexer.Token) error {
 	}
 	parser.tokens++
 	if max := parser.Options.MaxTokens; max > 0 && parser.tokens > max {
-		return gqlerrors.NewSyntaxError(parser.Source, token.Start,
+		err := gqlerrors.NewSyntaxError(parser.Source, token.Start,
 			fmt.Sprintf("Document contains more than %d tokens. Parsing aborted.", max))
+		errlimit.Tag(err, ErrMaxTokens)
+		return err
 	}
 	return nil
 }
@@ -1574,8 +1592,10 @@ func nest(parser *Parser) error {
 		max = DefaultMaxDepth
 	}
 	if max > 0 && parser.depth > max {
-		return gqlerrors.NewSyntaxError(parser.Source, parser.Token.Start,
+		err := gqlerrors.NewSyntaxError(parser.Source, parser.Token.Start,
 			fmt.Sprintf("Document contains more than %d levels of nesting. Parsing aborted.", max))
+		errlimit.Tag(err, ErrMaxDepth)
+		return err
 	}
 	return nil
 }
