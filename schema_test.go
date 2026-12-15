@@ -265,7 +265,7 @@ func TestAddImplementation_RejectsAnInvalidTypeMap(t *testing.T) {
 	if err := schema.AddImplementation(); err == nil {
 		t.Fatal("AddImplementation accepted an object that does not implement its interface")
 	}
-	if schema.IsPossibleType(node, broken) {
+	if schema.IsPossibleType(node, broken) || slices.Contains(schema.PossibleTypes(node), broken) {
 		t.Error("the rejected type is a possible type of the interface")
 	}
 	if !schema.IsPossibleType(node, user) || !slices.Contains(schema.PossibleTypes(node), user) {
