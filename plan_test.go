@@ -1,15 +1,19 @@
 package graphql_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
@@ -578,5 +582,332 @@ func TestPlanVariantsConcurrently(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Error(e)
+	}
+}
+
+func TestExecute_FragmentOnUnknownTypeIsSkipped(t *testing.T) {
+	pet := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Pet",
+		Fields: graphql.Fields{"name": {Type: graphql.String}},
+	})
+	dog := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Dog",
+		Interfaces: []*graphql.Interface{pet},
+		Fields:     graphql.Fields{"name": {Type: graphql.String}},
+	})
+	pet.ResolveType = func(graphql.ResolveTypeParams) *graphql.Object { return dog }
+	rex := func(graphql.ResolveParams) (interface{}, error) {
+		return map[string]interface{}{"name": "rex"}, nil
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Types: []graphql.Type{dog},
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"g": {
+					Type:    graphql.String,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return "g", nil },
+				},
+				"dog": {Type: dog, Resolve: rex},
+				"pet": {Type: pet, Resolve: rex},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		query string
+		want  map[string]interface{}
+	}{
+		{`{ ... on Unknown { skipped: g } g }`, map[string]interface{}{"g": "g"}},
+		{`{ ...F g } fragment F on Unknown { skipped: g }`, map[string]interface{}{"g": "g"}},
+		{`{ dog { ... on Unknown { skipped: name } name } }`, map[string]interface{}{"dog": map[string]interface{}{"name": "rex"}}},
+		{`{ dog { ...F name } } fragment F on Unknown { skipped: name }`, map[string]interface{}{"dog": map[string]interface{}{"name": "rex"}}},
+		// Abstract fields plan their concrete selections at execution time.
+		{`{ pet { ... on Unknown { skipped: name } name } }`, map[string]interface{}{"pet": map[string]interface{}{"name": "rex"}}},
+		{`{ pet { ...F name } } fragment F on Unknown { skipped: name }`, map[string]interface{}{"pet": map[string]interface{}{"name": "rex"}}},
+	}
+	for _, tc := range tests {
+		doc, err := parser.Parse(parser.ParseParams{Source: tc.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+		if len(result.Errors) != 0 {
+			t.Errorf("%s: unexpected errors %v", tc.query, result.Errors)
+		}
+		if !reflect.DeepEqual(result.Data, tc.want) {
+			t.Errorf("%s: data = %v, want %v", tc.query, result.Data, tc.want)
+		}
+	}
+}
+
+// hookRecorder records the hooks that run, and adds its name to the result.
+type hookRecorder struct {
+	name  string
+	mu    sync.Mutex
+	hooks []string
+}
+
+func (r *hookRecorder) record(hook string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hooks = append(r.hooks, hook)
+}
+
+func (r *hookRecorder) Init(ctx context.Context, _ *graphql.Params) context.Context { return ctx }
+func (r *hookRecorder) Name() string                                                { return r.name }
+func (r *hookRecorder) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+func (r *hookRecorder) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) {}
+}
+func (r *hookRecorder) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	r.record("ExecutionDidStart")
+	return ctx, func(*graphql.Result) { r.record("ExecutionFinishFunc") }
+}
+func (r *hookRecorder) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	r.record("ResolveFieldDidStart")
+	return ctx, func(interface{}, error) {}
+}
+func (r *hookRecorder) HasResult() bool { return true }
+func (r *hookRecorder) GetResult(context.Context) interface{} {
+	r.record("GetResult")
+	return r.name
+}
+
+func TestExecutePlan_RunsTheHooksOfThePlanSchema(t *testing.T) {
+	newSchema := func(ext graphql.Extension) graphql.Schema {
+		s, err := graphql.NewSchema(graphql.SchemaConfig{
+			Extensions: []graphql.Extension{ext},
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"x": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return "x", nil
+				}},
+			}}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ x }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"ExecutionDidStart", "ExecutionFinishFunc", "GetResult", "ResolveFieldDidStart"}
+
+	for _, tc := range []struct {
+		name  string
+		other bool
+	}{{"no schema", false}, {"another schema", true}} {
+		planExt := &hookRecorder{name: "plan"}
+		otherExt := &hookRecorder{name: "other"}
+		schema := newSchema(planExt)
+		plan, err := graphql.PlanQuery(&schema, doc, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := graphql.ExecuteParams{Context: context.Background()}
+		if tc.other {
+			params.Schema = newSchema(otherExt)
+		}
+		result := graphql.ExecutePlan(plan, params)
+		if len(result.Errors) != 0 {
+			t.Fatalf("%s: errors %v", tc.name, result.Errors)
+		}
+		if want := map[string]interface{}{"plan": "plan"}; !reflect.DeepEqual(result.Extensions, want) {
+			t.Errorf("%s: extensions = %v, want %v", tc.name, result.Extensions, want)
+		}
+		sort.Strings(planExt.hooks)
+		if !reflect.DeepEqual(planExt.hooks, all) {
+			t.Errorf("%s: hooks of the plan's schema = %v, want %v", tc.name, planExt.hooks, all)
+		}
+		if len(otherExt.hooks) != 0 {
+			t.Errorf("%s: hooks of ExecuteParams.Schema ran: %v", tc.name, otherExt.hooks)
+		}
+	}
+}
+
+func TestConcurrentResolver_FunctionReturningFunction(t *testing.T) {
+	nested := func(depth int, value interface{}) func() (interface{}, error) {
+		fn := func() (interface{}, error) { return value, nil }
+		for i := 1; i < depth; i++ {
+			inner := fn
+			fn = func() (interface{}, error) { return inner, nil }
+		}
+		return fn
+	}
+	item := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Item",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{
+				Type: graphql.String,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return nested(2, "child"), nil
+				},
+			},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"two": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return nested(2, "inner"), nil
+				}},
+				"three": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return nested(3, 3), nil
+				}},
+				"item": &graphql.Field{Type: item, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return nested(2, struct{}{}), nil
+				}},
+				"list": &graphql.Field{Type: graphql.NewList(graphql.String), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return nested(2, []interface{}{"a", "b"}), nil
+				}},
+				"failing": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) {
+						return func() (interface{}, error) { return nil, errors.New("inner failed") }, nil
+					}, nil
+				}},
+				"wrongInner": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) {
+						return func() string { return "x" }, nil
+					}, nil
+				}},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mutation := range []bool{false, true} {
+		query := `{ two three item { name } list failing wrongInner }`
+		s := schema
+		if mutation {
+			// Mutations complete thunks depth-first; the same schema as the
+			// mutation root covers that path.
+			s, err = graphql.NewSchema(graphql.SchemaConfig{Query: schema.QueryType(), Mutation: schema.QueryType()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			query = "mutation " + query
+		}
+		result := graphql.Do(graphql.Params{Schema: s, RequestString: query})
+		want := map[string]interface{}{
+			"two":        "inner",
+			"three":      3,
+			"item":       map[string]interface{}{"name": "child"},
+			"list":       []interface{}{"a", "b"},
+			"failing":    nil,
+			"wrongInner": nil,
+		}
+		if !reflect.DeepEqual(result.Data, want) {
+			t.Errorf("mutation=%v: data = %#v, want %#v", mutation, result.Data, want)
+		}
+		if _, err := json.Marshal(result); err != nil {
+			t.Errorf("mutation=%v: result does not encode: %v", mutation, err)
+		}
+		messages := map[string]bool{}
+		for _, e := range result.Errors {
+			messages[e.Message] = true
+		}
+		if len(result.Errors) != 2 || !messages["inner failed"] ||
+			!messages["Error resolving func. Expected `func() (interface{}, error)` signature"] {
+			t.Errorf("mutation=%v: errors = %v, want inner failed and the signature error", mutation, result.Errors)
+		}
+	}
+}
+
+// A resolver may keep its Info.Path: it stays as it was when the resolver
+// ran, for fields of objects and for items of lists, after later
+// executions too.
+func TestResolveInfo_PathKept(t *testing.T) {
+	var mu sync.Mutex
+	var kept map[string]*graphql.ResponsePath
+	keep := func(p graphql.ResolveParams) (interface{}, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		kept[fmt.Sprint(p.Info.Path.AsArray())] = p.Info.Path
+		return p.Info.FieldName, nil
+	}
+	// A list longer than a block of paths.
+	items := make([]interface{}, 150)
+	for i := range items {
+		items[i] = i
+	}
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"a": {Type: graphql.String, Resolve: keep},
+		"b": {Type: graphql.String, Resolve: keep},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"items": {Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return items, nil
+		}},
+		"other": {Type: graphql.String, Resolve: keep},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []map[string]*graphql.ResponsePath
+	for range 2 {
+		kept = map[string]*graphql.ResponsePath{}
+		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { a b } other }`}); len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		runs = append(runs, kept)
+	}
+	for run, kept := range runs {
+		if len(kept) != 2*len(items)+1 {
+			t.Fatalf("run %d kept %d paths", run, len(kept))
+		}
+		for want, path := range kept {
+			if got := fmt.Sprint(path.AsArray()); got != want {
+				t.Errorf("run %d: path %s became %s", run, want, got)
+			}
+		}
+	}
+}
+
+// An item that grows the list it is in, through a pointer, has the new
+// items completed too, each with its own path.
+func TestCompleteList_Growing(t *testing.T) {
+	items := &[]interface{}{0}
+	var paths []string
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"n": {Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			if len(*items) < 100 {
+				*items = append(*items, len(*items))
+			}
+			paths = append(paths, fmt.Sprint(p.Info.Path.AsArray()))
+			return p.Source, nil
+		}},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"items": {Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return items, nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { n } }`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if got := result.Data.(map[string]interface{})["items"].([]interface{}); len(got) != 100 {
+		t.Fatalf("%d items", len(got))
+	}
+	if len(paths) != 100 {
+		t.Fatalf("%d paths", len(paths))
+	}
+	for i, path := range paths {
+		if want := fmt.Sprintf("[items %d n]", i); path != want {
+			t.Errorf("item %d: path %s", i, path)
+		}
 	}
 }
