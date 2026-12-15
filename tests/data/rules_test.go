@@ -3,6 +3,7 @@ package data_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,9 @@ func TestRules(t *testing.T) {
 			t.Fatalf("%s: no cases", path)
 		}
 		for _, c := range file.Cases {
+			if c.Name == "" {
+				t.Fatalf("%s: case without a name", path)
+			}
 			if prev, dup := seen[c.Name]; dup {
 				t.Fatalf("%s: case %q already defined in %s", path, c.Name, prev)
 			}
@@ -114,6 +118,9 @@ func readRuleFile(t *testing.T, path string) ruleFile {
 	var file ruleFile
 	if err := dec.Decode(&file); err != nil {
 		t.Fatalf("%s: %v", path, err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		t.Fatalf("%s: data after the top-level object", path)
 	}
 	return file
 }
