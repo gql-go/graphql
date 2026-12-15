@@ -73,7 +73,11 @@ violation() {
 		fi
 	done <"$file"
 	if [[ $file == example_*_test.go ]]; then
-		"$helper" wholefile "$file" ||
+		local rc=0
+		"$helper" wholefile "$file" || rc=$?
+		# Exit status 2 is a parse error, already printed by the helper.
+		((rc != 2)) || exit 2
+		((rc == 0)) ||
 			reason="not a whole-file example as pkg.go.dev shows one (one Example, no other test function, declarations of its own); move its examples to example_test.go"
 		[[ -n $reason || $pkg == graphql_test ]] || reason="package $pkg, want graphql_test"
 		return
@@ -103,10 +107,12 @@ while IFS= read -r file; do
 done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
 # Files that declare an Example function, from one helper run over all files.
+# The output is captured first so that a parse error stops the check.
+out=$("$helper" names "${files[@]}")
 examples=$'\n'
 while IFS=$'\t' read -r file name; do
 	[[ $name == Example* && $examples != *$'\n'"$file"$'\n'* ]] && examples+=$file$'\n'
-done < <("$helper" names "${files[@]}")
+done <<<"$out"
 
 for file in "${files[@]}"; do
 	violation "$file"
