@@ -7,6 +7,21 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## The printer keeps empty descriptions
+
+**Who is affected:** code that prints SDL with `printer.Print` whose
+definitions, fields, arguments, enum values or input fields have an empty
+description, such as `"" scalar S`, and compares the output.
+
+**What changed:** an empty description prints as `""` before the node, as
+`graphql-js` prints it, so the printed document parses back with the same
+descriptions; it was left out. A field or directive whose arguments include
+one with an empty description prints its arguments on separate lines, as for
+any other description ([#336](https://github.com/gql-go/graphql/issues/336)).
+
+**How to adjust:** nothing, unless output is compared with a saved copy;
+update that copy once.
+
 ## `__Type.interfaces` is a list for interfaces, and interfaces can implement others
 
 **Who is affected:** code that snapshots or compares introspection
