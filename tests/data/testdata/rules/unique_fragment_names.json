@@ -1,0 +1,131 @@
+{
+  "rule": "UniqueFragmentNamesRule",
+  "cases": [
+    {
+      "name": "TestValidate_UniqueFragmentNames_NoFragments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueFragmentNames_OneFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        ...fragA",
+        "      }",
+        "",
+        "      fragment fragA on Type {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueFragmentNames_ManyFragments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        ...fragA",
+        "        ...fragB",
+        "        ...fragC",
+        "      }",
+        "      fragment fragA on Type {",
+        "        fieldA",
+        "      }",
+        "      fragment fragB on Type {",
+        "        fieldB",
+        "      }",
+        "      fragment fragC on Type {",
+        "        fieldC",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueFragmentNames_InlineFragmentsAreAlwaysUnique",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        ...on Type {",
+        "          fieldA",
+        "        }",
+        "        ...on Type {",
+        "          fieldB",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueFragmentNames_FragmentAndOperationNamedTheSame",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        ...Foo",
+        "      }",
+        "      fragment Foo on Type {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueFragmentNames_FragmentsNamedTheSame",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        ...fragA",
+        "      }",
+        "      fragment fragA on Type {",
+        "        fieldA",
+        "      }",
+        "      fragment fragA on Type {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can only be one fragment named \"fragA\".",
+          "locations": [{"line": 5, "column": 16}, {"line": 8, "column": 16}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueFragmentNames_FragmentsNamedTheSameWithoutBeingReferenced",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment fragA on Type {",
+        "        fieldA",
+        "      }",
+        "      fragment fragA on Type {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can only be one fragment named \"fragA\".",
+          "locations": [{"line": 2, "column": 16}, {"line": 5, "column": 16}]
+        }
+      ]
+    }
+  ]
+}

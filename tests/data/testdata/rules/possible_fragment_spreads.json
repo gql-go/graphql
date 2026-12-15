@@ -1,0 +1,304 @@
+{
+  "rule": "PossibleFragmentSpreadsRule",
+  "cases": [
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_OfTheSameObject",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment objectWithinObject on Dog { ...dogFragment }",
+        "      fragment dogFragment on Dog { barkVolume }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_OfTheSameObjectWithInlineFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment objectWithinObjectAnon on Dog { ... on Dog { barkVolume } }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_ObjectIntoAnImplementedInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment objectWithinInterface on Pet { ...dogFragment }",
+        "      fragment dogFragment on Dog { barkVolume }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_ObjectIntoContainingUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment objectWithinUnion on CatOrDog { ...dogFragment }",
+        "      fragment dogFragment on Dog { barkVolume }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_UnionIntoContainedObject",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment unionWithinObject on Dog { ...catOrDogFragment }",
+        "      fragment catOrDogFragment on CatOrDog { __typename }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_UnionIntoOverlappingInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment unionWithinInterface on Pet { ...catOrDogFragment }",
+        "      fragment catOrDogFragment on CatOrDog { __typename }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_UnionIntoOverlappingUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment unionWithinUnion on DogOrHuman { ...catOrDogFragment }",
+        "      fragment catOrDogFragment on CatOrDog { __typename }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoImplementedObject",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment interfaceWithinObject on Dog { ...petFragment }",
+        "      fragment petFragment on Pet { name }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoOverlappingInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment interfaceWithinInterface on Pet { ...beingFragment }",
+        "      fragment beingFragment on Being { name }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoOverlappingInterfaceInInlineFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment interfaceWithinInterface on Pet { ... on Being { name } }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoOverlappingUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment interfaceWithinUnion on CatOrDog { ...petFragment }",
+        "      fragment petFragment on Pet { name }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_DifferentObjectIntoObject",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidObjectWithinObject on Cat { ...dogFragment }",
+        "      fragment dogFragment on Dog { barkVolume }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"dogFragment\" cannot be spread here as objects of type \"Cat\" can never be of type \"Dog\".",
+          "locations": [{"line": 2, "column": 51}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_DifferentObjectIntoObjectInInlineFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidObjectWithinObjectAnon on Cat {",
+        "        ... on Dog { barkVolume }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment cannot be spread here as objects of type \"Cat\" can never be of type \"Dog\".",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_ObjectIntoNotImplementingInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidObjectWithinInterface on Pet { ...humanFragment }",
+        "      fragment humanFragment on Human { pets { name } }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"humanFragment\" cannot be spread here as objects of type \"Pet\" can never be of type \"Human\".",
+          "locations": [{"line": 2, "column": 54}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_ObjectIntoNotContainingUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidObjectWithinUnion on CatOrDog { ...humanFragment }",
+        "      fragment humanFragment on Human { pets { name } }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"humanFragment\" cannot be spread here as objects of type \"CatOrDog\" can never be of type \"Human\".",
+          "locations": [{"line": 2, "column": 55}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_UnionIntoNotContainedObject",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidUnionWithinObject on Human { ...catOrDogFragment }",
+        "      fragment catOrDogFragment on CatOrDog { __typename }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"catOrDogFragment\" cannot be spread here as objects of type \"Human\" can never be of type \"CatOrDog\".",
+          "locations": [{"line": 2, "column": 52}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_UnionIntoNonOverlappingInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidUnionWithinInterface on Pet { ...humanOrAlienFragment }",
+        "      fragment humanOrAlienFragment on HumanOrAlien { __typename }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"humanOrAlienFragment\" cannot be spread here as objects of type \"Pet\" can never be of type \"HumanOrAlien\".",
+          "locations": [{"line": 2, "column": 53}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_UnionIntoNonOverlappingUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidUnionWithinUnion on CatOrDog { ...humanOrAlienFragment }",
+        "      fragment humanOrAlienFragment on HumanOrAlien { __typename }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"humanOrAlienFragment\" cannot be spread here as objects of type \"CatOrDog\" can never be of type \"HumanOrAlien\".",
+          "locations": [{"line": 2, "column": 54}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoNonImplementingObject",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidInterfaceWithinObject on Cat { ...intelligentFragment }",
+        "      fragment intelligentFragment on Intelligent { iq }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"intelligentFragment\" cannot be spread here as objects of type \"Cat\" can never be of type \"Intelligent\".",
+          "locations": [{"line": 2, "column": 54}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoNonOverlappingInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidInterfaceWithinInterface on Pet {",
+        "        ...intelligentFragment",
+        "      }",
+        "      fragment intelligentFragment on Intelligent { iq }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"intelligentFragment\" cannot be spread here as objects of type \"Pet\" can never be of type \"Intelligent\".",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoNonOverlappingInterfaceInInlineFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidInterfaceWithinInterfaceAnon on Pet {",
+        "        ...on Intelligent { iq }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment cannot be spread here as objects of type \"Pet\" can never be of type \"Intelligent\".",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_PossibleFragmentSpreads_InterfaceIntoNonOverlappingUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidInterfaceWithinUnion on HumanOrAlien { ...petFragment }",
+        "      fragment petFragment on Pet { name }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"petFragment\" cannot be spread here as objects of type \"HumanOrAlien\" can never be of type \"Pet\".",
+          "locations": [{"line": 2, "column": 62}]
+        }
+      ]
+    }
+  ]
+}

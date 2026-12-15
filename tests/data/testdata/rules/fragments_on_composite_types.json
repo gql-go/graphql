@@ -1,0 +1,139 @@
+{
+  "rule": "FragmentsOnCompositeTypesRule",
+  "cases": [
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_ObjectIsValidFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment validFragment on Dog {",
+        "        barks",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_InterfaceIsValidFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment validFragment on Pet {",
+        "        name",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_ObjectIsValidInlineFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment validFragment on Pet {",
+        "        ... on Dog {",
+        "          barks",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_InlineFragmentWithoutTypeIsValid",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment validFragment on Pet {",
+        "        ... {",
+        "          name",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_UnionIsValidFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment validFragment on CatOrDog {",
+        "        __typename",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_ScalarIsInvalidFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarFragment on Boolean {",
+        "        bad",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"scalarFragment\" cannot condition on non composite type \"Boolean\".",
+          "locations": [{"line": 2, "column": 34}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_EnumIsInvalidFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarFragment on FurColor {",
+        "        bad",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"scalarFragment\" cannot condition on non composite type \"FurColor\".",
+          "locations": [{"line": 2, "column": 34}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_InputObjectIsInvalidFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment inputFragment on ComplexInput {",
+        "        stringField",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment \"inputFragment\" cannot condition on non composite type \"ComplexInput\".",
+          "locations": [{"line": 2, "column": 33}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FragmentsOnCompositeTypes_ScalarIsInvalidInlineFragmentType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment invalidFragment on Pet {",
+        "        ... on String {",
+        "          barks",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Fragment cannot condition on non composite type \"String\".",
+          "locations": [{"line": 3, "column": 16}]
+        }
+      ]
+    }
+  ]
+}
