@@ -49,10 +49,12 @@ violation() {
 	fi
 }
 
-declare -A listed=()
+# Newline-delimited, with a newline on both ends, since macOS ships bash 3.2,
+# which has no associative arrays.
+listed=$'\n'
 while IFS= read -r line || [[ -n $line ]]; do
 	line=${line%$'\r'}
-	[[ -z $line || $line == \#* ]] || listed[$line]=1
+	[[ -z $line || $line == \#* ]] || listed+=$line$'\n'
 done <"$allow"
 
 failed=0
@@ -62,13 +64,14 @@ failed=0
 while IFS= read -r file; do
 	[[ $file == */* || ! -f $file ]] && continue
 	violation "$file"
-	if [[ -n $reason && -z ${listed[$file]:-} ]]; then
+	if [[ -n $reason && $listed != *$'\n'"$file"$'\n'* ]]; then
 		echo "::error file=$file::$file does not follow the test layout in AGENTS.md ($reason)."
 		failed=1
 	fi
 done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
-for file in "${!listed[@]}"; do
+while IFS= read -r file; do
+	[[ -n $file ]] || continue
 	if [[ ! -f $file ]]; then
 		echo "::error file=$allow::$allow lists $file, which does not exist; remove the line."
 		failed=1
@@ -79,6 +82,6 @@ for file in "${!listed[@]}"; do
 		echo "::error file=$allow::$allow lists $file, which follows the layout; remove the line."
 		failed=1
 	fi
-done
+done <<<"$listed"
 
 exit "$failed"
