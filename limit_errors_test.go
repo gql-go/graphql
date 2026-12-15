@@ -2,6 +2,8 @@ package graphql_test
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -153,6 +155,47 @@ func TestLimitSentinelsMatchErrLimit(t *testing.T) {
 	for _, sentinel := range limitSentinels {
 		if !errors.Is(sentinel, gqlerrors.ErrLimit) {
 			t.Errorf("%v does not match ErrLimit", sentinel)
+		}
+	}
+}
+
+// TestLimitErrorsFromResolver checks what the parser limits guide says of a
+// resolver that returns a limit error of its own call to parser.Parse: it
+// matches, with the field's path when the resolver wraps it, and without one
+// when it returns the *gqlerrors.Error as it is.
+func TestLimitErrorsFromResolver(t *testing.T) {
+	for _, wrap := range []bool{false, true} {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"filter": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				_, err := parser.Parse(parser.ParseParams{Source: "{ a b c }", Options: parser.ParseOptions{MaxTokens: 2}})
+				if wrap {
+					return nil, fmt.Errorf("parsing the filter: %w", err)
+				}
+				return nil, err
+			}},
+		}})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ filter }"})
+		if len(r.Errors) != 1 || !errors.Is(r.Errors[0], parser.ErrMaxTokens) {
+			t.Fatalf("wrapped %v: %v", wrap, r.Errors)
+		}
+		if hasPath := len(r.Errors[0].Path) > 0; hasPath != wrap {
+			t.Errorf("wrapped %v: path %v", wrap, r.Errors[0].Path)
+		}
+	}
+}
+
+// TestLimitErrorsNilFormattedError checks that a nil *FormattedError in the
+// chain of an error does not make errors.Is panic, through ErrorsJoined or
+// through the Is method of the FormattedError around it.
+func TestLimitErrorsNilFormattedError(t *testing.T) {
+	var nilFormatted *gqlerrors.FormattedError
+	r := graphql.Result{Errors: gqlerrors.FormatErrors(&gqlerrors.Error{Message: "outer", OriginalError: nilFormatted})}
+	for _, target := range []error{io.EOF, gqlerrors.ErrLimit, parser.ErrMaxTokens} {
+		if errors.Is(r.ErrorsJoined(), target) || errors.Is(r.Errors[0], target) {
+			t.Errorf("matches %v", target)
 		}
 	}
 }

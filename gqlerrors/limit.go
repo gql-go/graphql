@@ -47,5 +47,13 @@ func (g FormattedError) Is(target error) bool {
 // causedByLimit reports whether the chain of err, followed through the
 // layers of this package to the innermost one, matches the limit target.
 func causedByLimit(err, target error) bool {
-	return err != nil && errors.Is(FormattedError{originalError: err}.Cause(), target)
+	if err == nil {
+		return false
+	}
+	cause := FormattedError{originalError: err}.Cause()
+	// A nil *FormattedError would panic in its Is method.
+	if fe, ok := cause.(*FormattedError); ok && fe == nil {
+		return false
+	}
+	return errors.Is(cause, target)
 }
