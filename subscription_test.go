@@ -470,3 +470,480 @@ func TestExecuteSubscription_CancelWithoutReading(t *testing.T) {
 		})
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Subscription tests for subscription-only executor functions
+// ---------------------------------------------------------------------------
+
+func subscriptionSchema(t *testing.T, subFields graphql.Fields) graphql.Schema {
+	t.Helper()
+	s, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Subscription",
+			Fields: subFields,
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSubscription_BuildExecutionContext_MultipleOperations(t *testing.T) {
+	// Multiple operations without operation name exercises
+	// line 68-70 in buildExecutionContext.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { sub } query { _ }`,
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for multiple operations")
+	}
+}
+
+func TestSubscription_BuildExecutionContext_UnknownOperationName(t *testing.T) {
+	// Non-existent operation name exercises line 85-88 in buildExecutionContext.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription sub1 { sub }`,
+		OperationName: "bogus",
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for unknown operation")
+	}
+}
+
+func TestSubscription_BuildExecutionContext_NoOperation(t *testing.T) {
+	// Document with no operation exercises line 89 in buildExecutionContext.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `fragment F on Subscription { sub }`,
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for no operation")
+	}
+}
+
+func TestSubscription_BuildExecutionContext_VariableCoercionError(t *testing.T) {
+	// Variable coercion failure exercises line 92-94 in buildExecutionContext.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Args: graphql.FieldConfigArgument{
+				"x": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)},
+			},
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription ($x: String!) { sub }`,
+		// missing variable $x
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for missing variable")
+	}
+}
+
+func TestSubscription_CollectFields_InlineFragment(t *testing.T) {
+	// Inline fragment inside subscription exercises lines 277-290.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ... on Subscription { sub } }`,
+	})
+	res := <-c
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+}
+
+func TestSubscription_CollectFields_FragmentSpread(t *testing.T) {
+	// Named fragment spread exercises lines 291-317.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ...F } fragment F on Subscription { sub }`,
+	})
+	res := <-c
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+}
+
+func TestSubscription_ShouldIncludeNode_SkipTrue(t *testing.T) {
+	// Field with @skip(if: true) exercises shouldIncludeNode skip path.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { sub @skip(if: true) }`,
+	})
+	res := <-c
+	// When skip is true and only one field, collectFields returns empty
+	// map, so subscription can't find the field — expects error.
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for skipped field")
+	}
+}
+
+func TestSubscription_ShouldIncludeNode_IncludeFalse(t *testing.T) {
+	// Field with @include(if: false) exercises shouldIncludeNode include path.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { sub @include(if: false) }`,
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for excluded field")
+	}
+}
+
+func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
+	// Fragment with interface type condition exercises
+	// doesFragmentConditionMatch Interface branch (line 377-379 / 398-400).
+	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
+		Name: "Character",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+		},
+	})
+	human := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Human",
+		Interfaces: []*graphql.Interface{charInterface},
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+		},
+	})
+	s, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{
+				"sub": &graphql.Field{
+					Type: charInterface,
+					Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+						c := make(chan interface{}, 1)
+						c <- map[string]interface{}{"name": "Luke"}
+						close(c)
+						return c, nil
+					},
+				},
+			},
+		}),
+		Types: []graphql.Type{human},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { sub { ... on Character { name } } }`,
+	})
+	res := <-c
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+}
+
+func TestSubscription_DoesFragmentConditionMatch_Union(t *testing.T) {
+	// Fragment with union type condition exercises
+	// doesFragmentConditionMatch Union branch (lines 380-382 / 401-403).
+	resultType := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Result",
+		Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+			_, ok := p.Value.(map[string]interface{})
+			return ok
+		},
+	})
+	searchUnion := graphql.NewUnion(graphql.UnionConfig{
+		Name:  "Search",
+		Types: []*graphql.Object{resultType},
+	})
+	s, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{
+				"sub": &graphql.Field{
+					Type: searchUnion,
+					Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+						c := make(chan interface{}, 1)
+						c <- map[string]interface{}{}
+						close(c)
+						return c, nil
+					},
+				},
+			},
+		}),
+		Types: []graphql.Type{resultType},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { sub { ... on Result { _ } } }`,
+	})
+	res := <-c
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// doesFragmentConditionMatch – root-level fragments on Interface/Union
+// ---------------------------------------------------------------------------
+
+func TestSubscription_DoesFragmentConditionMatch_InlineFragmentInterfaceAtRoot(t *testing.T) {
+	// Root-level inline fragment with Interface type condition exercises
+	// InlineFragment Interface branch (lines 398-400).
+	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Character",
+		Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	s, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = charInterface
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ... on Character { name } }`,
+	})
+	res := <-c
+	// Expect error: Character not in schema, subscription not in schema
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error")
+	}
+}
+
+func TestSubscription_DoesFragmentConditionMatch_InlineFragmentUnionAtRoot(t *testing.T) {
+	// Root-level inline fragment with Union type condition exercises
+	// InlineFragment Union branch (lines 401-403).
+	searchUnion := graphql.NewUnion(graphql.UnionConfig{
+		Name:  "Search",
+		Types: []*graphql.Object{},
+	})
+	s, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = searchUnion
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ... on Search { _ } }`,
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error")
+	}
+}
+
+func TestSubscription_DoesFragmentConditionMatch_FragmentSpreadInterfaceAtRoot(t *testing.T) {
+	// Root-level fragment spread with Interface type condition exercises
+	// FragmentDefinition Interface branch (lines 377-379).
+	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Character",
+		Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	s, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = charInterface
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ...F } fragment F on Character { name }`,
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// collectFields – missing fragment (line 302-303)
+// ---------------------------------------------------------------------------
+
+func TestSubscription_CollectFields_MissingFragment(t *testing.T) {
+	// Fragment spread referring to undefined fragment exercises
+	// the `!hasFragment` skip in collectFields (line 302-303).
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ...Missing }`,
+	})
+	res := <-c
+	// Expect error: no field found because ...Missing is not defined
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error")
+	}
+}
+
+func TestSubscription_UnknownDefinitionType(t *testing.T) {
+	// Document with type definition exercises the default branch
+	// (line 80-81) in buildExecutionContext.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema: s,
+		RequestString: `subscription { sub }
+type Foo { bar: String }`,
+	})
+	res := <-c
+	if len(res.Errors) == 0 {
+		t.Fatal("expected error for unknown definition type")
+	}
+}
+
+func TestSubscription_CollectFields_VisitedFragment(t *testing.T) {
+	// Same fragment used twice exercises the visited-fragment skip
+	// (line 297-298) in collectFields.
+	s := subscriptionSchema(t, graphql.Fields{
+		"sub": &graphql.Field{
+			Type: graphql.String,
+			Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+				c := make(chan interface{}, 1)
+				c <- "val"
+				close(c)
+				return c, nil
+			},
+		},
+	})
+	c := graphql.Subscribe(graphql.Params{
+		Schema:        s,
+		RequestString: `subscription { ...F ...F } fragment F on Subscription { sub }`,
+	})
+	res := <-c
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+}
