@@ -28,8 +28,9 @@ declared repeatable once [#24](https://github.com/gql-go/graphql/issues/24)
 lands. Until then, a server that has to accept such documents can validate
 them with `graphql.ValidateDocument` and a copy of `graphql.SpecifiedRules`
 without `UniqueDirectivesPerLocationRule`, and run them with
-`graphql.Execute`; `Params.ValidationRules` adds rules to the specified ones
-and cannot remove one.
+`graphql.Execute`, or `graphql.ExecuteSubscription` for subscriptions;
+`Params.ValidationRules` adds rules to the specified ones and cannot remove
+one.
 
 ## `@specifiedBy` is a specified directive
 

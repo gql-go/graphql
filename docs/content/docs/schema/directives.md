@@ -146,9 +146,8 @@ roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
 
 ## Current limitations
 
-- **Repeated directives.** A directive can be used twice in the same place, and
-  the resolver sees both, although the specification allows that only for
-  directives declared repeatable
+- **Repeatable directives.** No directive can be declared repeatable yet, so a
+  directive used twice in one place fails validation (`v0.18.0`)
   ([#24](https://github.com/gql-go/graphql/issues/24)).
 
 ## Complete program
