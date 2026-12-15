@@ -3,11 +3,14 @@ package graphql_test
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -2226,5 +2229,557 @@ func TestEnum_ZeroValueHasNoValues(t *testing.T) {
 		if got := e.ParseValue("A"); got != nil {
 			t.Errorf("ParseValue = %v, want nil", got)
 		}
+	}
+}
+
+var enumTypeTestColorType = graphql.NewEnum(graphql.EnumConfig{
+	Name: "Color",
+	Values: graphql.EnumValueConfigMap{
+		"RED": &graphql.EnumValueConfig{
+			Value: 0,
+		},
+		"GREEN": &graphql.EnumValueConfig{
+			Value: 1,
+		},
+		"BLUE": &graphql.EnumValueConfig{
+			Value: 2,
+		},
+	},
+})
+var enumTypeTestQueryType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "Query",
+	Fields: graphql.Fields{
+		"colorEnum": &graphql.Field{
+			Type: enumTypeTestColorType,
+			Args: graphql.FieldConfigArgument{
+				"fromEnum": &graphql.ArgumentConfig{
+					Type: enumTypeTestColorType,
+				},
+				"fromInt": &graphql.ArgumentConfig{
+					Type: graphql.Int,
+				},
+				"fromString": &graphql.ArgumentConfig{
+					Type: graphql.String,
+				},
+			},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if fromInt, ok := p.Args["fromInt"]; ok {
+					return fromInt, nil
+				}
+				if fromString, ok := p.Args["fromString"]; ok {
+					return fromString, nil
+				}
+				if fromEnum, ok := p.Args["fromEnum"]; ok {
+					return fromEnum, nil
+				}
+				return nil, nil
+			},
+		},
+		"colorInt": &graphql.Field{
+			Type: graphql.Int,
+			Args: graphql.FieldConfigArgument{
+				"fromEnum": &graphql.ArgumentConfig{
+					Type: enumTypeTestColorType,
+				},
+				"fromInt": &graphql.ArgumentConfig{
+					Type: graphql.Int,
+				},
+			},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if fromInt, ok := p.Args["fromInt"]; ok {
+					return fromInt, nil
+				}
+				if fromEnum, ok := p.Args["fromEnum"]; ok {
+					return fromEnum, nil
+				}
+				return nil, nil
+			},
+		},
+	},
+})
+var enumTypeTestMutationType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "Mutation",
+	Fields: graphql.Fields{
+		"favoriteEnum": &graphql.Field{
+			Type: enumTypeTestColorType,
+			Args: graphql.FieldConfigArgument{
+				"color": &graphql.ArgumentConfig{
+					Type: enumTypeTestColorType,
+				},
+			},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if color, ok := p.Args["color"]; ok {
+					return color, nil
+				}
+				return nil, nil
+			},
+		},
+	},
+})
+
+var enumTypeTestSubscriptionType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "Subscription",
+	Fields: graphql.Fields{
+		"subscribeToEnum": &graphql.Field{
+			Type: enumTypeTestColorType,
+			Args: graphql.FieldConfigArgument{
+				"color": &graphql.ArgumentConfig{
+					Type: enumTypeTestColorType,
+				},
+			},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if color, ok := p.Args["color"]; ok {
+					return color, nil
+				}
+				return nil, nil
+			},
+		},
+	},
+})
+
+var enumTypeTestSchema, _ = graphql.NewSchema(graphql.SchemaConfig{
+	Query:        enumTypeTestQueryType,
+	Mutation:     enumTypeTestMutationType,
+	Subscription: enumTypeTestSubscriptionType,
+})
+
+func executeEnumTypeTest(t *testing.T, query string) *graphql.Result {
+	result := g(t, graphql.Params{
+		Schema:        enumTypeTestSchema,
+		RequestString: query,
+	})
+	return result
+}
+func executeEnumTypeTestWithParams(t *testing.T, query string, params map[string]interface{}) *graphql.Result {
+	result := g(t, graphql.Params{
+		Schema:         enumTypeTestSchema,
+		RequestString:  query,
+		VariableValues: params,
+	})
+	return result
+}
+func TestTypeSystem_EnumValues_AcceptsEnumLiteralsAsInput(t *testing.T) {
+	query := "{ colorInt(fromEnum: GREEN) }"
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorInt": 1,
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_EnumMayBeOutputType(t *testing.T) {
+	query := "{ colorEnum(fromInt: 1) }"
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorEnum": "GREEN",
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_EnumMayBeBothInputAndOutputType(t *testing.T) {
+	query := "{ colorEnum(fromEnum: GREEN) }"
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorEnum": "GREEN",
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_DoesNotAcceptStringLiterals(t *testing.T) {
+	query := `{ colorEnum(fromEnum: "GREEN") }`
+	expected := &graphql.Result{
+		Data: nil,
+		Errors: []gqlerrors.FormattedError{
+			{
+				Message: "Argument \"fromEnum\" has invalid value \"GREEN\".\nExpected type \"Color\", found \"GREEN\".",
+				Locations: []location.SourceLocation{
+					{Line: 1, Column: 23},
+				},
+			},
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !testutil.EqualErrorMessage(expected, result, 0) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_DoesNotAcceptIncorrectInternalValue(t *testing.T) {
+	query := `{ colorEnum(fromString: "GREEN") }`
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorEnum": nil,
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_DoesNotAcceptInternalValueInPlaceOfEnumLiteral(t *testing.T) {
+	query := `{ colorEnum(fromEnum: 1) }`
+	expected := &graphql.Result{
+		Data: nil,
+		Errors: []gqlerrors.FormattedError{
+			{
+				Message: "Argument \"fromEnum\" has invalid value 1.\nExpected type \"Color\", found 1.",
+				Locations: []location.SourceLocation{
+					{Line: 1, Column: 23},
+				},
+			},
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !testutil.EqualErrorMessage(expected, result, 0) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_DoesNotAcceptEnumLiteralInPlaceOfInt(t *testing.T) {
+	query := `{ colorEnum(fromInt: GREEN) }`
+	expected := &graphql.Result{
+		Data: nil,
+		Errors: []gqlerrors.FormattedError{
+			{
+				Message: "Argument \"fromInt\" has invalid value GREEN.\nExpected type \"Int\", found GREEN.",
+				Locations: []location.SourceLocation{
+					{Line: 1, Column: 23},
+				},
+			},
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !testutil.EqualErrorMessage(expected, result, 0) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_AcceptsJSONStringAsEnumVariable(t *testing.T) {
+	query := `query test($color: Color!) { colorEnum(fromEnum: $color) }`
+	params := map[string]interface{}{
+		"color": "BLUE",
+	}
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorEnum": "BLUE",
+		},
+	}
+	result := executeEnumTypeTestWithParams(t, query, params)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_AcceptsEnumLiteralsAsInputArgumentsToMutations(t *testing.T) {
+	query := `mutation x($color: Color!) { favoriteEnum(color: $color) }`
+	params := map[string]interface{}{
+		"color": "GREEN",
+	}
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"favoriteEnum": "GREEN",
+		},
+	}
+	result := executeEnumTypeTestWithParams(t, query, params)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_AcceptsEnumLiteralsAsInputArgumentsToSubscriptions(t *testing.T) {
+	query := `subscription x($color: Color!) { subscribeToEnum(color: $color) }`
+	params := map[string]interface{}{
+		"color": "GREEN",
+	}
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"subscribeToEnum": "GREEN",
+		},
+	}
+	result := executeEnumTypeTestWithParams(t, query, params)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_DoesNotAcceptInternalValueAsEnumVariable(t *testing.T) {
+	query := `query test($color: Color!) { colorEnum(fromEnum: $color) }`
+	params := map[string]interface{}{
+		"color": 2,
+	}
+	expected := &graphql.Result{
+		Data: nil,
+		Errors: []gqlerrors.FormattedError{
+			{
+				Message: "Variable \"$color\" got invalid value 2.\nExpected type \"Color\", found \"2\".",
+				Locations: []location.SourceLocation{
+					{Line: 1, Column: 12},
+				},
+			},
+		},
+	}
+	result := executeEnumTypeTestWithParams(t, query, params)
+	if !testutil.EqualErrorMessage(expected, result, 0) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_DoesNotAcceptStringVariablesAsEnumInput(t *testing.T) {
+	query := `query test($color: String!) { colorEnum(fromEnum: $color) }`
+	params := map[string]interface{}{
+		"color": "BLUE",
+	}
+	expected := &graphql.Result{
+		Data: nil,
+		Errors: []gqlerrors.FormattedError{
+			{
+				Message: `Variable "$color" of type "String!" used in position expecting type "Color".`,
+			},
+		},
+	}
+	result := executeEnumTypeTestWithParams(t, query, params)
+	if !testutil.EqualErrorMessage(expected, result, 0) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_DoesNotAcceptInternalValueVariableAsEnumInput(t *testing.T) {
+	query := `query test($color: Int!) { colorEnum(fromEnum: $color) }`
+	params := map[string]interface{}{
+		"color": 2,
+	}
+	expected := &graphql.Result{
+		Data: nil,
+		Errors: []gqlerrors.FormattedError{
+			{
+				Message: `Variable "$color" of type "Int!" used in position expecting type "Color".`,
+			},
+		},
+	}
+	result := executeEnumTypeTestWithParams(t, query, params)
+	if !testutil.EqualErrorMessage(expected, result, 0) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_EnumValueMayHaveAnInternalValueOfZero(t *testing.T) {
+	query := `{
+        colorEnum(fromEnum: RED)
+        colorInt(fromEnum: RED)
+      }`
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorEnum": "RED",
+			"colorInt":  0,
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+func TestTypeSystem_EnumValues_EnumValueMayBeNullable(t *testing.T) {
+	query := `{
+        colorEnum
+        colorInt
+      }`
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"colorEnum": nil,
+			"colorInt":  nil,
+		},
+	}
+	result := executeEnumTypeTest(t, query)
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_EnumValueMayBePointer(t *testing.T) {
+	var enumTypeTestSchema, _ = graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"query": &graphql.Field{
+					Type: graphql.NewObject(graphql.ObjectConfig{
+						Name: "query",
+						Fields: graphql.Fields{
+							"color": &graphql.Field{
+								Type: enumTypeTestColorType,
+							},
+							"foo": &graphql.Field{
+								Description: "foo field",
+								Type:        graphql.Int,
+							},
+						},
+					}),
+					Resolve: func(_ graphql.ResolveParams) (interface{}, error) {
+						one := 1
+						return struct {
+							Color *int `graphql:"color"`
+							Foo   *int `graphql:"foo"`
+						}{&one, &one}, nil
+					},
+				},
+			},
+		}),
+	})
+	query := "{ query { color foo } }"
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"query": map[string]interface{}{
+				"color": "GREEN",
+				"foo":   1}}}
+	result := g(t, graphql.Params{
+		Schema:        enumTypeTestSchema,
+		RequestString: query,
+	})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestTypeSystem_EnumValues_EnumValueMayBeNilPointer(t *testing.T) {
+	var enumTypeTestSchema, _ = graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"query": &graphql.Field{
+					Type: graphql.NewObject(graphql.ObjectConfig{
+						Name: "query",
+						Fields: graphql.Fields{
+							"color": &graphql.Field{
+								Type: enumTypeTestColorType,
+							},
+						},
+					}),
+					Resolve: func(_ graphql.ResolveParams) (interface{}, error) {
+						return struct {
+							Color *int `graphql:"color"`
+						}{nil}, nil
+					},
+				},
+			},
+		}),
+	})
+	query := "{ query { color } }"
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"query": map[string]interface{}{
+				"color": nil,
+			}},
+	}
+	result := g(t, graphql.Params{
+		Schema:        enumTypeTestSchema,
+		RequestString: query,
+	})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+// An input object field with an invalid name makes the type invalid, as it
+// does for an object field, so the schema is rejected instead of being built
+// without the field.
+func TestInputObject_InvalidFieldNameRejectsTheSchema(t *testing.T) {
+	newInput := func(fields graphql.InputObjectConfigFieldMap) *graphql.InputObject {
+		return graphql.NewInputObject(graphql.InputObjectConfig{Name: "Patch", Fields: fields})
+	}
+	newSchema := func(input *graphql.InputObject) error {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{
+				Name: "Query",
+				Fields: graphql.Fields{
+					"update": &graphql.Field{
+						Type: graphql.Boolean,
+						Args: graphql.FieldConfigArgument{"patch": &graphql.ArgumentConfig{Type: input}},
+					},
+				},
+			}),
+		})
+		return err
+	}
+
+	tests := []struct {
+		name   string
+		fields graphql.InputObjectConfigFieldMap
+		want   string
+	}{
+		{"leading digit", graphql.InputObjectConfigFieldMap{
+			"1bad":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"title": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"1bad" does not`},
+		{"dash", graphql.InputObjectConfigFieldMap{
+			"first-name": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"first-name" does not`},
+		{"empty", graphql.InputObjectConfigFieldMap{
+			"":      &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"title": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"" does not`},
+		{"empty before other invalid names", graphql.InputObjectConfigFieldMap{
+			"a-a": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"":    &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"" does not`},
+		{"the first of several in name order", graphql.InputObjectConfigFieldMap{
+			"b-b": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"a-a": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		}, `"a-a" does not`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := newInput(tt.fields)
+			input.Fields()
+			if err := input.Error(); err == nil || !strings.Contains(err.Error(), "Names must match") || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Error() = %v, want one with %q", err, tt.want)
+			}
+			if err := newSchema(newInput(tt.fields)); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("NewSchema: got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+
+	thunk := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "Patch",
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			return graphql.InputObjectConfigFieldMap{"1bad": &graphql.InputObjectFieldConfig{Type: graphql.String}}
+		}),
+	})
+	if err := newSchema(thunk); err == nil || !strings.Contains(err.Error(), `"1bad" does not`) {
+		t.Errorf("fields from a thunk: got %v", err)
+	}
+
+	valid := newInput(graphql.InputObjectConfigFieldMap{
+		"title":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"_draft": &graphql.InputObjectFieldConfig{Type: graphql.Boolean},
+	})
+	if err := newSchema(valid); err != nil {
+		t.Errorf("valid names: %v", err)
+	}
+}
+
+func TestInputObject_InvalidFieldNameRejectsAppendType(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Patch",
+		Fields: graphql.InputObjectConfigFieldMap{"1bad": &graphql.InputObjectFieldConfig{Type: graphql.String}},
+	})
+	if err := schema.AppendType(input); err == nil || !strings.Contains(err.Error(), `"1bad" does not`) {
+		t.Errorf("got %v", err)
+	}
+	if schema.Type("Patch") != nil {
+		t.Error("the rejected input object is in the schema")
 	}
 }
