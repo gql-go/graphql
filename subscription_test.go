@@ -471,17 +471,20 @@ func TestExecuteSubscription_CancelWithoutReading(t *testing.T) {
 	}
 }
 
-func TestSubscribeEmptyRootSelection(t *testing.T) {
+func TestSubscribeInvalidRootFieldCount(t *testing.T) {
 	schema := makeSubscriptionSchema(t, graphql.ObjectConfig{
 		Name: "Subscription",
 		Fields: graphql.Fields{
 			"name": &graphql.Field{Type: graphql.String},
+			"age":  &graphql.Field{Type: graphql.Int},
 		},
 	})
 
 	for _, query := range []string{
 		`subscription { name @skip(if: true) }`,
 		`subscription { name @include(if: false) }`,
+		`subscription { name age }`,
+		`subscription { first: name second: name }`,
 	} {
 		t.Run(query, func(t *testing.T) {
 			results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: query})
@@ -499,4 +502,22 @@ func TestSubscribeEmptyRootSelection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSubscribeRepeatedRootField(t *testing.T) {
+	schema := makeSubscriptionSchema(t, graphql.ObjectConfig{
+		Name: "Subscription",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{
+				Type:      graphql.String,
+				Subscribe: makeSubscribeToMapFunction([]map[string]interface{}{{"name": "Ada"}}),
+			},
+		},
+	})
+	testutil.RunSubscribes(t, []*testutil.TestSubscription{{
+		Name:            "repeated selections with the same response name form one root field",
+		Schema:          schema,
+		Query:           `subscription { name ... on Subscription { name } }`,
+		ExpectedResults: []testutil.TestResponse{{Data: `{"name":"Ada"}`}},
+	}})
 }

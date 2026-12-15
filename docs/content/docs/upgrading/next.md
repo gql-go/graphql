@@ -36,18 +36,19 @@ object type for fields, and rename the enum value, for example:
 },
 ```
 
-## Subscriptions with no selected root field
+## Subscriptions require exactly one root field
 
-**Who is affected:** callers of `Subscribe` or `ExecuteSubscription` that
-inspect errors when a directive excludes the only root field.
+**Who is affected:** callers of `Subscribe` or `ExecuteSubscription` whose
+subscription selects no root field or more than one distinct response name.
 
-**What changed:** the error is now `Subscription must select exactly one top
-level field.` and points to the selection set. Previously, callers received
-a recovered Go index error ([#369](https://github.com/gql-go/graphql/issues/369)).
+**What changed:** both cases now return `Subscription must select exactly one
+top level field.` at the selection set. Previously, an empty selection returned
+a Go index error, and multiple fields could start a subscription on any one of
+them ([#369](https://github.com/gql-go/graphql/issues/369)).
 
-**How to adjust:** update any checks for the old error message. To make a
-subscription conditional, decide whether to subscribe before sending the
-operation.
+**How to adjust:** use a separate subscription for each root field. If a
+subscription is conditional, decide whether to send it before starting it.
+Repeated selections with the same response name still count as one field.
 
 ## Directive names are unique in a schema
 

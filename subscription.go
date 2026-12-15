@@ -149,7 +149,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			SelectionSet: exeContext.Operation.GetSelectionSet(),
 		})
 
-		if len(fields) == 0 {
+		if len(fields) != 1 {
 			err := gqlerrors.NewError(
 				"Subscription must select exactly one top level field.",
 				[]ast.Node{exeContext.Operation.GetSelectionSet()},
@@ -159,12 +159,11 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			return
 		}
 
-		responseNames := []string{}
-		for name := range fields {
-			responseNames = append(responseNames, name)
+		var responseName string
+		var fieldNodes []*ast.Field
+		for responseName, fieldNodes = range fields {
+			break
 		}
-		responseName := responseNames[0]
-		fieldNodes := fields[responseName]
 		fieldNode := fieldNodes[0]
 		fieldName := fieldNode.Name.Value
 		fieldDef := getFieldDef(p.Schema, operationType, fieldName)
