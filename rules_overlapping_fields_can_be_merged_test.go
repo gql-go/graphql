@@ -935,3 +935,118 @@ func TestValidate_OverlappingFieldsCanBeMerged_CyclicFragmentTerminates(t *testi
 		t.Fatal("OverlappingFieldsCanBeMergedRule did not terminate on cyclic fragment")
 	}
 }
+func TestValidate_OverlappingFieldsCanBeMerged_ReportsConflictThroughAFragmentSpreadInAFragment(t *testing.T) {
+	testutil.ExpectFailsRule(t, graphql.OverlappingFieldsCanBeMergedRule, `
+      {
+        dog {
+          x: name
+          ...A
+        }
+      }
+      fragment A on Dog {
+        ...B
+      }
+      fragment B on Dog {
+        x: nickname
+      }
+    `, []gqlerrors.FormattedError{
+		testutil.RuleError(`Fields "x" conflict because name and nickname are different fields. `+
+			`Use different aliases on the fields to fetch both if this was intentional.`,
+			4, 11, 12, 9),
+	})
+}
+func TestValidate_OverlappingFieldsCanBeMerged_ReportsConflictThroughTwoNestedFragmentSpreads(t *testing.T) {
+	testutil.ExpectFailsRule(t, graphql.OverlappingFieldsCanBeMergedRule, `
+      {
+        dog {
+          x: name
+          ...A
+        }
+      }
+      fragment A on Dog {
+        ...B
+      }
+      fragment B on Dog {
+        ...C
+      }
+      fragment C on Dog {
+        x: nickname
+      }
+    `, []gqlerrors.FormattedError{
+		testutil.RuleError(`Fields "x" conflict because name and nickname are different fields. `+
+			`Use different aliases on the fields to fetch both if this was intentional.`,
+			4, 11, 15, 9),
+	})
+}
+func TestValidate_OverlappingFieldsCanBeMerged_AcceptsMergeableFieldsThroughNestedFragmentSpreads(t *testing.T) {
+	testutil.ExpectPassesRule(t, graphql.OverlappingFieldsCanBeMergedRule, `
+      {
+        dog {
+          x: name
+          y: nickname
+          ...A
+        }
+      }
+      fragment A on Dog {
+        ...B
+      }
+      fragment B on Dog {
+        x: name
+        ...C
+      }
+      fragment C on Dog {
+        y: nickname
+        z: barkVolume
+      }
+    `)
+}
+func TestValidate_OverlappingFieldsCanBeMerged_ReportsConflictThroughANestedSpreadInsideAField(t *testing.T) {
+	testutil.ExpectFailsRule(t, graphql.OverlappingFieldsCanBeMergedRule, `
+      {
+        dog {
+          ...A
+        }
+        dog {
+          x: name
+          ...B
+        }
+      }
+      fragment A on Dog {
+        x: name
+      }
+      fragment B on Dog {
+        ...C
+      }
+      fragment C on Dog {
+        x: nickname
+      }
+    `, []gqlerrors.FormattedError{
+		testutil.RuleError(`Fields "dog" conflict because subfields "x" conflict because name and nickname are different fields. `+
+			`Use different aliases on the fields to fetch both if this was intentional.`,
+			3, 9, 12, 9, 6, 9, 18, 9),
+		testutil.RuleError(`Fields "x" conflict because name and nickname are different fields. `+
+			`Use different aliases on the fields to fetch both if this was intentional.`,
+			7, 11, 18, 9),
+	})
+}
+func TestValidate_OverlappingFieldsCanBeMerged_ReportsConflictThroughCyclicFragmentSpreads(t *testing.T) {
+	testutil.ExpectFailsRule(t, graphql.OverlappingFieldsCanBeMergedRule, `
+      {
+        dog {
+          x: name
+          ...A
+        }
+      }
+      fragment A on Dog {
+        ...B
+      }
+      fragment B on Dog {
+        ...A
+        x: nickname
+      }
+    `, []gqlerrors.FormattedError{
+		testutil.RuleError(`Fields "x" conflict because name and nickname are different fields. `+
+			`Use different aliases on the fields to fetch both if this was intentional.`,
+			4, 11, 13, 9),
+	})
+}

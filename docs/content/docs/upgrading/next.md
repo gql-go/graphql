@@ -30,3 +30,20 @@ specification. It is `null` unless `SchemaConfig.Description` is set
 ([#26](https://github.com/gql-go/graphql/issues/26)).
 
 **How to adjust:** update introspection snapshots once.
+
+## Conflicts through nested fragments are reported
+
+**Who is affected:** clients that send a document in which a field and a field
+of a fragment spread inside another fragment share a response name but cannot
+be merged, such as `{ dog { x: name ...A } }` with `fragment A on Dog { ...B }`
+and `fragment B on Dog { x: nickname }`.
+
+**What changed:** validation reports the conflict, `Fields "x" conflict
+because name and nickname are different fields`, as it already did without
+the intermediate fragment and as `graphql-js` does
+([#312](https://github.com/gql-go/graphql/issues/312)). Before, such a
+document was accepted and the response held only one of the two fields under
+`x`.
+
+**How to adjust:** give the fields different aliases, so that the response
+holds both.

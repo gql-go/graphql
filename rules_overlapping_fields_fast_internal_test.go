@@ -599,3 +599,58 @@ func TestSameArguments(t *testing.T) {
 		t.Error("a nameless argument is the same as a named one")
 	}
 }
+
+// fastFindsConflict reports whether the fast check, run alone on each
+// operation and fragment definition of query, finds a conflict.
+func fastFindsConflict(t *testing.T, schema *Schema, query string) bool {
+	t.Helper()
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := NewValidationContext(schema, doc, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
+	check := newOverlapCheck(context)
+	for _, definition := range doc.Definitions {
+		var parentType Named
+		var set *ast.SelectionSet
+		switch d := definition.(type) {
+		case *ast.OperationDefinition:
+			parentType, set = schema.QueryType(), d.SelectionSet
+		case *ast.FragmentDefinition:
+			parentType, set = schema.Type(d.TypeCondition.Name.Value), d.SelectionSet
+		default:
+			continue
+		}
+		if check.selectionSet(parentType, set) == overlapConflict {
+			return true
+		}
+	}
+	return false
+}
+
+// TestOverlapFastAndPairwiseFindTheSameConflicts compares the verdict of the
+// fast check with the conflicts of the comparison of every pair on random
+// documents. The rule reports a conflict the fast check finds only through
+// that comparison, so a conflict the comparison misses would go unreported
+// while the two still agree on the errors.
+func TestOverlapFastAndPairwiseFindTheSameConflicts(t *testing.T) {
+	schema := overlapTestSchema(t)
+	n := overlapDifferentialDocuments
+	if testing.Short() {
+		n /= 10
+	} else if raceEnabled {
+		n /= 4
+	}
+	for _, rare := range []bool{false, true} {
+		r := rand.New(rand.NewSource(2))
+		for i := 0; i < n; i++ {
+			d := &overlapDocument{r: r, schema: schema, rare: rare}
+			query := d.generate()
+			fast := fastFindsConflict(t, schema, query)
+			pairwise := len(overlapErrors(schema, query, false)) > 0
+			if fast != pairwise {
+				t.Fatalf("rare %v, document %d:\n%s\nfast finds a conflict: %v, pairwise: %v", rare, i, query, fast, pairwise)
+			}
+		}
+	}
+}
