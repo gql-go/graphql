@@ -2,7 +2,6 @@
 # #345 moves them; .github/scripts/testlayout.sh fails when a listed file
 # follows the layout or no longer exists. Never add a line.
 
-adoption_test.go
 cancel_execution_internal_test.go
 cancel_execution_test.go
 error_locations_cost_test.go
@@ -15,7 +14,6 @@ lists_test.go
 malformed_type_test.go
 nonnull_arg_default_test.go
 operation_depth_test.go
-operation_test.go
 repeatable_directives_test.go
 resolve_info_extension_test.go
 schema_description_test.go
