@@ -7,6 +7,35 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `NewSchema` checks where input and output types are used
+
+**Who is affected:** a schema with an argument, input object field or
+directive argument whose type is an object, interface or union; a field
+whose type is an input object; or an enum with a value named `true`,
+`false` or `null`. The Go types allow all of these, since `*Object`
+satisfies `Input` and `*InputObject` satisfies `Output`.
+
+**What changed:** `NewSchema` and `AppendType` return an error for the first
+such type, in name order, with the message `graphql-js` gives, such as `The
+type of Query.book(filter:) must be Input Type but got: Book.` or `Enum type
+Truth cannot include value: true.`, as the specification requires
+([#101](https://github.com/gql-go/graphql/issues/101)). Before, the schema
+was built and only queries that reached the type failed; `graphql-js` runs
+no query at all against such a schema.
+
+**How to adjust:** use an input object for arguments and input fields, an
+object type for fields, and rename the enum value, for example:
+
+```go
+"book": &graphql.Field{
+	Type: bookType,
+	Args: graphql.FieldConfigArgument{
+		// was: Type: bookType
+		"filter": &graphql.ArgumentConfig{Type: bookFilterInput},
+	},
+},
+```
+
 ## Directive names are unique in a schema
 
 **Who is affected:** a schema whose `SchemaConfig.Directives` lists two
