@@ -7,6 +7,33 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Directive names are unique in a schema
+
+**Who is affected:** a schema whose `SchemaConfig.Directives` lists two
+directives with the same name, such as its own `@specifiedBy` next to
+`graphql.SpecifiedDirectives`, which includes one.
+
+**What changed:** `NewSchema` returns the error `There can be only one
+directive named "@specifiedBy".`, as the specification requires that
+directive names be unique. Before, it accepted the schema, introspection
+listed both directives, and validation checked arguments against the first
+definition and locations against the last
+([#339](https://github.com/gql-go/graphql/issues/339)). `graphql-js` rejects
+this in SDL but not in a schema built in code.
+
+**How to adjust:** keep one definition of each directive. To replace a
+built-in directive with your own, list the others instead of appending
+`graphql.SpecifiedDirectives`:
+
+```go
+Directives: []*graphql.Directive{
+	graphql.IncludeDirective,
+	graphql.SkipDirective,
+	graphql.DeprecatedDirective,
+	mySpecifiedByDirective,
+},
+```
+
 ## `__Directive` has an `isRepeatable` field, and `repeatable` parses
 
 **Who is affected:** code that snapshots or compares full introspection
@@ -65,9 +92,8 @@ has a nullable `specifiedByURL: String` field, set from
 ([#25](https://github.com/gql-go/graphql/issues/25)).
 
 A schema that declares its own `@specifiedBy` and also appends
-`graphql.SpecifiedDirectives` lists the directive twice, and validation
-checks arguments against the built-in one: a document that uses other
-arguments of its own declaration, or omits `url`, now fails validation.
+`graphql.SpecifiedDirectives` has the directive twice, which `NewSchema`
+rejects (see "Directive names are unique in a schema").
 
 **How to adjust:** update introspection and validation snapshots once. With
 a `@specifiedBy` of your own, remove it and set `ScalarConfig.SpecifiedByURL`
