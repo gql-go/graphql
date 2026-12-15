@@ -73,7 +73,11 @@ the migration guide, under "Why some behaviour changes".
   behaviour the specification has since changed, such as the `null` literal
   being a syntax error: it may be updated to the current behaviour when
   `graphql-js` made the same change, and the pull request names the test, the
-  specification change and the `graphql-js` reference.
+  specification change and the `graphql-js` reference. An inherited test may
+  also change form, such as from Go code to cases in `tests/data`, when every
+  case keeps its inputs, its expected results and its original name, and the
+  equivalence is checked mechanically: the pull request runs the old and the
+  new form side by side before it removes the old one.
 
 ### 2. Specification compliance
 
@@ -157,8 +161,11 @@ CI also runs:
   symbol is removed or changed incompatibly (rule 1). Run it locally with
   `.github/scripts/apidiff.sh origin/master`.
 - A Conventional Commits check on the pull request title.
+- A [test layout](#test-layout) check. Run it locally with
+  `.github/scripts/testlayout.sh`.
 
-Lint, the API check and the title check run on pull requests only.
+Lint, the API check, the test layout check and the title check run on pull
+requests only.
 
 CI uploads coverage to [Codecov](https://about.codecov.io/), which comments on
 each pull request with the coverage of the changed lines. Overall coverage is
@@ -166,10 +173,40 @@ around 95%; new code is expected to be covered by tests, error paths included.
 
 ## Code conventions
 
-- Tests live next to the code in `_test.go` files, as in the rest of the
-  repository. Every new feature and every bug fix comes with a test.
+- Tests follow the [test layout](#test-layout). Every new feature and every
+  bug fix comes with a test.
 - Format the code you change with `gofmt`. Do not reformat, rename or reorder
   code you are not otherwise changing; it makes review and history harder.
+
+### Test layout
+
+Each test has one place, so that the tests of a file are found by its name.
+
+- The tests of `X.go` live in `X_test.go`, in `package graphql_test`, using
+  only the exported API. Tests that need unexported symbols live in
+  `X_internal_test.go`, in `package graphql`. The root package has no other
+  test file names. Benchmarks follow the same rule.
+- A test for a fix or feature that changes a single source file goes next to
+  that file, even when it runs a whole request through `graphql.Do`.
+- `tests/integration` holds tests whose result depends on two or more source
+  files, or that run complete requests against a schema built the way
+  applications build it. The tests of the usage patterns in rule 3 live
+  there.
+- `tests/data` holds cases stored as JSON files and the runner that executes
+  them. Multi-line queries are arrays of lines, joined with newlines.
+- Both directories use only the exported API. Each one is created with its
+  first test, with a `doc.go` that states what belongs in it. Coverage of the
+  root package from these tests counts only with `-coverpkg`, as CI measures
+  it.
+- Every `Example` function lives in `example_test.go`.
+  `race_enabled_test.go` and `race_disabled_test.go` stay apart for their
+  build tags.
+
+`.github/scripts/testlayout.sh` checks the root package in CI. The files that
+do not follow the layout yet are listed in `.github/testlayout-allow.txt`
+while [#345](https://github.com/gql-go/graphql/issues/345) moves them. Put a
+new test in the file the layout names, not in a listed file, and never add a
+line to the list.
 
 ### Comments
 
@@ -314,16 +351,17 @@ fix; a suspicion with no such scenario is reported as unverified.
 5. **Inherited tests.** No existing case or assertion changed or removed,
    except under the specification exception in rule 1, with the test, the
    specification change and the `graphql-js` reference named in the pull
-   request. New cases in an inherited table keep every existing case as it
-   is.
+   request, or under the change of form in rule 1, with both forms passing
+   side by side in the pull request. New cases in an inherited table keep
+   every existing case as it is.
 6. **Specification compliance** (rule 2). New or changed behaviour that differs
    from the specification or from `graphql-js` is a bug or a roadmap item, not
    a design choice; rule 1 decides whether its fix changes the default. Report
    one that the pull request does not name, with its issue.
 7. **Tests present.** Every feature and every fix comes with a test, error
-   paths included, next to the code. A change that touches code near one of
-   rule 3's usage patterns, exported or not, comes with a test that pins the
-   pattern.
+   paths included, in the file the [test layout](#test-layout) names. A
+   change that touches code near one of rule 3's usage patterns, exported or
+   not, comes with a test that pins the pattern.
 8. **Comments and docs.** As in [Comments](#comments) and
    [Documentation](#documentation).
 9. **Scope.** Every changed line traces to the stated task: no reformatted,

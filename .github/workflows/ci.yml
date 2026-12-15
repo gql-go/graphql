@@ -73,6 +73,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+      - name: Test layout
+        run: .github/scripts/testlayout.sh
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
