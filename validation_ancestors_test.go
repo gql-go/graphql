@@ -61,7 +61,7 @@ func TestValidationAncestorsCostIsLinear(t *testing.T) {
 	schema := ancestorsSchema(t)
 	document := func(n int) string {
 		depth := n / 40
-		return "{ human {" + strings.Repeat(" friend {", depth) + strings.Repeat(" a: name", n) + strings.Repeat(" }", depth) + " } }"
+		return "{ human {" + strings.Repeat(" friend {", depth) + strings.Repeat(" a: name", n) + " unknown" + strings.Repeat(" }", depth) + " } }"
 	}
 	cases := []struct {
 		name  string
@@ -71,15 +71,20 @@ func TestValidationAncestorsCostIsLinear(t *testing.T) {
 		{"with a limit rule", withSpecifiedRules(graphql.MaxDepthRule(5000))},
 		{"with a rule that shares the ancestors", withSpecifiedRules(fieldRule(true, func(visitor.VisitFuncParams) {}))},
 	}
-	measure := func(rules []graphql.ValidationRuleFn, query string) uint64 {
+	measure := func(t *testing.T, rules []graphql.ValidationRuleFn, query string) uint64 {
 		doc, err := parser.Parse(parser.ParseParams{Source: query})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		graphql.ValidateDocumentWithOptions(&schema, doc, rules, graphql.NoValidationLimits())
+		result := graphql.ValidateDocumentWithOptions(&schema, doc, rules, graphql.NoValidationLimits())
 		runtime.ReadMemStats(&after)
+		// The unknown field at the bottom shows that the whole document was
+		// validated.
+		if len(result.Errors) != 1 || result.Errors[0].Message != `Cannot query field "unknown" on type "Human".` {
+			t.Fatalf("expected the unknown field error, got %.300v", result.Errors)
+		}
 		return after.TotalAlloc - before.TotalAlloc
 	}
 	n := 5000
@@ -88,7 +93,7 @@ func TestValidationAncestorsCostIsLinear(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			small, large := measure(c.rules, document(n)), measure(c.rules, document(4*n))
+			small, large := measure(t, c.rules, document(n)), measure(t, c.rules, document(4*n))
 			if large > 8*small {
 				t.Fatalf("%d fields allocated %d bytes, %d allocated %d", n, small, 4*n, large)
 			}
