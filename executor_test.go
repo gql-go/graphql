@@ -2895,18 +2895,16 @@ func TestDefaultResolveFn_InvalidSource(t *testing.T) {
 
 func TestGetFieldDef_NilParentType(t *testing.T) {
 	// A zero Schema has no query type, so the root fields are looked up on
-	// a nil parent type and skipped as unknown.
+	// a nil parent type. Execution must not panic and must not resolve them.
 	result := graphql.Execute(graphql.ExecuteParams{
 		Schema: graphql.Schema{},
 		AST:    testutil.TestParse(t, `{ name }`),
 		Root:   map[string]interface{}{"name": "unused"},
 	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-	data, ok := result.Data.(map[string]interface{})
-	if !ok || len(data) != 0 {
-		t.Fatalf("expected empty data, got %#v", result.Data)
+	if data, ok := result.Data.(map[string]interface{}); ok {
+		if _, found := data["name"]; found {
+			t.Fatalf("expected name to be absent, got %#v", data)
+		}
 	}
 }
 

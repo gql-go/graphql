@@ -687,8 +687,8 @@ func TestSubscription_ShouldIncludeNode_IncludeFalse(t *testing.T) {
 }
 
 func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
-	// Fragment with interface type condition exercises
-	// doesFragmentConditionMatch Interface branch (line 377-379 / 398-400).
+	// A fragment on an interface inside the subscription field, matched
+	// against the runtime type when each event is executed.
 	// Each event is the root of an execution, so it carries the sub field.
 	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
 		Name: "Character",
@@ -746,8 +746,8 @@ func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
 }
 
 func TestSubscription_DoesFragmentConditionMatch_Union(t *testing.T) {
-	// Fragment with union type condition exercises
-	// doesFragmentConditionMatch Union branch (lines 380-382 / 401-403).
+	// A fragment on a union inside the subscription field, matched against
+	// the runtime type when each event is executed.
 	// Each event is the root of an execution, so it carries the sub field.
 	resultType := graphql.NewObject(graphql.ObjectConfig{
 		Name:   "Result",
