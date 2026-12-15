@@ -175,9 +175,13 @@ func TestParseCostIsLinear(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			testutil.ExpectLinearCost(t, test.n, func(n int) func() {
 				source := test.document(n)
+				// The last definition ends where the source does, so that the whole
+				// source is parsed.
+				end := len(strings.TrimRight(source, " "))
 				return func() {
 					document, err := parser.Parse(parser.ParseParams{Source: source})
-					if err != nil || document == nil || len(document.Definitions) == 0 {
+					if err != nil || document == nil || len(document.Definitions) == 0 ||
+						document.Definitions[len(document.Definitions)-1].GetLoc().End != end {
 						t.Fatalf("size %d: %v, %v", n, document, err)
 					}
 				}

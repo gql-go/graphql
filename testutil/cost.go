@@ -23,10 +23,11 @@ const (
 // which leaves out the pauses of a busy machine.
 const costRuns = 5
 
-// ExpectLinearCost fails t when the cost of some work grows faster than its
-// input. prepare builds the input of size n outside the measurement and
-// returns the work to measure, which must be repeatable; it is called for n
-// and 4n. The bytes and the number of allocations, which are exact, and the
+// ExpectLinearCost fails t when the cost of some work grows with the square
+// of its input, or faster; growth a little faster than linear, such as
+// n log n, passes. prepare builds the input of size n outside the
+// measurement and returns the work to measure, which must be repeatable; it
+// is called for n and 4n. The bytes and the number of allocations, which are exact, and the
 // fastest of several runs, which also catches work that does not allocate,
 // may each grow at most eightfold, unless they stay under a floor; a growth
 // past that is measured again, and reported only if it repeats. The check is
