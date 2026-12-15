@@ -42,8 +42,6 @@ graphql_bench_test.go
 holds_func_internal_test.go
 input_cycles_test.go
 input_field_name_test.go
-introspection_default_value_test.go
-introspection_extended_test.go
 introspection_order_test.go
 json_number_scalars_test.go
 limit_errors_test.go
@@ -87,7 +85,6 @@ rules_possible_fragment_spreads_test.go
 rules_provided_non_null_arguments_test.go
 rules_scalar_leafs_test.go
 rules_unique_argument_names_test.go
-rules_unique_directives_per_location_test.go
 rules_unique_fragment_names_test.go
 rules_unique_input_field_names_test.go
 rules_unique_operation_names_test.go
@@ -115,6 +112,5 @@ union_interface_test.go
 validation_ancestors_test.go
 validation_nested_test.go
 validation_test.go
-validator_ancestors_test.go
 values_test.go
 variables_test.go
