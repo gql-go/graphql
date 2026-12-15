@@ -1495,20 +1495,31 @@ func TestAndPredicates_BothNonNull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Both fragment spread and inline fragment have variable-driven
-	// directives → creates two non-nil predicates that are ANDed together.
-	result := graphql.Do(graphql.Params{
-		Schema:         schema,
-		RequestString:  `query ($skipA: Boolean!) { ...F @skip(if: $skipA) } fragment F on Query { a }`,
-		VariableValues: map[string]interface{}{"skipA": true},
-		RootObject:     map[string]interface{}{"a": "aye"},
-	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
+	// The spread has @skip(if: $skipF) and the field @include(if: $incA):
+	// a is selected only when both directives let it through.
+	query := `query ($skipF: Boolean!, $incA: Boolean!) { ...F @skip(if: $skipF) } fragment F on Query { a @include(if: $incA) }`
+	cases := []struct {
+		skipF, incA bool
+		want        map[string]interface{}
+	}{
+		{skipF: false, incA: true, want: map[string]interface{}{"a": "aye"}},
+		{skipF: true, incA: true, want: map[string]interface{}{}},
+		{skipF: false, incA: false, want: map[string]interface{}{}},
+		{skipF: true, incA: false, want: map[string]interface{}{}},
 	}
-	// a is skipped due to fragment spread skip directive
-	if _, ok := result.Data.(map[string]interface{})["a"]; ok {
-		t.Fatal("expected a to be skipped")
+	for _, c := range cases {
+		result := graphql.Do(graphql.Params{
+			Schema:         schema,
+			RequestString:  query,
+			VariableValues: map[string]interface{}{"skipF": c.skipF, "incA": c.incA},
+			RootObject:     map[string]interface{}{"a": "aye"},
+		})
+		if len(result.Errors) > 0 {
+			t.Fatalf("skipF=%v incA=%v: unexpected errors: %v", c.skipF, c.incA, result.Errors)
+		}
+		if !reflect.DeepEqual(result.Data, c.want) {
+			t.Fatalf("skipF=%v incA=%v: got %#v, want %#v", c.skipF, c.incA, result.Data, c.want)
+		}
 	}
 }
 
@@ -1544,11 +1555,14 @@ func TestPlanFragmentMatches_NilTypeCondition(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `{ a ... { ... on Query { a } } }`,
+		RequestString: `{ ... { a } }`,
 		RootObject:    map[string]interface{}{"a": "val"},
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "val"}) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
@@ -1656,6 +1670,10 @@ func TestPlanFragmentMatches_NameMatch(t *testing.T) {
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{"item": map[string]interface{}{"name": "thing"}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
@@ -2134,6 +2152,7 @@ func TestPlanArguments_Empty(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAstHasVariables_NestedObjectValue(t *testing.T) {
+	var got interface{}
 	inputObj := graphql.NewInputObject(graphql.InputObjectConfig{
 		Name: "Input",
 		Fields: graphql.InputObjectConfigFieldMap{
@@ -2149,6 +2168,7 @@ func TestAstHasVariables_NestedObjectValue(t *testing.T) {
 					"input": &graphql.ArgumentConfig{Type: inputObj},
 				},
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					got = p.Args["input"]
 					return "ok", nil
 				},
 			},
@@ -2165,6 +2185,9 @@ func TestAstHasVariables_NestedObjectValue(t *testing.T) {
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if want := map[string]interface{}{"x": "hello"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("input: got %#v, want %#v", got, want)
 	}
 }
 
