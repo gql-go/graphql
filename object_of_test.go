@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1410,5 +1411,78 @@ func TestGQLTag_NameWinsOverGraphQLDash(t *testing.T) {
 	object := graphql.ObjectOf[tagged](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Name: "Tagged"})
 	if got := sortedKeys(object.Fields()); !reflect.DeepEqual(got, []string{"note"}) {
 		t.Errorf("fields %v", got)
+	}
+}
+
+type OpModel struct {
+	ID   uint   `db:"id,pk"`
+	Name string `gql:"input"`
+}
+
+type OpBase struct {
+	ID uint `db:"id,pk"`
+}
+
+type OpEmbeddingModel struct {
+	OpBase
+	Name string `gql:"input"`
+}
+
+type OpModelOtherKey struct {
+	ID   uint   `db:"id,pk"`
+	Code string `gql:"key"`
+}
+
+type OpModelHookedUpdate struct {
+	ID   uint   `db:"id,pk" gql:"update"`
+	Name string `gql:"input"`
+}
+
+type OpModelHookedNoInput struct {
+	ID   uint   `db:"id,pk" gql:"noinput"`
+	Name string `gql:"input"`
+}
+
+// tagKey reports the fields whose db tag marks them pk, as the guide shows.
+func tagKey(t reflect.Type, f reflect.StructField) bool {
+	return slices.Contains(strings.Split(f.Tag.Get("db"), ","), "pk")
+}
+
+func TestOperationInputs_KeyField(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	reg.KeyField = tagKey
+	for name, args := range map[string]graphql.FieldConfigArgument{
+		"update":   graphql.ArgsOf[OpModel](reg, graphql.Update),
+		"patch":    graphql.ArgsOf[OpModel](reg, graphql.Patch),
+		"embedded": graphql.ArgsOf[OpEmbeddingModel](reg, graphql.Update),
+	} {
+		if got := argTypes(t, args); got["id"] != "Int!" || got["name"] == "" {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if got := argTypes(t, graphql.ArgsOf[OpModel](reg, graphql.Create)); got["id"] != "" {
+		t.Errorf("create: %v", got)
+	}
+	for _, tt := range []struct {
+		args graphql.FieldConfigArgument
+		want string
+	}{
+		{graphql.ArgsOf[OpModelOtherKey](reg, graphql.Update), "field Code of graphql_test.OpModelOtherKey has the key option, but KeyField reports other keys"},
+		{graphql.ArgsOf[OpModelHookedUpdate](reg, graphql.Update), "field ID of graphql_test.OpModelHookedUpdate is a key by KeyField, so it is in update and patch inputs already"},
+		{graphql.ArgsOf[OpModelHookedNoInput](reg, graphql.Patch), "field ID of graphql_test.OpModelHookedNoInput is a key by KeyField, which noinput leaves out of every input"},
+	} {
+		invalid := tt.args["invalid"]
+		if invalid == nil {
+			t.Errorf("want %q, got %v", tt.want, tt.args)
+			continue
+		}
+		invalid.Type.(*graphql.InputObject).Fields()
+		if err := invalid.Type.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("got %v, want %q", err, tt.want)
+		}
+	}
+	// Without the hook, the key option alone says it.
+	if got := argTypes(t, graphql.ArgsOf[OpModelOtherKey](graphql.NewTypeRegistry(), graphql.Update)); got["code"] != "String!" || got["id"] != "" {
+		t.Errorf("without the hook: %v", got)
 	}
 }
