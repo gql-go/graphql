@@ -28,29 +28,39 @@ const costRuns = 5
 // returns the work to measure, which must be repeatable; it is called for n
 // and 4n. The bytes and the number of allocations, which are exact, and the
 // fastest of several runs, which also catches work that does not allocate,
-// must each grow less than eightfold, unless they stay under a floor. Under
-// the race detector, which makes code several times slower and allocates for
-// its own bookkeeping, n is divided by four and only the time is checked.
-// The tests of a package must not run in parallel with a measurement, since
-// the allocation counters are those of the process.
+// may each grow at most eightfold, unless they stay under a floor; a growth
+// past that is measured again, and reported only if it repeats. The check is
+// skipped under the race detector, which slows code down and allocates for
+// its own bookkeeping. The tests of a package must not run in parallel with
+// a measurement, since the allocation counters are those of the process.
 func ExpectLinearCost(t testing.TB, n int, prepare func(n int) func()) {
 	t.Helper()
 	if raceEnabled {
-		n = max(n/4, 1)
+		t.Skip("cost is not measured under the race detector")
 	}
-	small, large := measureCost(prepare(n)), measureCost(prepare(4*n))
-	t.Logf("size %d: %v; size %d: %v", n, small, 4*n, large)
-	check := func(what string, small, large, floor float64) {
-		if large > costGrowth*small && large > floor {
-			t.Errorf("%s grew %.1f times from size %d to %d (%v to %v), more than linear",
-				what, large/max(small, 1), n, 4*n, small, large)
+	measure := func() []string {
+		small, large := measureCost(prepare(n)), measureCost(prepare(4*n))
+		t.Logf("size %d: %v; size %d: %v", n, small, 4*n, large)
+		var growths []string
+		check := func(what string, small, large, floor float64) {
+			if large > costGrowth*small && large > floor {
+				growths = append(growths, fmt.Sprintf("%s grew %.1f times from size %d to %d (%v to %v), more than linear",
+					what, large/max(small, 1), n, 4*n, small, large))
+			}
 		}
-	}
-	if !raceEnabled {
 		check("bytes allocated", float64(small.bytes), float64(large.bytes), costFloorBytes)
 		check("allocations", float64(small.allocs), float64(large.allocs), costFloorAllocs)
+		check("time", float64(small.time), float64(large.time), float64(costFloorTime))
+		return growths
 	}
-	check("time", float64(small.time), float64(large.time), float64(costFloorTime))
+	if measure() == nil {
+		return
+	}
+	// A busy machine can slow down every run of one size; a quadratic stage
+	// grows again.
+	for _, growth := range measure() {
+		t.Errorf("%s", growth)
+	}
 }
 
 type cost struct {

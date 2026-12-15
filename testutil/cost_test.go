@@ -41,9 +41,6 @@ func TestExpectLinearCost_AcceptsLinearWork(t *testing.T) {
 }
 
 func TestExpectLinearCost_ReportsQuadraticAllocations(t *testing.T) {
-	if raceEnabled {
-		t.Skip("allocations are not checked under the race detector")
-	}
 	r := &costRecorder{TB: t}
 	testutil.ExpectLinearCost(r, 3000, func(n int) func() {
 		return func() {
@@ -60,12 +57,8 @@ func TestExpectLinearCost_ReportsQuadraticAllocations(t *testing.T) {
 }
 
 func TestExpectLinearCost_ReportsQuadraticTimeWithoutAllocations(t *testing.T) {
-	if raceEnabled {
-		// The sizes, divided by four, leave the work under the time floor.
-		t.Skip("needs the sizes of a run without the race detector")
-	}
 	r := &costRecorder{TB: t}
-	testutil.ExpectLinearCost(r, 4000, func(n int) func() {
+	testutil.ExpectLinearCost(r, 7000, func(n int) func() {
 		return func() {
 			sum := 0
 			for i := 0; i < n; i++ {
