@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -246,6 +247,12 @@ func TestAppendType_OnTheZeroSchema(t *testing.T) {
 // nothing when it fails.
 func TestAddImplementation_RejectsAnInvalidTypeMap(t *testing.T) {
 	schema, node := appendTypeSchema(t)
+	user := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "User",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+	})
+	schema.TypeMap()["User"] = user
 	if err := schema.AddImplementation(); err != nil {
 		t.Fatal(err)
 	}
@@ -258,8 +265,11 @@ func TestAddImplementation_RejectsAnInvalidTypeMap(t *testing.T) {
 	if err := schema.AddImplementation(); err == nil {
 		t.Fatal("AddImplementation accepted an object that does not implement its interface")
 	}
-	if schema.IsPossibleType(node, broken) {
+	if schema.IsPossibleType(node, broken) || slices.Contains(schema.PossibleTypes(node), broken) {
 		t.Error("the rejected type is a possible type of the interface")
+	}
+	if !schema.IsPossibleType(node, user) || !slices.Contains(schema.PossibleTypes(node), user) {
+		t.Error("the failed call dropped an implementation it had accepted before")
 	}
 }
 
@@ -441,6 +451,9 @@ func TestAppendType_InProgressIsCleared(t *testing.T) {
 	}
 	if !errors.Is(fromCopy, graphql.ErrAppendTypeInProgress) {
 		t.Errorf("from a copy: got %v, want ErrAppendTypeInProgress", fromCopy)
+	}
+	if schema.Type("Other") != nil || copied.Type("Other") != nil {
+		t.Error("the AppendType rejected as in progress added its type")
 	}
 
 	var zero graphql.Schema
