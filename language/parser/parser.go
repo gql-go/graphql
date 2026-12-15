@@ -1474,6 +1474,12 @@ func parseDirectiveDefinition(parser *Parser) (ast.Node, error) {
 	if args, err = parseArgumentDefs(parser); err != nil {
 		return nil, err
 	}
+	repeatable := parser.Token.Kind == lexer.NAME && parser.Token.Value == "repeatable"
+	if repeatable {
+		if err = advance(parser); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = expectKeyWord(parser, "on"); err != nil {
 		return nil, err
 	}
@@ -1487,6 +1493,7 @@ func parseDirectiveDefinition(parser *Parser) (ast.Node, error) {
 		Description: description,
 		Arguments:   args,
 		Locations:   locations,
+		Repeatable:  repeatable,
 	}), nil
 }
 

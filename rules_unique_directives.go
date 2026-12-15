@@ -11,8 +11,9 @@ import (
 // one location, such as two @include on a field, as the specification's
 // "Directives Are Unique Per Location" requires. In a type system document,
 // a type definition and its extensions count as one location, and so do all
-// schema definitions. A directive the schema or the document does not define
-// is left to KnownDirectivesRule.
+// schema definitions. A directive declared repeatable may appear more than
+// once, and one the schema or the document does not define is left to
+// KnownDirectivesRule.
 func UniqueDirectivesPerLocationRule(context *ValidationContext) *ValidationRuleInstance {
 	// Built on the first location with two directives, which most documents
 	// never have.
@@ -25,12 +26,12 @@ func UniqueDirectivesPerLocationRule(context *ValidationContext) *ValidationRule
 				directives = schema.Directives()
 			}
 			for _, directive := range directives {
-				unique[directive.Name] = true
+				unique[directive.Name] = !directive.IsRepeatable
 			}
 			if doc := context.Document(); doc != nil {
 				for _, def := range doc.Definitions {
 					if def, ok := def.(*ast.DirectiveDefinition); ok && def.Name != nil {
-						unique[def.Name.Value] = true
+						unique[def.Name.Value] = !def.Repeatable
 					}
 				}
 			}

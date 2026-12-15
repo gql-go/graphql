@@ -1669,3 +1669,11 @@ func TestParseSchemaDefinitionDescriptionAdvanceError(t *testing.T) {
 		t.Fatal("expected error from parseDescription advance")
 	}
 }
+
+func TestParseDirectiveDefinitionRepeatableAdvanceError(t *testing.T) {
+	parser := makeTestParser(t, `directive @tag repeatable "on`)
+	_, err := parseDirectiveDefinition(parser)
+	if err == nil {
+		t.Fatal("expected error from advancing past repeatable")
+	}
+}

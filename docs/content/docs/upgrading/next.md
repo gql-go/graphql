@@ -7,6 +7,20 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `__Directive` has an `isRepeatable` field, and `repeatable` parses
+
+**Who is affected:** code that snapshots or compares full introspection
+results, and code that parses SDL with `directive @tag repeatable on ...`.
+
+**What changed:** the `__Directive` introspection type has an `isRepeatable:
+Boolean!` field, as in the October 2021 edition of the specification; it is
+`false` unless `DirectiveConfig.IsRepeatable` is set. The parser accepts
+`repeatable` in a directive definition, into
+`ast.DirectiveDefinition.Repeatable`, and prints it back; it was a syntax
+error ([#24](https://github.com/gql-go/graphql/issues/24)).
+
+**How to adjust:** update introspection snapshots once.
+
 ## A directive used twice at one location fails validation
 
 **Who is affected:** documents that put the same directive twice on one
@@ -23,14 +37,14 @@ in `Info.FieldASTs`. A type definition and its extensions count as one
 location. Directives the schema does not define are left to
 `KnownDirectivesRule` ([#334](https://github.com/gql-go/graphql/issues/334)).
 
-**How to adjust:** use the directive once. A directive meant to repeat can be
-declared repeatable once [#24](https://github.com/gql-go/graphql/issues/24)
-lands. Until then, a server that has to accept such documents can validate
-them with `graphql.ValidateDocument` and a copy of `graphql.SpecifiedRules`
-without `UniqueDirectivesPerLocationRule`, and run them with
-`graphql.Execute`, or `graphql.ExecuteSubscription` for subscriptions;
-`Params.ValidationRules` adds rules to the specified ones and cannot remove
-one.
+**How to adjust:** use the directive once, or declare a directive of your own
+repeatable with `DirectiveConfig.IsRepeatable`
+([#24](https://github.com/gql-go/graphql/issues/24)). A server that has to
+accept a built-in directive twice can validate such documents with
+`graphql.ValidateDocument` and a copy of `graphql.SpecifiedRules` without
+`UniqueDirectivesPerLocationRule`, and run them with `graphql.Execute`, or
+`graphql.ExecuteSubscription` for subscriptions; `Params.ValidationRules`
+adds rules to the specified ones and cannot remove one.
 
 ## `@specifiedBy` is a specified directive
 

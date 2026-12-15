@@ -2,6 +2,7 @@ package printer
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -1233,5 +1234,21 @@ func TestGetMapValue_Coverage(t *testing.T) {
 	result3 := getMapValue(m3, "k")
 	if fmt.Sprintf("%v", result3) != "[a b]" {
 		t.Fatalf("unexpected: %v", result3)
+	}
+}
+
+func TestPrintDocASTReducer_RepeatableDirectiveDefinition(t *testing.T) {
+	fn := printDocASTReducer["DirectiveDefinition"]
+	_, val := fn(visitor.VisitFuncParams{
+		Node: ast.NewDirectiveDefinition(&ast.DirectiveDefinition{
+			Name:       ast.NewName(&ast.Name{Value: "tag"}),
+			Locations:  []*ast.Name{ast.NewName(&ast.Name{Value: "FIELD"})},
+			Repeatable: true,
+		}),
+	})
+	// Name and locations are printed by their own reducers first; this
+	// checks only where repeatable goes.
+	if printed, _ := val.(string); !strings.Contains(printed, " repeatable on ") {
+		t.Fatalf("printed %q", val)
 	}
 }

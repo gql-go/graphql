@@ -19,6 +19,7 @@ func uniqueDirectivesSchema(t *testing.T) *graphql.Schema {
 	for _, name := range []string{"directive", "directiveA", "directiveB"} {
 		directives = append(directives, graphql.NewDirective(graphql.DirectiveConfig{Name: name, Locations: locations}))
 	}
+	directives = append(directives, graphql.NewDirective(graphql.DirectiveConfig{Name: "repeatable", Locations: locations, IsRepeatable: true}))
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query:      graphql.NewObject(graphql.ObjectConfig{Name: "Type", Fields: graphql.Fields{"field": {Type: graphql.String}}}),
 		Directives: directives,
@@ -207,5 +208,28 @@ func TestValidate_UniqueDirectivesPerLocation_DuplicateDirectivesInsideSDLDefini
 		duplicateDirective("nonRepeatable", 6, 54, 6, 69),
 		duplicateDirective("nonRepeatable", 9, 32, 9, 47),
 		duplicateDirective("nonRepeatable", 10, 25, 10, 40),
+	})
+}
+
+func TestValidate_UniqueDirectivesPerLocation_RepeatableDirectivesInSameLocation(t *testing.T) {
+	expectUniqueDirectivesPass(t, `
+      fragment Test on Type @repeatable @repeatable {
+        field @repeatable @repeatable
+      }
+    `)
+}
+
+// A directive the document declares repeatable may repeat in SDL, and one
+// it declares without it may not.
+func TestValidate_UniqueDirectivesPerLocation_RepeatableDirectivesInSDL(t *testing.T) {
+	expectUniqueDirectivesFail(t, `
+      directive @tag repeatable on SCALAR | OBJECT
+      directive @once on SCALAR
+
+      scalar TestScalar @tag @tag @once @once
+      type TestObject @tag { f: Int }
+      extend type TestObject @tag { g: Int }
+    `, []gqlerrors.FormattedError{
+		duplicateDirective("once", 5, 35, 5, 41),
 	})
 }
