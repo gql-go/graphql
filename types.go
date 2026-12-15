@@ -58,7 +58,8 @@ func (e errorChain) Unwrap() []error {
 	case gqlerrors.Error:
 		orig = err.OriginalError
 	}
-	if orig == nil {
+	// A nil *FormattedError would panic in its Is method.
+	if fe, ok := orig.(*gqlerrors.FormattedError); orig == nil || ok && fe == nil {
 		return []error{e.err}
 	}
 	return []error{e.err, errorChain{err: orig}}

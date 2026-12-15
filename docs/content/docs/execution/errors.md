@@ -106,7 +106,10 @@ if errors.As(result.Errors[0].Cause(), &coded) {
 For an error the library raised itself, such as a validation error, `Cause()`
 returns the located error the library built. The `gqlerrors` types do not
 unwrap, so `errors.Is` and `errors.As` on a `FormattedError` match only the
-error itself, as they always have; `Cause()` is the way past it.
+error itself, as they always have; `Cause()` is the way past it. The one
+exception is the errors of the document limits (`v0.18.0`), which `errors.Is`
+matches with their sentinels, such as `gqlerrors.ErrLimit`; see
+[Parser limits]({{< relref "do-and-execute#parser-limits" >}}).
 
 ## Presenting errors
 

@@ -200,7 +200,7 @@ func (ctx *ValidationContext) ReportError(err error) {
 	}
 	if limit := ctx.options.maxErrors(); limit >= 0 && len(ctx.errors) >= limit {
 		ctx.aborted = true
-		ctx.errors = append(ctx.errors, gqlerrors.NewFormattedError(tooManyErrors))
+		ctx.errors = append(ctx.errors, gqlerrors.FormatError(tooManyErrorsError{}))
 		return
 	}
 	formattedErr := gqlerrors.FormatError(err)
