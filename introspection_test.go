@@ -2,6 +2,7 @@ package graphql_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
@@ -1468,3 +1469,322 @@ func TestIntrospection_ExposesDescriptionsOnEnums(t *testing.T) {
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
 	}
 }
+
+func TestIntrospection_SchemaWithMutationAndSubscription(t *testing.T) {
+	mutationType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "MutationRoot",
+		Fields: graphql.Fields{
+			"doSomething": &graphql.Field{
+				Type: graphql.String,
+			},
+		},
+	})
+	subscriptionType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "SubscriptionRoot",
+		Fields: graphql.Fields{
+			"onEvent": &graphql.Field{
+				Type: graphql.String,
+			},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "QueryRoot",
+			Fields: graphql.Fields{
+				"f1": &graphql.Field{Type: graphql.String},
+			},
+		}),
+		Mutation:     mutationType,
+		Subscription: subscriptionType,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error creating schema: %v", err)
+	}
+
+	query := `
+		{
+			__schema {
+				queryType { name }
+				mutationType { name }
+				subscriptionType { name }
+			}
+		}
+	`
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"__schema": map[string]interface{}{
+				"queryType": map[string]interface{}{
+					"name": "QueryRoot",
+				},
+				"mutationType": map[string]interface{}{
+					"name": "MutationRoot",
+				},
+				"subscriptionType": map[string]interface{}{
+					"name": "SubscriptionRoot",
+				},
+			},
+		},
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: query,
+	})
+	if !testutil.EqualResults(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestIntrospection_SchemaWithCustomDirective(t *testing.T) {
+	customDirective := graphql.NewDirective(graphql.DirectiveConfig{
+		Name: "customDirective",
+		Locations: []string{
+			graphql.DirectiveLocationField,
+			graphql.DirectiveLocationSubscription,
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "QueryRoot",
+			Fields: graphql.Fields{
+				"f1": &graphql.Field{Type: graphql.String},
+			},
+		}),
+		Directives: append(graphql.SpecifiedDirectives, customDirective),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error creating schema: %v", err)
+	}
+
+	query := `
+		{
+			__schema {
+				directives {
+					name
+					onOperation
+					onFragment
+					onField
+				}
+			}
+		}
+	`
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: query,
+	})
+	if result.HasErrors() {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	data, ok := result.Data.(map[string]interface{})
+	if !ok {
+		t.Fatal("expected data map")
+	}
+	schemaData, ok := data["__schema"].(map[string]interface{})
+	if !ok {
+		t.Fatal("expected __schema in data")
+	}
+	directives, ok := schemaData["directives"].([]interface{})
+	if !ok {
+		t.Fatal("expected directives list")
+	}
+	found := false
+	for _, d := range directives {
+		dir, ok := d.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if dir["name"] == "customDirective" {
+			found = true
+			onOp, ok := dir["onOperation"].(bool)
+			if !ok || !onOp {
+				t.Fatal("expected onOperation=true for directive with SUBSCRIPTION location")
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected customDirective in schema directives")
+	}
+}
+
+func TestIntrospection_EnumValuesWithDeprecated(t *testing.T) {
+	testEnum := graphql.NewEnum(graphql.EnumConfig{
+		Name: "TestEnum",
+		Values: graphql.EnumValueConfigMap{
+			"NONDEPRECATED": &graphql.EnumValueConfig{
+				Value: 0,
+			},
+			"DEPRECATED": &graphql.EnumValueConfig{
+				Value:             1,
+				DeprecationReason: "Removed in 2.0",
+			},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "QueryRoot",
+			Fields: graphql.Fields{
+				"testEnum": &graphql.Field{
+					Type: testEnum,
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error creating schema: %v", err)
+	}
+
+	query := `
+		{
+			__type(name: "TestEnum") {
+				enumValues(includeDeprecated: true) {
+					name
+					isDeprecated
+					deprecationReason
+				}
+			}
+		}
+	`
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"__type": map[string]interface{}{
+				"enumValues": []interface{}{
+					map[string]interface{}{
+						"name":              "NONDEPRECATED",
+						"isDeprecated":      false,
+						"deprecationReason": nil,
+					},
+					map[string]interface{}{
+						"name":              "DEPRECATED",
+						"isDeprecated":      true,
+						"deprecationReason": "Removed in 2.0",
+					},
+				},
+			},
+		},
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: query,
+	})
+	if !testutil.ContainSubset(result.Data.(map[string]interface{}), expected.Data.(map[string]interface{})) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
+	color := graphql.NewEnum(graphql.EnumConfig{Name: "Color", Values: graphql.EnumValueConfigMap{
+		"RED":  {Value: 1},
+		"BLUE": {Value: 2},
+	}})
+	size := graphql.NewEnum(graphql.EnumConfig{Name: "Size", Values: graphql.EnumValueConfigMap{
+		"SMALL": {}, "LARGE": {},
+	}})
+	date := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "Date",
+		Serialize: func(v interface{}) interface{} {
+			if d, ok := v.(time.Time); ok {
+				return d.Format("2006-01-02")
+			}
+			return nil
+		},
+	})
+	inner := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Inner", Fields: graphql.InputObjectConfigFieldMap{
+		"n": {Type: graphql.Int},
+	}})
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Filter", Fields: graphql.InputObjectConfigFieldMap{
+		"color": {Type: color, DefaultValue: 2},
+		"name":  {Type: graphql.String},
+		"inner": {Type: inner},
+		"tags":  {Type: graphql.NewList(graphql.String)},
+	}})
+
+	tests := []struct {
+		name  string
+		typ   graphql.Input
+		value interface{}
+		want  string
+	}{
+		{"int", graphql.Int, 5, "5"},
+		{"int64", graphql.Int, int64(5), "5"},
+		{"uint8", graphql.Int, uint8(5), "5"},
+		{"float", graphql.Float, 1.5, "1.5"},
+		{"floatFromInt", graphql.Float, 5, "5"},
+		{"float32", graphql.Float, float32(1.5), "1.5"},
+		{"string", graphql.String, `a"b`, `"a\"b"`},
+		{"boolean", graphql.Boolean, true, "true"},
+		{"id", graphql.ID, "123", `"123"`},
+		{"idFromInt", graphql.ID, 123, "123"},
+		{"nonNull", graphql.NewNonNull(graphql.Int), 7, "7"},
+		{"enumInternalValue", color, 1, "RED"},
+		{"enumName", color, "BLUE", "BLUE"},
+		{"enumWithoutValues", size, "LARGE", "LARGE"},
+		{"enumUnknownValueKept", color, 99, "99"},
+		{"customScalar", date, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), `"2026-12-07"`},
+		{"list", graphql.NewList(graphql.Int), []int{1, 2}, "[1, 2]"},
+		{"listOfEnum", graphql.NewList(color), []interface{}{1, 2}, "[RED, BLUE]"},
+		{"singleValueForList", graphql.NewList(graphql.Int), 3, "3"},
+		{"inputObject", filter, map[string]interface{}{
+			"name":  "x",
+			"color": 1,
+			"inner": map[string]interface{}{"n": 4},
+			"tags":  []string{"a", "b"},
+		}, `{color: RED, inner: {n: 4}, name: "x", tags: ["a", "b"]}`},
+		{"inputObjectTypedMap", inner, map[string]int{"n": 4}, "{n: 4}"},
+		{"inputObjectExplicitNull", filter, map[string]interface{}{"name": nil}, "{name: null}"},
+		{"listWithNull", graphql.NewList(graphql.Int), []interface{}{1, nil, 2}, "[1, null, 2]"},
+		{"enumUnknownNameQuoted", color, "not a color", `"not a color"`},
+		{"namedIntWithStringer", graphql.Int, stringerInt(5), "5"},
+	}
+
+	args := graphql.FieldConfigArgument{}
+	for _, tc := range tests {
+		args[tc.name] = &graphql.ArgumentConfig{Type: tc.typ, DefaultValue: tc.value}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"f":      {Type: graphql.String, Args: args},
+			"filter": {Type: graphql.String, Args: graphql.FieldConfigArgument{"by": {Type: filter}}},
+		},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		query: __type(name: "Query") { fields { name args { name defaultValue } } }
+		filter: __type(name: "Filter") { inputFields { name defaultValue } }
+	}`})
+	if len(result.Errors) != 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	data := result.Data.(map[string]interface{})
+	got := map[string]interface{}{}
+	for _, f := range data["query"].(map[string]interface{})["fields"].([]interface{}) {
+		if f.(map[string]interface{})["name"] != "f" {
+			continue
+		}
+		for _, a := range f.(map[string]interface{})["args"].([]interface{}) {
+			arg := a.(map[string]interface{})
+			got[arg["name"].(string)] = arg["defaultValue"]
+		}
+	}
+	for _, tc := range tests {
+		if got[tc.name] != tc.want {
+			t.Errorf("%s: defaultValue = %v, want %s", tc.name, got[tc.name], tc.want)
+		}
+	}
+
+	inputFields := map[string]interface{}{}
+	for _, f := range data["filter"].(map[string]interface{})["inputFields"].([]interface{}) {
+		field := f.(map[string]interface{})
+		inputFields[field["name"].(string)] = field["defaultValue"]
+	}
+	if inputFields["color"] != "BLUE" || inputFields["name"] != nil {
+		t.Errorf("input field defaults = %v, want color BLUE and name null", inputFields)
+	}
+}
+
+// stringerInt is a named integer whose String method is not its number.
+type stringerInt int
+
+func (stringerInt) String() string { return "five" }
