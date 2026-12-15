@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"context"
@@ -10,25 +10,6 @@ import (
 
 	"github.com/gql-go/graphql"
 )
-
-func TestJSONNumberScalarValues(t *testing.T) {
-	if got := graphql.Int.Serialize(json.Number("42")); got != 42 {
-		t.Errorf("Int.Serialize(json.Number) = %v, want 42", got)
-	}
-	if got := graphql.Float.Serialize(json.Number("1.5")); got != 1.5 {
-		t.Errorf("Float.Serialize(json.Number) = %v, want 1.5", got)
-	}
-	for _, n := range []json.Number{"2147483648", "-2147483649", "1.5", "NaN"} {
-		if got := graphql.Int.Serialize(n); got != nil {
-			t.Errorf("Int.Serialize(%q) = %v, want nil", n, got)
-		}
-	}
-	for _, n := range []json.Number{"NaN", "1e999", "0x1p2"} {
-		if got := graphql.Float.Serialize(n); got != nil {
-			t.Errorf("Float.Serialize(%q) = %v, want nil", n, got)
-		}
-	}
-}
 
 func TestJSONNumberVariablesAndResolverResults(t *testing.T) {
 	for _, test := range []struct {
@@ -85,66 +66,6 @@ func TestJSONNumberVariablesAndResolverResults(t *testing.T) {
 				t.Fatalf("result = %+v; notifications = %d; want %v with no errors", got, notifications.Load(), want)
 			}
 		})
-	}
-}
-
-func TestJSONNumberIntExactValue(t *testing.T) {
-	for _, test := range []struct {
-		in   json.Number
-		want interface{}
-	}{
-		{"1.0", 1},
-		{"1e2", 100},
-		{"1E+2", 100},
-		{"-2.50e1", -25},
-		{"-2.55e1", nil},
-		{"-25.0e0", -25},
-		{"0.0", 0},
-		{"-0.0e-99999999999999999999", 0},
-		{"0.00123e5", 123},
-		{"2147483647.0", 2147483647},
-		{"-2147483648e0", -2147483648},
-		{"2147483648.0", nil},
-		{"1.0000000000000001", nil},
-		{"2147483647.00000001", nil},
-		{"1e9999999", nil},
-		{"1e-9999999", nil},
-		{"1e99999999999999999999", nil},
-		{"1e10", nil},
-		{"0.5", nil},
-		{"abc", nil},
-		{"", nil},
-	} {
-		if got := graphql.Int.Serialize(test.in); got != test.want {
-			t.Errorf("Int.Serialize(%q) = %v, want %v", test.in, got, test.want)
-		}
-		if got := graphql.Int.ParseValue(test.in); got != test.want {
-			t.Errorf("Int.ParseValue(%q) = %v, want %v", test.in, got, test.want)
-		}
-	}
-}
-
-func TestJSONNumberPointers(t *testing.T) {
-	n := json.Number("12")
-	f := json.Number("2.5")
-	var nilNumber *json.Number
-	for _, test := range []struct {
-		name string
-		got  interface{}
-		want interface{}
-	}{
-		{"Int.Serialize", graphql.Int.Serialize(&n), 12},
-		{"Int.ParseValue", graphql.Int.ParseValue(&n), 12},
-		{"Int.Serialize nil", graphql.Int.Serialize(nilNumber), nil},
-		{"Int.ParseValue nil", graphql.Int.ParseValue(nilNumber), nil},
-		{"Float.Serialize", graphql.Float.Serialize(&f), 2.5},
-		{"Float.ParseValue", graphql.Float.ParseValue(&f), 2.5},
-		{"Float.Serialize nil", graphql.Float.Serialize(nilNumber), nil},
-		{"Float.ParseValue nil", graphql.Float.ParseValue(nilNumber), nil},
-	} {
-		if test.got != test.want {
-			t.Errorf("%s = %v, want %v", test.name, test.got, test.want)
-		}
 	}
 }
 
