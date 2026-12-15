@@ -292,6 +292,9 @@ how to use the library and link there instead of repeating signatures.
 - Exception: a pull request that brings over commits from
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
+  When a ported commit adds a test function to a file listed in
+  `.github/testlayout-allow.txt`, a commit of our own on top moves it where
+  the [test layout](#test-layout) names.
 - Before the first push of a pull request branch, and before each later push,
   review the change against the [code review rules](#code-review-rules). A
   change an AI agent wrote is reviewed by a session or subagent that did not

@@ -44,6 +44,25 @@ read_list() {
 	done
 }
 
+# Sets names to the test, benchmark, example and fuzz functions declared in
+# the Go source on stdin, newline-delimited with a newline on both ends.
+test_names() {
+	local line name prefix
+	names=$'\n'
+	while IFS= read -r line || [[ -n $line ]]; do
+		[[ $line == 'func '[TBEF]* ]] || continue
+		name=${line#func }
+		name=${name%%(*}
+		for prefix in Test Benchmark Example Fuzz; do
+			# As go test: the prefix alone, or followed by a non-lowercase rune.
+			if [[ $name == "$prefix" || ($name == "$prefix"* && ${name:${#prefix}:1} != [a-z]) ]]; then
+				names+=$name$'\n'
+				break
+			fi
+		done
+	done
+}
+
 # Sets reason to why a root test file breaks the layout, or to nothing. Plain
 # bash, since a process per file makes the check slow on Windows.
 violation() {
@@ -108,19 +127,19 @@ if [[ -n $base ]]; then
 			fail "$allow" "$allow gains $file; put the test where the layout names instead."
 		done <<<"$listed"
 
-		# Compares the working tree, so that a local run sees uncommitted work.
-		file=
-		while IFS= read -r line; do
-			case $line in
-			'+++ b/'*) file=${line#+++ b/} ;;
-			'+func Test'* | '+func Benchmark'* | '+func Example'* | '+func Fuzz'*)
-				if [[ $listed == *$'\n'"$file"$'\n'* ]]; then
-					name=${line#+func }
-					fail "$file" "$file is listed in $allow and gains ${name%%(*}; put it where the layout names."
-				fi
-				;;
-			esac
-		done < <(git diff -U0 "$since" -- '*_test.go')
+		# Compares names rather than diff lines, so that reordering or editing a
+		# test is not a new one, and against the working tree, so that a local
+		# run sees uncommitted work.
+		while IFS= read -r file; do
+			[[ $listed == *$'\n'"$file"$'\n'* && -f $file ]] || continue
+			test_names < <(git show "$since:$file" 2>/dev/null || true)
+			before=$names
+			test_names <"$file"
+			while IFS= read -r name; do
+				[[ -z $name || $before == *$'\n'"$name"$'\n'* ]] && continue
+				fail "$file" "$file is listed in $allow and gains $name; put it where the layout names."
+			done <<<"$names"
+		done < <(git diff --name-only --no-color --no-ext-diff "$since" -- '*_test.go')
 	fi
 fi
 
