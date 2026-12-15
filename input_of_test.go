@@ -1509,7 +1509,11 @@ func TestGQLTag_DefaultAfterPanic(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	reg.KeyField = func(reflect.Type, reflect.StructField) bool { panic("key") }
 	func() {
-		defer func() { _ = recover() }()
+		defer func() {
+			if r := recover(); r != "key" {
+				t.Fatalf("recovered %v, want the KeyField panic", r)
+			}
+		}()
 		graphql.ArgsOf[defKeyed](reg, graphql.Create)
 	}()
 	reg.KeyField = nil
