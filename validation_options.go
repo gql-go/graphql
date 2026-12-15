@@ -3,12 +3,14 @@ package graphql
 import (
 	"fmt"
 
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 )
 
 // ValidationOptions bound the work validation does on a document, so that a
 // document written to be costly cannot keep a server busy. The zero value
-// has the default limits.
+// has the default limits. The error of each limit matches its sentinel,
+// ErrMaxMergedFields or ErrMaxErrors, and gqlerrors.ErrLimit with errors.Is.
 type ValidationOptions struct {
 	// MaxMergedFields is the largest number of fields and fragment spreads
 	// that the check that fields of the same response name can be merged,
@@ -17,13 +19,15 @@ type ValidationOptions struct {
 	// their names and arguments, and again each time it is merged with
 	// others, such as a fragment spread under many different aliases. Zero
 	// means DefaultMaxMergedFields and a negative value means no limit. A
-	// document that needs more is invalid.
+	// document that needs more is invalid, with an error that errors.Is
+	// matches with ErrMaxMergedFields.
 	MaxMergedFields int
 
 	// MaxErrors is the largest number of errors validation reports. Past it,
 	// validation stops and reports one more error, "Too many validation
-	// errors, error limit reached. Validation aborted.", as graphql-js does.
-	// Zero means DefaultMaxErrors and a negative value means no limit.
+	// errors, error limit reached. Validation aborted.", as graphql-js does;
+	// errors.Is matches that error, and no other, with ErrMaxErrors. Zero
+	// means DefaultMaxErrors and a negative value means no limit.
 	MaxErrors int
 }
 
@@ -33,6 +37,25 @@ const DefaultMaxErrors = 100
 
 // tooManyErrors is the error validation ends with past MaxErrors.
 const tooManyErrors = "Too many validation errors, error limit reached. Validation aborted."
+
+// ErrMaxMergedFields is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the validation error for a document whose
+// overlapping fields check examines more fields than
+// ValidationOptions.MaxMergedFields.
+var ErrMaxMergedFields = fmt.Errorf("%w: more merged fields than ValidationOptions.MaxMergedFields", gqlerrors.ErrLimit)
+
+// ErrMaxErrors is the cause of the last validation error of a document with
+// more errors than ValidationOptions.MaxErrors, the one that says validation
+// was aborted: errors.Is matches it, and gqlerrors.ErrLimit, on that
+// gqlerrors.FormattedError only.
+var ErrMaxErrors = fmt.Errorf("%w: more errors than ValidationOptions.MaxErrors", gqlerrors.ErrLimit)
+
+// tooManyErrorsError is the error validation ends with past MaxErrors.
+type tooManyErrorsError struct{}
+
+func (tooManyErrorsError) Error() string { return tooManyErrors }
+
+func (tooManyErrorsError) Unwrap() error { return ErrMaxErrors }
 
 // DefaultMaxMergedFields is the number of fields ValidationOptions allows the
 // overlapping fields check to examine when MaxMergedFields is zero. It is far

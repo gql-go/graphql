@@ -84,3 +84,23 @@ document was accepted and the response held only one of the two fields under
 
 **How to adjust:** give the fields different aliases, so that the response
 holds both.
+
+## `gqlerrors.Error` has an unexported field
+
+**Who is affected:** tests that compare `gqlerrors.Error` values by
+reflection, with `go-cmp` or `reflect.DeepEqual`.
+
+**What changed:** `gqlerrors.Error` has an unexported field, which records
+the document limit an error reports so that `errors.Is` matches it with
+`gqlerrors.ErrLimit` (see [Parser limits]({{< relref "../execution/do-and-execute#parser-limits" >}})).
+`cmp.Diff` on two `gqlerrors.Error` values panics on the unexported field,
+and `reflect.DeepEqual` between a limit error and one built by hand with the
+same exported fields reports false.
+
+**How to adjust:** ignore the unexported fields, as is already needed for
+`gqlerrors.FormattedError`:
+
+```go
+cmp.Diff(want, got, cmpopts.IgnoreUnexported(gqlerrors.Error{}))
+```
+

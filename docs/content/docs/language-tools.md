@@ -62,7 +62,9 @@ selection sets, list and object values, and list types. A document over a limit 
 crosses it, such as `Document contains more than 64 levels of nesting. Parsing
 aborted.`, and the parser stops there. A `MaxTokens` of zero has no limit; a
 `MaxDepth` of zero allows `parser.DefaultMaxDepth`, 1000 levels, and a negative
-one has no limit. Use them for
+one has no limit. The error matches `parser.ErrMaxTokens` or
+`parser.ErrMaxDepth` with `errors.Is`, and both match `gqlerrors.ErrLimit`
+(`v0.18.0`). Use them for
 documents that come from clients; `graphql.Do` takes them in
 [`Params.ParseOptions`]({{< relref "execution/do-and-execute#parser-limits" >}}).
 

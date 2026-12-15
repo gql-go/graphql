@@ -226,7 +226,11 @@ sets the merged fields with `MaxMergedFields` and the errors with
 `graphql.PlanCacheOptions` for `PlanCache.Get`, and in
 `graphql.ValidateDocumentWithOptions`; zero keeps the default, a negative
 value removes the limit, and `graphql.NoValidationLimits()` removes both, for
-documents from trusted sources only:
+documents from trusted sources only. `errors.Is` tells these errors apart
+(`v0.18.0`): the merged fields error matches `graphql.ErrMaxMergedFields`,
+the last error past `MaxErrors` matches `graphql.ErrMaxErrors`, the errors
+before it keep their own identity, and both sentinels match
+`gqlerrors.ErrLimit`, as the [parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}) do:
 
 ```go
 result := graphql.Do(graphql.Params{
