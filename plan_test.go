@@ -1314,8 +1314,8 @@ func TestPlanFragmentMatches_InlineFragmentWithoutCondition(t *testing.T) {
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
-	if result.Data.(map[string]interface{})["a"] != "val" {
-		t.Fatal("expected inline fragment without condition to match")
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "val"}) {
+		t.Fatalf("expected inline fragment without condition to match, got %#v", result.Data)
 	}
 }
 
