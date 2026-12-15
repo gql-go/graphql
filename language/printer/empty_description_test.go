@@ -57,6 +57,19 @@ func TestSchemaPrinter_EmptyDescriptions(t *testing.T) {
 			t.Errorf("description %d: %q", i, description.Value)
 		}
 	}
+	// An argument with an empty description puts the arguments on separate
+	// lines, as one with any other description does.
+	if got := printer.Print(parse(t, `type T { f("" a: Int, b: Int): Int }`)); got != "type T {
+  f(
+    
+    \"\"
+    a: Int
+    b: Int
+  ): Int
+}
+" {
+		t.Errorf("arguments: %q", got)
+	}
 	// Nodes without a description print none.
 	if got := printer.Print(parse(t, "scalar S\ntype T { f(a: Int): Int }")); got != "scalar S\n\ntype T {\n  f(a: Int): Int\n}\n" {
 		t.Errorf("without descriptions: %q", got)
