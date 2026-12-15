@@ -110,6 +110,77 @@ func TestOperationInputs(t *testing.T) {
 	}
 }
 
+type OpAddress struct {
+	Street string `gql:"input"`
+	City   string `gql:"input"`
+}
+
+type OpLine struct {
+	Product string `gql:"input"`
+}
+
+type OpOrder struct {
+	ID       string         `gql:"key"`
+	Customer string         `gql:"create"`
+	Status   string         `gql:"update"`
+	Note     *string        `gql:"input"`
+	Email    string         `gql:"create!;update?"`
+	Address  *OpAddress     `gql:"input"`
+	Tags     []string       `gql:"input"`
+	Lines    []OpLine       `gql:"input"`
+	Created  string         // in no operation's input
+	Billing  OpBillingInput `gql:"update?"`
+}
+
+// OpBillingInput ends with Input already.
+type OpBillingInput struct {
+	Line string `gql:"input"`
+}
+
+func TestOperationInputs_NestedAndNames(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[OpAddress](reg, graphql.InputOfConfig{Operation: graphql.Update, Name: "AddressChange"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		op                graphql.Operation
+		address, billing  string
+		addressField, has string
+	}{
+		{graphql.Create, "CreateOpAddressInput", "", "street", "customer"},
+		{graphql.Update, "AddressChange", "UpdateOpBillingInput", "city", "status"},
+		{graphql.Patch, "PatchOpAddressInput", "PatchOpBillingInput", "street", "status"},
+	} {
+		fields := inputFields(t, graphql.InputOf[OpOrder](reg, graphql.InputOfConfig{Operation: tt.op}))
+		address := fields["address"].Type.(*graphql.InputObject)
+		if address.Name() != tt.address || inputFields(t, address)[tt.addressField] == nil {
+			t.Errorf("%v: address %s", tt.op, address.Name())
+		}
+		if lines := fields["lines"].Type.String(); lines != "["+tt.op.String()+"OpLineInput!]" {
+			t.Errorf("%v: lines %s", tt.op, lines)
+		}
+		if billing := fields["billing"]; tt.billing == "" && billing != nil ||
+			tt.billing != "" && (billing == nil || graphql.GetNamed(billing.Type).String() != tt.billing) {
+			t.Errorf("%v: billing %v", tt.op, billing)
+		}
+		if fields[tt.has] == nil || fields["created"] != nil {
+			t.Errorf("%v: fields %v", tt.op, fields)
+		}
+	}
+	if name := graphql.InputOf[OpAddress](reg, graphql.InputOfConfig{}).Name(); name != "OpAddressInput" {
+		t.Errorf("without an operation: %s", name)
+	}
+	// Each operation is configured on its own.
+	if err := graphql.ConfigureType[OpAddress](reg, graphql.InputOfConfig{Operation: graphql.Update, Name: "Again"}); err == nil ||
+		!strings.Contains(err.Error(), "OpAddress as an update input is already configured") {
+		t.Errorf("twice: %v", err)
+	}
+	if err := graphql.ConfigureType[OpLine](graphql.NewTypeRegistry(), graphql.InputOfConfig{Operation: graphql.Operation(9)}); err == nil ||
+		!strings.Contains(err.Error(), "Operation(9) is not an operation") {
+		t.Errorf("invalid operation: %v", err)
+	}
+}
+
 type OpEmbeddedTokens struct {
 	OpAddress `gql:"input"`
 }
