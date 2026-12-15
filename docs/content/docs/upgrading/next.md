@@ -7,6 +7,19 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Subscriptions with no selected root field
+
+**Who is affected:** callers of `Subscribe` or `ExecuteSubscription` that
+inspect errors when a directive excludes the only root field.
+
+**What changed:** the error is now `Subscription must select exactly one top
+level field.` and points to the selection set. Previously, callers received
+a recovered Go index error ([#369](https://github.com/gql-go/graphql/issues/369)).
+
+**How to adjust:** update any checks for the old error message. To make a
+subscription conditional, decide whether to subscribe before sending the
+operation.
+
 ## Directive names are unique in a schema
 
 **Who is affected:** a schema whose `SchemaConfig.Directives` lists two

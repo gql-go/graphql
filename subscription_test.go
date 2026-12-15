@@ -470,3 +470,33 @@ func TestExecuteSubscription_CancelWithoutReading(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscribeEmptyRootSelection(t *testing.T) {
+	schema := makeSubscriptionSchema(t, graphql.ObjectConfig{
+		Name: "Subscription",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+		},
+	})
+
+	for _, query := range []string{
+		`subscription { name @skip(if: true) }`,
+		`subscription { name @include(if: false) }`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: query})
+			result := <-results
+			const want = "Subscription must select exactly one top level field."
+			if result == nil || len(result.Errors) != 1 || result.Errors[0].Message != want {
+				t.Fatalf("expected one error %q, got %+v", want, result)
+			}
+			loc := result.Errors[0].Locations
+			if len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != 14 {
+				t.Errorf("expected the selection set at 1:14, got %v", loc)
+			}
+			if _, ok := <-results; ok {
+				t.Error("expected the result channel to be closed")
+			}
+		})
+	}
+}
