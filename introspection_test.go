@@ -1536,11 +1536,8 @@ func TestIntrospection_SchemaWithMutationAndSubscription(t *testing.T) {
 
 func TestIntrospection_SchemaWithCustomDirective(t *testing.T) {
 	customDirective := graphql.NewDirective(graphql.DirectiveConfig{
-		Name: "customDirective",
-		Locations: []string{
-			graphql.DirectiveLocationField,
-			graphql.DirectiveLocationSubscription,
-		},
+		Name:      "customDirective",
+		Locations: []string{graphql.DirectiveLocationSubscription},
 	})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
@@ -1597,6 +1594,9 @@ func TestIntrospection_SchemaWithCustomDirective(t *testing.T) {
 			onOp, ok := dir["onOperation"].(bool)
 			if !ok || !onOp {
 				t.Fatal("expected onOperation=true for directive with SUBSCRIPTION location")
+			}
+			if onField, ok := dir["onField"].(bool); !ok || onField {
+				t.Fatal("expected onField=false for directive with only the SUBSCRIPTION location")
 			}
 			break
 		}
