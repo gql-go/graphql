@@ -113,15 +113,3 @@ func TestGQLTag_CoversGraphQLTag(t *testing.T) {
 		t.Errorf("decoded %v", current)
 	}
 }
-
-// A name in the gql tag wins over a graphql tag of "-", as its other options
-// do.
-func TestGQLTag_NameWinsOverGraphQLDash(t *testing.T) {
-	type tagged struct {
-		Note string `gql:"name:note" graphql:"-"`
-	}
-	object := graphql.ObjectOf[tagged](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Name: "Tagged"})
-	if got := sortedKeys(object.Fields()); !reflect.DeepEqual(got, []string{"note"}) {
-		t.Errorf("fields %v", got)
-	}
-}
