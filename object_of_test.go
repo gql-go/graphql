@@ -5,6 +5,8 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1168,5 +1170,245 @@ func TestObjectOf_NullabilitySuffix(t *testing.T) {
 		if err := tt.object.Error(); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: got %v, want %q", tt.object.Name(), err, tt.want)
 		}
+	}
+}
+
+type rdAuthor struct{ Name string }
+
+type rdBook struct {
+	Title  string
+	Author rdAuthor
+	Editor *rdAuthor
+	Others []rdAuthor
+}
+
+type rdEmbedding struct {
+	rdAuthor
+	Title string
+}
+
+// A Go type configured with a ready object is that object in every derived
+// field, and its resolvers receive the field's value as declared.
+func TestReadyObject(t *testing.T) {
+	kind := func(p graphql.ResolveParams) (interface{}, error) {
+		switch p.Source.(type) {
+		case rdAuthor:
+			return "value", nil
+		case *rdAuthor:
+			return "pointer", nil
+		}
+		return fmt.Sprintf("%T", p.Source), nil
+	}
+	author := graphql.NewObject(graphql.ObjectConfig{Name: "Author", Fields: graphql.Fields{
+		"name": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			if a, ok := p.Source.(rdAuthor); ok {
+				return strings.ToUpper(a.Name), nil
+			}
+			return strings.ToUpper(p.Source.(*rdAuthor).Name), nil
+		}},
+		"kind": &graphql.Field{Type: graphql.String, Resolve: kind},
+	}})
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[rdAuthor](reg, graphql.ObjectOfConfig{Object: author}); err != nil {
+		t.Fatal(err)
+	}
+	if got := graphql.ObjectOf[rdAuthor](reg, graphql.ObjectOfConfig{}); got != author {
+		t.Error("ObjectOf must return the ready object")
+	}
+	book := graphql.ObjectOf[rdBook](reg, graphql.ObjectOfConfig{})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"book": &graphql.Field{Type: book, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return rdBook{Title: "t", Author: rdAuthor{"ursula"}, Editor: &rdAuthor{"ed"}, Others: []rdAuthor{{"o"}}}, nil
+			}},
+			"noEditor": &graphql.Field{Type: book, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return rdBook{}, nil
+			}},
+			// The ready object is also used by hand, in the same schema.
+			"author": &graphql.Field{Type: author, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return rdAuthor{"direct"}, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		book { author { name kind } editor { name kind } others { name kind } }
+		author { name }
+		noEditor { editor { name } }
+	}`})
+	want := `{"data":{"author":{"name":"DIRECT"},"book":{"author":{"kind":"value","name":"URSULA"},"editor":{"kind":"pointer","name":"ED"},"others":[{"kind":"value","name":"O"}]},"noEditor":{"editor":null}}}`
+	if out, _ := json.Marshal(result); string(out) != want {
+		t.Errorf("got  %s\nwant %s", out, want)
+	}
+
+	// Fields promoted from an embedded struct configured with a ready type
+	// are not derived silently.
+	if err := graphql.ObjectOf[rdEmbedding](reg, graphql.ObjectOfConfig{}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "which is configured with a ready type whose fields may differ") {
+		t.Errorf("embedding: %v", err)
+	}
+	if err := graphql.ObjectOf[rdEmbedding](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{}).Error(); err != nil {
+		t.Errorf("the same struct without the ready type: %v", err)
+	}
+
+	// A ready object configured after its fields were promoted is refused,
+	// with the types that promoted them.
+	reg = graphql.NewTypeRegistry()
+	embedding := graphql.ObjectOf[rdEmbedding](reg, graphql.ObjectOfConfig{})
+	if err := graphql.ConfigureType[rdAuthor](reg, graphql.ObjectOfConfig{Object: author}); err == nil ||
+		!strings.Contains(err.Error(), "are already promoted into") {
+		t.Errorf("late: %v", err)
+	}
+	if embedding.Fields(); embedding.Error() == nil {
+		t.Error("the type that promoted the fields must be invalid")
+	}
+
+	// So is a ready object refused for its other fields.
+	reg = graphql.NewTypeRegistry()
+	embedding = graphql.ObjectOf[rdEmbedding](reg, graphql.ObjectOfConfig{})
+	if err := graphql.ConfigureType[rdAuthor](reg, graphql.ObjectOfConfig{Object: author, Name: "Other"}); err == nil {
+		t.Error("a ready object with a name must be refused")
+	}
+	if embedding.Fields(); embedding.Error() == nil {
+		t.Error("the type that promoted the fields must be invalid after an early refusal")
+	}
+}
+
+// nsSecret looks like a database null type, but hides its value.
+type nsSecret struct {
+	S     string `gql:"-"`
+	Valid bool
+}
+
+func (n nsSecret) Value() (driver.Value, error) { return n.S, nil }
+
+func (n *nsSecret) Scan(interface{}) error { return nil }
+
+// nwSecret wraps a database null type, but hides it from object types.
+type nwSecret struct {
+	sql.NullString `gql:"nooutput"`
+}
+
+func (n nwSecret) Value() (driver.Value, error) { return n.NullString.Value() }
+
+func (n *nwSecret) Scan(v interface{}) error { return n.NullString.Scan(v) }
+
+type nsSecrets struct {
+	Secret  nsSecret
+	Visible nwString
+}
+
+// A struct whose tags leave a field out is derived field by field, so that
+// the value it hides is not published through the scalar of a database null
+// type.
+func TestNullTypeHiddenByTags(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[nsSecrets](reg, graphql.ObjectOfConfig{}))
+	if got := fields["visible"].Type.String(); got != "String" {
+		t.Errorf("visible: %s", got)
+	}
+	if got := fields["secret"].Type.String(); got != "nsSecret!" {
+		t.Errorf("secret: %s", got)
+	}
+	secret := ofFields(t, graphql.ObjectOf[nsSecret](reg, graphql.ObjectOfConfig{}))
+	if _, ok := secret["s"]; ok || secret["valid"] == nil {
+		t.Errorf("secret fields: %v", secret)
+	}
+	// A field of the wrapper is derived as an object, which has no field left.
+	if err := graphql.ObjectOf[struct{ W nwSecret }](reg, graphql.ObjectOfConfig{Name: "WrappedSecret"}).Error(); err == nil ||
+		!strings.Contains(err.Error(), "nwSecret has no field to derive") {
+		t.Errorf("wrapped: %v", err)
+	}
+}
+
+// nsAmbiguous has Value, Scan and a promoted Valid, but Valid comes with a
+// value of its own, so the other field is not its value.
+type nsAmbiguous struct {
+	sql.NullString
+	Extra string
+}
+
+func TestNullTypeAmbiguousValid(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[struct{ A nsAmbiguous }](reg, graphql.ObjectOfConfig{Name: "Ambiguous"}))
+	if got := fields["a"].Type.String(); got != "nsAmbiguous!" {
+		t.Errorf("a: %s", got)
+	}
+}
+
+// nsPrivate looks like a database null type, but keeps its value private.
+type nsPrivate struct {
+	s     string
+	Valid bool
+}
+
+func (n nsPrivate) Value() (driver.Value, error) { return n.s, nil }
+
+func (n *nsPrivate) Scan(interface{}) error { return nil }
+
+// NwPrivate wraps it.
+type NwPrivate struct{ nsPrivate }
+
+// A value that an object type would not publish is not published through
+// Value either, directly or through a wrapper.
+func TestNullTypePrivateValue(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	fields := ofFields(t, graphql.ObjectOf[struct {
+		P nsPrivate
+		W NwPrivate
+	}](reg, graphql.ObjectOfConfig{Name: "Private"}))
+	if fields["p"].Type.String() != "nsPrivate!" || fields["w"].Type.String() != "NwPrivate!" {
+		t.Errorf("got %v, %v", fields["p"].Type, fields["w"].Type)
+	}
+	if w := ofFields(t, graphql.ObjectOf[NwPrivate](reg, graphql.ObjectOfConfig{})); w["s"] != nil || w["valid"] == nil {
+		t.Errorf("wrapper fields: %v", w)
+	}
+}
+
+func TestOperationInputs_ScalarRefusesInputs(t *testing.T) {
+	// A Go type already derived as an operation's input cannot become a scalar,
+	// and that input is invalidated.
+	reg := graphql.NewTypeRegistry()
+	input := graphql.InputOf[OpLine](reg, graphql.InputOfConfig{Operation: graphql.Patch})
+	if err := graphql.ConfigureType[OpLine](reg, graphql.ScalarOfConfig{Scalar: graphql.String}); err == nil {
+		t.Fatal("must be refused")
+	}
+	if input.Fields(); input.Error() == nil {
+		t.Error("the patch input must be invalid")
+	}
+}
+
+type defObject struct {
+	Name  string `gql:"default:{;deprecated:Use title\\; or label."`
+	Title string `gql:"description:One\\;two"`
+}
+
+// ObjectOf ignores the default option, even an invalid one, so that one struct
+// serves as object and input, and unescapes semicolons in its values.
+func TestGQLTag_DefaultIgnoredByObjectOf(t *testing.T) {
+	object := graphql.ObjectOf[defObject](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{})
+	fields := object.Fields()
+	if err := object.Error(); err != nil {
+		t.Fatal(err)
+	}
+	if got := fields["name"].DeprecationReason; got != "Use title; or label." {
+		t.Errorf("deprecation %q", got)
+	}
+	if got := fields["title"].Description; got != "One;two" {
+		t.Errorf("description %q", got)
+	}
+}
+
+// A name in the gql tag wins over a graphql tag of "-", as its other options
+// do.
+func TestGQLTag_NameWinsOverGraphQLDash(t *testing.T) {
+	type tagged struct {
+		Note string `gql:"name:note" graphql:"-"`
+	}
+	object := graphql.ObjectOf[tagged](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Name: "Tagged"})
+	if got := sortedKeys(object.Fields()); !reflect.DeepEqual(got, []string{"note"}) {
+		t.Errorf("fields %v", got)
 	}
 }
