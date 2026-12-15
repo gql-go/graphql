@@ -7,6 +7,43 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `@specifiedBy` is a specified directive
+
+**Who is affected:** code that snapshots or compares full introspection
+results or validation errors; code that ranges over
+`graphql.SpecifiedDirectives`; and a schema that declares its own
+`@specifiedBy` directive next to `graphql.SpecifiedDirectives`.
+
+**What changed:** `graphql.SpecifiedDirectives`, which a schema without
+`Directives` uses, includes `SpecifiedByDirective`, `@specifiedBy(url:
+String!)` on scalars, as in the October 2021 edition of the specification
+and in `graphql-js`. Validation knows it: `scalar UUID @specifiedBy(url:
+"...")` in a type system document validates, where it was an unknown
+directive, and a query that puts it on a field gets `Directive
+"specifiedBy" may not be used on FIELD.` The `__Type` introspection type
+has a nullable `specifiedByURL: String` field, set from
+`ScalarConfig.SpecifiedByURL`
+([#25](https://github.com/gql-go/graphql/issues/25)).
+
+A schema that declares its own `@specifiedBy` and also appends
+`graphql.SpecifiedDirectives` lists the directive twice, and validation
+checks arguments against the built-in one: a document that uses other
+arguments of its own declaration, or omits `url`, now fails validation.
+
+**How to adjust:** update introspection and validation snapshots once. With
+a `@specifiedBy` of your own, remove it and set `ScalarConfig.SpecifiedByURL`
+on your scalars; or, to keep your declaration, list the other built-in
+directives instead of appending `graphql.SpecifiedDirectives`:
+
+```go
+Directives: []*graphql.Directive{
+	graphql.IncludeDirective,
+	graphql.SkipDirective,
+	graphql.DeprecatedDirective,
+	mySpecifiedByDirective,
+},
+```
+
 ## A description on the schema definition parses
 
 **Who is affected:** code that parses SDL with a description before the
