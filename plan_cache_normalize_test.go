@@ -2,9 +2,9 @@ package graphql_test
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/parser"
@@ -421,26 +421,33 @@ func TestPlanCache_NormalizeKeysTheWholeDocument(t *testing.T) {
 // even when they hold deeply nested values.
 func TestPlanCache_NormalizeTypeDefinitionKeyIsLinear(t *testing.T) {
 	schema := fingerprintSchema(t)
-	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{
-		Normalize:     true,
-		MaxQueryBytes: 1 << 20,
-		ParseOptions:  parser.ParseOptions{MaxDepth: -1},
-	})
-	depth := 3000
-	query := `{ g(v: 1) } type Extra @d(a: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) { a: Int }`
-	if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {
-		t.Fatalf("result = %s, want a validation error", got)
-	}
-	start := time.Now()
-	for i := 0; i < 2; i++ {
+	// hitBytes returns the bytes allocated by a cache hit on a document whose
+	// type definition nests lists depth deep.
+	hitBytes := func(depth int) uint64 {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{
+			Normalize:     true,
+			MaxQueryBytes: 1 << 20,
+			ParseOptions:  parser.ParseOptions{MaxDepth: -1},
+		})
+		query := `{ g(v: 1) } type Extra @d(a: ` + strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + `) { a: Int }`
+		if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {
+			t.Fatalf("result = %s, want a validation error", got)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
 		if got := cachedResult(t, &schema, cache, query, ""); !strings.HasPrefix(got, "error: ") {
 			t.Fatalf("cached result = %s, want the validation error", got)
 		}
+		runtime.ReadMemStats(&after)
+		if hits, _ := cache.HitsMisses(); hits != 1 {
+			t.Fatalf("hits = %d, want 1", hits)
+		}
+		return after.TotalAlloc - before.TotalAlloc
 	}
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Errorf("two cache hits took %v", elapsed)
-	}
-	if hits, _ := cache.HitsMisses(); hits != 2 {
-		t.Errorf("hits = %d, want 2", hits)
+	// Four times the depth allocates about four times as much in linear time,
+	// and sixteen times as much in quadratic time.
+	small, large := hitBytes(1000), hitBytes(4000)
+	if large > 8*small {
+		t.Errorf("a cache hit allocated %d bytes at depth 4000 and %d at depth 1000, want linear growth", large, small)
 	}
 }

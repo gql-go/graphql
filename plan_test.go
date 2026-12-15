@@ -1007,30 +1007,27 @@ func nestedNextQuery(depth int) string {
 }
 
 // TestPlanQueryAbstractFanDoesNotExplode is the regression guard: a
-// deeply-nested abstract selection must plan in time linear in the
+// deeply-nested abstract selection must plan with work linear in the
 // query size, not exponential in the number of possible types.
 //
-// With numTypes=16 and depth=12, an eager-expansion planner would do
-// ~16^12 (≈ 2.8e14) units of work and never return; the lazy planner
-// returns essentially instantly.
+// It counts the allocations of PlanQuery: eagerly expanding 8 possible
+// types 6 levels deep plans ~8^6 selection sets, while the lazy planner
+// allocates about the same at depth 6 as at depth 1.
 func TestPlanQueryAbstractFanDoesNotExplode(t *testing.T) {
-	schema := buildAbstractFanSchema(t, 16)
-	doc := parseQuery(t, nestedNextQuery(12))
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := graphql.PlanQuery(&schema, doc, "")
-		done <- err
-	}()
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("PlanQuery returned error: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("PlanQuery did not complete within 10s: abstract-type " +
-			"planning is expanding possible types exponentially with nesting depth")
+	planAllocs := func(numTypes, depth int) float64 {
+		schema := buildAbstractFanSchema(t, numTypes)
+		doc := parseQuery(t, nestedNextQuery(depth))
+		return testing.AllocsPerRun(1, func() {
+			if _, err := graphql.PlanQuery(&schema, doc, ""); err != nil {
+				t.Fatalf("PlanQuery returned error: %v", err)
+			}
+		})
+	}
+	small, large := planAllocs(2, 1), planAllocs(8, 6)
+	// Six times the depth allows six times the work, with a margin of two.
+	if large > 12*small {
+		t.Fatalf("PlanQuery made %.0f allocations for 8 types at depth 6 and %.0f for 2 types at depth 1: "+
+			"abstract-type planning is expanding possible types exponentially with nesting depth", large, small)
 	}
 }
 
