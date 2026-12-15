@@ -55,7 +55,7 @@ test_names() {
 		name=${name%%(*}
 		for prefix in Test Benchmark Example Fuzz; do
 			# As go test: the prefix alone, or followed by a non-lowercase rune.
-			if [[ $name == "$prefix" || ($name == "$prefix"* && ${name:${#prefix}:1} != [a-z]) ]]; then
+			if [[ $name == "$prefix" || ($name == "$prefix"* && ${name:${#prefix}:1} != [[:lower:]]) ]]; then
 				names+=$name$'\n'
 				break
 			fi
