@@ -122,7 +122,7 @@ func TestUnknownFieldSuggestionsAreTheSameOnEveryRun(t *testing.T) {
 }
 
 // TestSuggestionListAsGraphQLJS runs the cases of graphql-js's
-// suggestionList tests.
+// suggestionList tests, and two more ties ordered by name, digits by value.
 func TestSuggestionListAsGraphQLJS(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -143,8 +143,9 @@ func TestSuggestionListAsGraphQLJS(t *testing.T) {
 		{"aaaa", []string{"abbb"}, []string{}},
 		{"ab", []string{"ca"}, []string{}},
 		{"abc", []string{"a", "ab", "abc"}, []string{"abc", "ab", "a"}},
-		{"a", []string{"b", "c", "a", "d"}, []string{"a", "b", "c", "d"}},
-		{"c", []string{"a", "b", "c"}, []string{"c", "a", "b"}},
+		{"a", []string{"az", "ax", "ay"}, []string{"ax", "ay", "az"}},
+		{"boo", []string{"moo", "foo", "zoo"}, []string{"foo", "moo", "zoo"}},
+		{"abc", []string{"a1", "a12", "a2"}, []string{"a1", "a2", "a12"}},
 	}
 	for _, test := range tests {
 		result := suggestionList(test.input, test.options)

@@ -58,9 +58,10 @@ validation error that suggests names, such as `Cannot query field "x" on type
 compared without case, a name that differs only in case is the closest, and a
 name is suggested when at most about 40% of the input has to change to reach
 it ([#326](https://github.com/gql-go/graphql/issues/326)). Before, the
-comparison was case-sensitive and accepted changes of up to half the longer
-name, so long names got suggestions that shared little with them and short
-ones fewer. Only the suggestions in the messages change; no document is
+comparison was case-sensitive, did not count a swap of two adjacent
+characters as one change, and accepted changes of up to half the longer name,
+so long names got suggestions that shared little with them and short ones
+fewer. Only the suggestions in the messages change; no document is
 accepted or rejected differently.
 
 **How to adjust:** nothing, unless a test expects the old suggestions; update
