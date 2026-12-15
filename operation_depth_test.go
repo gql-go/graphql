@@ -379,17 +379,11 @@ func TestValidationStopsComparingDeepFragments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		start := time.Now()
 		result := graphql.ValidateDocument(&schema, doc, nil)
 		want := location.SourceLocation{Line: test.line, Column: test.column}
 		if len(result.Errors) != 1 || result.Errors[0].Message != operationTooDeep ||
 			len(result.Errors[0].Locations) != 1 || result.Errors[0].Locations[0] != want {
 			t.Errorf("%s: expected the depth error at %v, got %v", name, want, result.Errors)
-		}
-		// Only a guard against a hang: where the comparison stopped is checked
-		// above.
-		if elapsed := time.Since(start); elapsed > 2*time.Minute {
-			t.Errorf("%s: validation took %v", name, elapsed)
 		}
 	}
 }

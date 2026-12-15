@@ -34,8 +34,9 @@ func TestDo_DeeplyNestedValues(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ParseOptions: parser.ParseOptions{MaxDepth: -1}})
 		runtime.ReadMemStats(&after)
-		if len(r.Errors) != 1 {
-			t.Errorf("%s...: %d errors, want 1", query[:10], len(r.Errors))
+		// The error must come from validation, not from the parser.
+		if len(r.Errors) != 1 || !strings.HasPrefix(r.Errors[0].Message, "Argument ") {
+			t.Errorf("%s...: errors %.200v, want one about the argument", query[:10], r.Errors)
 		}
 		return after.TotalAlloc - before.TotalAlloc
 	}
