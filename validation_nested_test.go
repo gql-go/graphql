@@ -1,11 +1,12 @@
 package graphql_test
 
 import (
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // Validating deeply nested values used to take time quadratic in their depth,
@@ -23,21 +24,29 @@ func TestDo_DeeplyNestedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nested := strings.Repeat("[", 20000) + "1" + strings.Repeat("]", 20000)
-	// Each query takes about 0.1s, and the quadratic version took minutes;
-	// the race detector makes it many times slower.
-	limit := 3 * time.Second
-	if raceEnabled {
-		limit = 30 * time.Second
-	}
-	for _, query := range []string{`{ g(v: ` + nested + `) }`, `{ h(v: ` + nested + `) }`, `{ g @skip(if: ` + nested + `) }`} {
-		start := time.Now()
-		r := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
-		if elapsed := time.Since(start); elapsed > limit {
-			t.Errorf("%s...: took %v", query[:10], elapsed)
-		}
+	// do runs query with a list nested depth deep in place of LIST, and
+	// returns the bytes it allocates. The parser's depth limit is lifted, so
+	// that validation gets the value.
+	do := func(query string, depth int) uint64 {
+		nested := strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth)
+		query = strings.Replace(query, "LIST", nested, 1)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ParseOptions: parser.ParseOptions{MaxDepth: -1}})
+		runtime.ReadMemStats(&after)
 		if len(r.Errors) != 1 {
 			t.Errorf("%s...: %d errors, want 1", query[:10], len(r.Errors))
 		}
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	// Four times the depth allocates about four times as much in linear time,
+	// and sixteen times as much in quadratic time.
+	for _, query := range []string{`{ g(v: LIST) }`, `{ h(v: LIST) }`, `{ g @skip(if: LIST) }`} {
+		small, large := do(query, 5000), do(query, 20000)
+		if large > 8*small {
+			t.Errorf("%s: allocated %d bytes at depth 5000 and %d at depth 20000, want linear growth", query, small, large)
+			continue
+		}
+		t.Logf("%s: allocated %d bytes at depth 5000 and %d at depth 20000 (%.2fx)", query, small, large, float64(large)/float64(small))
 	}
 }

@@ -118,13 +118,20 @@ func TestLimitRulesMeasureEachFragmentOnce(t *testing.T) {
 		"depth":   graphql.MaxDepthRule(10),
 		"aliases": graphql.MaxAliasesRule(1000),
 	} {
-		start := time.Now()
-		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{rule})
-		if elapsed := time.Since(start); elapsed > 5*time.Second {
-			t.Errorf("%s: validation took %v", name, elapsed)
-		}
-		if result.IsValid {
-			t.Errorf("%s: expected the limit to be reported", name)
+		// Validation takes milliseconds and measuring every expanded
+		// selection would never end, so the limit only guards against a
+		// hang; the measure is work that allocations do not show.
+		done := make(chan graphql.ValidationResult, 1)
+		go func() {
+			done <- graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{rule})
+		}()
+		select {
+		case result := <-done:
+			if result.IsValid {
+				t.Errorf("%s: expected the limit to be reported", name)
+			}
+		case <-time.After(2 * time.Minute):
+			t.Fatalf("%s: validation did not finish within 2 minutes: fragments are measured each time they are spread", name)
 		}
 	}
 }

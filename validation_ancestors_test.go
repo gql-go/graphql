@@ -1,9 +1,9 @@
 package graphql_test
 
 import (
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
@@ -54,9 +54,9 @@ func withSpecifiedRules(rules ...graphql.ValidationRuleFn) []graphql.ValidationR
 
 // TestValidationAncestorsCostIsLinear validates documents nested deep with
 // many fields at the bottom, with rules of the library's and a rule that
-// shares the ancestors, and requires four times the document to cost less
-// than eight times as much, where copying the ancestors at each node costs
-// sixteen times as much.
+// shares the ancestors, and requires four times the document to allocate
+// less than eight times as much, where copying the ancestors at each node
+// allocates sixteen times as much.
 func TestValidationAncestorsCostIsLinear(t *testing.T) {
 	schema := ancestorsSchema(t)
 	document := func(n int) string {
@@ -71,20 +71,16 @@ func TestValidationAncestorsCostIsLinear(t *testing.T) {
 		{"with a limit rule", withSpecifiedRules(graphql.MaxDepthRule(5000))},
 		{"with a rule that shares the ancestors", withSpecifiedRules(fieldRule(true, func(visitor.VisitFuncParams) {}))},
 	}
-	measure := func(rules []graphql.ValidationRuleFn, query string) time.Duration {
+	measure := func(rules []graphql.ValidationRuleFn, query string) uint64 {
 		doc, err := parser.Parse(parser.ParseParams{Source: query})
 		if err != nil {
 			t.Fatal(err)
 		}
-		best := time.Duration(0)
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			graphql.ValidateDocumentWithOptions(&schema, doc, rules, graphql.NoValidationLimits())
-			if elapsed := time.Since(start); i == 0 || elapsed < best {
-				best = elapsed
-			}
-		}
-		return best
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		graphql.ValidateDocumentWithOptions(&schema, doc, rules, graphql.NoValidationLimits())
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
 	}
 	n := 5000
 	if raceEnabled {
@@ -93,10 +89,10 @@ func TestValidationAncestorsCostIsLinear(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			small, large := measure(c.rules, document(n)), measure(c.rules, document(4*n))
-			if large > 8*small && large > 50*time.Millisecond {
-				t.Fatalf("%d fields took %v, %d took %v", n, small, 4*n, large)
+			if large > 8*small {
+				t.Fatalf("%d fields allocated %d bytes, %d allocated %d", n, small, 4*n, large)
 			}
-			t.Logf("%d fields took %v, %d took %v", n, small, 4*n, large)
+			t.Logf("%d fields allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 		})
 	}
 }
@@ -221,35 +217,32 @@ func TestValidationRulesShareOneCopy(t *testing.T) {
 
 // TestNormalizedPlanCacheCostIsLinear plans, through a normalizing cache,
 // documents nested deep with many variables at the bottom, whose names the
-// normalization collects, and requires four times the document to cost less
-// than eight times as much.
+// normalization collects, and requires four times the document to allocate
+// less than eight times as much.
 func TestNormalizedPlanCacheCostIsLinear(t *testing.T) {
 	schema := ancestorsSchema(t)
 	document := func(n int) string {
 		depth := n / 40
 		return "query ($v: Int) { human {" + strings.Repeat(" friend {", depth) + " tag(x: [" + strings.Repeat("$v, ", n) + "])" + strings.Repeat(" }", depth) + " } }"
 	}
-	measure := func(query string) time.Duration {
-		best := time.Duration(0)
-		for i := 0; i < 3; i++ {
-			cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 22})
-			start := time.Now()
-			if pr := cache.Get(&schema, query, ""); len(pr.Errors) != 0 {
-				t.Fatal(pr.Errors)
-			}
-			if elapsed := time.Since(start); i == 0 || elapsed < best {
-				best = elapsed
-			}
+	measure := func(query string) uint64 {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 22})
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		pr := cache.Get(&schema, query, "")
+		runtime.ReadMemStats(&after)
+		if len(pr.Errors) != 0 {
+			t.Fatal(pr.Errors)
 		}
-		return best
+		return after.TotalAlloc - before.TotalAlloc
 	}
 	n := 5000
 	if raceEnabled {
 		n = 2000
 	}
 	small, large := measure(document(n)), measure(document(4*n))
-	if large > 8*small && large > 50*time.Millisecond {
-		t.Fatalf("%d variables took %v, %d took %v", n, small, 4*n, large)
+	if large > 8*small {
+		t.Fatalf("%d variables allocated %d bytes, %d allocated %d", n, small, 4*n, large)
 	}
-	t.Logf("%d variables took %v, %d took %v", n, small, 4*n, large)
+	t.Logf("%d variables allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 }
