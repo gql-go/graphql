@@ -1,0 +1,124 @@
+{
+  "rule": "LoneAnonymousOperationRule",
+  "cases": [
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_NoOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment fragA on Type {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_OneAnonOperation",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_MultipleNamedOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        field",
+        "      }",
+        "",
+        "      query Bar {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_AnonOperationWithFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        ...Foo",
+        "      }",
+        "      fragment Foo on Type {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_MultipleAnonOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        fieldA",
+        "      }",
+        "      {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "This anonymous operation must be the only defined operation.",
+          "locations": [{"line": 2, "column": 7}]
+        },
+        {
+          "message": "This anonymous operation must be the only defined operation.",
+          "locations": [{"line": 5, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_AnonOperationWithAMutation",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        fieldA",
+        "      }",
+        "      mutation Foo {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "This anonymous operation must be the only defined operation.",
+          "locations": [{"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_AnonymousOperationMustBeAlone_AnonOperationWithASubscription",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        fieldA",
+        "      }",
+        "      mutation Foo {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "This anonymous operation must be the only defined operation.",
+          "locations": [{"line": 2, "column": 7}]
+        }
+      ]
+    }
+  ]
+}

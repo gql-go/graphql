@@ -1,0 +1,165 @@
+{
+  "rule": "UniqueOperationNamesRule",
+  "cases": [
+    {
+      "name": "TestValidate_UniqueOperationNames_NoOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment fragA on Type {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_OneAnonOperation",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_OneNamedOperation",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_MultipleOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        field",
+        "      }",
+        "",
+        "      query Bar {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_MultipleOperationsOfDifferentTypes",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        field",
+        "      }",
+        "",
+        "      mutation Bar {",
+        "        field",
+        "      }",
+        "",
+        "      subscription Baz {",
+        "      \tfield",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_FragmentAndOperationNamedTheSame",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        ...Foo",
+        "      }",
+        "      fragment Foo on Type {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_MultipleOperationsOfSameName",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        fieldA",
+        "      }",
+        "      query Foo {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can only be one operation named \"Foo\".",
+          "locations": [{"line": 2, "column": 13}, {"line": 5, "column": 13}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_MultipleOperationsOfSameNameOfDifferentTypes_Mutation",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        fieldA",
+        "      }",
+        "      mutation Foo {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can only be one operation named \"Foo\".",
+          "locations": [{"line": 2, "column": 13}, {"line": 5, "column": 16}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_MultipleOperationsOfSameNameOfDifferentTypes_Subscription",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo {",
+        "        fieldA",
+        "      }",
+        "      subscription Foo {",
+        "        fieldB",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can only be one operation named \"Foo\".",
+          "locations": [{"line": 2, "column": 13}, {"line": 5, "column": 20}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueOperationNames_MultipleAnonymousOperations",
+      "schema": "",
+      "query": [
+        "{a}{b}"
+      ],
+      "errors": [
+        {
+          "message": "There can only be one operation named \"\".",
+          "locations": [{"line": 1, "column": 1}, {"line": 1, "column": 4}]
+        }
+      ]
+    }
+  ]
+}

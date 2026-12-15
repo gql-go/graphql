@@ -1,0 +1,190 @@
+{
+  "rule": "UniqueArgumentNamesRule",
+  "cases": [
+    {
+      "name": "TestValidate_UniqueArgumentNames_NoArgumentsOnField",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_NoArgumentsOnDirective",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field @directive",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_ArgumentOnField",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_ArgumentOnDirective",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field @directive(arg: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_SameArgumentOnTwoFields",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        one: field(arg: \"value\")",
+        "        two: field(arg: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_SameArgumentOnFieldAndDirective",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg: \"value\") @directive(arg: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_SameArgumentOnTwoDirectives",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field @directive1(arg: \"value\") @directive2(arg: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_MultipleFieldArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg1: \"value\", arg2: \"value\", arg3: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_MultipleDirectiveArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field @directive(arg1: \"value\", arg2: \"value\", arg3: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_DuplicateFieldArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg1: \"value\", arg1: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one argument named \"arg1\".",
+          "locations": [{"line": 3, "column": 15}, {"line": 3, "column": 30}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_ManyDuplicateFieldArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg1: \"value\", arg1: \"value\", arg1: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one argument named \"arg1\".",
+          "locations": [{"line": 3, "column": 15}, {"line": 3, "column": 30}]
+        },
+        {
+          "message": "There can be only one argument named \"arg1\".",
+          "locations": [{"line": 3, "column": 15}, {"line": 3, "column": 45}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_DuplicateDirectiveArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field @directive(arg1: \"value\", arg1: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one argument named \"arg1\".",
+          "locations": [{"line": 3, "column": 26}, {"line": 3, "column": 41}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueArgumentNames_ManyDuplicateDirectiveArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field @directive(arg1: \"value\", arg1: \"value\", arg1: \"value\")",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one argument named \"arg1\".",
+          "locations": [{"line": 3, "column": 26}, {"line": 3, "column": 41}]
+        },
+        {
+          "message": "There can be only one argument named \"arg1\".",
+          "locations": [{"line": 3, "column": 26}, {"line": 3, "column": 56}]
+        }
+      ]
+    }
+  ]
+}
