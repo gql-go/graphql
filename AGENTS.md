@@ -77,7 +77,9 @@ the migration guide, under "Why some behaviour changes".
   also change form, such as from Go code to cases in `tests/data`, when every
   case keeps its inputs, its expected results and its original name, and the
   equivalence is checked mechanically: the pull request runs the old and the
-  new form side by side before it removes the old one.
+  new form side by side before it removes the old one, and shows that the
+  number of cases and the set of test names (`go test -list`, subtests
+  included) are the same before and after.
 
 ### 2. Specification compliance
 
@@ -198,15 +200,16 @@ Each test has one place, so that the tests of a file are found by its name.
   first test, with a `doc.go` that states what belongs in it. Coverage of the
   root package from these tests counts only with `-coverpkg`, as CI measures
   it.
-- Every `Example` function lives in `example_test.go`.
-  `race_enabled_test.go` and `race_disabled_test.go` stay apart for their
-  build tags.
+- Every `Example` function lives in `example_test.go`. The files
+  `race_{enabled,disabled}_test.go` and `race_{on,off}_internal_test.go`
+  stay apart for their build tags.
 
 `.github/scripts/testlayout.sh` checks the root package in CI. The files that
 do not follow the layout yet are listed in `.github/testlayout-allow.txt`
 while [#345](https://github.com/gql-go/graphql/issues/345) moves them. Put a
-new test in the file the layout names, not in a listed file, and never add a
-line to the list.
+new test function in the file the layout names, not in a listed file, and
+never add a line to the list. A new case in an existing table stays in that
+table, as rule 1 allows for inherited tests.
 
 ### Comments
 
@@ -352,7 +355,8 @@ fix; a suspicion with no such scenario is reported as unverified.
    except under the specification exception in rule 1, with the test, the
    specification change and the `graphql-js` reference named in the pull
    request, or under the change of form in rule 1, with both forms passing
-   side by side in the pull request. New cases in an inherited table keep
+   side by side and the same number of cases and test names before and
+   after. New cases in an inherited table keep
    every existing case as it is.
 6. **Specification compliance** (rule 2). New or changed behaviour that differs
    from the specification or from `graphql-js` is a bug or a roadmap item, not

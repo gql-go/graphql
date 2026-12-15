@@ -69,10 +69,6 @@ plan_skip_merge_test.go
 plan_unknown_fragment_test.go
 possible_types_test.go
 quoted_or_list_internal_test.go
-race_disabled_test.go
-race_enabled_test.go
-race_off_internal_test.go
-race_on_internal_test.go
 race_test.go
 resolve_info_extension_test.go
 response_path_kept_test.go

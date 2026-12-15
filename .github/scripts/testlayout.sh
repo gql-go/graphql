@@ -11,11 +11,31 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 allow=.github/testlayout-allow.txt
 
-# Prints the reason a root test file breaks the layout, or nothing.
+# Files the layout names besides X_test.go and X_internal_test.go: every
+# Example function, and the files that exist only for their build tags.
+permanent=(
+	example_test.go
+	race_disabled_test.go
+	race_enabled_test.go
+	race_off_internal_test.go
+	race_on_internal_test.go
+)
+
+# Sets reason to why a root test file breaks the layout, or to nothing. Plain
+# bash, since a process per file makes the check slow on Windows.
 violation() {
-	local file=$1 base pkg want
+	local file=$1 base pkg= want word name rest
+	reason=
+	for name in "${permanent[@]}"; do
+		[[ $file == "$name" ]] && return
+	done
+	while read -r word name rest; do
+		if [[ $word == package ]]; then
+			pkg=${name%$'\r'}
+			break
+		fi
+	done <"$file"
 	base=${file%_test.go}
-	pkg=$(grep -m1 '^package ' "$file" | awk '{print $2}')
 	if [[ $base == *_internal ]]; then
 		base=${base%_internal}
 		want=graphql
@@ -23,31 +43,42 @@ violation() {
 		want=graphql_test
 	fi
 	if [[ ! -f $base.go ]]; then
-		echo "no source file $base.go"
+		reason="no source file $base.go"
 	elif [[ $pkg != "$want" ]]; then
-		echo "package $pkg, want $want"
+		reason="package $pkg, want $want"
 	fi
 }
 
-listed=$(grep -v -e '^#' -e '^$' "$allow" | tr -d '\r')
+declare -A listed=()
+while IFS= read -r line || [[ -n $line ]]; do
+	line=${line%$'\r'}
+	[[ -z $line || $line == \#* ]] || listed[$line]=1
+done <"$allow"
+
 failed=0
 
+# Untracked files count too, so that a local run sees a new test before it is
+# staged.
 while IFS= read -r file; do
-	reason=$(violation "$file")
-	if [[ -n $reason ]] && ! grep -qxF "$file" <<<"$listed"; then
+	[[ $file == */* || ! -f $file ]] && continue
+	violation "$file"
+	if [[ -n $reason && -z ${listed[$file]:-} ]]; then
 		echo "::error file=$file::$file does not follow the test layout in AGENTS.md ($reason)."
 		failed=1
 	fi
-done < <(git ls-files -- '*_test.go' | grep -v /)
+done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
-while IFS= read -r file; do
+for file in "${!listed[@]}"; do
 	if [[ ! -f $file ]]; then
 		echo "::error file=$allow::$allow lists $file, which does not exist; remove the line."
 		failed=1
-	elif [[ -z $(violation "$file") ]]; then
+		continue
+	fi
+	violation "$file"
+	if [[ -z $reason ]]; then
 		echo "::error file=$allow::$allow lists $file, which follows the layout; remove the line."
 		failed=1
 	fi
-done <<<"$listed"
+done
 
 exit "$failed"
