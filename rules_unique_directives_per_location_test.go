@@ -233,3 +233,17 @@ func TestValidate_UniqueDirectivesPerLocation_RepeatableDirectivesInSDL(t *testi
 		duplicateDirective("once", 5, 35, 5, 41),
 	})
 }
+
+// A document cannot make a directive of the schema repeatable by defining
+// it again.
+func TestValidate_UniqueDirectivesPerLocation_DocumentCannotRedefineSchemaDirective(t *testing.T) {
+	expectUniqueDirectivesFail(t, `
+      directive @directive repeatable on FIELD
+
+      {
+        field @directive @directive
+      }
+    `, []gqlerrors.FormattedError{
+		duplicateDirective("directive", 5, 15, 5, 26),
+	})
+}

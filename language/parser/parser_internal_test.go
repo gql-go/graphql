@@ -1673,7 +1673,7 @@ func TestParseSchemaDefinitionDescriptionAdvanceError(t *testing.T) {
 func TestParseDirectiveDefinitionRepeatableAdvanceError(t *testing.T) {
 	parser := makeTestParser(t, `directive @tag repeatable "on`)
 	_, err := parseDirectiveDefinition(parser)
-	if err == nil {
-		t.Fatal("expected error from advancing past repeatable")
+	if err == nil || !strings.Contains(err.Error(), "Unterminated string") {
+		t.Fatalf("expected the lexer error from advancing past repeatable, got %v", err)
 	}
 }
