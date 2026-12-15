@@ -1,0 +1,600 @@
+package graphql_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
+)
+
+// A generic resolver reads the metadata of the type it returns to find where
+// the data comes from, so the type's description stays free for documentation.
+func ExampleNewMetadata() {
+	tables := map[string][]map[string]interface{}{
+		"books":   {{"title": "Dune"}, {"title": "Emma"}},
+		"authors": {{"name": "Frank Herbert"}},
+	}
+	listResolver := func(p graphql.ResolveParams) (interface{}, error) {
+		table, ok := graphql.MetadataValue[string](p.Info.ReturnTypeMetadata(), "table")
+		if !ok {
+			return nil, fmt.Errorf("%s returns a type without a table", p.Info.FieldName)
+		}
+		return tables[table], nil
+	}
+
+	book := graphql.NewObject(graphql.ObjectConfig{
+		Name:        "Book",
+		Description: "A book in the catalogue.",
+		Metadata:    graphql.NewMetadata(map[string]interface{}{"table": "books"}),
+		Fields:      graphql.Fields{"title": &graphql.Field{Type: graphql.String}},
+	})
+	author := graphql.NewObject(graphql.ObjectConfig{
+		Name:        "Author",
+		Description: "A person who wrote books in the catalogue.",
+		Metadata:    graphql.NewMetadata(map[string]interface{}{"table": "authors"}),
+		Fields:      graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"books":   &graphql.Field{Type: graphql.NewList(book), Resolve: listResolver},
+				"authors": &graphql.Field{Type: graphql.NewList(author), Resolve: listResolver},
+			},
+		}),
+	})
+
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ books { title } authors { name } }`})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"authors":[{"name":"Frank Herbert"}],"books":[{"title":"Dune"},{"title":"Emma"}]}}
+}
+
+type exampleAccount struct {
+	ID       uint   `gql:"description:Database identifier."`
+	Name     string `gql:"description:Full name, as shown in the profile."`
+	Nickname sql.NullString
+	Password string `json:"-"`
+}
+
+// The object type has id: Int!, name: String! and nickname: String, read from
+// the struct; the password is left out.
+func ExampleObjectOf() {
+	account := graphql.ObjectOf[exampleAccount](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Name: "Account"})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"me": &graphql.Field{
+					Type: account,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) {
+						return &exampleAccount{ID: 1, Name: "Ursula", Password: "secret"}, nil
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ me { id name nickname } }`})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"me":{"id":1,"name":"Ursula","nickname":null}}}
+}
+
+type exampleWriter struct {
+	Name  string
+	Email string
+	Posts []exampleArticle
+}
+
+type exampleArticle struct {
+	Title  string
+	Author *exampleWriter
+}
+
+// Each type reaches the other, so the configuration of the one derived as a
+// field is given first: here, a resolver that hides the e-mail.
+func ExampleConfigureType() {
+	reg := graphql.NewTypeRegistry()
+	err := graphql.ConfigureType[exampleWriter](reg, graphql.ObjectOfConfig{
+		Name: "Author",
+		Fields: graphql.Fields{
+			"email": &graphql.Field{
+				Type:    graphql.String,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "hidden", nil },
+			},
+		},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	post := graphql.ObjectOf[exampleArticle](reg, graphql.ObjectOfConfig{Name: "Post"})
+	author := &exampleWriter{Name: "Ursula", Email: "ursula@example.com"}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"post": &graphql.Field{
+					Type: post,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) {
+						return exampleArticle{Title: "Earthsea", Author: author}, nil
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ post { title author { name email } } }`})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"post":{"author":{"email":"hidden","name":"Ursula"},"title":"Earthsea"}}}
+}
+
+type exampleNewAccount struct {
+	Name     string
+	Password string `json:"-" gql:"nooutput"`
+}
+
+type exampleCreateArgs struct {
+	Account exampleNewAccount `gql:"name:account"`
+}
+
+// The arguments of createAccount are derived from exampleCreateArgs, whose
+// account is an input object derived from exampleNewAccount, and ArgsAs
+// decodes them back. The password is an input field only.
+func ExampleArgsOf() {
+	reg := graphql.NewTypeRegistry()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Mutation",
+			Fields: graphql.Fields{
+				"createAccount": &graphql.Field{
+					Type: graphql.ObjectOf[exampleNewAccount](reg, graphql.ObjectOfConfig{Name: "Account"}),
+					Args: graphql.ArgsOf[exampleCreateArgs](reg),
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						args, err := graphql.ArgsAs[exampleCreateArgs](p)
+						fmt.Println("password:", args.Account.Password)
+						return args.Account, err
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation {
+		createAccount(account: {name: "Ursula", password: "secret"}) { name }
+	}`})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// password: secret
+	// {"data":{"createAccount":{"name":"Ursula"}}}
+}
+
+type exampleListArgs struct {
+	OrderBy string `gql:"?;default:\"name\";description:Sort order\\; name by default."`
+	Size    int    `gql:"?;default:10"`
+}
+
+// The default option of the gql tag gives orderBy and size their default
+// values, which a query that leaves them out gets and introspection shows.
+func ExampleArgsOf_defaults() {
+	reg := graphql.NewTypeRegistry()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"accounts": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.ArgsOf[exampleListArgs](reg),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					args, err := graphql.ArgsAs[exampleListArgs](p)
+					return fmt.Sprintf("%d by %s", args.Size, args.OrderBy), err
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`{ accounts }`,
+		`{ __type(name: "Query") { fields { args { name defaultValue description } } } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	// Output:
+	// {"data":{"accounts":"10 by name"}}
+	// {"data":{"__type":{"fields":[{"args":[{"defaultValue":"\"name\"","description":"Sort order; name by default.","name":"orderBy"},{"defaultValue":"10","description":"","name":"size"}]}]}}}
+}
+
+type exampleCents int64
+
+type exampleState string
+
+type exampleOrder struct {
+	Total exampleCents
+	State exampleState
+}
+
+// A Go type configured as a scalar or enum is that type in every derived
+// field: here Total is a Cents scalar instead of Int, and State an enum.
+func ExampleConfigureType_scalarsAndEnums() {
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[exampleCents](reg, graphql.ScalarOfConfig{Name: "Cents"}); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := graphql.ConfigureType[exampleState](reg, graphql.EnumOfConfig[exampleState]{
+		Name:   "State",
+		Values: map[string]exampleState{"PAID": "paid", "SHIPPED": "shipped"},
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+	order := graphql.ObjectOf[exampleOrder](reg, graphql.ObjectOfConfig{Name: "Order"})
+	fmt.Println(order.Fields()["total"].Type, order.Fields()["state"].Type)
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"order": &graphql.Field{
+					Type:    order,
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return exampleOrder{Total: 1999, State: "paid"}, nil },
+				},
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ order { total state } }`}))
+	fmt.Println(string(out))
+	// Output:
+	// Cents! State!
+	// {"data":{"order":{"state":"PAID","total":1999}}}
+}
+
+// ShopOrder is a model whose create, update and patch inputs are derived.
+type ShopOrder struct {
+	ID       string  `gql:"key"`
+	Customer string  `gql:"create"`
+	Email    string  `gql:"create!;update?"`
+	Note     *string `gql:"input"`
+	Created  string
+}
+
+// Each operation takes the fields its tokens put in it, with the
+// nullability they give.
+func ExampleArgsOf_operations() {
+	reg := graphql.NewTypeRegistry()
+	for _, op := range []graphql.Operation{graphql.Create, graphql.Update, graphql.Patch} {
+		args := graphql.ArgsOf[ShopOrder](reg, op)
+		var list []string
+		for _, name := range slices.Sorted(maps.Keys(args)) {
+			list = append(list, name+": "+args[name].Type.String())
+		}
+		fmt.Println(op, list)
+	}
+	fmt.Println(graphql.InputOf[ShopOrder](reg, graphql.InputOfConfig{Operation: graphql.Patch}).Name())
+	// Output:
+	// Create [customer: String! email: String! note: String]
+	// Update [email: String id: String! note: String]
+	// Patch [email: String id: String! note: String]
+	// PatchShopOrderInput
+}
+
+// A patch resolver writes the fields given, an explicit null included, and
+// keeps the others. The schema keeps the null with CoercionSpec.
+func ExampleArgsAsGiven() {
+	reg := graphql.NewTypeRegistry()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": {Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"patchOrder": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.ArgsOf[ShopOrder](reg, graphql.Patch),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					order, given, err := graphql.ArgsAsGiven[ShopOrder](p)
+					if err != nil {
+						return nil, err
+					}
+					fmt.Println(order.ID, given.Leaves(), given.Has("Email"))
+					return "ok", nil
+				},
+			},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation { patchOrder(id: "42", note: null) }`})
+	// Output: 42 [ID Note] false
+}
+
+func ExampleParams_parseOptions() {
+	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"hello": &graphql.Field{Type: graphql.String}},
+		}),
+	})
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ hello(a: [[[1]]]) }`,
+		ParseOptions:  parser.ParseOptions{MaxTokens: 100, MaxDepth: 3},
+	})
+	// The message goes on with the line of the document and a caret.
+	fmt.Println(strings.SplitN(result.Errors[0].Message, "\n", 2)[0])
+	// Output:
+	// Syntax Error GraphQL request (1:14) Document contains more than 3 levels of nesting. Parsing aborted.
+}
+
+func ExampleMaxDepthRule() {
+	var person *graphql.Object
+	person = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Person",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{
+				"name":    &graphql.Field{Type: graphql.String},
+				"friends": &graphql.Field{Type: graphql.NewList(person)},
+			}
+		}),
+	})
+	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"me": &graphql.Field{Type: person}},
+		}),
+	})
+
+	// The specified rules, copied so that appending does not change them,
+	// plus the limits.
+	rules := append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
+		graphql.MaxDepthRule(3),
+		graphql.MaxAliasesRule(5),
+		graphql.NoSchemaIntrospectionRule,
+	)
+	for _, query := range []string{
+		`{ me { friends { name } } }`,
+		`{ me { friends { friends { name } } } }`,
+		`{ __schema { types { name } } }`,
+	} {
+		doc, _ := parser.Parse(parser.ParseParams{Source: query})
+		result := graphql.ValidateDocument(&schema, doc, rules)
+		fmt.Println(result.IsValid)
+		for _, err := range result.Errors {
+			fmt.Println(" ", err.Message)
+		}
+	}
+	// Output:
+	// true
+	// false
+	//   Operation is nested more than 3 levels deep.
+	// false
+	//   GraphQL introspection has been disabled, but the requested query contained the field "__schema".
+	//   GraphQL introspection has been disabled, but the requested query contained the field "types".
+}
+
+type exampleAuthor struct {
+	Name  string
+	Books []string
+}
+
+type exampleBooksArgs struct {
+	First int `gql:"name:first"`
+}
+
+// The resolver receives the parent as an *exampleAuthor and the arguments as
+// an exampleBooksArgs, and returns a []string.
+func ExampleTypedField() {
+	authorType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Author",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+			"books": graphql.TypedField(graphql.TypedFieldConfig[*exampleAuthor, exampleBooksArgs, []string]{
+				Type: graphql.NewList(graphql.String),
+				Args: graphql.FieldConfigArgument{
+					"first": &graphql.ArgumentConfig{Type: graphql.Int, DefaultValue: 10},
+				},
+				Resolve: func(p graphql.TypedParams[*exampleAuthor, exampleBooksArgs]) ([]string, error) {
+					return p.Source.Books[:min(p.Args.First, len(p.Source.Books))], nil
+				},
+			}),
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"author": graphql.TypedField(graphql.TypedFieldConfig[any, graphql.NoArgs, *exampleAuthor]{
+					Type: authorType,
+					Resolve: func(graphql.TypedParams[any, graphql.NoArgs]) (*exampleAuthor, error) {
+						return &exampleAuthor{Name: "Ursula K. Le Guin", Books: []string{"A Wizard of Earthsea", "The Dispossessed"}}, nil
+					},
+				}),
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ author { name books(first: 1) } }`})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"author":{"books":["A Wizard of Earthsea"],"name":"Ursula K. Le Guin"}}}
+}
+
+// A struct that does not match the arguments is reported when the schema is
+// built, not by the first request.
+func ExampleTypedField_check() {
+	type args struct {
+		First string `gql:"name:first"`
+	}
+	_, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"books": graphql.TypedField(graphql.TypedFieldConfig[any, args, []string]{
+					Type: graphql.NewList(graphql.String),
+					Args: graphql.FieldConfigArgument{"first": &graphql.ArgumentConfig{Type: graphql.Int}},
+				}),
+			},
+		}),
+	})
+	fmt.Println(err)
+	// Output:
+	// Query.books: field First of graphql_test.args has type string, which cannot hold argument "first" of type Int
+}
+
+type exampleBook struct {
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	Subtitle *string `json:"subtitle"`
+	Pages    int     `json:"pages"`
+}
+
+// exampleUpdateArgs mirrors the arguments of updateBook. The Optional fields
+// tell a field the client left out from one it set to null.
+type exampleUpdateArgs struct {
+	ID    string `gql:"name:id"`
+	Patch struct {
+		Title    graphql.Optional[string] `gql:"name:title"`
+		Subtitle graphql.Optional[string] `gql:"name:subtitle"`
+		Pages    graphql.Optional[int]    `gql:"name:pages"`
+	} `gql:"name:patch"`
+}
+
+// A partial update changes only the fields the client sent: title is set,
+// subtitle is cleared with an explicit null, and pages is left out.
+func ExampleArgsAs() {
+	subtitle := "A Novel"
+	books := map[string]*exampleBook{
+		"1": {ID: "1", Title: "Dune", Subtitle: &subtitle, Pages: 412},
+	}
+
+	bookType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book",
+		Fields: graphql.Fields{
+			"id":       &graphql.Field{Type: graphql.ID},
+			"title":    &graphql.Field{Type: graphql.String},
+			"subtitle": &graphql.Field{Type: graphql.String},
+			"pages":    &graphql.Field{Type: graphql.Int},
+		},
+	})
+	patchType := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "BookPatch",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"title":    &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"subtitle": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"pages":    &graphql.InputObjectFieldConfig{Type: graphql.Int},
+		},
+	})
+	updateBook := &graphql.Field{
+		Type: bookType,
+		Args: graphql.FieldConfigArgument{
+			"id":    &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.ID)},
+			"patch": &graphql.ArgumentConfig{Type: graphql.NewNonNull(patchType)},
+		},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			args, err := graphql.ArgsAs[exampleUpdateArgs](p)
+			if err != nil {
+				return nil, err
+			}
+			book, ok := books[args.ID]
+			if !ok {
+				return nil, nil
+			}
+			if title, ok := args.Patch.Title.Get(); ok {
+				book.Title = title
+			}
+			switch args.Patch.Subtitle.State() {
+			case graphql.ArgumentNull:
+				book.Subtitle = nil
+			case graphql.ArgumentSet:
+				value := args.Patch.Subtitle.Value()
+				book.Subtitle = &value
+			}
+			if pages, ok := args.Patch.Pages.Get(); ok {
+				book.Pages = pages
+			}
+			return book, nil
+		},
+	}
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}},
+		}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Mutation",
+			Fields: graphql.Fields{"updateBook": updateBook},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema: schema,
+		RequestString: `mutation {
+			updateBook(id: "1", patch: {title: "Dune Messiah", subtitle: null}) {
+				title
+				subtitle
+				pages
+			}
+		}`,
+	})
+	out, _ := json.Marshal(result)
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"updateBook":{"pages":412,"subtitle":null,"title":"Dune Messiah"}}}
+}
+
+// A resolver of a Book field reads its parent without a type assertion.
+func ExampleSourceAs() {
+	resolveTitle := func(p graphql.ResolveParams) (interface{}, error) {
+		book, err := graphql.SourceAs[*exampleBook](p)
+		if err != nil {
+			return nil, err
+		}
+		return book.Title, nil
+	}
+
+	title, err := resolveTitle(graphql.ResolveParams{Source: &exampleBook{Title: "Dune"}})
+	fmt.Println(title, err)
+
+	_, err = resolveTitle(graphql.ResolveParams{Source: "not a book"})
+	fmt.Println(err)
+	// Output:
+	// Dune <nil>
+	// graphql: source is string, want *graphql_test.exampleBook
+}

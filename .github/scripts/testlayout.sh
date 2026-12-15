@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Checks the test layout of the root package described in AGENTS.md: the tests
 # of X.go live in X_test.go (package graphql_test) or X_internal_test.go
-# (package graphql), and Example functions live in example_test.go. Files that
-# do not follow it yet are listed in .github/testlayout-allow.txt; the check
-# also fails on a listed file that follows the layout or no longer exists, so
-# that the list only shrinks.
+# (package graphql), and Example functions live in example_test.go or in a
+# whole-file example, example_<name>_test.go. Files that do not follow it yet
+# are listed in .github/testlayout-allow.txt; the check also fails on a listed
+# file that follows the layout or no longer exists, so that the list only
+# shrinks.
 #
 # Given a base revision, it also fails when the list gains an entry or a
 # listed file gains a test function since the merge base, so that new tests
 # go where the layout puts them.
+#
+# Go declarations are read by the helper in .github/scripts/testlayout, which
+# parses the files as the go tool does.
 #
 # Usage: .github/scripts/testlayout.sh [base]
 set -euo pipefail
@@ -16,6 +20,11 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 allow=.github/testlayout-allow.txt
 base=${1:-}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+helper=$tmp/testlayout.exe
+GOWORK=off go build -o "$helper" ./.github/scripts/testlayout
 
 # Files the layout names besides X_test.go and X_internal_test.go: every
 # Example function, and the files that exist only for their build tags.
@@ -45,26 +54,12 @@ read_list() {
 }
 
 # Sets names to the test, benchmark, example and fuzz functions declared in
-# the Go source on stdin, newline-delimited with a newline on both ends.
+# the Go file, newline-delimited with a newline on both ends.
 test_names() {
-	local line name prefix
-	names=$'\n'
-	while IFS= read -r line || [[ -n $line ]]; do
-		[[ $line == 'func '[TBEF]* ]] || continue
-		name=${line#func }
-		name=${name%%(*}
-		for prefix in Test Benchmark Example Fuzz; do
-			# As go test: the prefix alone, or followed by a non-lowercase rune.
-			if [[ $name == "$prefix" || ($name == "$prefix"* && ${name:${#prefix}:1} != [[:lower:]]) ]]; then
-				names+=$name$'\n'
-				break
-			fi
-		done
-	done
+	names=$'\n'$("$helper" names "$1" | cut -f2)$'\n'
 }
 
-# Sets reason to why a root test file breaks the layout, or to nothing. Plain
-# bash, since a process per file makes the check slow on Windows.
+# Sets reason to why a root test file breaks the layout, or to nothing.
 violation() {
 	local file=$1 stem pkg= word name rest
 	reason=
@@ -77,6 +72,16 @@ violation() {
 			break
 		fi
 	done <"$file"
+	if [[ $file == example_*_test.go ]]; then
+		local rc=0
+		"$helper" wholefile "$file" || rc=$?
+		# Exit status 2 is a parse error, already printed by the helper.
+		((rc != 2)) || exit 2
+		((rc == 0)) ||
+			reason="not a whole-file example as pkg.go.dev shows one (one Example, no other test function, declarations of its own); move its examples to example_test.go"
+		[[ -n $reason || $pkg == graphql_test ]] || reason="package $pkg, want graphql_test"
+		return
+	fi
 	stem=${file%_test.go}
 	# An external test of X_internal.go is X_internal_test.go too.
 	if [[ $stem == *_internal && ! ($pkg == graphql_test && -f $stem.go) ]]; then
@@ -87,23 +92,34 @@ violation() {
 		[[ -n $reason || $pkg == graphql_test ]] || reason="package $pkg, want graphql_test"
 	fi
 	if [[ -z $reason && $examples == *$'\n'"$file"$'\n'* ]]; then
-		reason="Example functions belong in example_test.go"
+		reason="Example functions belong in example_test.go or a whole-file example"
 	fi
 }
 
 read_list <"$allow"
 listed=$list
-examples=$'\n'$(grep -l '^func Example' -- *_test.go || true)$'\n'
 
 # Untracked files count too, so that a local run sees a new test before it is
 # staged.
+files=()
 while IFS= read -r file; do
-	[[ $file == */* || ! -f $file ]] && continue
+	[[ $file == */* || ! -f $file ]] || files+=("$file")
+done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
+
+# Files that declare an Example function, from one helper run over all files.
+# The output is captured first so that a parse error stops the check.
+out=$("$helper" names "${files[@]}")
+examples=$'\n'
+while IFS=$'\t' read -r file name; do
+	[[ $name == Example* && $examples != *$'\n'"$file"$'\n'* ]] && examples+=$file$'\n'
+done <<<"$out"
+
+for file in "${files[@]}"; do
 	violation "$file"
 	if [[ -n $reason && $listed != *$'\n'"$file"$'\n'* ]]; then
 		fail "$file" "$file does not follow the test layout in AGENTS.md ($reason)."
 	fi
-done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
+done
 
 while IFS= read -r file; do
 	[[ -n $file ]] || continue
@@ -132,9 +148,13 @@ if [[ -n $base ]]; then
 		# run sees uncommitted work.
 		while IFS= read -r file; do
 			[[ $listed == *$'\n'"$file"$'\n'* && -f $file ]] || continue
-			test_names < <(git show "$since:$file" 2>/dev/null || true)
-			before=$names
-			test_names <"$file"
+			if git show "$since:$file" >"$tmp/before.go" 2>/dev/null; then
+				test_names "$tmp/before.go"
+				before=$names
+			else
+				before=$'\n'
+			fi
+			test_names "$file"
 			while IFS= read -r name; do
 				[[ -z $name || $before == *$'\n'"$name"$'\n'* ]] && continue
 				fail "$file" "$file is listed in $allow and gains $name; put it where the layout names."
