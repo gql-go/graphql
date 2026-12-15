@@ -4,18 +4,11 @@
 
 abstract_test.go
 adoption_test.go
-bindfields_integer_slices_test.go
 cancel_execution_internal_test.go
 cancel_execution_test.go
-coercion_single_value_test.go
-coercion_typed_nil_test.go
 default_resolver_named_key_test.go
-defined_bool_test.go
-defined_number_test.go
-definition_extended_test.go
 do_cache_test.go
 do_validation_rules_test.go
-enum_lookup_race_test.go
 enum_type_test.go
 error_extensions_regression_test.go
 error_locations_cost_test.go
@@ -24,7 +17,6 @@ executor_extended_test.go
 executor_resolve_test.go
 executor_schema_test.go
 field_context_test.go
-fields_cache_internal_test.go
 fields_concurrency_test.go
 graphql_bench_test.go
 holds_func_internal_test.go
@@ -80,9 +72,7 @@ rules_variables_are_input_types_test.go
 rules_variables_in_allowed_position_test.go
 scalars_parse_test.go
 scalars_serialization_test.go
-scalars_test.go
 schema_description_test.go
-serialization_enum_internal_test.go
 specified_by_test.go
 strict_tags_test.go
 subscription_cancel_test.go
@@ -96,5 +86,4 @@ union_interface_test.go
 validation_ancestors_test.go
 validation_nested_test.go
 validation_test.go
-values_test.go
 variables_test.go

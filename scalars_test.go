@@ -1,806 +1,222 @@
-package graphql
+package graphql_test
 
 import (
+	"context"
+	"database/sql/driver"
+	"encoding/json"
 	"math"
+	"slices"
 	"testing"
+
+	"github.com/gql-go/graphql"
 )
 
-func TestCoerceInt(t *testing.T) {
-	tests := []struct {
-		in   interface{}
-		want interface{}
-	}{
-		{
-			in:   false,
-			want: 0,
-		},
-		{
-			in:   true,
-			want: 1,
-		},
-		{
-			in:   boolPtr(false),
-			want: 0,
-		},
-		{
-			in:   boolPtr(true),
-			want: 1,
-		},
-		{
-			in:   (*bool)(nil),
-			want: nil,
-		},
-		{
-			in:   int(math.MinInt32) - 1,
-			want: nil,
-		},
-		{
-			in:   int(math.MaxInt32) + 1,
-			want: nil,
-		},
-		{
-			in:   uint(math.MaxInt32) + 1,
-			want: nil,
-		},
-		{
-			in:   uint32(math.MaxInt32) + 1,
-			want: nil,
-		},
-		{
-			in:   int64(math.MinInt32) - 1,
-			want: nil,
-		},
-		{
-			in:   int64(math.MaxInt32) + 1,
-			want: nil,
-		},
-		{
-			in:   uint64(math.MaxInt32) + 1,
-			want: nil,
-		},
-		{
-			// need to subtract more than one because of float32 precision
-			in:   float32(math.MinInt32) - 1000,
-			want: nil,
-		},
-		{
-			// need to add more than one because of float32 precision
-			in:   float32(math.MaxInt32) + 1000,
-			want: nil,
-		},
-		{
-			in:   float64(math.MinInt32) - 1,
-			want: nil,
-		},
-		{
-			in:   float64(math.MaxInt32) + 1,
-			want: nil,
-		},
-		{
-			in:   int(math.MinInt32),
-			want: int(math.MinInt32),
-		},
-		{
-			in:   int(math.MaxInt32),
-			want: int(math.MaxInt32),
-		},
-		{
-			in:   intPtr(12),
-			want: 12,
-		},
-		{
-			in:   (*int)(nil),
-			want: nil,
-		},
-		{
-			in:   int8(13),
-			want: int(13),
-		},
-		{
-			in:   int8Ptr(14),
-			want: int(14),
-		},
-		{
-			in:   (*int8)(nil),
-			want: nil,
-		},
-		{
-			in:   int16(15),
-			want: int(15),
-		},
-		{
-			in:   int16Ptr(16),
-			want: int(16),
-		},
-		{
-			in:   (*int16)(nil),
-			want: nil,
-		},
-		{
-			in:   int32(17),
-			want: int(17),
-		},
-		{
-			in:   int32Ptr(18),
-			want: int(18),
-		},
-		{
-			in:   (*int32)(nil),
-			want: nil,
-		},
-		{
-			in:   int64(19),
-			want: int(19),
-		},
-		{
-			in:   int64Ptr(20),
-			want: int(20),
-		},
-		{
-			in:   (*int64)(nil),
-			want: nil,
-		},
-		{
-			in:   uint8(21),
-			want: int(21),
-		},
-		{
-			in:   uint8Ptr(22),
-			want: int(22),
-		},
-		{
-			in:   (*uint8)(nil),
-			want: nil,
-		},
-		{
-			in:   uint16(23),
-			want: int(23),
-		},
-		{
-			in:   uint16Ptr(24),
-			want: int(24),
-		},
-		{
-			in:   (*uint16)(nil),
-			want: nil,
-		},
-		{
-			in:   uint32(25),
-			want: int(25),
-		},
-		{
-			in:   uint32Ptr(26),
-			want: int(26),
-		},
-		{
-			in:   (*uint32)(nil),
-			want: nil,
-		},
-		{
-			in:   uint64(27),
-			want: int(27),
-		},
-		{
-			in:   uint64Ptr(28),
-			want: int(28),
-		},
-		{
-			in:   (*uint64)(nil),
-			want: nil,
-		},
-		{
-			in:   uintPtr(29),
-			want: int(29),
-		},
-		{
-			in:   (*uint)(nil),
-			want: nil,
-		},
-		{
-			in:   float32(30.1),
-			want: int(30),
-		},
-		{
-			in:   float32Ptr(31.2),
-			want: int(31),
-		},
-		{
-			in:   (*float32)(nil),
-			want: nil,
-		},
-		{
-			in:   float64(32),
-			want: int(32),
-		},
-		{
-			in:   float64Ptr(33.1),
-			want: int(33),
-		},
-		{
-			in:   (*float64)(nil),
-			want: nil,
-		},
-		{
-			in:   "34",
-			want: int(34),
-		},
-		{
-			in:   stringPtr("35"),
-			want: int(35),
-		},
-		{
-			in:   (*string)(nil),
-			want: nil,
-		},
-		{
-			in:   "I'm not a number",
-			want: nil,
-		},
-		{
-			in:   make(map[string]interface{}),
-			want: nil,
-		},
-	}
+type dbFlag bool
 
-	for i, tt := range tests {
-		if got, want := coerceInt(tt.in), tt.want; got != want {
-			t.Errorf("%d: in=%v, got=%v, want=%v", i, tt.in, got, want)
+// Boolean serializes a value of a defined bool type as its underlying value,
+// also through a pointer, in a list and in a struct bound with BindFields,
+// and report mode sees no difference from strict serialization.
+func TestDefinedBools(t *testing.T) {
+	on, off := dbFlag(true), dbFlag(false)
+	type bound struct {
+		Enabled dbFlag   `json:"enabled"`
+		Flags   []dbFlag `json:"flags"`
+	}
+	fields := graphql.Fields{
+		"on":     {Type: graphql.Boolean, Resolve: func(graphql.ResolveParams) (interface{}, error) { return on, nil }},
+		"off":    {Type: graphql.Boolean, Resolve: func(graphql.ResolveParams) (interface{}, error) { return off, nil }},
+		"onPtr":  {Type: graphql.Boolean, Resolve: func(graphql.ResolveParams) (interface{}, error) { return &on, nil }},
+		"nilPtr": {Type: graphql.Boolean, Resolve: func(graphql.ResolveParams) (interface{}, error) { return (*dbFlag)(nil), nil }},
+		"flags":  {Type: graphql.NewList(graphql.Boolean), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []dbFlag{true, false}, nil }},
+		"bound": {Type: graphql.NewObject(graphql.ObjectConfig{Name: "Bound", Fields: graphql.BindFields(bound{})}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return bound{Enabled: true, Flags: []dbFlag{true}}, nil
+			}},
+	}
+	want := `{"data":{"bound":{"enabled":true,"flags":[true]},"flags":[true,false],"nilPtr":null,"off":false,"on":true,"onPtr":true}}`
+	for _, mode := range []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport, graphql.SerializationStrict} {
+		var reports []graphql.SerializationError
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+			Serialization: graphql.SerializationConfig{Mode: mode, OnInvalidValue: func(_ context.Context, e graphql.SerializationError) {
+				reports = append(reports, e)
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ on off onPtr nilPtr flags bound { enabled flags } }`})
+		if out, _ := json.Marshal(result); string(out) != want {
+			t.Errorf("mode %d:\ngot  %s\nwant %s", mode, out, want)
+		}
+		if len(reports) != 0 {
+			t.Errorf("mode %d: reports %v, want none", mode, reports)
 		}
 	}
 }
 
-func TestCoerceFloat(t *testing.T) {
-	tests := []struct {
-		in   interface{}
-		want interface{}
+// Direct calls, as for variables given in Go, take defined bools too.
+func TestDefinedBools_ParseValue(t *testing.T) {
+	on := dbFlag(true)
+	for _, tc := range []struct {
+		value interface{}
+		want  interface{}
 	}{
-		{
-			in:   false,
-			want: 0.0,
-		},
-		{
-			in:   true,
-			want: 1.0,
-		},
-		{
-			in:   boolPtr(false),
-			want: 0.0,
-		},
-		{
-			in:   boolPtr(true),
-			want: 1.0,
-		},
-		{
-			in:   (*bool)(nil),
-			want: nil,
-		},
-		{
-			in:   int(math.MinInt32),
-			want: float64(math.MinInt32),
-		},
-		{
-			in:   int(math.MaxInt32),
-			want: float64(math.MaxInt32),
-		},
-		{
-			in:   intPtr(12),
-			want: float64(12),
-		},
-		{
-			in:   (*int)(nil),
-			want: nil,
-		},
-		{
-			in:   int8(13),
-			want: float64(13),
-		},
-		{
-			in:   int8Ptr(14),
-			want: float64(14),
-		},
-		{
-			in:   (*int8)(nil),
-			want: nil,
-		},
-		{
-			in:   int16(15),
-			want: float64(15),
-		},
-		{
-			in:   int16Ptr(16),
-			want: float64(16),
-		},
-		{
-			in:   (*int16)(nil),
-			want: nil,
-		},
-		{
-			in:   int32(17),
-			want: float64(17),
-		},
-		{
-			in:   int32Ptr(18),
-			want: float64(18),
-		},
-		{
-			in:   (*int32)(nil),
-			want: nil,
-		},
-		{
-			in:   int64(19),
-			want: float64(19),
-		},
-		{
-			in:   int64Ptr(20),
-			want: float64(20),
-		},
-		{
-			in:   (*int64)(nil),
-			want: nil,
-		},
-		{
-			in:   uint8(21),
-			want: float64(21),
-		},
-		{
-			in:   uint8Ptr(22),
-			want: float64(22),
-		},
-		{
-			in:   (*uint8)(nil),
-			want: nil,
-		},
-		{
-			in:   uint16(23),
-			want: float64(23),
-		},
-		{
-			in:   uint16Ptr(24),
-			want: float64(24),
-		},
-		{
-			in:   (*uint16)(nil),
-			want: nil,
-		},
-		{
-			in:   uint32(25),
-			want: float64(25),
-		},
-		{
-			in:   uint32Ptr(26),
-			want: float64(26),
-		},
-		{
-			in:   (*uint32)(nil),
-			want: nil,
-		},
-		{
-			in:   uint64(27),
-			want: float64(27),
-		},
-		{
-			in:   uint64Ptr(28),
-			want: float64(28),
-		},
-		{
-			in:   (*uint64)(nil),
-			want: nil,
-		},
-		{
-			in:   uintPtr(29),
-			want: float64(29),
-		},
-		{
-			in:   (*uint)(nil),
-			want: nil,
-		},
-		{
-			in:   float32(30),
-			want: float32(30),
-		},
-		{
-			in:   float32Ptr(31),
-			want: float32(31),
-		},
-		{
-			in:   (*float32)(nil),
-			want: nil,
-		},
-		{
-			in:   float64(32),
-			want: float64(32),
-		},
-		{
-			in:   float64Ptr(33.2),
-			want: float64(33.2),
-		},
-		{
-			in:   (*float64)(nil),
-			want: nil,
-		},
-		{
-			in:   "34",
-			want: float64(34),
-		},
-		{
-			in:   stringPtr("35.2"),
-			want: float64(35.2),
-		},
-		{
-			in:   (*string)(nil),
-			want: nil,
-		},
-		{
-			in:   "I'm not a number",
-			want: nil,
-		},
-		{
-			in:   make(map[string]interface{}),
-			want: nil,
-		},
-	}
-
-	for i, tt := range tests {
-		if got, want := coerceFloat(tt.in), tt.want; got != want {
-			t.Errorf("%d: in=%v, got=%v, want=%v", i, tt.in, got, want)
+		{dbFlag(true), true},
+		{dbFlag(false), false},
+		{&on, true},
+		{(*dbFlag)(nil), nil},
+	} {
+		if got := graphql.Boolean.ParseValue(tc.value); got != tc.want {
+			t.Errorf("ParseValue(%#v) = %v, want %v", tc.value, got, tc.want)
+		}
+		if got := graphql.Boolean.Serialize(tc.value); got != tc.want {
+			t.Errorf("Serialize(%#v) = %v, want %v", tc.value, got, tc.want)
 		}
 	}
 }
 
-func TestCoerceBool(t *testing.T) {
-	tests := []struct {
-		in   interface{}
-		want interface{}
-	}{
-		{
-			in:   false,
-			want: false,
-		},
-		{
-			in:   true,
-			want: true,
-		},
-		{
-			in:   boolPtr(false),
-			want: false,
-		},
-		{
-			in:   boolPtr(true),
-			want: true,
-		},
-		{
-			in:   (*bool)(nil),
-			want: nil,
-		},
-		{
-			in:   int(math.MinInt32),
-			want: true,
-		},
-		{
-			in:   int(math.MaxInt32),
-			want: true,
-		},
-		{
-			in:   int(0),
-			want: false,
-		},
-		{
-			in:   intPtr(12),
-			want: true,
-		},
-		{
-			in:   intPtr(0),
-			want: false,
-		},
-		{
-			in:   (*int)(nil),
-			want: nil,
-		},
-		{
-			in:   int8(13),
-			want: true,
-		},
-		{
-			in:   int8(0),
-			want: false,
-		},
-		{
-			in:   int8Ptr(14),
-			want: true,
-		},
-		{
-			in:   int8Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*int8)(nil),
-			want: nil,
-		},
-		{
-			in:   int16(15),
-			want: true,
-		},
-		{
-			in:   int16(0),
-			want: false,
-		},
-		{
-			in:   int16Ptr(16),
-			want: true,
-		},
-		{
-			in:   int16Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*int16)(nil),
-			want: nil,
-		},
-		{
-			in:   int32(17),
-			want: true,
-		},
-		{
-			in:   int32(0),
-			want: false,
-		},
-		{
-			in:   int32Ptr(18),
-			want: true,
-		},
-		{
-			in:   int32Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*int32)(nil),
-			want: nil,
-		},
-		{
-			in:   int64(19),
-			want: true,
-		},
-		{
-			in:   int64(0),
-			want: false,
-		},
-		{
-			in:   int64Ptr(20),
-			want: true,
-		},
-		{
-			in:   int64Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*int64)(nil),
-			want: nil,
-		},
-		{
-			in:   uint8(21),
-			want: true,
-		},
-		{
-			in:   uint8(0),
-			want: false,
-		},
-		{
-			in:   uint8Ptr(22),
-			want: true,
-		},
-		{
-			in:   uint8Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*uint8)(nil),
-			want: nil,
-		},
-		{
-			in:   uint16(23),
-			want: true,
-		},
-		{
-			in:   uint16(0),
-			want: false,
-		},
-		{
-			in:   uint16Ptr(24),
-			want: true,
-		},
-		{
-			in:   uint16Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*uint16)(nil),
-			want: nil,
-		},
-		{
-			in:   uint32(25),
-			want: true,
-		},
-		{
-			in:   uint32(0),
-			want: false,
-		},
-		{
-			in:   uint32Ptr(26),
-			want: true,
-		},
-		{
-			in:   uint32Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*uint32)(nil),
-			want: nil,
-		},
-		{
-			in:   uint64(27),
-			want: true,
-		},
-		{
-			in:   uint64(0),
-			want: false,
-		},
-		{
-			in:   uint64Ptr(28),
-			want: true,
-		},
-		{
-			in:   uint64Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*uint64)(nil),
-			want: nil,
-		},
-		{
-			in:   uintPtr(29),
-			want: true,
-		},
-		{
-			in:   uintPtr(0),
-			want: false,
-		},
-		{
-			in:   float32(30),
-			want: true,
-		},
-		{
-			in:   float32(0),
-			want: false,
-		},
-		{
-			in:   float32Ptr(31),
-			want: true,
-		},
-		{
-			in:   float32Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*float32)(nil),
-			want: nil,
-		},
-		{
-			in:   float64(32),
-			want: true,
-		},
-		{
-			in:   float64(0),
-			want: false,
-		},
-		{
-			in:   float64Ptr(33.2),
-			want: true,
-		},
-		{
-			in:   float64Ptr(0),
-			want: false,
-		},
-		{
-			in:   (*float64)(nil),
-			want: nil,
-		},
-		{
-			in:   "34",
-			want: true,
-		},
-		{
-			in:   "false",
-			want: false,
-		},
-		{
-			in:   stringPtr("true"),
-			want: true,
-		},
-		{
-			in:   stringPtr("false"),
-			want: false,
-		},
-		{
-			in:   (*string)(nil),
-			want: nil,
-		},
-		{
-			in:   "I'm some random string",
-			want: true,
-		},
-		{
-			in:   "",
-			want: false,
-		},
-		{
-			in:   int8(0),
-			want: false,
-		},
-		{
-			in:   make(map[string]interface{}),
-			want: false,
-		},
-	}
+type dbOptionalFlag bool
 
-	for i, tt := range tests {
-		if got, want := coerceBool(tt.in), tt.want; got != want {
-			t.Errorf("%d: in=%v, got=%v, want=%v", i, tt.in, got, want)
+func (f dbOptionalFlag) Value() (driver.Value, error) {
+	if !f {
+		return nil, nil
+	}
+	return true, nil
+}
+
+// A defined bool with a Value method is not converted by its kind: it keeps
+// the result it had.
+func TestDefinedBools_Valuer(t *testing.T) {
+	yes := dbOptionalFlag(true)
+	for _, value := range []interface{}{yes, &yes} {
+		if got := graphql.Boolean.Serialize(value); got != false {
+			t.Errorf("Serialize(%v) = %v, want false", value, got)
 		}
 	}
 }
 
-func boolPtr(b bool) *bool {
-	return &b
+type dnCode int
+
+type dnCount uint32
+
+type dnRatio float32
+
+type dnBig int64
+
+type dnSingle float32
+
+type dnDouble float64
+
+// Int and Float serialize a value of a defined numeric type as its
+// underlying value, with the range checks of that value, also in lists,
+// through a pointer and in a struct bound with BindFields.
+func TestDefinedNumbers(t *testing.T) {
+	code, ratio := dnCode(7), dnRatio(0.5)
+	type bound struct {
+		Codes  []dnCode  `json:"codes"`
+		Counts []dnCount `json:"counts"`
+	}
+	fields := graphql.Fields{
+		"code":      {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return code, nil }},
+		"codePtr":   {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return &code, nil }},
+		"codeNil":   {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return (*dnCode)(nil), nil }},
+		"count":     {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnCount(9), nil }},
+		"tooBig":    {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnBig(1 << 40), nil }},
+		"single":    {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnSingle(2147483520), nil }},
+		"singleBig": {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnSingle(2147483648), nil }},
+		"inf":       {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.Inf(1)), nil }},
+		"nan":       {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.NaN()), nil }},
+		"nanInt":    {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) { return dnDouble(math.NaN()), nil }},
+		"codes":     {Type: graphql.NewList(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []dnCode{1, 2}, nil }},
+		"ratio":     {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return ratio, nil }},
+		"ratioPtr":  {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return &ratio, nil }},
+		"codeFloat": {Type: graphql.Float, Resolve: func(graphql.ResolveParams) (interface{}, error) { return code, nil }},
+		"bound": {Type: graphql.NewObject(graphql.ObjectConfig{Name: "Bound", Fields: graphql.BindFields(bound{})}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return bound{Codes: []dnCode{3}, Counts: []dnCount{4}}, nil
+			}},
+	}
+	want := `{"data":{"bound":{"codes":[3],"counts":[4]},"code":7,"codeFloat":7,"codeNil":null,"codePtr":7,"codes":[1,2],"count":9,"inf":null,"nan":null,"nanInt":null,"ratio":0.5,"ratioPtr":0.5,"single":2147483520,"singleBig":null,"tooBig":null}}`
+	for _, mode := range []graphql.SerializationMode{graphql.SerializationLenient, graphql.SerializationReport} {
+		var reports []graphql.SerializationError
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+			Serialization: graphql.SerializationConfig{Mode: mode, OnInvalidValue: func(_ context.Context, e graphql.SerializationError) {
+				reports = append(reports, e)
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ code codePtr codeNil count tooBig single singleBig inf nan nanInt codes ratio ratioPtr codeFloat bound { codes counts } }`})
+		if out, _ := json.Marshal(result); string(out) != want {
+			t.Errorf("mode %d:\ngot  %s\nwant %s", mode, out, want)
+		}
+		// Report mode sees no difference from strict serialization but the
+		// values without a valid serialization, which both make null.
+		var paths []string
+		for _, r := range reports {
+			paths = append(paths, r.Path[0].(string))
+		}
+		slices.Sort(paths)
+		if mode == graphql.SerializationReport && !slices.Equal(paths, []string{"inf", "nan", "nanInt", "singleBig", "tooBig"}) {
+			t.Errorf("reports %v", paths)
+		}
+	}
 }
 
-func intPtr(n int) *int {
-	return &n
+// Direct calls, as for variables given in Go, take defined numbers too, and
+// reject a NaN or an infinity.
+func TestDefinedNumbers_ParseValue(t *testing.T) {
+	nan := dnDouble(math.NaN())
+	for _, tt := range []struct {
+		scalar *graphql.Scalar
+		value  interface{}
+		want   interface{}
+	}{
+		{graphql.Int, dnCode(7), 7},
+		{graphql.Int, &nan, nil},
+		{graphql.Int, dnDouble(math.Inf(-1)), nil},
+		{graphql.Float, dnCount(3), 3.0},
+		{graphql.Float, nan, nil},
+	} {
+		if got := tt.scalar.ParseValue(tt.value); got != tt.want {
+			t.Errorf("%s.ParseValue(%v) = %v, want %v", tt.scalar.Name(), tt.value, got, tt.want)
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"n": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["n"], nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query($n: Int) { echo(n: $n) }`, VariableValues: map[string]interface{}{"n": dnCode(7)}})
+	if out, _ := json.Marshal(result); string(out) != `{"data":{"echo":7}}` {
+		t.Errorf("variable: %s", out)
+	}
 }
 
-func int8Ptr(n int8) *int8 {
-	return &n
+// dnOptional is a defined number whose Value says that zero is no value.
+type dnOptional int64
+
+func (o dnOptional) Value() (driver.Value, error) {
+	if o == 0 {
+		return nil, nil
+	}
+	return int64(o), nil
 }
 
-func int16Ptr(n int16) *int16 {
-	return &n
-}
-
-func int32Ptr(n int32) *int32 {
-	return &n
-}
-
-func int64Ptr(n int64) *int64 {
-	return &n
-}
-
-func uintPtr(n uint) *uint {
-	return &n
-}
-
-func uint8Ptr(n uint8) *uint8 {
-	return &n
-}
-
-func uint16Ptr(n uint16) *uint16 {
-	return &n
-}
-
-func uint32Ptr(n uint32) *uint32 {
-	return &n
-}
-
-func uint64Ptr(n uint64) *uint64 {
-	return &n
-}
-
-func float32Ptr(n float32) *float32 {
-	return &n
-}
-
-func float64Ptr(n float64) *float64 {
-	return &n
-}
-
-func stringPtr(s string) *string {
-	return &s
+// A defined number with a Value method is not converted by its kind: it
+// keeps the result it had, and strict serialization reads its Value.
+func TestDefinedNumbers_Valuer(t *testing.T) {
+	zero, five := dnOptional(0), dnOptional(5)
+	for _, value := range []interface{}{zero, &zero, five, &five} {
+		if got := graphql.Int.Serialize(value); got != nil {
+			t.Errorf("Serialize(%v) = %v, want nil", value, got)
+		}
+	}
 }
