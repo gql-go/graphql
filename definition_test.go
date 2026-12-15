@@ -1093,25 +1093,45 @@ func TestNewInterface_EmptyName(t *testing.T) {
 }
 
 func TestInterfaceAddFieldConfig_EmptyFieldName(t *testing.T) {
+	config := graphql.Fields{
+		"a": &graphql.Field{Type: graphql.String},
+	}
 	iface := graphql.NewInterface(graphql.InterfaceConfig{
-		Name: "TestInterface",
-		Fields: graphql.Fields{
-			"a": &graphql.Field{Type: graphql.String},
-		},
+		Name:   "TestInterface",
+		Fields: config,
 	})
 	iface.AddFieldConfig("", &graphql.Field{Type: graphql.Int})
-	iface.Fields()
+	if _, ok := config[""]; ok || len(config) != 1 {
+		t.Fatalf("expected the config to keep only field a, got: %v", config)
+	}
+	fields := iface.Fields()
+	if _, ok := fields["a"]; !ok || len(fields) != 1 {
+		t.Fatalf("expected only field a, got: %v", fields)
+	}
+	if err := iface.Error(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }
 
 func TestInterfaceAddFieldConfig_NilFieldConfig(t *testing.T) {
+	config := graphql.Fields{
+		"a": &graphql.Field{Type: graphql.String},
+	}
 	iface := graphql.NewInterface(graphql.InterfaceConfig{
-		Name: "TestInterface",
-		Fields: graphql.Fields{
-			"a": &graphql.Field{Type: graphql.String},
-		},
+		Name:   "TestInterface",
+		Fields: config,
 	})
 	iface.AddFieldConfig("b", nil)
-	iface.Fields()
+	if _, ok := config["b"]; ok || len(config) != 1 {
+		t.Fatalf("expected the config to keep only field a, got: %v", config)
+	}
+	fields := iface.Fields()
+	if _, ok := fields["a"]; !ok || len(fields) != 1 {
+		t.Fatalf("expected only field a, got: %v", fields)
+	}
+	if err := iface.Error(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 }
 
 func TestInterfaceDescription(t *testing.T) {
@@ -2014,10 +2034,11 @@ func TestScalarSerialize(t *testing.T) {
 func TestScalarParseValue(t *testing.T) {
 	parseValueFn := func(value interface{}) interface{} {
 		if strVal, ok := value.(string); ok {
-			return strVal
+			return "parsed:" + strVal
 		}
 		return nil
 	}
+	parseLiteralFn := func(valueAST ast.Value) interface{} { return nil }
 
 	tests := []struct {
 		name     string
@@ -2028,22 +2049,24 @@ func TestScalarParseValue(t *testing.T) {
 		{
 			name: "ParseValue with custom function should parse string",
 			config: graphql.ScalarConfig{
-				Name:       "StringScalar",
-				Serialize:  func(v interface{}) interface{} { return v },
-				ParseValue: parseValueFn,
+				Name:         "StringScalar",
+				Serialize:    func(v interface{}) interface{} { return v },
+				ParseValue:   parseValueFn,
+				ParseLiteral: parseLiteralFn,
 			},
 			input:    "hello",
-			expected: "hello",
+			expected: "parsed:hello",
 		},
 		{
-			name: "ParseValue with custom function returns given value",
+			name: "ParseValue with custom function rejects non-string",
 			config: graphql.ScalarConfig{
-				Name:       "StringScalar",
-				Serialize:  func(v interface{}) interface{} { return v },
-				ParseValue: parseValueFn,
+				Name:         "StringScalar",
+				Serialize:    func(v interface{}) interface{} { return v },
+				ParseValue:   parseValueFn,
+				ParseLiteral: parseLiteralFn,
 			},
 			input:    123,
-			expected: 123,
+			expected: nil,
 		},
 		{
 			name: "ParseValue with nil function should return input value as-is",
@@ -2059,6 +2082,9 @@ func TestScalarParseValue(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scalar := graphql.NewScalar(tt.config)
+			if err := scalar.Error(); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
 			result := scalar.ParseValue(tt.input)
 			if result != tt.expected {
 				t.Errorf("ParseValue(%v) = %v; want %v", tt.input, result, tt.expected)
