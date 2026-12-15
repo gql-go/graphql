@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // ScalarConfig.SpecifiedByURL is reported in __Type.specifiedByURL, which is
@@ -48,8 +49,41 @@ func TestSpecifiedDirectives_SpecifiedBy(t *testing.T) {
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ __schema { directives {
 		name locations args { name type { kind ofType { name } } }
 	} } }`})
-	got, _ := json.Marshal(result.Data.(map[string]interface{})["__schema"].(map[string]interface{})["directives"].([]interface{})[3])
+	var specifiedBy interface{}
+	for _, directive := range result.Data.(map[string]interface{})["__schema"].(map[string]interface{})["directives"].([]interface{}) {
+		if directive.(map[string]interface{})["name"] == "specifiedBy" {
+			specifiedBy = directive
+		}
+	}
+	got, _ := json.Marshal(specifiedBy)
 	if want := `{"args":[{"name":"url","type":{"kind":"NON_NULL","ofType":{"name":"String"}}}],"locations":["SCALAR"],"name":"specifiedBy"}`; string(got) != want {
 		t.Errorf("got %s", got)
+	}
+}
+
+// Validation knows @specifiedBy: on a scalar with a url, and nowhere else.
+func TestValidate_SpecifiedBy(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"a": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for document, want := range map[string]string{
+		`scalar UUID @specifiedBy(url: "https://example.com/uuid")`: ``,
+		`scalar UUID @specifiedBy`:                                  `Directive "@specifiedBy" argument "url" of type "String!" is required but not provided.`,
+		`{ a @specifiedBy(url: "x") }`:                              `Directive "specifiedBy" may not be used on FIELD.`,
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if result := graphql.ValidateDocument(&schema, doc, nil); len(result.Errors) > 0 {
+			got = result.Errors[0].Message
+		}
+		if got != want {
+			t.Errorf("%s:\n got %q\nwant %q", document, got, want)
+		}
 	}
 }
