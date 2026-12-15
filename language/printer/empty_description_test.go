@@ -1,6 +1,8 @@
 package printer_test
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -9,17 +11,21 @@ import (
 	"github.com/gql-go/graphql/language/visitor"
 )
 
-// collectDescriptions returns the descriptions of doc's definitions, fields,
-// arguments, enum values and input fields, in document order.
-func collectDescriptions(doc *ast.Document) []*ast.StringValue {
-	var found []*ast.StringValue
+// collectDescriptions returns, in document order, the kind and name of each
+// node of doc that has a description, with the description's value.
+func collectDescriptions(doc *ast.Document) []string {
+	var found []string
 	visitor.Visit(doc, &visitor.VisitorOptions{
 		Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-			if node, ok := p.Node.(ast.DescribableNode); ok {
-				if description := node.GetDescription(); description != nil {
-					found = append(found, description)
-				}
+			node, ok := p.Node.(ast.DescribableNode)
+			if !ok || node.GetDescription() == nil {
+				return visitor.ActionNoChange, nil
 			}
+			name := ""
+			if field := reflect.ValueOf(node).Elem().FieldByName("Name"); field.IsValid() && !field.IsNil() {
+				name = field.Interface().(*ast.Name).Value
+			}
+			found = append(found, fmt.Sprintf("%v %v %q", p.Node.(ast.Node).GetKind(), name, node.GetDescription().Value))
 			return visitor.ActionNoChange, nil
 		},
 	}, nil)
@@ -40,22 +46,17 @@ func TestSchemaPrinter_EmptyDescriptions(t *testing.T) {
 		`"" directive @d("" a: Int) on FIELD`,
 	}, "\n")
 	doc := parse(t, sdl)
-	want := len(collectDescriptions(doc))
-	if want != 14 {
-		t.Fatalf("parsed %d descriptions", want)
+	want := collectDescriptions(doc)
+	if len(want) != 14 {
+		t.Fatalf("parsed %d descriptions: %v", len(want), want)
 	}
 	printed, ok := printer.Print(doc).(string)
 	if !ok {
 		t.Fatal("expected printed SDL")
 	}
-	again := collectDescriptions(parse(t, printed))
-	if len(again) != want {
-		t.Fatalf("%d descriptions after printing:\n%s", len(again), printed)
-	}
-	for i, description := range again {
-		if description.Value != "" {
-			t.Errorf("description %d: %q", i, description.Value)
-		}
+	// Each node keeps its own description.
+	if got := collectDescriptions(parse(t, printed)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after printing:\n got %v\nwant %v\n%s", got, want, printed)
 	}
 	// An argument with an empty description puts the arguments on separate
 	// lines, as one with any other description does.
