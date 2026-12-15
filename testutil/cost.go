@@ -1,0 +1,86 @@
+package testutil
+
+import (
+	"fmt"
+	"runtime"
+	"testing"
+	"time"
+)
+
+// costGrowth is the most the cost of a size may grow, from n to 4n: linear
+// work grows about fourfold and quadratic work sixteenfold.
+const costGrowth = 8
+
+// The floors under which a growth is not reported: so little work measures
+// mostly noise, and a quadratic stage passes them at the sizes tests use.
+const (
+	costFloorBytes  = 256 << 10
+	costFloorAllocs = 2000
+	costFloorTime   = 50 * time.Millisecond
+)
+
+// costRuns is how many times the work is timed; the fastest run counts,
+// which leaves out the pauses of a busy machine.
+const costRuns = 5
+
+// ExpectLinearCost fails t when the cost of some work grows faster than its
+// input. prepare builds the input of size n outside the measurement and
+// returns the work to measure, which must be repeatable; it is called for n
+// and 4n. The bytes and the number of allocations, which are exact, and the
+// fastest of several runs, which also catches work that does not allocate,
+// must each grow less than eightfold, unless they stay under a floor. Under
+// the race detector, which makes code several times slower and allocates for
+// its own bookkeeping, n is divided by four and only the time is checked.
+// The tests of a package must not run in parallel with a measurement, since
+// the allocation counters are those of the process.
+func ExpectLinearCost(t testing.TB, n int, prepare func(n int) func()) {
+	t.Helper()
+	if raceEnabled {
+		n = max(n/4, 1)
+	}
+	small, large := measureCost(prepare(n)), measureCost(prepare(4*n))
+	t.Logf("size %d: %v; size %d: %v", n, small, 4*n, large)
+	check := func(what string, small, large, floor float64) {
+		if large > costGrowth*small && large > floor {
+			t.Errorf("%s grew %.1f times from size %d to %d (%v to %v), more than linear",
+				what, large/max(small, 1), n, 4*n, small, large)
+		}
+	}
+	if !raceEnabled {
+		check("bytes allocated", float64(small.bytes), float64(large.bytes), costFloorBytes)
+		check("allocations", float64(small.allocs), float64(large.allocs), costFloorAllocs)
+	}
+	check("time", float64(small.time), float64(large.time), float64(costFloorTime))
+}
+
+type cost struct {
+	bytes, allocs uint64
+	time          time.Duration
+}
+
+func (c cost) String() string {
+	return fmt.Sprintf("%d bytes, %d allocations, %v", c.bytes, c.allocs, c.time)
+}
+
+func measureCost(work func()) cost {
+	// The first run fills the caches that later runs reuse, such as the
+	// fields of a schema built on first use.
+	work()
+	var c cost
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	work()
+	runtime.ReadMemStats(&after)
+	c.bytes = after.TotalAlloc - before.TotalAlloc
+	c.allocs = after.Mallocs - before.Mallocs
+	for i := 0; i < costRuns; i++ {
+		runtime.GC()
+		start := time.Now()
+		work()
+		if d := time.Since(start); i == 0 || d < c.time {
+			c.time = d
+		}
+	}
+	return c
+}
