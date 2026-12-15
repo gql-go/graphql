@@ -32,12 +32,9 @@ repeatable_directives_test.go
 resolve_info_extension_test.go
 schema_description_test.go
 specified_by_test.go
-strict_tags_test.go
 suggested_list_internal_test.go
-tag_default_test.go
 tag_equivalence_test.go
 thunk_skip_test.go
-typed_methods_test.go
 union_interface_test.go
 validation_ancestors_test.go
 validation_nested_test.go
