@@ -231,6 +231,11 @@ type ScalarConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// SpecifiedByURL is the URL of a specification of the scalar's data
+	// format, behaviour and serialization, which introspection reports in
+	// __Type.specifiedByURL; empty means none.
+	SpecifiedByURL string `json:"specifiedByURL"`
 }
 
 // NewScalar creates a new GraphQLScalar
@@ -304,6 +309,12 @@ func (st *Scalar) Description() string {
 // Metadata returns the metadata given in the Scalar's config.
 func (st *Scalar) Metadata() Metadata {
 	return st.scalarConfig.Metadata
+}
+
+// SpecifiedByURL returns ScalarConfig.SpecifiedByURL, or "" when the scalar
+// has none.
+func (st *Scalar) SpecifiedByURL() string {
+	return st.scalarConfig.SpecifiedByURL
 }
 func (st *Scalar) String() string {
 	return st.PrivateName

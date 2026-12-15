@@ -37,6 +37,7 @@ var SpecifiedDirectives = []*Directive{
 	IncludeDirective,
 	SkipDirective,
 	DeprecatedDirective,
+	SpecifiedByDirective,
 }
 
 // Directive structs are used by the GraphQL runtime as a way of modifying execution
@@ -141,6 +142,23 @@ var SkipDirective = NewDirective(DirectiveConfig{
 		DirectiveLocationField,
 		DirectiveLocationFragmentSpread,
 		DirectiveLocationInlineFragment,
+	},
+})
+
+// SpecifiedByDirective is @specifiedBy, which gives the URL of the
+// specification of a custom scalar in SDL. A scalar built in Go code sets
+// ScalarConfig.SpecifiedByURL instead.
+var SpecifiedByDirective = NewDirective(DirectiveConfig{
+	Name:        "specifiedBy",
+	Description: "Exposes a URL that specifies the behavior of this scalar.",
+	Args: FieldConfigArgument{
+		"url": &ArgumentConfig{
+			Type:        NewNonNull(String),
+			Description: "The URL that specifies the behavior of this scalar.",
+		},
+	},
+	Locations: []string{
+		DirectiveLocationScalar,
 	},
 })
 

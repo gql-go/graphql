@@ -642,6 +642,15 @@ func init() {
 	TypeType.AddFieldConfig("ofType", &Field{
 		Type: TypeType,
 	})
+	TypeType.AddFieldConfig("specifiedByURL", &Field{
+		Type: String,
+		Resolve: func(p ResolveParams) (interface{}, error) {
+			if scalar, ok := p.Source.(*Scalar); ok && scalar.SpecifiedByURL() != "" {
+				return scalar.SpecifiedByURL(), nil
+			}
+			return nil, nil
+		},
+	})
 
 	SchemaType.ensureCache()
 	DirectiveType.ensureCache()
