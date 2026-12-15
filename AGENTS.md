@@ -196,9 +196,10 @@ Each test has one place, so that the tests of a file are found by its name.
   there.
 - `tests/data` holds cases stored as JSON files and the runner that executes
   them. Multi-line queries are arrays of lines, joined with newlines.
-- Both directories use only the exported API and hold only `_test.go` files,
-  so that they are not importable packages. Each one is created with its
-  first test, with a `doc_test.go` whose comment states what belongs in it.
+- Both directories use only the exported API and hold no Go file other than
+  `_test.go` files, so that they are not importable packages; data such as
+  the JSON cases goes under `testdata`. Each one is created with its first
+  test, with a `doc_test.go` whose comment states what belongs in it.
   Coverage of the root package from these tests counts only with
   `-coverpkg`, as CI measures it.
 - `Example` functions live in `example_test.go`, except a whole-file
