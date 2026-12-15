@@ -297,7 +297,7 @@ Divergences from the specification:
 - Union definitions without members, and type definitions without a field
   list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
 - `NewSchema` checks that arguments and input fields use input types and
-  that fields use output types. ([#101](https://github.com/gql-go/graphql/issues/101))
+  that fields use output types. In the next release. ([#101](https://github.com/gql-go/graphql/issues/101))
 - Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))

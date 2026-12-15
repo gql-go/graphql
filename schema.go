@@ -230,6 +230,9 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if err := assertNoInputCycles(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap))); err != nil {
 		return schema, err
 	}
+	if err := assertTypePositions(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap)), schema.directives); err != nil {
+		return schema, err
+	}
 	schema.possibleTypes = &possibleTypeIndex{}
 	schema.possibleTypes.store(buildPossibleTypeMap(&schema))
 
@@ -397,6 +400,9 @@ func (gq *Schema) AppendType(objectType Type) error {
 	_, err := typeMapReducer(gq, gq.typeMap, objectType, &added)
 	if err == nil {
 		err = assertNoInputCycles(gq.typeMap, slices.Clone(added))
+	}
+	if err == nil {
+		err = assertTypePositions(gq.typeMap, slices.Clone(added), nil)
 	}
 	var wrapped map[*FieldDefinition]FieldResolveFn
 	if err == nil {

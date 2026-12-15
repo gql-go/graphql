@@ -53,9 +53,14 @@ references itself through non-null fields only, as `next: NodeInput!` in
 
 Use input types only where the specification allows them: scalars, enums and
 input objects (and lists and non-null of those) for arguments and input fields,
-and object types for the fields of objects. `NewSchema` does not check this yet
-([#101](https://github.com/gql-go/graphql/issues/101)), so a mistake shows up
-only when a query reaches the field.
+and output types for the fields of objects and interfaces. `NewSchema` and
+`AppendType` reject a type in the wrong position (`v0.18.0`), as
+`graphql-js` does:
+
+```text
+The type of Query.book(filter:) must be Input Type but got: Book.
+The type of Query.search must be Output Type but got: BookInput.
+```
 
 ## Reading the value
 
