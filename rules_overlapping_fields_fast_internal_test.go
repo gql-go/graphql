@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/location"
@@ -455,9 +454,9 @@ func TestOverlapConflictAfterTheFastCheckGaveUp(t *testing.T) {
 
 // TestSameArgumentsCostIsLinear compares two lists of many arguments, as the
 // rule on overlapping fields does for fields of the same name, and requires
-// four times the arguments to cost less than eight times as much, where
-// looking each argument up by a search of the other list costs sixteen times
-// as much.
+// four times the arguments to examine less than eight times as many argument
+// names, where looking each argument up by a search of the other list
+// examines sixteen times as many.
 func TestSameArgumentsCostIsLinear(t *testing.T) {
 	schema := overlapTestSchema(t)
 	arguments := func(n int) ([]*ast.Argument, []*ast.Argument) {
@@ -472,32 +471,22 @@ func TestSameArgumentsCostIsLinear(t *testing.T) {
 		selections := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections
 		return selections[0].(*ast.Field).Arguments, selections[1].(*ast.Field).Arguments
 	}
-	measure := func(n int) time.Duration {
+	// measure returns the argument names that comparing two lists of n
+	// arguments examines.
+	measure := func(n int) int {
 		args1, args2 := arguments(n)
 		context := NewValidationContext(schema, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
-		// The values are printed once; then each comparison reads them.
 		if !sameArguments(context, args1, args2) {
 			t.Fatal("the arguments differ")
 		}
-		best := time.Duration(0)
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			sameArguments(context, args1, args2)
-			if elapsed := time.Since(start); i == 0 || elapsed < best {
-				best = elapsed
-			}
-		}
-		return best
+		return context.argumentsCompared
 	}
-	n := 4000
-	if raceEnabled {
-		n = 1000
-	}
+	const n = 4000
 	small, large := measure(n), measure(4*n)
-	if large > 8*small && large > 20*time.Millisecond {
-		t.Fatalf("%d arguments took %v, %d took %v", n, small, 4*n, large)
+	if large > 8*small {
+		t.Fatalf("%d arguments examined %d names, %d examined %d", n, small, 4*n, large)
 	}
-	t.Logf("%d arguments took %v, %d took %v", n, small, 4*n, large)
+	t.Logf("%d arguments examined %d names, %d examined %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 }
 
 // TestOverlapCountsAbstractFieldsForEachType merges fields of an unknown
