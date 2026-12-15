@@ -1661,3 +1661,11 @@ func TestParseOperationDefinitionParseNameAdvanceAfterNameError(t *testing.T) {
 		t.Fatal("expected error from parseName advance after operation type")
 	}
 }
+
+func TestParseSchemaDefinitionDescriptionAdvanceError(t *testing.T) {
+	parser := makeTestParser(t, `"desc" "schema`)
+	_, err := parseSchemaDefinition(parser)
+	if err == nil {
+		t.Fatal("expected error from parseDescription advance")
+	}
+}
