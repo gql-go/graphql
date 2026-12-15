@@ -39,6 +39,7 @@ func ExpectLinearCost(t testing.TB, n int, prepare func(n int) func()) {
 		t.Skip("cost is not measured under the race detector")
 	}
 	measure := func() []string {
+		t.Helper()
 		small, large := measureCost(prepare(n)), measureCost(prepare(4*n))
 		t.Logf("size %d: %v; size %d: %v", n, small, 4*n, large)
 		var growths []string

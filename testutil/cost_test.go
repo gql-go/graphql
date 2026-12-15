@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql/testutil"
 )
@@ -58,7 +59,7 @@ func TestExpectLinearCost_ReportsQuadraticAllocations(t *testing.T) {
 
 func TestExpectLinearCost_ReportsQuadraticTimeWithoutAllocations(t *testing.T) {
 	r := &costRecorder{TB: t}
-	testutil.ExpectLinearCost(r, 7000, func(n int) func() {
+	testutil.ExpectLinearCost(r, 6000, func(n int) func() {
 		return func() {
 			sum := 0
 			for i := 0; i < n; i++ {
@@ -71,5 +72,28 @@ func TestExpectLinearCost_ReportsQuadraticTimeWithoutAllocations(t *testing.T) {
 	})
 	if len(r.errors) != 1 || !strings.Contains(r.errors[0], "time") {
 		t.Fatalf("quadratic time was not reported alone: %v", r.errors)
+	}
+}
+
+// TestExpectLinearCost_IgnoresAGrowthThatDoesNotRepeat slows down only the
+// first measurement of the larger size, as a busy machine would.
+func TestExpectLinearCost_IgnoresAGrowthThatDoesNotRepeat(t *testing.T) {
+	r := &costRecorder{TB: t}
+	prepared := 0
+	testutil.ExpectLinearCost(r, 1000, func(n int) func() {
+		prepared++
+		slow := prepared == 2
+		return func() {
+			if slow {
+				time.Sleep(60 * time.Millisecond)
+			}
+			costSink += n
+		}
+	})
+	if prepared != 4 {
+		t.Fatalf("the growth was not measured again: prepare was called %d times", prepared)
+	}
+	if len(r.errors) > 0 {
+		t.Fatalf("a growth that did not repeat was reported: %v", r.errors)
 	}
 }
