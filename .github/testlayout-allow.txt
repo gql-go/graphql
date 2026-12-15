@@ -9,10 +9,7 @@ cancel_execution_internal_test.go
 cancel_execution_test.go
 coercion_single_value_test.go
 coercion_typed_nil_test.go
-default_resolver_bench_test.go
-default_resolver_cache_test.go
 default_resolver_named_key_test.go
-default_resolver_unexported_test.go
 defined_bool_test.go
 defined_number_test.go
 definition_extended_test.go

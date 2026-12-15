@@ -3,6 +3,8 @@ package graphql_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -372,5 +374,248 @@ func TestDefaultResolver_ResolveSkipsIntrospection(t *testing.T) {
 	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ record { name } }`})
 	if len(result.Errors) != 1 || result.Errors[0].Message != "denied" || len(reached) != 1 || reached[0] != "Record.name" {
 		t.Errorf("errors %v, hook calls %v; want the hook for Record.name", result.Errors, reached)
+	}
+}
+
+// benchJSONItem is a struct read through its json tags, the most common
+// source of DefaultResolveFn.
+type benchJSONItem struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Email     string  `json:"email"`
+	Phone     string  `json:"phone"`
+	Street    string  `json:"street"`
+	City      string  `json:"city"`
+	Country   string  `json:"country"`
+	Score     float64 `json:"score"`
+	Active    bool    `json:"active"`
+	CreatedAt string  `json:"created_at"`
+}
+
+// benchGQLItem is a struct read through its gql tags.
+type benchGQLItem struct {
+	ID        string  `gql:"name:id"`
+	Name      string  `gql:"name:name"`
+	Email     string  `gql:"name:email"`
+	Phone     string  `gql:"name:phone"`
+	Street    string  `gql:"name:street"`
+	City      string  `gql:"name:city"`
+	Country   string  `gql:"name:country"`
+	Score     float64 `gql:"name:score"`
+	Active    bool    `gql:"name:active"`
+	CreatedAt string  `gql:"name:created_at"`
+}
+
+func benchDefaultResolve(b *testing.B, source interface{}, field string) {
+	b.Helper()
+	params := graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: field}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if value, err := graphql.DefaultResolveFn(params); err != nil || value != "x" {
+			b.Fatal(value, err)
+		}
+	}
+}
+
+// The last field is the one that costs most to find.
+func BenchmarkDefaultResolveFn(b *testing.B) {
+	b.Run("json", func(b *testing.B) { benchDefaultResolve(b, &benchJSONItem{CreatedAt: "x"}, "created_at") })
+	b.Run("gql", func(b *testing.B) { benchDefaultResolve(b, &benchGQLItem{CreatedAt: "x"}, "created_at") })
+	b.Run("name", func(b *testing.B) { benchDefaultResolve(b, &benchJSONItem{CreatedAt: "x"}, "CreatedAt") })
+	b.Run("map", func(b *testing.B) {
+		benchDefaultResolve(b, map[string]interface{}{"id": "1", "name": "n", "created_at": "x"}, "created_at")
+	})
+}
+
+// A list of structs resolved by DefaultResolveFn alone.
+func BenchmarkDefaultResolveFn_List1K(b *testing.B) {
+	items := make([]*benchJSONItem, 1000)
+	for i := range items {
+		items[i] = &benchJSONItem{ID: fmt.Sprint(i), Name: "n", Email: "e", City: "c", Score: 1, Active: true, CreatedAt: "t"}
+	}
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"id":         {Type: graphql.String},
+		"name":       {Type: graphql.String},
+		"email":      {Type: graphql.String},
+		"city":       {Type: graphql.String},
+		"score":      {Type: graphql.Float},
+		"active":     {Type: graphql.Boolean},
+		"created_at": {Type: graphql.String},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"items": {
+			Type:    graphql.NewList(item),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return items, nil },
+		},
+	}})})
+	if err != nil {
+		b.Fatal(err)
+	}
+	request := `{ items { id name email city score active created_at } }`
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+	got, _ := result.Data.(map[string]interface{})["items"].([]interface{})
+	if len(got) != len(items) {
+		b.Fatalf("%d items, %v", len(got), result.Errors)
+	}
+	for i, item := range got {
+		want := fmt.Sprintf("map[active:true city:c created_at:t email:e id:%d name:n score:1]", i)
+		if fmt.Sprint(item) != want {
+			b.Fatalf("item %d: %v", i, item)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: request}); len(result.Errors) > 0 {
+			b.Fatal(result.Errors)
+		}
+	}
+}
+
+// cacheOrder has several fields that could stand for one name, so that the
+// first in declaration order must win, whatever was looked up before.
+type cacheOrder struct {
+	hidden    string //nolint:unused // An unexported field is skipped.
+	Title     string `json:"name"`
+	Name      string
+	Label     string `gql:"name:title"`
+	Untagged  string
+	Other     string `json:"other,omitempty" graphql:"alias"`
+	Skipped   string `gql:"-" json:"skipped"`
+	LastTitle string `json:"title"`
+	NoOutput  string `gql:"name:secret;nooutput"`
+}
+
+// DefaultResolveFn reads the same field for a name every time, the first
+// cached or not, and each name of a type independently.
+func TestDefaultResolveFn_CachedLookup(t *testing.T) {
+	source := &cacheOrder{
+		hidden: "hidden", Title: "by json name", Name: "by Go name", Label: "by gql name",
+		Untagged: "untagged", Other: "other", Skipped: "skipped", LastTitle: "last", NoOutput: "secret",
+	}
+	cases := []struct {
+		field string
+		want  interface{}
+	}{
+		{"name", "by json name"},
+		{"NAME", "by Go name"},
+		{"title", "by json name"},
+		{"untagged", "untagged"},
+		{"other", "other"},
+		{"alias", "other"},
+		{"skipped", "skipped"},
+		{"hidden", nil},
+		{"missing", nil},
+		// A gql name left out of the output does not match.
+		{"secret", nil},
+		// An empty name matches the first exported field without a name
+		// in a gql tag, as it always has.
+		{"", "by json name"},
+	}
+	for round := range 2 {
+		for _, c := range cases {
+			got, err := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: c.field}})
+			if err != nil || got != c.want {
+				t.Errorf("round %d, %q: got %v, %v, want %v", round, c.field, got, err, c.want)
+			}
+		}
+	}
+	// A value and a pointer of the type share the lookup.
+	if got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: *source, Info: graphql.ResolveInfo{FieldName: "name"}}); got != "by json name" {
+		t.Errorf("value: %v", got)
+	}
+}
+
+// Names beyond what the cache keeps for a type are still looked up, with
+// the same result.
+func TestDefaultResolveFn_CachedLookupLimit(t *testing.T) {
+	type small struct{ A, B string }
+	source := small{A: "a", B: "b"}
+	for i := range 200 {
+		got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: fmt.Sprint("missing", i)}})
+		if got != nil {
+			t.Fatalf("missing%d: %v", i, got)
+		}
+	}
+	for _, name := range []string{"a", "B", "b"} {
+		if got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: name}}); got != strings.ToLower(name) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// cacheWide has many fields, looked up concurrently by name.
+type cacheWide struct {
+	F0, F1, F2, F3, F4, F5, F6, F7, F8, F9 int
+}
+
+// Concurrent first lookups of different names of one type each get their
+// own field.
+func TestDefaultResolveFn_CachedLookupConcurrent(t *testing.T) {
+	source := cacheWide{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+	var wg sync.WaitGroup
+	for g := range 20 {
+		wg.Go(func() {
+			for i := range 10 {
+				name := fmt.Sprintf("f%d", (i+g)%10)
+				got, _ := graphql.DefaultResolveFn(graphql.ResolveParams{Source: source, Info: graphql.ResolveInfo{FieldName: name}})
+				if got != (i+g)%10 {
+					t.Errorf("%s: %v", name, got)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+type unexportedOnly struct {
+	isbn string
+}
+
+type unexportedThenTagged struct {
+	isbn   string
+	ISBN13 string `json:"isbn"`
+}
+
+type unexportedThenGraphQLTag struct {
+	title string
+	Name  string `graphql:"title"`
+}
+
+func TestDefaultResolveFn_SkipsUnexportedFields(t *testing.T) {
+	book := func(name string, source interface{}) *graphql.Field {
+		return &graphql.Field{
+			Type: graphql.NewObject(graphql.ObjectConfig{Name: name, Fields: graphql.Fields{
+				"isbn":  &graphql.Field{Type: graphql.String},
+				"title": &graphql.Field{Type: graphql.String},
+			}}),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return source, nil },
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"only":    book("Only", unexportedOnly{isbn: "hidden"}),
+			"tagged":  book("Tagged", &unexportedThenTagged{isbn: "hidden", ISBN13: "978-0"}),
+			"graphql": book("GraphQLTag", unexportedThenGraphQLTag{title: "hidden", Name: "Earthsea"}),
+		},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		only { isbn }
+		tagged { isbn }
+		graphql { title }
+	}`})
+	if len(result.Errors) != 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{
+		"only":    map[string]interface{}{"isbn": nil},
+		"tagged":  map[string]interface{}{"isbn": "978-0"},
+		"graphql": map[string]interface{}{"title": "Earthsea"},
+	}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("data = %v, want %v", result.Data, want)
 	}
 }
