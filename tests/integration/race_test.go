@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"io/ioutil"
