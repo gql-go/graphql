@@ -1,0 +1,272 @@
+{
+  "rule": "ProvidedNonNullArgumentsRule",
+  "cases": [
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_IgnoresUnknownArguments",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        dog {",
+        "          isHousetrained(unknownArgument: true)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_ArgOnOptionalArg",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          dog {",
+        "            isHousetrained(atOtherHomes: true)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_NoArgOnOptionalArg",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          dog {",
+        "            isHousetrained",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_MultipleArgs",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleReqs(req1: 1, req2: 2)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_MultipleArgsReverseOrder",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleReqs(req2: 2, req1: 1)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_NoArgsOnMultipleOptional",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleOpts",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_OneArgOnMultipleOptional",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleOpts(opt1: 1)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_SecondArgOnMultipleOptional",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleOpts(opt2: 1)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_MultipleReqsOnMixedList",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleOptAndReq(req1: 3, req2: 4)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_MultipleReqsAndOneOptOnMixedList",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleOptAndReq(req1: 3, req2: 4, opt1: 5)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_ValidNonNullableValue_AllReqsAndOptsOnMixedList",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleOptAndReq(req1: 3, req2: 4, opt1: 5, opt2: 6)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_InvalidNonNullableValue_MissingOneNonNullableArgument",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleReqs(req2: 2)",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"multipleReqs\" argument \"req1\" of type \"Int!\" is required but not provided.",
+          "locations": [{"line": 4, "column": 13}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_InvalidNonNullableValue_MissingMultipleNonNullableArguments",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleReqs",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"multipleReqs\" argument \"req1\" of type \"Int!\" is required but not provided.",
+          "locations": [{"line": 4, "column": 13}]
+        },
+        {
+          "message": "Field \"multipleReqs\" argument \"req2\" of type \"Int!\" is required but not provided.",
+          "locations": [{"line": 4, "column": 13}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_InvalidNonNullableValue_IncorrectValueAndMissingArgument",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          complicatedArgs {",
+        "            multipleReqs(req1: \"one\")",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"multipleReqs\" argument \"req2\" of type \"Int!\" is required but not provided.",
+          "locations": [{"line": 4, "column": 13}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_DirectiveArguments_IgnoresUnknownDirectives",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          dog @unknown",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_DirectiveArguments_WithDirectivesOfValidTypes",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          dog @include(if: true) {",
+        "            name",
+        "          }",
+        "          human @skip(if: false) {",
+        "            name",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ProvidedNonNullArguments_DirectiveArguments_WithDirectiveWithMissingTypes",
+      "schema": "",
+      "query": [
+        "",
+        "        {",
+        "          dog @include {",
+        "            name @skip",
+        "          }",
+        "        }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Directive \"@include\" argument \"if\" of type \"Boolean!\" is required but not provided.",
+          "locations": [{"line": 3, "column": 15}]
+        },
+        {
+          "message": "Directive \"@skip\" argument \"if\" of type \"Boolean!\" is required but not provided.",
+          "locations": [{"line": 4, "column": 18}]
+        }
+      ]
+    }
+  ]
+}
