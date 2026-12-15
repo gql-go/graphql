@@ -937,7 +937,12 @@ type Interface struct {
 
 	typeConfig InterfaceConfig
 	fields     fieldsCache[FieldDefinitionMap]
+	// interfaces holds the defined interfaces, published as an Object's are.
+	interfaces atomic.Pointer[[]*Interface]
 	err        error
+	// interfacesErr is an error of the interfaces, which defining the fields
+	// must not clear.
+	interfacesErr error
 }
 type InterfaceConfig struct {
 	Name        string      `json:"name"`
@@ -948,6 +953,12 @@ type InterfaceConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// Interfaces are the interfaces this interface implements, as
+	// []*Interface or an InterfacesThunk, like ObjectConfig.Interfaces. Its
+	// fields must satisfy theirs, and it must also implement the interfaces
+	// they implement.
+	Interfaces interface{} `json:"interfaces"`
 }
 
 // ResolveTypeParams Params for ResolveTypeFn()
@@ -1007,10 +1018,40 @@ func (it *Interface) Metadata() Metadata {
 }
 
 func (it *Interface) Fields() (fields FieldDefinitionMap) {
-	return it.fields.get(it.typeConfig.Fields, &it.err, nil, func(config interface{}) (FieldDefinitionMap, error, bool) {
+	return it.fields.get(it.typeConfig.Fields, &it.err, &it.interfacesErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
 		fields, err := defineFieldMap(it, configuredFields(config))
 		return fields, err, true
 	})
+}
+
+// Interfaces returns the interfaces given in InterfaceConfig.Interfaces, or
+// none. A value of another type, or a nil interface, makes Error report it.
+func (it *Interface) Interfaces() []*Interface {
+	if interfaces := it.interfaces.Load(); interfaces != nil {
+		return *interfaces
+	}
+	var configInterfaces []*Interface
+	switch iface := it.typeConfig.Interfaces.(type) {
+	case InterfacesThunk:
+		configInterfaces = iface()
+	case []*Interface:
+		configInterfaces = iface
+	case nil:
+	default:
+		it.fields.setDerivedError(&it.err, &it.interfacesErr, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
+		it.interfaces.Store(new([]*Interface))
+		return nil
+	}
+	interfaces := []*Interface{}
+	for _, iface := range configInterfaces {
+		if iface == nil {
+			it.fields.setDerivedError(&it.err, &it.interfacesErr, invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface))
+			break
+		}
+		interfaces = append(interfaces, iface)
+	}
+	it.interfaces.Store(&interfaces)
+	return interfaces
 }
 
 func (it *Interface) String() string {

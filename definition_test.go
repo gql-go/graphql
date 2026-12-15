@@ -2232,6 +2232,37 @@ func TestEnum_ZeroValueHasNoValues(t *testing.T) {
 	}
 }
 
+// Interfaces returns the interfaces of InterfaceConfig.Interfaces, given as a
+// list or a thunk, and reports a nil entry or a value of another type in
+// Error.
+func TestInterface_Interfaces(t *testing.T) {
+	base := graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	for _, config := range []interface{}{
+		[]*graphql.Interface{base},
+		graphql.InterfacesThunk(func() []*graphql.Interface { return []*graphql.Interface{base} }),
+	} {
+		iface := graphql.NewInterface(graphql.InterfaceConfig{Name: "Child", Interfaces: config, Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+		if got := iface.Interfaces(); len(got) != 1 || got[0] != base || iface.Error() != nil {
+			t.Errorf("%T: %v, %v", config, got, iface.Error())
+		}
+	}
+	if got := base.Interfaces(); got == nil || len(got) != 0 {
+		t.Errorf("none: %#v", got)
+	}
+	withNil := graphql.NewInterface(graphql.InterfaceConfig{Name: "WithNil", Interfaces: []*graphql.Interface{nil}, Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	if withNil.Interfaces(); withNil.Error() == nil || withNil.Error().Error() != `WithNil may only implement Interface types, it cannot implement: <nil>.` {
+		t.Errorf("nil entry: %v", withNil.Error())
+	}
+	// Defining the fields afterwards keeps the error.
+	if withNil.Fields(); withNil.Error() == nil {
+		t.Error("the fields cleared the error of the interfaces")
+	}
+	wrong := graphql.NewInterface(graphql.InterfaceConfig{Name: "Wrong", Interfaces: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	if got := wrong.Interfaces(); got != nil || wrong.Error() == nil || wrong.Error().Error() != `unknown Interface.Interfaces type: string` {
+		t.Errorf("wrong type: %v, %v", got, wrong.Error())
+	}
+}
+
 var enumTypeTestColorType = graphql.NewEnum(graphql.EnumConfig{
 	Name: "Color",
 	Values: graphql.EnumValueConfigMap{

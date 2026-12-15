@@ -301,6 +301,8 @@ type InterfaceDefinition struct {
 	Description *StringValue
 	Directives  []*Directive
 	Fields      []*FieldDefinition
+	// Interfaces are the interfaces it implements.
+	Interfaces []*Named
 }
 
 func NewInterfaceDefinition(def *InterfaceDefinition) *InterfaceDefinition {
@@ -314,6 +316,7 @@ func NewInterfaceDefinition(def *InterfaceDefinition) *InterfaceDefinition {
 		Description: def.Description,
 		Directives:  def.Directives,
 		Fields:      def.Fields,
+		Interfaces:  def.Interfaces,
 	}
 }
 
