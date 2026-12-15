@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Checks the test layout of the root package described in AGENTS.md: the tests
 # of X.go live in X_test.go (package graphql_test) or X_internal_test.go
-# (package graphql), and Example functions live in example_test.go. Files that
-# do not follow it yet are listed in .github/testlayout-allow.txt; the check
-# also fails on a listed file that follows the layout or no longer exists, so
-# that the list only shrinks.
+# (package graphql), and Example functions live in example_test.go or in a
+# whole-file example, example_<name>_test.go. Files that do not follow it yet
+# are listed in .github/testlayout-allow.txt; the check also fails on a listed
+# file that follows the layout or no longer exists, so that the list only
+# shrinks.
 #
 # Given a base revision, it also fails when the list gains an entry or a
 # listed file gains a test function since the merge base, so that new tests
@@ -63,6 +64,31 @@ test_names() {
 	done
 }
 
+# Sets reason to why the file is not a whole-file example, or to nothing: as
+# go/doc defines it, exactly one Example, no other test function, and a
+# declaration of its own, so that pkg.go.dev shows the whole file.
+whole_file_example() {
+	local file=$1 line name count=0 others=0 decls=0
+	test_names <"$file"
+	while IFS= read -r name; do
+		[[ -z $name ]] && continue
+		if [[ $name == Example* ]]; then
+			count=$((count + 1))
+		else
+			others=$((others + 1))
+		fi
+	done <<<"$names"
+	while IFS= read -r line || [[ -n $line ]]; do
+		case $line in
+		'func Example'*) ;;
+		'type '* | 'var '* | 'const '* | 'func '*) decls=$((decls + 1)) ;;
+		esac
+	done <"$file"
+	if ((count != 1 || others != 0 || decls == 0)); then
+		reason="not a whole-file example (one Example, no test functions, declarations of its own); move its examples to example_test.go"
+	fi
+}
+
 # Sets reason to why a root test file breaks the layout, or to nothing. Plain
 # bash, since a process per file makes the check slow on Windows.
 violation() {
@@ -77,6 +103,11 @@ violation() {
 			break
 		fi
 	done <"$file"
+	if [[ $file == example_*_test.go ]]; then
+		whole_file_example "$file"
+		[[ -n $reason || $pkg == graphql_test ]] || reason="package $pkg, want graphql_test"
+		return
+	fi
 	stem=${file%_test.go}
 	# An external test of X_internal.go is X_internal_test.go too.
 	if [[ $stem == *_internal && ! ($pkg == graphql_test && -f $stem.go) ]]; then
@@ -87,7 +118,7 @@ violation() {
 		[[ -n $reason || $pkg == graphql_test ]] || reason="package $pkg, want graphql_test"
 	fi
 	if [[ -z $reason && $examples == *$'\n'"$file"$'\n'* ]]; then
-		reason="Example functions belong in example_test.go"
+		reason="Example functions belong in example_test.go or a whole-file example"
 	fi
 }
 

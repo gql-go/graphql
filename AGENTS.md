@@ -200,9 +200,11 @@ Each test has one place, so that the tests of a file are found by its name.
   first test, with a `doc.go` that states what belongs in it. Coverage of the
   root package from these tests counts only with `-coverpkg`, as CI measures
   it.
-- Every `Example` function lives in `example_test.go`. The files
-  `race_{enabled,disabled}_test.go` and `race_{on,off}_internal_test.go`
-  stay apart for their build tags.
+- `Example` functions live in `example_test.go`, except a whole-file
+  example: a file `example_<name>_test.go` with exactly one `Example`, no
+  other test function and declarations of its own, which pkg.go.dev shows
+  whole and runnable. The files `race_{enabled,disabled}_test.go` and
+  `race_{on,off}_internal_test.go` stay apart for their build tags.
 
 `.github/scripts/testlayout.sh` checks the root package in CI. The files that
 do not follow the layout yet are listed in `.github/testlayout-allow.txt`

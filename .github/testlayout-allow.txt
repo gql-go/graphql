@@ -20,17 +20,6 @@ enum_lookup_race_test.go
 enum_type_test.go
 error_extensions_regression_test.go
 error_locations_cost_test.go
-example_error_presenter_test.go
-example_field_middleware_test.go
-example_metadata_test.go
-example_object_of_test.go
-example_operation_test.go
-example_parse_options_test.go
-example_rules_limits_test.go
-example_typed_enum_test.go
-example_typed_field_test.go
-example_typed_test.go
-example_validation_rules_test.go
 execute_plan_extensions_test.go
 executor_extended_test.go
 executor_resolve_test.go
