@@ -304,7 +304,7 @@ Divergences from the specification:
 - Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 - Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
 - `Int` literals outside the signed 32-bit range are rejected. ([#288](https://github.com/gql-go/graphql/issues/288))
-- The overlapping fields rule finds conflicts through nested fragments. ([#312](https://github.com/gql-go/graphql/issues/312))
+- The overlapping fields rule finds conflicts through nested fragments. In the next release. ([#312](https://github.com/gql-go/graphql/issues/312))
 - Validation suggestions ("Did you mean") use the distance and threshold of
   `graphql-js`. ([#326](https://github.com/gql-go/graphql/issues/326))
 - Decide which opt-in behaviours, such as the specification's coercion of
