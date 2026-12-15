@@ -30,7 +30,10 @@ line targets its `release-X.Y` branch). Start with
 Check the items of the "Code review rules" section of `AGENTS.md`, most severe
 first, each only when its trigger is in the diff. To check inherited tests,
 look for `-` lines inside existing tests in
-`git diff <base>...HEAD -- '*_test.go'`.
+`git diff <base>...HEAD -- '*_test.go'`. When the diff changes a test file,
+check it against the test layout and run `.github/scripts/testlayout.sh
+<base>`; a test placed in a file the layout does not name is a finding under
+"Tests present".
 
 ## Building and verifying
 
@@ -41,6 +44,7 @@ go test ./...
 go test -race ./...                                  # when concurrency, caching or shared state changed
 golangci-lint run --new-from-merge-base=origin/master
 .github/scripts/apidiff.sh origin/master             # when exported API changed
+.github/scripts/testlayout.sh origin/master          # when test files changed
 ```
 
 On Windows, `TestRace` fails without a C toolchain for the race detector. That
