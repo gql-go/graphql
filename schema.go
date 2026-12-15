@@ -163,6 +163,15 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 			return schema, dir.err
 		}
 	}
+	// Directive names are unique: validation and execution look a directive
+	// up by name, and two definitions would give different answers.
+	directiveNames := make(map[string]bool, len(schema.directives))
+	for _, dir := range schema.directives {
+		if err = invariantf(!directiveNames[dir.Name], `There can be only one directive named "@%v".`, dir.Name); err != nil {
+			return schema, err
+		}
+		directiveNames[dir.Name] = true
+	}
 
 	// Build type map now to detect any errors within this schema.
 	typeMap := TypeMap{}

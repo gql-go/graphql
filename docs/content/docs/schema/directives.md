@@ -66,6 +66,9 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 ```
 
 Without it, `@include` and `@skip` stop working: `Unknown directive "skip".`
+Each name appears once in the list; `NewSchema` rejects a second directive
+with the same name, such as one of your own named like a built-in one
+(`v0.18.0`).
 
 Validation then checks every use of the directive against its declaration:
 
