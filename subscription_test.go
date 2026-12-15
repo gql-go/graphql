@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -686,8 +687,9 @@ func TestSubscription_ShouldIncludeNode_IncludeFalse(t *testing.T) {
 }
 
 func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
-	// Fragment with interface type condition exercises
-	// doesFragmentConditionMatch Interface branch (line 377-379 / 398-400).
+	// A fragment on an interface inside the subscription field, matched
+	// against the runtime type when each event is executed.
+	// Each event is the root of an execution, so it carries the sub field.
 	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
 		Name: "Character",
 		Fields: graphql.Fields{
@@ -699,6 +701,10 @@ func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
 		Interfaces: []*graphql.Interface{charInterface},
 		Fields: graphql.Fields{
 			"name": &graphql.Field{Type: graphql.String},
+		},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+			_, ok := p.Value.(map[string]interface{})
+			return ok
 		},
 	})
 	s, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -713,7 +719,7 @@ func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
 					Type: charInterface,
 					Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
 						c := make(chan interface{}, 1)
-						c <- map[string]interface{}{"name": "Luke"}
+						c <- map[string]interface{}{"sub": map[string]interface{}{"name": "Luke"}}
 						close(c)
 						return c, nil
 					},
@@ -733,11 +739,16 @@ func TestSubscription_DoesFragmentConditionMatch_Interface(t *testing.T) {
 	if len(res.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", res.Errors)
 	}
+	want := map[string]interface{}{"sub": map[string]interface{}{"name": "Luke"}}
+	if !reflect.DeepEqual(res.Data, want) {
+		t.Fatalf("unexpected data: %#v", res.Data)
+	}
 }
 
 func TestSubscription_DoesFragmentConditionMatch_Union(t *testing.T) {
-	// Fragment with union type condition exercises
-	// doesFragmentConditionMatch Union branch (lines 380-382 / 401-403).
+	// A fragment on a union inside the subscription field, matched against
+	// the runtime type when each event is executed.
+	// Each event is the root of an execution, so it carries the sub field.
 	resultType := graphql.NewObject(graphql.ObjectConfig{
 		Name:   "Result",
 		Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
@@ -762,7 +773,7 @@ func TestSubscription_DoesFragmentConditionMatch_Union(t *testing.T) {
 					Type: searchUnion,
 					Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
 						c := make(chan interface{}, 1)
-						c <- map[string]interface{}{}
+						c <- map[string]interface{}{"sub": map[string]interface{}{"_": "found"}}
 						close(c)
 						return c, nil
 					},
@@ -776,11 +787,15 @@ func TestSubscription_DoesFragmentConditionMatch_Union(t *testing.T) {
 	}
 	c := graphql.Subscribe(graphql.Params{
 		Schema:        s,
-		RequestString: `subscription { sub { ... on Result { _ } } }`,
+		RequestString: `subscription { sub { ... on Search { ... on Result { _ } } } }`,
 	})
 	res := <-c
 	if len(res.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+	want := map[string]interface{}{"sub": map[string]interface{}{"_": "found"}}
+	if !reflect.DeepEqual(res.Data, want) {
+		t.Fatalf("unexpected data: %#v", res.Data)
 	}
 }
 
@@ -788,86 +803,87 @@ func TestSubscription_DoesFragmentConditionMatch_Union(t *testing.T) {
 // doesFragmentConditionMatch – root-level fragments on Interface/Union
 // ---------------------------------------------------------------------------
 
-func TestSubscription_DoesFragmentConditionMatch_InlineFragmentInterfaceAtRoot(t *testing.T) {
-	// Root-level inline fragment with Interface type condition exercises
-	// InlineFragment Interface branch (lines 398-400).
+// rootFragmentSchema returns a schema whose Subscription root implements
+// Character and is a member of Search, so that fragments on either can be
+// spread at the root. Its name field yields one event, Luke. NewSchema
+// requires the ResolveType functions, which the root never calls.
+func rootFragmentSchema(t *testing.T) graphql.Schema {
+	t.Helper()
 	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
 		Name:   "Character",
 		Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})
+	subscriptionType := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Subscription",
+		Interfaces: []*graphql.Interface{charInterface},
+		Fields: graphql.Fields{
+			"name": &graphql.Field{
+				Type: graphql.String,
+				Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+					c := make(chan interface{}, 1)
+					c <- map[string]interface{}{"name": "Luke"}
+					close(c)
+					return c, nil
+				},
+			},
+		},
+	})
+	charInterface.ResolveType = func(p graphql.ResolveTypeParams) *graphql.Object {
+		return subscriptionType
+	}
+	searchUnion := graphql.NewUnion(graphql.UnionConfig{
+		Name:  "Search",
+		Types: []*graphql.Object{subscriptionType},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+			return subscriptionType
+		},
 	})
 	s, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name:   "Query",
 			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
 		}),
+		Subscription: subscriptionType,
+		Types:        []graphql.Type{searchUnion},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = charInterface
+	return s
+}
+
+// expectRootFragmentResult subscribes with query and checks the only event.
+func expectRootFragmentResult(t *testing.T, query string) {
+	t.Helper()
 	c := graphql.Subscribe(graphql.Params{
-		Schema:        s,
-		RequestString: `subscription { ... on Character { name } }`,
+		Schema:        rootFragmentSchema(t),
+		RequestString: query,
 	})
 	res := <-c
-	// Expect error: Character not in schema, subscription not in schema
-	if len(res.Errors) == 0 {
-		t.Fatal("expected error")
+	if len(res.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
 	}
+	if !reflect.DeepEqual(res.Data, map[string]interface{}{"name": "Luke"}) {
+		t.Fatalf("unexpected data: %#v", res.Data)
+	}
+}
+
+func TestSubscription_DoesFragmentConditionMatch_InlineFragmentInterfaceAtRoot(t *testing.T) {
+	// Root-level inline fragment with Interface type condition exercises
+	// InlineFragment Interface branch (lines 398-400).
+	expectRootFragmentResult(t, `subscription { ... on Character { name } }`)
 }
 
 func TestSubscription_DoesFragmentConditionMatch_InlineFragmentUnionAtRoot(t *testing.T) {
 	// Root-level inline fragment with Union type condition exercises
 	// InlineFragment Union branch (lines 401-403).
-	searchUnion := graphql.NewUnion(graphql.UnionConfig{
-		Name:  "Search",
-		Types: []*graphql.Object{},
-	})
-	s, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{
-			Name:   "Query",
-			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
-		}),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = searchUnion
-	c := graphql.Subscribe(graphql.Params{
-		Schema:        s,
-		RequestString: `subscription { ... on Search { _ } }`,
-	})
-	res := <-c
-	if len(res.Errors) == 0 {
-		t.Fatal("expected error")
-	}
+	expectRootFragmentResult(t, `subscription { ... on Search { ... on Subscription { name } } }`)
 }
 
 func TestSubscription_DoesFragmentConditionMatch_FragmentSpreadInterfaceAtRoot(t *testing.T) {
 	// Root-level fragment spread with Interface type condition exercises
 	// FragmentDefinition Interface branch (lines 377-379).
-	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
-		Name:   "Character",
-		Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
-	})
-	s, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{
-			Name:   "Query",
-			Fields: graphql.Fields{"_": &graphql.Field{Type: graphql.String}},
-		}),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = charInterface
-	c := graphql.Subscribe(graphql.Params{
-		Schema:        s,
-		RequestString: `subscription { ...F } fragment F on Character { name }`,
-	})
-	res := <-c
-	if len(res.Errors) == 0 {
-		t.Fatal("expected error")
-	}
+	expectRootFragmentResult(t, `subscription { ...F } fragment F on Character { name }`)
 }
 
 // ---------------------------------------------------------------------------
