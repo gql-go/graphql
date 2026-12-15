@@ -12,7 +12,6 @@ do_validation_rules_test.go
 enum_type_test.go
 error_extensions_regression_test.go
 error_locations_cost_test.go
-execute_plan_extensions_test.go
 executor_extended_test.go
 executor_resolve_test.go
 executor_schema_test.go
@@ -29,7 +28,6 @@ list_item_indices_test.go
 lists_test.go
 malformed_type_test.go
 mutations_test.go
-nested_concurrent_resolver_test.go
 nonnull_arg_default_test.go
 nonnull_test.go
 operation_depth_test.go
@@ -37,16 +35,10 @@ operation_test.go
 parse_literal_panic_test.go
 parse_options_test.go
 plan_bench_test.go
-plan_blowup_test.go
-plan_cache_fingerprint_internal_test.go
-plan_cache_fingerprint_test.go
-plan_skip_merge_test.go
-plan_unknown_fragment_test.go
 quoted_or_list_internal_test.go
 race_test.go
 repeatable_directives_test.go
 resolve_info_extension_test.go
-response_path_kept_test.go
 rules_arguments_of_correct_type_test.go
 rules_default_values_of_correct_type_test.go
 rules_fields_on_correct_type_test.go
