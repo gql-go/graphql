@@ -2,7 +2,6 @@ package graphql
 
 import (
 	"fmt"
-	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -1932,15 +1931,15 @@ func isDigit(c byte) bool {
 func suggestionList(input string, options []string) []string {
 	dists := []float64{}
 	filteredOpts := []string{}
-	inputThreshold := float64(len(input) / 2)
+	// As graphql-js: an option is suggested when at most about 40% of the
+	// input has to change to reach it.
+	threshold := len(input)*2/5 + 1
+	inputLower := strings.ToLower(input)
 
 	for _, opt := range options {
-		dist := lexicalDistance(input, opt)
-		threshold := math.Max(inputThreshold, float64(len(opt)/2))
-		threshold = math.Max(threshold, 1)
-		if dist <= threshold {
+		if dist, ok := lexicalDistance(input, inputLower, opt, threshold); ok {
 			filteredOpts = append(filteredOpts, opt)
-			dists = append(dists, dist)
+			dists = append(dists, float64(dist))
 		}
 	}
 	//sort results
@@ -1949,46 +1948,56 @@ func suggestionList(input string, options []string) []string {
 	return suggested.Options
 }
 
-// lexicalDistance Computes the lexical distance between strings A and B.
-// The "distance" between two strings is given by counting the minimum number
-// of edits needed to transform string A into string B. An edit can be an
-// insertion, deletion, or substitution of a single character, or a swap of two
-// adjacent characters.
-// This distance can be useful for detecting typos in input or sorting
-func lexicalDistance(a, b string) float64 {
-	d := [][]float64{}
-	aLen := len(a)
-	bLen := len(b)
-	for i := 0; i <= aLen; i++ {
-		d = append(d, []float64{float64(i)})
+// lexicalDistance returns the number of edits that turn input into option,
+// as graphql-js measures it, and whether it is at most threshold. An edit
+// inserts, deletes or substitutes a character or swaps two adjacent ones;
+// letters are compared without case, and names that differ only in case are
+// one edit apart. inputLower is input in lower case.
+func lexicalDistance(input, inputLower, option string, threshold int) (int, bool) {
+	if input == option {
+		return 0, true
 	}
-	for k := 1; k <= bLen; k++ {
-		d[0] = append(d[0], float64(k))
+	optionLower := strings.ToLower(option)
+	if inputLower == optionLower {
+		return 1, threshold >= 1
 	}
-
-	for i := 1; i <= aLen; i++ {
-		for k := 1; k <= bLen; k++ {
-			cost := 1.0
-			if a[i-1] == b[k-1] {
-				cost = 0.0
+	a, b := optionLower, inputLower
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	if len(a)-len(b) > threshold {
+		return 0, false
+	}
+	// Three rows of the edit matrix: the current one and the two before it,
+	// which a swap of adjacent characters reads.
+	var rows [3][]int
+	for i := range rows {
+		rows[i] = make([]int, len(b)+1)
+	}
+	for j := range rows[0] {
+		rows[0][j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		up, current := rows[(i-1)%3], rows[i%3]
+		current[0] = i
+		smallest := i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
 			}
-			minCostFloat := math.Min(
-				d[i-1][k]+1.0,
-				d[i][k-1]+1.0,
-			)
-			minCostFloat = math.Min(
-				minCostFloat,
-				d[i-1][k-1]+cost,
-			)
-			d[i] = append(d[i], minCostFloat)
-
-			if i > 1 && k < 1 &&
-				a[i-1] == b[k-2] &&
-				a[i-2] == b[k-1] {
-				d[i][k] = math.Min(d[i][k], d[i-2][k-2]+cost)
+			cell := min(up[j]+1, current[j-1]+1, up[j-1]+cost)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				cell = min(cell, rows[(i-2)%3][j-2]+1)
 			}
+			smallest = min(smallest, cell)
+			current[j] = cell
+		}
+		// No cell of a later row is smaller than the smallest of this one.
+		if smallest > threshold {
+			return 0, false
 		}
 	}
-
-	return d[aLen][bLen]
+	distance := rows[len(a)%3][len(b)]
+	return distance, distance <= threshold
 }

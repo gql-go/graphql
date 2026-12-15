@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql/language/parser"
@@ -22,7 +23,7 @@ func TestSuggestionList_ReturnsEmptyArrayWhenThereAreNoOptions(t *testing.T) {
 	}
 }
 func TestSuggestionList_ReturnsOptionsSortedBasedOnSimilarity(t *testing.T) {
-	expected := []string{"abc", "ab"}
+	expected := []string{"abc", "ab", "a"}
 	result := suggestionList("abc", []string{"a", "ab", "abc"})
 	if !reflect.DeepEqual(expected, result) {
 		t.Fatalf("Expected %v, got: %v", expected, result)
@@ -116,6 +117,70 @@ func TestUnknownFieldSuggestionsAreTheSameOnEveryRun(t *testing.T) {
 		r := ValidateDocument(&schema, doc, []ValidationRuleFn{FieldsOnCorrectTypeRule})
 		if len(r.Errors) != 1 || r.Errors[0].Message != expected {
 			t.Fatalf("run %d: expected %q, got: %v", i, expected, r.Errors)
+		}
+	}
+}
+
+// TestSuggestionListAsGraphQLJS runs the cases of graphql-js's
+// suggestionList tests.
+func TestSuggestionListAsGraphQLJS(t *testing.T) {
+	tests := []struct {
+		input    string
+		options  []string
+		expected []string
+	}{
+		{"", []string{"a"}, []string{"a"}},
+		{"input", []string{}, []string{}},
+		{"greenish", []string{"green"}, []string{"green"}},
+		{"green", []string{"greenish"}, []string{"greenish"}},
+		{"verylongstring", []string{"VERYLONGSTRING"}, []string{"VERYLONGSTRING"}},
+		{"VERYLONGSTRING", []string{"verylongstring"}, []string{"verylongstring"}},
+		{"VERYLONGSTRING", []string{"VeryLongString"}, []string{"VeryLongString"}},
+		{"agr", []string{"arg"}, []string{"arg"}},
+		{"214365879", []string{"123456789"}, []string{"123456789"}},
+		{"aaaa", []string{"aaab"}, []string{"aaab"}},
+		{"aaaa", []string{"aabb"}, []string{"aabb"}},
+		{"aaaa", []string{"abbb"}, []string{}},
+		{"ab", []string{"ca"}, []string{}},
+		{"abc", []string{"a", "ab", "abc"}, []string{"abc", "ab", "a"}},
+		{"a", []string{"b", "c", "a", "d"}, []string{"a", "b", "c", "d"}},
+		{"c", []string{"a", "b", "c"}, []string{"c", "a", "b"}},
+	}
+	for _, test := range tests {
+		result := suggestionList(test.input, test.options)
+		if !reflect.DeepEqual(test.expected, result) {
+			t.Errorf("suggestionList(%q, %q) = %q, want %q", test.input, test.options, result, test.expected)
+		}
+	}
+}
+
+// TestLexicalDistance checks the distance itself, under a threshold that
+// does not cut it short, and that a threshold below it rejects the option.
+func TestLexicalDistance(t *testing.T) {
+	tests := []struct {
+		input, option string
+		distance      int
+	}{
+		{"name", "name", 0},
+		{"name", "Name", 1},
+		{"NAME", "name", 1},
+		{"field", "fiedl", 1},
+		{"name", "names", 1},
+		{"names", "name", 1},
+		{"name", "nape", 1},
+		{"kitten", "sitting", 3},
+		{"", "abc", 3},
+	}
+	for _, test := range tests {
+		lower := strings.ToLower(test.input)
+		d, ok := lexicalDistance(test.input, lower, test.option, 10)
+		if !ok || d != test.distance {
+			t.Errorf("lexicalDistance(%q, %q) = %d, %v, want %d", test.input, test.option, d, ok, test.distance)
+		}
+		if test.distance > 0 {
+			if _, ok := lexicalDistance(test.input, lower, test.option, test.distance-1); ok {
+				t.Errorf("lexicalDistance(%q, %q) is within %d", test.input, test.option, test.distance-1)
+			}
 		}
 	}
 }

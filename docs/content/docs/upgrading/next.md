@@ -47,3 +47,21 @@ document was accepted and the response held only one of the two fields under
 
 **How to adjust:** give the fields different aliases, so that the response
 holds both.
+
+## "Did you mean" suggestions are those of `graphql-js`
+
+**Who is affected:** clients or tests that compare the full message of a
+validation error that suggests names, such as `Cannot query field "x" on type
+"Query". Did you mean ...?`.
+
+**What changed:** which names are suggested follows `graphql-js`: names are
+compared without case, a name that differs only in case is the closest, and a
+name is suggested when at most about 40% of the input has to change to reach
+it ([#326](https://github.com/gql-go/graphql/issues/326)). Before, the
+comparison was case-sensitive and accepted changes of up to half the longer
+name, so long names got suggestions that shared little with them and short
+ones fewer. Only the suggestions in the messages change; no document is
+accepted or rejected differently.
+
+**How to adjust:** nothing, unless a test expects the old suggestions; update
+it to the new message.
