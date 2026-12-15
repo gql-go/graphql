@@ -2,7 +2,6 @@
 # #345 moves them; .github/scripts/testlayout.sh fails when a listed file
 # follows the layout or no longer exists. Never add a line.
 
-abstract_test.go
 adoption_test.go
 cancel_execution_internal_test.go
 cancel_execution_test.go
@@ -26,16 +25,13 @@ limit_errors_test.go
 list_item_indices_test.go
 lists_test.go
 malformed_type_test.go
-mutations_test.go
 nonnull_arg_default_test.go
-nonnull_test.go
 operation_depth_test.go
 operation_test.go
 parse_literal_panic_test.go
 parse_options_test.go
 plan_bench_test.go
 quoted_or_list_internal_test.go
-race_test.go
 repeatable_directives_test.go
 resolve_info_extension_test.go
 rules_arguments_of_correct_type_test.go
@@ -75,5 +71,4 @@ typed_methods_test.go
 union_interface_test.go
 validation_ancestors_test.go
 validation_nested_test.go
-validation_test.go
 variables_test.go
