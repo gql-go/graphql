@@ -43,6 +43,10 @@ type SchemaConfig struct {
 	// Do, Execute, ExecutePlan and subscriptions. A call can replace it with
 	// its own, in Params or ExecuteParams.
 	ErrorPresenter ErrorPresenter
+
+	// Description describes the schema. Introspection reports it in
+	// __Schema.description; empty means none.
+	Description string
 }
 
 type TypeMap map[string]Type
@@ -94,6 +98,7 @@ type schemaOptions struct {
 	middleware      *fieldMiddleware
 	// errorPresenter is a pointer for the same reason as defaultResolver.
 	errorPresenter *ErrorPresenter
+	description    string
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -108,6 +113,14 @@ func (gq *Schema) coercionConfig() *CoercionConfig {
 		return nil
 	}
 	return gq.options.coercion
+}
+
+// Description returns SchemaConfig.Description, or "" when the schema has none.
+func (gq *Schema) Description() string {
+	if gq.options == nil {
+		return ""
+	}
+	return gq.options.description
 }
 
 // Metadata returns the metadata given in SchemaConfig.
@@ -215,7 +228,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata}
+	options := schemaOptions{metadata: config.Metadata, description: config.Description}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion

@@ -565,6 +565,9 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				join(directives, " "),
 				block(node.OperationTypes),
 			}, " ")
+			if desc := getDescription(node); desc != "" {
+				str = fmt.Sprintf("%s\n%s", desc, str)
+			}
 			return visitor.ActionUpdate, str
 		case map[string]interface{}:
 			operationTypes := toSliceString(getMapValue(node, "OperationTypes"))
@@ -577,6 +580,9 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				join(directives, " "),
 				block(operationTypes),
 			}, " ")
+			if desc := getDescription(node); desc != "" {
+				str = fmt.Sprintf("%s\n%s", desc, str)
+			}
 			return visitor.ActionUpdate, str
 		}
 		return visitor.ActionNoChange, nil

@@ -908,13 +908,17 @@ func parseTypeSystemDefinition(parser *Parser) (ast.Node, error) {
 }
 
 /**
- * SchemaDefinition : schema Directives? { OperationTypeDefinition+ }
+ * SchemaDefinition : Description? schema Directives? { OperationTypeDefinition+ }
  *
  * OperationTypeDefinition : OperationType : NamedType
  */
 func parseSchemaDefinition(parser *Parser) (ast.Node, error) {
 	start := parser.Token.Start
-	_, err := expectKeyWord(parser, "schema")
+	description, err := parseDescription(parser)
+	if err != nil {
+		return nil, err
+	}
+	_, err = expectKeyWord(parser, "schema")
 	if err != nil {
 		return nil, err
 	}
@@ -939,6 +943,7 @@ func parseSchemaDefinition(parser *Parser) (ast.Node, error) {
 	return ast.NewSchemaDefinition(&ast.SchemaDefinition{
 		OperationTypes: operationTypes,
 		Directives:     directives,
+		Description:    description,
 		Loc:            loc(parser, start),
 	}), nil
 }

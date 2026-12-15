@@ -118,7 +118,9 @@ Descriptions print as block strings, or as strings with escapes when a block
 string would change them once parsed again, such as one with leading or
 trailing blank lines, common indentation, a carriage return or a control
 character, as `graphql-js` does (`v0.16.0`). A printed document parses back to
-the same descriptions.
+the same descriptions. A schema definition takes a description too, as
+`"""The API""" schema { query: Query }` (`v0.18.0`), in
+`ast.SchemaDefinition.Description`.
 
 ## Visiting
 

@@ -396,6 +396,17 @@ Empty fields must be an object with field names as keys or a function which retu
 
 Build the schema once, at startup, and reuse it for every request.
 
+`SchemaConfig.Description` describes the schema itself (`v0.18.0`).
+Introspection reports it in `__schema { description }`, which is `null` for a
+schema without one, and `Schema.Description` returns it.
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:       queryType,
+	Description: "The catalogue API.",
+})
+```
+
 ## Complete program
 
 {{% details title="main.go" closed="true" %}}
