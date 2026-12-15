@@ -1784,23 +1784,25 @@ func TestCompletePlannedValue_NonNullReturnsNull(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCompletePlannedValue_UnknownType(t *testing.T) {
-	// A field type that implements Output but is none of the GraphQL types
-	// is accepted by NewSchema; completing a value of it is a field error.
+	// NewSchema rejects a field type that is none of the GraphQL types, but
+	// AddFieldConfig after NewSchema is not checked; completing a value of
+	// such a field is a field error.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
-			"s": &graphql.Field{
-				Type: unknownOutput{},
-				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					return "ok", nil
-				},
-			},
+			"a": &graphql.Field{Type: graphql.String},
 		},
 	})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
 	if err != nil {
 		t.Fatal(err)
 	}
+	queryType.AddFieldConfig("s", &graphql.Field{
+		Type: unknownOutput{},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return "ok", nil
+		},
+	})
 	result := graphql.Execute(graphql.ExecuteParams{
 		Schema: schema,
 		AST:    testutil.TestParse(t, `{ s }`),
