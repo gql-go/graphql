@@ -78,8 +78,8 @@ the migration guide, under "Why some behaviour changes".
   case keeps its inputs, its expected results and its original name, and the
   equivalence is checked mechanically: the pull request runs the old and the
   new form side by side before it removes the old one, and shows that the
-  number of cases and the set of test names (`go test -list`, subtests
-  included) are the same before and after.
+  number of cases and the names of the tests run, subtests included (the
+  `=== RUN` lines of `go test -v`), are the same before and after.
 
 ### 2. Specification compliance
 
@@ -164,7 +164,7 @@ CI also runs:
   `.github/scripts/apidiff.sh origin/master`.
 - A Conventional Commits check on the pull request title.
 - A [test layout](#test-layout) check. Run it locally with
-  `.github/scripts/testlayout.sh`.
+  `.github/scripts/testlayout.sh origin/master`.
 
 Lint, the API check, the test layout check and the title check run on pull
 requests only.
@@ -208,8 +208,8 @@ Each test has one place, so that the tests of a file are found by its name.
 do not follow the layout yet are listed in `.github/testlayout-allow.txt`
 while [#345](https://github.com/gql-go/graphql/issues/345) moves them. Put a
 new test function in the file the layout names, not in a listed file, and
-never add a line to the list. A new case in an existing table stays in that
-table, as rule 1 allows for inherited tests.
+never add a line to the list; the check fails on both. A new case in an
+existing table stays in that table, as rule 1 allows for inherited tests.
 
 ### Comments
 
@@ -356,8 +356,8 @@ fix; a suspicion with no such scenario is reported as unverified.
    specification change and the `graphql-js` reference named in the pull
    request, or under the change of form in rule 1, with both forms passing
    side by side and the same number of cases and test names before and
-   after. New cases in an inherited table keep
-   every existing case as it is.
+   after. New cases in an inherited table keep every existing case as it
+   is.
 6. **Specification compliance** (rule 2). New or changed behaviour that differs
    from the specification or from `graphql-js` is a bug or a roadmap item, not
    a design choice; rule 1 decides whether its fix changes the default. Report

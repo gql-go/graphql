@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # Checks the test layout of the root package described in AGENTS.md: the tests
 # of X.go live in X_test.go (package graphql_test) or X_internal_test.go
-# (package graphql). Files that do not follow it yet are listed in
-# .github/testlayout-allow.txt; the check also fails on a listed file that
-# follows the layout or no longer exists, so that the list only shrinks.
+# (package graphql), and Example functions live in example_test.go. Files that
+# do not follow it yet are listed in .github/testlayout-allow.txt; the check
+# also fails on a listed file that follows the layout or no longer exists, so
+# that the list only shrinks.
 #
-# Usage: .github/scripts/testlayout.sh
+# Given a base revision, it also fails when the list gains an entry or a
+# listed file gains a test function since the merge base, so that new tests
+# go where the layout puts them.
+#
+# Usage: .github/scripts/testlayout.sh [base]
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 allow=.github/testlayout-allow.txt
+base=${1:-}
 
 # Files the layout names besides X_test.go and X_internal_test.go: every
 # Example function, and the files that exist only for their build tags.
@@ -21,10 +27,27 @@ permanent=(
 	race_on_internal_test.go
 )
 
+failed=0
+fail() {
+	echo "::error file=$1::$2"
+	failed=1
+}
+
+# Sets list to the entries read from stdin, newline-delimited with a newline
+# on both ends, since macOS ships bash 3.2, which has no associative arrays.
+read_list() {
+	local line
+	list=$'\n'
+	while IFS= read -r line || [[ -n $line ]]; do
+		line=${line%$'\r'}
+		[[ -z $line || $line == \#* ]] || list+=$line$'\n'
+	done
+}
+
 # Sets reason to why a root test file breaks the layout, or to nothing. Plain
 # bash, since a process per file makes the check slow on Windows.
 violation() {
-	local file=$1 base pkg= want word name rest
+	local file=$1 stem pkg= word name rest
 	reason=
 	for name in "${permanent[@]}"; do
 		[[ $file == "$name" ]] && return
@@ -35,29 +58,23 @@ violation() {
 			break
 		fi
 	done <"$file"
-	base=${file%_test.go}
-	if [[ $base == *_internal ]]; then
-		base=${base%_internal}
-		want=graphql
+	stem=${file%_test.go}
+	# An external test of X_internal.go is X_internal_test.go too.
+	if [[ $stem == *_internal && ! ($pkg == graphql_test && -f $stem.go) ]]; then
+		[[ -f ${stem%_internal}.go ]] || reason="no source file ${stem%_internal}.go"
+		[[ -n $reason || $pkg == graphql ]] || reason="package $pkg, want graphql"
 	else
-		want=graphql_test
+		[[ -f $stem.go ]] || reason="no source file $stem.go"
+		[[ -n $reason || $pkg == graphql_test ]] || reason="package $pkg, want graphql_test"
 	fi
-	if [[ ! -f $base.go ]]; then
-		reason="no source file $base.go"
-	elif [[ $pkg != "$want" ]]; then
-		reason="package $pkg, want $want"
+	if [[ -z $reason && $examples == *$'\n'"$file"$'\n'* ]]; then
+		reason="Example functions belong in example_test.go"
 	fi
 }
 
-# Newline-delimited, with a newline on both ends, since macOS ships bash 3.2,
-# which has no associative arrays.
-listed=$'\n'
-while IFS= read -r line || [[ -n $line ]]; do
-	line=${line%$'\r'}
-	[[ -z $line || $line == \#* ]] || listed+=$line$'\n'
-done <"$allow"
-
-failed=0
+read_list <"$allow"
+listed=$list
+examples=$'\n'$(grep -l '^func Example' -- *_test.go || true)$'\n'
 
 # Untracked files count too, so that a local run sees a new test before it is
 # staged.
@@ -65,23 +82,46 @@ while IFS= read -r file; do
 	[[ $file == */* || ! -f $file ]] && continue
 	violation "$file"
 	if [[ -n $reason && $listed != *$'\n'"$file"$'\n'* ]]; then
-		echo "::error file=$file::$file does not follow the test layout in AGENTS.md ($reason)."
-		failed=1
+		fail "$file" "$file does not follow the test layout in AGENTS.md ($reason)."
 	fi
 done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
 while IFS= read -r file; do
 	[[ -n $file ]] || continue
 	if [[ ! -f $file ]]; then
-		echo "::error file=$allow::$allow lists $file, which does not exist; remove the line."
-		failed=1
+		fail "$allow" "$allow lists $file, which does not exist; remove the line."
 		continue
 	fi
 	violation "$file"
 	if [[ -z $reason ]]; then
-		echo "::error file=$allow::$allow lists $file, which follows the layout; remove the line."
-		failed=1
+		fail "$allow" "$allow lists $file, which follows the layout; remove the line."
 	fi
 done <<<"$listed"
+
+if [[ -n $base ]]; then
+	since=$(git merge-base "$base" HEAD)
+	if old=$(git show "$since:$allow" 2>/dev/null); then
+		read_list <<<"$old"
+		old=$list
+		while IFS= read -r file; do
+			[[ -z $file || $old == *$'\n'"$file"$'\n'* ]] && continue
+			fail "$allow" "$allow gains $file; put the test where the layout names instead."
+		done <<<"$listed"
+
+		# Compares the working tree, so that a local run sees uncommitted work.
+		file=
+		while IFS= read -r line; do
+			case $line in
+			'+++ b/'*) file=${line#+++ b/} ;;
+			'+func Test'* | '+func Benchmark'* | '+func Example'* | '+func Fuzz'*)
+				if [[ $listed == *$'\n'"$file"$'\n'* ]]; then
+					name=${line#+func }
+					fail "$file" "$file is listed in $allow and gains ${name%%(*}; put it where the layout names."
+				fi
+				;;
+			esac
+		done < <(git diff -U0 "$since" -- '*_test.go')
+	fi
+fi
 
 exit "$failed"

@@ -74,7 +74,9 @@ jobs:
         with:
           go-version: stable
       - name: Test layout
-        run: .github/scripts/testlayout.sh
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: .github/scripts/testlayout.sh "$BASE"
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
