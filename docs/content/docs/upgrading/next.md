@@ -7,6 +7,31 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## A directive used twice at one location fails validation
+
+**Who is affected:** documents that put the same directive twice on one
+field, fragment, operation or definition, such as `title @include(if: true)
+@include(if: false)` or `@auth(role: "a") @auth(role: "b")`, and code that
+ranges over `graphql.SpecifiedRules`.
+
+**What changed:** `UniqueDirectivesPerLocationRule` joins
+`graphql.SpecifiedRules`, as the specification's "Directives Are Unique Per
+Location" requires and as `graphql-js` does. Such a document fails with
+`The directive "@include" can only be used once at this location.`, and is
+not executed; before, it was executed, and a resolver saw both directives
+in `Info.FieldASTs`. A type definition and its extensions count as one
+location. Directives the schema does not define are left to
+`KnownDirectivesRule` ([#334](https://github.com/gql-go/graphql/issues/334)).
+
+**How to adjust:** use the directive once. A directive meant to repeat can be
+declared repeatable once [#24](https://github.com/gql-go/graphql/issues/24)
+lands. Until then, a server that has to accept such documents can validate
+them with `graphql.ValidateDocument` and a copy of `graphql.SpecifiedRules`
+without `UniqueDirectivesPerLocationRule`, and run them with
+`graphql.Execute`, or `graphql.ExecuteSubscription` for subscriptions;
+`Params.ValidationRules` adds rules to the specified ones and cannot remove
+one.
+
 ## `@specifiedBy` is a specified directive
 
 **Who is affected:** code that snapshots or compares full introspection
