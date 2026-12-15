@@ -13,7 +13,7 @@ adds limits on depth and aliases and turns introspection off.
 
 ## The specified rules
 
-`graphql.SpecifiedRules` holds the 24 rules that `graphql.Do` applies. A
+`graphql.SpecifiedRules` holds the 25 rules that `graphql.Do` applies. A
 document that breaks one of them is not executed: the response has `data: null`
 and an error for every problem found, with its location and, for misspelled
 names, a suggestion:
@@ -28,14 +28,17 @@ Validation reports the first 100 problems it finds (`v0.17.0`), as
 fields and types of the schema; an option to turn them off
 ([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
 
-Three rules of the specification are not implemented yet, so documents that
+Two rules of the specification are not implemented yet, so documents that
 break them pass validation:
 
 | Rule | Example | Issue |
 |------|---------|-------|
 | Executable definitions | `type Foo { a: Int } { book { title } }` passes, and fails later in execution. | [#155](https://github.com/gql-go/graphql/issues/155) |
-| Directives are unique per location | `title @include(if: true) @include(if: false)` | [#24](https://github.com/gql-go/graphql/issues/24) |
 | Single root field in subscriptions | `subscription { a b }` | [#150](https://github.com/gql-go/graphql/issues/150) |
+
+`UniqueDirectivesPerLocationRule` (`v0.18.0`) rejects a directive used twice
+at one location, such as `title @include(if: true) @include(if: false)`, with
+`The directive "@include" can only be used once at this location.`
 
 ## Validating a document
 
