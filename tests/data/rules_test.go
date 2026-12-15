@@ -21,14 +21,14 @@ type ruleFile struct {
 }
 
 // ruleCase is one validation of Query against a schema with a single rule.
-// An empty Schema means testutil.TestSchema, and an empty Errors list means
-// the query must pass. Comment explains the case and is not used.
+// An empty or absent Schema means testutil.TestSchema, and an empty Errors
+// list means the query must pass. Comment explains the case and is not used.
 type ruleCase struct {
-	Name    string      `json:"name"`
-	Comment string      `json:"comment"`
-	Schema  string      `json:"schema"`
-	Query   []string    `json:"query"`
-	Errors  []ruleError `json:"errors"`
+	Name    string          `json:"name"`
+	Comment string          `json:"comment"`
+	Schema  json.RawMessage `json:"schema"`
+	Query   []string        `json:"query"`
+	Errors  []ruleError     `json:"errors"`
 }
 
 type ruleError struct {
@@ -80,6 +80,7 @@ func TestRules(t *testing.T) {
 		t.Fatal("no files in testdata/rules")
 	}
 	seen := map[string]string{}
+	covered := map[string]bool{}
 	for _, path := range paths {
 		file := readRuleFile(t, path)
 		rule, ok := rules[file.Rule]
@@ -89,6 +90,7 @@ func TestRules(t *testing.T) {
 		if len(file.Cases) == 0 {
 			t.Fatalf("%s: no cases", path)
 		}
+		covered[file.Rule] = true
 		for _, c := range file.Cases {
 			if c.Name == "" {
 				t.Fatalf("%s: case without a name", path)
@@ -97,9 +99,18 @@ func TestRules(t *testing.T) {
 				t.Fatalf("%s: case %q already defined in %s", path, c.Name, prev)
 			}
 			seen[c.Name] = path
-			named, ok := schemas[c.Schema]
-			if c.Schema != "" && !ok {
-				t.Fatalf("%s: case %q: unknown schema %q", path, c.Name, c.Schema)
+			var schemaName string
+			if string(c.Schema) == "null" {
+				t.Fatalf("%s: case %q: null schema", path, c.Name)
+			}
+			if c.Schema != nil {
+				if err := json.Unmarshal(c.Schema, &schemaName); err != nil {
+					t.Fatalf("%s: case %q: schema: %v", path, c.Name, err)
+				}
+			}
+			named, ok := schemas[schemaName]
+			if schemaName != "" && !ok {
+				t.Fatalf("%s: case %q: unknown schema %q", path, c.Name, schemaName)
 			}
 			if c.Query == nil || c.Errors == nil {
 				t.Fatalf("%s: case %q needs a query and an errors list", path, c.Name)
@@ -120,6 +131,11 @@ func TestRules(t *testing.T) {
 				}
 				testutil.ExpectFailsRule(t, rule, query, expectedErrors(c.Errors))
 			})
+		}
+	}
+	for name := range rules {
+		if !covered[name] {
+			t.Errorf("rule %s has no file in testdata/rules", name)
 		}
 	}
 }
