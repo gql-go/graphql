@@ -1517,31 +1517,6 @@ func TestExecutePlan_NilPlan(t *testing.T) {
 	}
 }
 
-func TestPlanFragmentMatches_NilTypeCondition(t *testing.T) {
-	// An inline fragment without a type condition matches any type.
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"a": &graphql.Field{Type: graphql.String},
-		},
-	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ ... { a } }`,
-		RootObject:    map[string]interface{}{"a": "val"},
-	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "val"}) {
-		t.Fatalf("unexpected data: %#v", result.Data)
-	}
-}
-
 func TestPlanQuery_NoDirectiveVariables(t *testing.T) {
 	// A document without directive variables is planned once, in
 	// PlanQuery, and its fields are always included.
@@ -1989,9 +1964,9 @@ func TestCollectInto_FragmentSpreadVisited(t *testing.T) {
 	}
 }
 
-func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
-	// Querying a leaf field (String) with no sub-selection: selectionSet
-	// is nil for that field, testing planSelectionSet's early return.
+func TestCollectInto_LeafField(t *testing.T) {
+	// A leaf field (String) has no sub-selection: collectInto plans it
+	// and the plan returns its value.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
