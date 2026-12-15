@@ -68,8 +68,9 @@ test_names() {
 # go/doc defines it, exactly one Example, no other test function, and a
 # declaration of its own, so that pkg.go.dev shows the whole file.
 whole_file_example() {
-	local file=$1 line name count=0 others=0 decls=0
+	local file=$1 line name ticks tests count=0 others=0 decls=0 raw=0
 	test_names <"$file"
+	tests=$names
 	while IFS= read -r name; do
 		[[ -z $name ]] && continue
 		if [[ $name == Example* ]]; then
@@ -77,12 +78,23 @@ whole_file_example() {
 		else
 			others=$((others + 1))
 		fi
-	done <<<"$names"
+	done <<<"$tests"
+	# Top-level declarations other than the example and methods, which go/doc
+	# does not count, skipping lines that start inside a raw string literal.
 	while IFS= read -r line || [[ -n $line ]]; do
-		case $line in
-		'func Example'*) ;;
-		'type '* | 'var '* | 'const '* | 'func '*) decls=$((decls + 1)) ;;
-		esac
+		if ((raw == 0)); then
+			case $line in
+			'func ('*) ;;
+			'func '*)
+				name=${line#func }
+				name=${name%%(*}
+				[[ $tests == *$'\n'"$name"$'\n'* ]] || decls=$((decls + 1))
+				;;
+			'type '* | 'var '* | 'const '*) decls=$((decls + 1)) ;;
+			esac
+		fi
+		ticks=${line//[^\`]/}
+		((${#ticks} % 2 == 0)) || raw=$((1 - raw))
 	done <"$file"
 	if ((count != 1 || others != 0 || decls == 0)); then
 		reason="not a whole-file example (one Example, no test functions, declarations of its own); move its examples to example_test.go"
