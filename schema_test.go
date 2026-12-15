@@ -1271,6 +1271,12 @@ func TestNewSchema_InterfaceImplementationErrors(t *testing.T) {
 		t.Errorf("cycle: %v", err)
 	}
 
+	twice := graphql.NewInterface(graphql.InterfaceConfig{Name: "Twice", Fields: fields})
+	dup := graphql.NewInterface(graphql.InterfaceConfig{Name: "Dup", Fields: fields, Interfaces: []*graphql.Interface{twice, twice}})
+	if err := newSchema(dup); err == nil || err.Error() != `Type Dup can only implement Twice once.` {
+		t.Errorf("twice: %v", err)
+	}
+
 	base := graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}, "name": {Type: graphql.String}}})
 	partial := graphql.NewInterface(graphql.InterfaceConfig{Name: "Partial", Fields: fields, Interfaces: []*graphql.Interface{base}})
 	if err := newSchema(partial); err == nil || err.Error() != `"Base" expects field "name" but "Partial" does not provide it.` {

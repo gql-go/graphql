@@ -682,7 +682,11 @@ func assertImplementations(schema *Schema) error {
 			continue
 		}
 		interfaces := ttype.Interfaces()
-		for _, iface := range interfaces {
+		for i, iface := range interfaces {
+			// TODO(#375): reject an object that lists an interface twice.
+			if _, isInterface := ttype.(*Interface); isInterface && slices.Contains(interfaces[:i], iface) {
+				return invariantf(false, `Type %v can only implement %v once.`, name, iface)
+			}
 			if iface == ttype {
 				return invariantf(false, `Type %v cannot implement itself because it would create a circular reference.`, name)
 			}

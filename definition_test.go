@@ -2250,6 +2250,10 @@ func TestInterface_Interfaces(t *testing.T) {
 	if withNil.Interfaces(); withNil.Error() == nil || withNil.Error().Error() != `WithNil may only implement Interface types, it cannot implement: <nil>.` {
 		t.Errorf("nil entry: %v", withNil.Error())
 	}
+	// Defining the fields afterwards keeps the error.
+	if withNil.Fields(); withNil.Error() == nil {
+		t.Error("the fields cleared the error of the interfaces")
+	}
 	wrong := graphql.NewInterface(graphql.InterfaceConfig{Name: "Wrong", Interfaces: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
 	if got := wrong.Interfaces(); got != nil || wrong.Error() == nil || wrong.Error().Error() != `unknown Interface.Interfaces type: string` {
 		t.Errorf("wrong type: %v, %v", got, wrong.Error())

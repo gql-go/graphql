@@ -940,6 +940,9 @@ type Interface struct {
 	// interfaces holds the defined interfaces, published as an Object's are.
 	interfaces atomic.Pointer[[]*Interface]
 	err        error
+	// interfacesErr is an error of the interfaces, which defining the fields
+	// must not clear.
+	interfacesErr error
 }
 type InterfaceConfig struct {
 	Name        string      `json:"name"`
@@ -1015,7 +1018,7 @@ func (it *Interface) Metadata() Metadata {
 }
 
 func (it *Interface) Fields() (fields FieldDefinitionMap) {
-	return it.fields.get(it.typeConfig.Fields, &it.err, nil, func(config interface{}) (FieldDefinitionMap, error, bool) {
+	return it.fields.get(it.typeConfig.Fields, &it.err, &it.interfacesErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
 		fields, err := defineFieldMap(it, configuredFields(config))
 		return fields, err, true
 	})
@@ -1035,14 +1038,14 @@ func (it *Interface) Interfaces() []*Interface {
 		configInterfaces = iface
 	case nil:
 	default:
-		it.fields.setError(&it.err, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
+		it.fields.setDerivedError(&it.err, &it.interfacesErr, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
 		it.interfaces.Store(new([]*Interface))
 		return nil
 	}
 	interfaces := []*Interface{}
 	for _, iface := range configInterfaces {
 		if iface == nil {
-			it.fields.setError(&it.err, invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface))
+			it.fields.setDerivedError(&it.err, &it.interfacesErr, invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface))
 			break
 		}
 		interfaces = append(interfaces, iface)
