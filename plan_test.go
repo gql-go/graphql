@@ -1053,8 +1053,8 @@ func TestPlanQueryAbstractFanCorrectness(t *testing.T) {
 		t.Fatalf("expected start.id=root, got %#v", start["id"])
 	}
 	// next resolves to nil (no resolver returns a child), so it is null.
-	if v, ok := start["next"]; ok && v != nil {
-		t.Fatalf("expected start.next=nil, got %#v", v)
+	if v, ok := start["next"]; !ok || v != nil {
+		t.Fatalf("expected start.next present and null, got %#v (present: %v)", v, ok)
 	}
 }
 
@@ -1308,7 +1308,7 @@ func TestPlanFragmentMatches_InlineFragmentWithoutCondition(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `{ a ... { a } }`,
+		RequestString: `{ ... { a } }`,
 		RootObject:    map[string]interface{}{"a": "val"},
 	})
 	if len(result.Errors) > 0 {
@@ -2009,6 +2009,9 @@ func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if want := map[string]interface{}{"simple": "ok"}; !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
