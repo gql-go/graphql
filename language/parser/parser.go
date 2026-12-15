@@ -1225,6 +1225,14 @@ func parseInterfaceTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	interfaces, err := parseImplementsInterfaces(parser)
+	if err != nil {
+		return nil, err
+	}
+	if len(interfaces) == 0 {
+		// Nil, as in a tree built without the field.
+		interfaces = nil
+	}
 	directives, err := parseDirectives(parser)
 	if err != nil {
 		return nil, err
@@ -1248,6 +1256,7 @@ func parseInterfaceTypeDefinition(parser *Parser) (ast.Node, error) {
 		Directives:  directives,
 		Loc:         loc(parser, start),
 		Fields:      fields,
+		Interfaces:  interfaces,
 	}), nil
 }
 

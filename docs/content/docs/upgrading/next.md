@@ -7,6 +7,23 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `__Type.interfaces` is a list for interfaces, and interfaces can implement others
+
+**Who is affected:** code that snapshots or compares introspection
+results, and code that parses SDL with `interface A implements B`.
+
+**What changed:** `__Type.interfaces` lists the interfaces an interface
+implements, and is `[]` for one that implements none, as in the October
+2021 edition of the specification and in `graphql-js`; it was `null` for
+every interface. It is still `null` for scalars, unions, enums and input
+objects. The parser accepts `implements` on an interface definition, into
+`ast.InterfaceDefinition.Interfaces`, and prints it back; it was a syntax
+error ([#23](https://github.com/gql-go/graphql/issues/23)).
+
+**How to adjust:** update introspection snapshots once. Code that reads
+`interfaces` of an interface and treats `null` specially can treat an empty
+list the same way.
+
 ## `NewSchema` checks where input and output types are used
 
 **Who is affected:** a schema with an argument, input object field or

@@ -1181,3 +1181,148 @@ func TestNewSchema_RejectsADirectiveArgumentTypeWithATakenName(t *testing.T) {
 		t.Errorf("NewSchema error = %v, want one about the duplicate type Case", err)
 	}
 }
+
+// interfaceHierarchy builds a schema where Item implements Node and
+// Resource, and Resource implements Node, with Resource.parent of type
+// Resource where Node.parent is a Node.
+func interfaceHierarchy(itemInterfaces func(node, resource *graphql.Interface) []*graphql.Interface) (graphql.Schema, error) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{
+		"id": {Type: graphql.NewNonNull(graphql.ID)},
+	}})
+	node.AddFieldConfig("parent", &graphql.Field{Type: node})
+	resource := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:       "Resource",
+		Interfaces: []*graphql.Interface{node},
+		Fields:     graphql.Fields{"id": {Type: graphql.NewNonNull(graphql.ID)}, "url": {Type: graphql.String}},
+	})
+	resource.AddFieldConfig("parent", &graphql.Field{Type: resource})
+	item := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Item",
+		Interfaces: graphql.InterfacesThunk(func() []*graphql.Interface { return itemInterfaces(node, resource) }),
+		Fields: graphql.Fields{
+			"id":     {Type: graphql.NewNonNull(graphql.ID)},
+			"url":    {Type: graphql.String},
+			"parent": {Type: resource},
+		},
+		IsTypeOf: func(graphql.IsTypeOfParams) bool { return true },
+	})
+	return graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"node": {Type: node, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return map[string]interface{}{"id": "1", "url": "u"}, nil
+			}},
+		}}),
+		Types: []graphql.Type{item},
+	})
+}
+
+// An interface may implement another, with fields of narrower types, and a
+// query reaches the object through either.
+func TestNewSchema_InterfaceImplementsInterface(t *testing.T) {
+	schema, err := interfaceHierarchy(func(node, resource *graphql.Interface) []*graphql.Interface {
+		return []*graphql.Interface{resource, node}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ node { id ... on Resource { url } ... on Item { url } } }`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if got := fmt.Sprint(result.Data); got != "map[node:map[id:1 url:u]]" {
+		t.Errorf("got %s", got)
+	}
+	if names := schema.PossibleTypes(schema.Type("Node").(*graphql.Interface)); len(names) != 1 || names[0].Name() != "Item" {
+		t.Errorf("possible types of Node: %v", names)
+	}
+}
+
+// The specification's rules for implementing interfaces apply to an
+// interface as to an object, with graphql-js's messages.
+func TestNewSchema_InterfaceImplementationErrors(t *testing.T) {
+	// Item implements Resource without Node, which Resource implements.
+	_, err := interfaceHierarchy(func(_, resource *graphql.Interface) []*graphql.Interface {
+		return []*graphql.Interface{resource}
+	})
+	if err == nil || err.Error() != `Type Item must implement Node because it is implemented by Resource.` {
+		t.Errorf("transitive: %v", err)
+	}
+
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}})
+	newSchema := func(types ...graphql.Type) error {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Types: types})
+		return err
+	}
+	fields := graphql.Fields{"id": {Type: graphql.ID}}
+
+	var self *graphql.Interface
+	self = graphql.NewInterface(graphql.InterfaceConfig{Name: "Self", Fields: fields,
+		Interfaces: graphql.InterfacesThunk(func() []*graphql.Interface { return []*graphql.Interface{self} })})
+	if err := newSchema(self); err == nil || err.Error() != `Type Self cannot implement itself because it would create a circular reference.` {
+		t.Errorf("self: %v", err)
+	}
+
+	var a, b *graphql.Interface
+	a = graphql.NewInterface(graphql.InterfaceConfig{Name: "A", Fields: fields,
+		Interfaces: graphql.InterfacesThunk(func() []*graphql.Interface { return []*graphql.Interface{b} })})
+	b = graphql.NewInterface(graphql.InterfaceConfig{Name: "B", Fields: fields,
+		Interfaces: graphql.InterfacesThunk(func() []*graphql.Interface { return []*graphql.Interface{a} })})
+	if err := newSchema(a); err == nil || err.Error() != `Type A cannot implement B because it would create a circular reference.` {
+		t.Errorf("cycle: %v", err)
+	}
+
+	base := graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}, "name": {Type: graphql.String}}})
+	partial := graphql.NewInterface(graphql.InterfaceConfig{Name: "Partial", Fields: fields, Interfaces: []*graphql.Interface{base}})
+	if err := newSchema(partial); err == nil || err.Error() != `"Base" expects field "name" but "Partial" does not provide it.` {
+		t.Errorf("missing field: %v", err)
+	}
+}
+
+// AppendType checks an interface it adds, and leaves the schema as it was.
+func TestAppendType_InterfaceImplementsInterface(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"a": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	child := graphql.NewInterface(graphql.InterfaceConfig{Name: "Child", Fields: graphql.Fields{"id": {Type: graphql.ID}}, Interfaces: []*graphql.Interface{base}})
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Thing", Interfaces: []*graphql.Interface{child}, Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	if err := schema.AppendType(object); err == nil || err.Error() != `Type Thing must implement Base because it is implemented by Child.` {
+		t.Fatalf("got %v", err)
+	}
+	if schema.Type("Thing") != nil || schema.Type("Child") != nil || schema.Type("Base") != nil {
+		t.Error("the rejected types stayed in the schema")
+	}
+}
+
+// NewSchema reports an error of an interface that another interface
+// implements, and a name it shares with another type.
+func TestNewSchema_InterfaceOfInterfaceErrors(t *testing.T) {
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}})
+	fields := graphql.Fields{"id": {Type: graphql.ID}}
+	for _, tc := range []struct {
+		name  string
+		types []graphql.Type
+		want  string
+	}{
+		{"nil interface", []graphql.Type{graphql.NewInterface(graphql.InterfaceConfig{
+			Name: "Child", Fields: fields, Interfaces: []*graphql.Interface{nil},
+		})}, `Child may only implement Interface types, it cannot implement: <nil>.`},
+		{"invalid interface", []graphql.Type{graphql.NewInterface(graphql.InterfaceConfig{
+			Name: "Child", Fields: fields, Interfaces: []*graphql.Interface{graphql.NewInterface(graphql.InterfaceConfig{Name: "bad-name", Fields: fields})},
+		})}, `Names must match /^[_a-zA-Z][_a-zA-Z0-9]*$/ but "bad-name" does not.`},
+		{"shared name", []graphql.Type{
+			graphql.NewObject(graphql.ObjectConfig{Name: "Base", Fields: fields}),
+			graphql.NewInterface(graphql.InterfaceConfig{
+				Name: "Child", Fields: fields, Interfaces: []*graphql.Interface{graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: fields})},
+			}),
+		}, `Schema must contain unique named types but contains multiple types named "Base".`},
+	} {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Types: tc.types})
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

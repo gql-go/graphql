@@ -584,7 +584,10 @@ func init() {
 	TypeType.AddFieldConfig("interfaces", &Field{
 		Type: NewList(NewNonNull(TypeType)),
 		Resolve: func(p ResolveParams) (interface{}, error) {
-			if ttype, ok := p.Source.(*Object); ok {
+			switch ttype := p.Source.(type) {
+			case *Object:
+				return ttype.Interfaces(), nil
+			case *Interface:
 				return ttype.Interfaces(), nil
 			}
 			return nil, nil
