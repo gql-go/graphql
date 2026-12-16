@@ -931,7 +931,7 @@ func parseQuery(t testing.TB, query string) *ast.Document {
 //
 // A naive planner that eagerly expands every possible type for every
 // abstract field, at every nesting level, does O(numTypes ^ depth) work
-// — even though a single request only ever resolves one concrete type
+// even though a single request only ever resolves one concrete type
 // per level. This is the shape that made a real, deeply-nested
 // polymorphic query take minutes to plan.
 func buildAbstractFanSchema(t testing.TB, numTypes int) graphql.Schema {
@@ -1052,9 +1052,9 @@ func TestPlanQueryAbstractFanCorrectness(t *testing.T) {
 	if start["id"] != "root" {
 		t.Fatalf("expected start.id=root, got %#v", start["id"])
 	}
-	// next resolves to nil (no resolver returns a child) → null.
-	if v, ok := start["next"]; ok && v != nil {
-		t.Fatalf("expected start.next=nil, got %#v", v)
+	// next resolves to nil (no resolver returns a child), so it is null.
+	if v, ok := start["next"]; !ok || v != nil {
+		t.Fatalf("expected start.next present and null, got %#v (present: %v)", v, ok)
 	}
 }
 
@@ -1075,11 +1075,7 @@ func BenchmarkPlanQueryAbstractFan(b *testing.B) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// buildExecutionContext edge cases
-// ---------------------------------------------------------------------------
-
-func TestBuildExecutionContext_UnknownDefinitionType(t *testing.T) {
+func TestPlanQuery_UnknownDefinitionType(t *testing.T) {
 	query := `
       { foo }
       type Query { foo: String }
@@ -1113,7 +1109,7 @@ func TestBuildExecutionContext_UnknownDefinitionType(t *testing.T) {
 	}
 }
 
-func TestBuildExecutionContext_NoOperationFound(t *testing.T) {
+func TestPlanQuery_NoOperationFound(t *testing.T) {
 	doc := `fragment Example on Type { a }`
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
@@ -1139,7 +1135,7 @@ func TestBuildExecutionContext_NoOperationFound(t *testing.T) {
 	}
 }
 
-func TestBuildExecutionContext_VariableCoercionError(t *testing.T) {
+func TestExecutePlan_VariableCoercionError(t *testing.T) {
 	query := `query ($foo: String!) { a }`
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{
@@ -1162,13 +1158,9 @@ func TestBuildExecutionContext_VariableCoercionError(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// collectFields – nil SelectionSet, InlineFragment, FragmentSpread
-// ---------------------------------------------------------------------------
-
-func TestCollectFields_InlineFragmentOnInterface(t *testing.T) {
+func TestCollectInto_InlineFragmentOnInterface(t *testing.T) {
 	// Inline fragment with type condition on an interface exercises
-	// doesFragmentConditionMatch and the InlineFragment branch in collectFields.
+	// planFragmentMatches and the InlineFragment branch in collectInto.
 	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
 		Name: "Character",
 		Fields: graphql.Fields{
@@ -1238,9 +1230,9 @@ func TestCollectFields_InlineFragmentOnInterface(t *testing.T) {
 	}
 }
 
-func TestCollectFields_FragmentSpreadOnUnion(t *testing.T) {
+func TestCollectInto_FragmentSpreadOnUnion(t *testing.T) {
 	// Fragment spread on a union type exercises the FragmentSpread path
-	// in collectFields and doesFragmentConditionMatch.
+	// in collectInto and planFragmentMatches.
 	searchResult := graphql.NewUnion(graphql.UnionConfig{
 		Name: "SearchResult",
 		Types: []*graphql.Object{
@@ -1302,11 +1294,7 @@ func TestCollectFields_FragmentSpreadOnUnion(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// doesFragmentConditionMatch – all branches
-// ---------------------------------------------------------------------------
-
-func TestDoesFragmentConditionMatch_InlineFragmentWithoutCondition(t *testing.T) {
+func TestPlanFragmentMatches_InlineFragmentWithoutCondition(t *testing.T) {
 	// An inline fragment without a type condition matches any type.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -1320,18 +1308,18 @@ func TestDoesFragmentConditionMatch_InlineFragmentWithoutCondition(t *testing.T)
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `{ a ... { a } }`,
+		RequestString: `{ ... { a } }`,
 		RootObject:    map[string]interface{}{"a": "val"},
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
-	if result.Data.(map[string]interface{})["a"] != "val" {
-		t.Fatal("expected inline fragment without condition to match")
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "val"}) {
+		t.Fatalf("expected inline fragment without condition to match, got %#v", result.Data)
 	}
 }
 
-func TestDoesFragmentConditionMatch_InlineFragmentExactType(t *testing.T) {
+func TestPlanFragmentMatches_InlineFragmentExactType(t *testing.T) {
 	// Inline fragment with a type condition that exactly matches the runtime type.
 	subType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Sub",
@@ -1367,9 +1355,9 @@ func TestDoesFragmentConditionMatch_InlineFragmentExactType(t *testing.T) {
 	}
 }
 
-func TestDoesFragmentConditionMatch_FragmentSpreadOnInterface(t *testing.T) {
+func TestPlanFragmentMatches_FragmentSpreadOnInterface(t *testing.T) {
 	// Fragment spread on an interface type exercises the
-	// doesFragmentConditionMatch Interface branch.
+	// planFragmentMatches Interface branch.
 	var humanType, droidType *graphql.Object
 	charInterface := graphql.NewInterface(graphql.InterfaceConfig{
 		Name: "Character",
@@ -1430,7 +1418,7 @@ func TestDoesFragmentConditionMatch_FragmentSpreadOnInterface(t *testing.T) {
 	}
 }
 
-func TestDoesFragmentConditionMatch_FragmentSpreadOnUnion(t *testing.T) {
+func TestPlanFragmentMatches_FragmentSpreadOnUnion(t *testing.T) {
 	// Fragment spread on a union type exercises the Union branch.
 	humanType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Human",
@@ -1477,14 +1465,10 @@ func TestDoesFragmentConditionMatch_FragmentSpreadOnUnion(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – andPredicates combined closure
-// ---------------------------------------------------------------------------
-
-func TestAndPredicates_BothNonNull(t *testing.T) {
+func TestCollectInto_SpreadAndFieldDirectives(t *testing.T) {
 	// A field inside a fragment spread that has @include(if: $v) and the
-	// fragment spread itself has @skip(if: $w) – both non-nil predicates
-	// exercise the combined closure in andPredicates.
+	// fragment spread itself has @skip(if: $w): collectInto evaluates both
+	// with the variables of the request.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -1523,10 +1507,6 @@ func TestAndPredicates_BothNonNull(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – ExecutePlan plan is nil
-// ---------------------------------------------------------------------------
-
 func TestExecutePlan_NilPlan(t *testing.T) {
 	result := graphql.ExecutePlan(nil, graphql.ExecuteParams{})
 	if len(result.Errors) == 0 {
@@ -1537,41 +1517,9 @@ func TestExecutePlan_NilPlan(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – planFragmentMatches with nil type condition
-// ---------------------------------------------------------------------------
-
-func TestPlanFragmentMatches_NilTypeCondition(t *testing.T) {
-	// An inline fragment without a type condition matches any type.
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"a": &graphql.Field{Type: graphql.String},
-		},
-	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ ... { a } }`,
-		RootObject:    map[string]interface{}{"a": "val"},
-	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "val"}) {
-		t.Fatalf("unexpected data: %#v", result.Data)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// plan.go – andPredicates all-nil → returns nil
-// ---------------------------------------------------------------------------
-
-func TestAndPredicates_NilInput(t *testing.T) {
-	// andPredicates(nil, nil) returns nil, which means "always include".
+func TestPlanQuery_NoDirectiveVariables(t *testing.T) {
+	// A document without directive variables is planned once, in
+	// PlanQuery, and its fields are always included.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -1590,11 +1538,10 @@ func TestAndPredicates_NilInput(t *testing.T) {
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
+	if want := map[string]interface{}{"a": "val"}; !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – valueHasVariables nil case (value is nil)
-// ---------------------------------------------------------------------------
 
 func TestValueHasVariables_NilValue(t *testing.T) {
 	// An argument without a value only comes from a document built by hand,
@@ -1636,11 +1583,6 @@ func TestValueHasVariables_NilValue(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – planFragmentMatches with Interface/Union type condition
-// where conditionalType.Name() == runtime.Name()
-// ---------------------------------------------------------------------------
-
 func TestPlanFragmentMatches_NameMatch(t *testing.T) {
 	// Basic query execution that exercises planFragmentMatches
 	// via an inline fragment on an object type.
@@ -1677,10 +1619,6 @@ func TestPlanFragmentMatches_NameMatch(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – ExecutePlan with canceled context
-// ---------------------------------------------------------------------------
-
 func TestExecutePlan_CanceledContext(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -1709,10 +1647,6 @@ func TestExecutePlan_CanceledContext(t *testing.T) {
 		t.Fatal("expected context canceled error")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedListValue with pointer result
-// ---------------------------------------------------------------------------
 
 func TestCompletePlannedListValue_PointerResult(t *testing.T) {
 	innerType := graphql.NewObject(graphql.ObjectConfig{
@@ -1750,10 +1684,6 @@ func TestCompletePlannedListValue_PointerResult(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedValue *NonNull that returns nil → panic
-// ---------------------------------------------------------------------------
-
 func TestCompletePlannedValue_NonNullReturnsNull(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -1778,10 +1708,6 @@ func TestCompletePlannedValue_NonNullReturnsNull(t *testing.T) {
 		t.Fatal("expected non-null field null error")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedValue Invariant / unknown type branch
-// ---------------------------------------------------------------------------
 
 func TestCompletePlannedValue_UnknownType(t *testing.T) {
 	// NewSchema rejects a field type that is none of the GraphQL types, but
@@ -1823,10 +1749,6 @@ func (unknownOutput) Description() string { return "" }
 func (unknownOutput) String() string      { return "Unknown" }
 func (unknownOutput) Error() error        { return nil }
 
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedObjectValue IsTypeOf panic
-// ---------------------------------------------------------------------------
-
 func TestCompletePlannedObjectValue_IsTypeOfMismatch(t *testing.T) {
 	subType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Sub",
@@ -1860,10 +1782,6 @@ func TestCompletePlannedObjectValue_IsTypeOfMismatch(t *testing.T) {
 		t.Fatal("expected IsTypeOf mismatch error")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedAbstractValue runtime type not possible
-// ---------------------------------------------------------------------------
 
 func TestCompletePlannedAbstractValue_NotPossibleType(t *testing.T) {
 	// ResolveType returns Other, an object in the schema that does not
@@ -1921,10 +1839,6 @@ func TestCompletePlannedAbstractValue_NotPossibleType(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – executePlannedSelection nil source
-// ---------------------------------------------------------------------------
-
 func TestExecutePlannedSelection_NilSource(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -1959,13 +1873,9 @@ func TestExecutePlannedSelection_NilSource(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedThunkValueCatchingError invalid signature
-// ---------------------------------------------------------------------------
-
 func TestCompletePlannedThunkValue_InvalidSignature(t *testing.T) {
 	// A thunk that returns (interface{}, error) where the actual value is
-	// a func() interface{} (wrong signature) → error.
+	// a func() interface{} (wrong signature), which is an error.
 	subType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Sub",
 		Fields: graphql.Fields{
@@ -1996,11 +1906,6 @@ func TestCompletePlannedThunkValue_InvalidSignature(t *testing.T) {
 		t.Fatal("expected error for invalid thunk signature")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – collectInto InlineFragment with @include/@skip directive
-// Also exercises the fragment spread with visitedFragmentNames check
-// ---------------------------------------------------------------------------
 
 func TestCollectInto_InlineFragmentWithDirective(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
@@ -2033,11 +1938,6 @@ func TestCollectInto_InlineFragmentWithDirective(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – collectInto existing fragment spread with directives and
-// visitedFragmentNames avoidance
-// ---------------------------------------------------------------------------
-
 func TestCollectInto_FragmentSpreadVisited(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -2049,7 +1949,7 @@ func TestCollectInto_FragmentSpreadVisited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Fragment spread used twice – second occurrence should be skipped
+	// Fragment spread used twice: the second occurrence should be skipped
 	// by visitedFragmentNames.
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
@@ -2064,13 +1964,9 @@ func TestCollectInto_FragmentSpreadVisited(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – planSelectionSet nil selection set
-// ---------------------------------------------------------------------------
-
-func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
-	// Querying a leaf field (String) with no sub-selection → selectionSet
-	// is nil for that field, testing planSelectionSet's early return.
+func TestCollectInto_LeafField(t *testing.T) {
+	// A leaf field (String) has no sub-selection: collectInto plans it
+	// and the plan returns its value.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -2089,14 +1985,12 @@ func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
+	if want := map[string]interface{}{"simple": "ok"}; !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – planDirectives with both constant and variable skip/include
-// Also exercises the case where both skipDyn and includeDyn are set
-// ---------------------------------------------------------------------------
-
-func TestPlanDirectives_BothVariable(t *testing.T) {
+func TestCollectInto_SkipAndIncludeVariables(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -2108,8 +2002,8 @@ func TestPlanDirectives_BothVariable(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := map[string]interface{}{"a": "aye"}
-	// Both @skip and @include with variable references – planDirectives
-	// creates a combined runtime predicate.
+	// Both @skip and @include with variable references: collectInto
+	// evaluates both with the variables of the request.
 	result := graphql.Do(graphql.Params{
 		Schema:         schema,
 		RequestString:  `query ($s: Boolean!, $i: Boolean!) { a @skip(if: $s) @include(if: $i) }`,
@@ -2123,10 +2017,6 @@ func TestPlanDirectives_BothVariable(t *testing.T) {
 		t.Fatal("expected a to be included")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – planArguments with empty args
-// ---------------------------------------------------------------------------
 
 func TestPlanArguments_Empty(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
@@ -2148,10 +2038,6 @@ func TestPlanArguments_Empty(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – astHasVariables with nested object value containing variables
-// ---------------------------------------------------------------------------
 
 func TestAstHasVariables_NestedObjectValue(t *testing.T) {
 	var got interface{}
@@ -2193,11 +2079,7 @@ func TestAstHasVariables_NestedObjectValue(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – planDirectives with always-include constant true
-// ---------------------------------------------------------------------------
-
-func TestPlanDirectives_ConstantInclude(t *testing.T) {
+func TestCollectInto_ConstantInclude(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -2216,12 +2098,10 @@ func TestPlanDirectives_ConstantInclude(t *testing.T) {
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
 	}
+	if want := map[string]interface{}{"a": "aye"}; !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedAbstractValue with ResolveType returning nil
-// (nil runtimeType) → invariant error
-// ---------------------------------------------------------------------------
 
 func TestCompletePlannedAbstractValue_NilRuntimeType(t *testing.T) {
 	searchResult := graphql.NewUnion(graphql.UnionConfig{
@@ -2262,11 +2142,6 @@ func TestCompletePlannedAbstractValue_NilRuntimeType(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedValue *NonNull with error from resolve function
-// (panic via handleFieldError for NonNull)
-// ---------------------------------------------------------------------------
-
 func TestCompletePlannedValue_NonNullResolveError(t *testing.T) {
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
@@ -2291,19 +2166,6 @@ func TestCompletePlannedValue_NonNullResolveError(t *testing.T) {
 		t.Fatal("expected non-null field error")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// plan.go – executePlannedSelection with nil sub-plan for Object type
-// (fallback to empty map)
-// ---------------------------------------------------------------------------
-
-// This is tested by TestCompletePlannedObjectValue_IsTypeOfMismatch — when
-// IsTypeOf matches and fp.sub is nil, the fallback empty map is returned.
-
-// ---------------------------------------------------------------------------
-// plan.go – completePlannedAbstractValue where runtimeType is possible
-// but there is no pre-planned sub-plan (fallback empty map)
-// ---------------------------------------------------------------------------
 
 func TestCompletePlannedAbstractValue_FallbackEmptyMap(t *testing.T) {
 	// The value resolves to Human, a possible type, but the selection only

@@ -2214,3 +2214,30 @@ func TestArgsAs_MethodsKeepWrappedShapeErrors(t *testing.T) {
 		t.Errorf("got %+v, %v", got.List, err)
 	}
 }
+
+type OpAddress struct {
+	Street string `gql:"input"`
+	City   string `gql:"input"`
+}
+
+type OpLine struct {
+	Product string `gql:"input"`
+}
+
+type OpOrder struct {
+	ID       string         `gql:"key"`
+	Customer string         `gql:"create"`
+	Status   string         `gql:"update"`
+	Note     *string        `gql:"input"`
+	Email    string         `gql:"create!;update?"`
+	Address  *OpAddress     `gql:"input"`
+	Tags     []string       `gql:"input"`
+	Lines    []OpLine       `gql:"input"`
+	Created  string         // in no operation's input
+	Billing  OpBillingInput `gql:"update?"`
+}
+
+// OpBillingInput ends with Input already.
+type OpBillingInput struct {
+	Line string `gql:"input"`
+}

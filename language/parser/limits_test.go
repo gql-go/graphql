@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/testutil"
 )
 
 func expectLimitError(t *testing.T, err error, message string, line, column int) {
@@ -102,5 +104,88 @@ func TestParseWithoutLimits(t *testing.T) {
 	doc := strings.Repeat("{ a ", n) + strings.Repeat("}", n)
 	if _, err := parser.Parse(parser.ParseParams{Source: doc}); err != nil {
 		t.Fatalf("zero ParseOptions must not limit depth: %v", err)
+	}
+}
+
+// repeatParts joins part(i) for i from 0 to n-1 with spaces.
+func repeatParts(n int, part func(i int) string) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString(part(i))
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// TestParseCostIsLinear parses documents of the shapes a client controls at
+// two sizes, with the default limits and without a token limit, and
+// requires the cost to grow linearly with them.
+func TestParseCostIsLinear(t *testing.T) {
+	tests := []struct {
+		name     string
+		n        int
+		document func(n int) string
+	}{
+		{"fields", 8000, func(n int) string {
+			return "{ " + repeatParts(n, func(int) string { return "name" }) + "}"
+		}},
+		{"aliases", 8000, func(n int) string {
+			return "{ " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: name", i) }) + "}"
+		}},
+		{"nesting", 200, func(n int) string {
+			return strings.Repeat("{ a ", n) + strings.Repeat("}", n)
+		}},
+		{"arguments", 4000, func(n int) string {
+			return "{ f(" + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: %d", i, i) }) + ") }"
+		}},
+		{"list value", 20000, func(n int) string {
+			return "{ f(a: [" + repeatParts(n, func(int) string { return `"x"` }) + "]) }"
+		}},
+		{"nested list value", 200, func(n int) string {
+			return "{ f(a: " + strings.Repeat("[", n) + "1" + strings.Repeat("]", n) + ") }"
+		}},
+		{"object value", 4000, func(n int) string {
+			return "{ f(a: {" + repeatParts(n, func(i int) string { return fmt.Sprintf("f%d: 1", i) }) + "}) }"
+		}},
+		{"string", 200000, func(n int) string {
+			return `{ f(a: "` + strings.Repeat(`x\u0041`, n/7) + `") }`
+		}},
+		{"block string", 20000, func(n int) string {
+			return `{ f(a: """` + strings.Repeat("  line\n", n) + `""") }`
+		}},
+		{"comments", 20000, func(n int) string {
+			return strings.Repeat("# comment\n", n) + "{ a }"
+		}},
+		{"variables", 4000, func(n int) string {
+			return "query Q(" + repeatParts(n, func(i int) string { return fmt.Sprintf("$v%d: [Int!] = [1]", i) }) + ") { a }"
+		}},
+		{"directives", 4000, func(n int) string {
+			return "{ a " + repeatParts(n, func(i int) string { return fmt.Sprintf("@d%d(if: true)", i) }) + "}"
+		}},
+		{"definitions", 4000, func(n int) string {
+			return repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { a } fragment F%d on T { b }", i, i) })
+		}},
+		{"type system", 2000, func(n int) string {
+			return repeatParts(n, func(i int) string {
+				return fmt.Sprintf(`"description" type T%d implements I & J @d { f(a: Int = 1): [T%d!]! } union U%d = A | B`, i, i, i)
+			})
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, test.n, func(n int) func() {
+				source := test.document(n)
+				// The last definition ends where the source does, so that the whole
+				// source is parsed.
+				end := len(strings.TrimRight(source, " "))
+				return func() {
+					document, err := parser.Parse(parser.ParseParams{Source: source})
+					if err != nil || document == nil || len(document.Definitions) == 0 ||
+						document.Definitions[len(document.Definitions)-1].GetLoc().End != end {
+						t.Fatalf("size %d: %v, %v", n, document, err)
+					}
+				}
+			})
+		})
 	}
 }

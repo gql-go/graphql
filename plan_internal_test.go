@@ -85,3 +85,18 @@ func TestHoldsFunc_WideMapAllocations(t *testing.T) {
 		t.Errorf("%v allocations", n)
 	}
 }
+
+func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
+	queryType := NewObject(ObjectConfig{
+		Name:   "Query",
+		Fields: Fields{"a": &Field{Type: String}},
+	})
+	schema, err := NewSchema(SchemaConfig{Query: queryType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Plan{schema: &schema}
+	if sp := p.planSelectionSet(queryType, nil, nil, nil); sp != nil {
+		t.Errorf("expected no plan for a nil selection set, got %#v", sp)
+	}
+}
