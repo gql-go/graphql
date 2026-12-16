@@ -1814,4 +1814,19 @@ func TestInputOf_Deprecated(t *testing.T) {
 	if reason := input.Fields()["name"].DeprecationReason; reason != "Use title." {
 		t.Errorf("given field: %q", reason)
 	}
+
+	// ArgsOf keeps the deprecation of a field given in the configuration.
+	reg = graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[Filter](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{
+		"name": {Type: graphql.String, DeprecationReason: "Use title."},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	args := graphql.ArgsOf[Filter](reg)
+	if reason := args["name"].DeprecationReason; reason != "Use title." {
+		t.Errorf("argument: %q", reason)
+	}
+	if reason := graphql.ArgsOf[Filter](graphql.NewTypeRegistry())["name"].DeprecationReason; reason != "" {
+		t.Errorf("tag applied to an argument: %q", reason)
+	}
 }
