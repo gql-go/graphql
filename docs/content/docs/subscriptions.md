@@ -16,8 +16,8 @@ The fields of the schema's `Subscription` type have two functions:
 
 - **`Subscribe`** returns the stream of events, as a `chan interface{}`. It is
   called once per subscription, with the arguments and the context of the
-  request, and the root value as `p.Source`: `Params.Root` when set, otherwise
-  `Params.RootObject`.
+  request, and the root value as `p.Source`: `Params.Root` (`v0.19.0`) when
+  set, otherwise `Params.RootObject`.
 - **`Resolve`** maps each event to the field's value. It is called once per
   event, with the event as `p.Source`.
 
