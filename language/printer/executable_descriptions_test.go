@@ -29,14 +29,7 @@ func TestPrinter_ExecutableDescriptions(t *testing.T) {
 		},
 		{
 			`query ("x" $a: Int = 1 @d(n: 2) @e, $b: Int) { f }`,
-			"query (
-\"\"\"x\"\"\"
-$a: Int = 1 @d(n: 2) @e
-$b: Int
-) {
-  f
-}
-",
+			"query (\n\"\"\"x\"\"\"\n$a: Int = 1 @d(n: 2) @e\n$b: Int\n) {\n  f\n}\n",
 		},
 		{
 			`query Q($a: Int, $b: Int) { f }`,
