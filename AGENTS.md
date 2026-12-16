@@ -177,6 +177,23 @@ CI uploads coverage to [Codecov](https://about.codecov.io/), which comments on
 each pull request with the coverage of the changed lines. Overall coverage is
 around 95%; new code is expected to be covered by tests, error paths included.
 
+The request path is guarded against inputs that make it slow or hungry for
+memory:
+
+- Cost tests measure each stage at two sizes of the shapes a client controls
+  and fail when the cost grows quadratically or faster, with
+  `testutil.ExpectLinearCost`: parsing in `language/parser`, validation,
+  planning and execution in `tests/integration`, error formatting in
+  `gqlerrors`. They are skipped under the race detector.
+- Fuzz targets, `FuzzParse`, `FuzzValidateDocument` and `FuzzDo`, run their
+  seeds with the other tests, and for ten minutes each every night in the
+  `Fuzz` workflow, which never prints what a failing run found. Run one
+  locally with `go test -run='^$' -fuzz='^FuzzDo$' -fuzztime=10m .`. An
+  input the fuzzer finds may be exploitable: report it privately, as the
+  security policy requires, and commit it only with its fix, once the
+  advisory is published, in the `testdata/fuzz` directory of its package,
+  where `go test -fuzz` wrote it.
+
 ## Code conventions
 
 - Tests follow the [test layout](#test-layout). Every new feature and every
@@ -352,43 +369,58 @@ fix; a suspicion with no such scenario is reported as unverified.
    maps, enum lookups), a panic that escapes instead of becoming a field error,
    output that is not valid GraphQL for its type, an order or result that
    changes between runs.
-2. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API: an
+2. **Cost.** A change to code that runs for each request (parsing,
+   validation, planning, execution, error formatting) states, in its commit
+   message or the pull request description, how the work of each loop or
+   recursion it adds or changes grows with the document, the variables and
+   the result. A loop or recursion whose work grows with the square of
+   something a client controls, or faster, such as comparing each field with
+   every other, searching a list once for each of its items or walking a
+   fragment again from each place that spreads it, is a finding unless what
+   grows is itself capped by a limit that applies by default: nesting depth
+   by `ParseOptions.MaxDepth`, the selections the overlapping fields check
+   examines by `ValidationOptions.MaxMergedFields`, the number of validation
+   errors by `ValidationOptions.MaxErrors`. Its fix comes with a cost test,
+   `testutil.ExpectLinearCost`, of the shape that triggers it. Such work
+   found in released code is a vulnerability: report it privately, as the
+   security policy requires, not in a pull request or an issue.
+3. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API: an
    exported symbol removed, renamed or with a changed signature; a field added
    to a comparable struct that makes it non-comparable (a slice, map or func
    field). Run `.github/scripts/apidiff.sh` against the base branch and report
    its output rather than judging by hand.
-3. **Fix or opt-in.** A behaviour change that working code can observe is a fix
+4. **Fix or opt-in.** A behaviour change that working code can observe is a fix
    by rule 1's definition, a security fix, or opt-in behind new configuration
    with the default unchanged. A default changed for valid behaviour without a
    decision in [#233](https://github.com/gql-go/graphql/issues/233) is a
    finding; name the code that depends on the old behaviour.
-4. **Upgrading guide.** Any observable behaviour change, fixes included, has an
+5. **Upgrading guide.** Any observable behaviour change, fixes included, has an
    entry in `docs/content/docs/upgrading/next.md` in the same change: who is
    affected, what changed, how to adjust. An opt-in feature updates the guide
    of its topic instead, marked with the version that introduces it. A fix
    that no working code can observe, such as one for a panic or a slow path,
    needs neither.
-5. **Inherited tests.** No existing case or assertion changed or removed,
+6. **Inherited tests.** No existing case or assertion changed or removed,
    except under the specification exception in rule 1, with the test, the
    specification change and the `graphql-js` reference named in the pull
    request, or under the change of form in rule 1, with both forms passing
    side by side and the same number of cases and test names before and
    after. New cases in an inherited table keep every existing case as it
    is.
-6. **Specification compliance** (rule 2). New or changed behaviour that differs
+7. **Specification compliance** (rule 2). New or changed behaviour that differs
    from the specification or from `graphql-js` is a bug or a roadmap item, not
    a design choice; rule 1 decides whether its fix changes the default. Report
    one that the pull request does not name, with its issue.
-7. **Tests present.** Every feature and every fix comes with a test, error
+8. **Tests present.** Every feature and every fix comes with a test, error
    paths included, in the file the [test layout](#test-layout) names. A
    change that touches code near one of rule 3's usage patterns, exported or
    not, comes with a test that pins the pattern.
-8. **Comments and docs.** As in [Comments](#comments) and
+9. **Comments and docs.** As in [Comments](#comments) and
    [Documentation](#documentation).
-9. **Scope.** Every changed line traces to the stated task: no reformatted,
-   renamed or reordered neighbours, no rewritten existing comments, no change
-   to the `go` directive and no `toolchain` line.
-10. **Simplicity.** No speculative abstraction, single-use indirection or error
+10. **Scope.** Every changed line traces to the stated task: no reformatted,
+    renamed or reordered neighbours, no rewritten existing comments, no change
+    to the `go` directive and no `toolchain` line.
+11. **Simplicity.** No speculative abstraction, single-use indirection or error
     handling for impossible states.
 
 ## Versions and tags

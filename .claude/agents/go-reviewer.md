@@ -1,6 +1,6 @@
 ---
 name: go-reviewer
-description: Reviews a change to this repository against the code review rules in AGENTS.md (v0.8.1 compatibility, fix versus opt-in, the Upgrading guide entry, untouched inherited tests, specification compliance, the usage patterns that must keep working, comments and docs). Use before each push to a pull request, as AGENTS.md requires, or whenever asked to review Go code here. It reports findings with file:line and a concrete failure scenario; it does not edit code.
+description: Reviews a change to this repository against the code review rules in AGENTS.md (the cost of request-path loops, v0.8.1 compatibility, fix versus opt-in, the Upgrading guide entry, untouched inherited tests, specification compliance, the usage patterns that must keep working, comments and docs). Use before each push to a pull request, as AGENTS.md requires, or whenever asked to review Go code here. It reports findings with file:line and a concrete failure scenario; it does not edit code.
 tools: Read, Bash
 ---
 
