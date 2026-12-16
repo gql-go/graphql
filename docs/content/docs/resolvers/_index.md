@@ -1,7 +1,7 @@
 ---
 title: Resolvers
 description: "How GraphQL resolvers work in Go: resolve functions, the default resolver, the request context, concurrent resolvers and field middleware."
-weight: 4
+weight: 5
 ---
 
 A resolver is the Go function that produces the value of a field. The executor

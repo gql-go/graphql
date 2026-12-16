@@ -29,9 +29,9 @@ result := graphql.Do(graphql.Params{
 | `Root` | An optional root value of any Go type; takes precedence over `RootObject` when non-nil (`v0.19.0`). |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
-| `ValidationRules` | Rules validated with the specified ones (`v0.17.0`); see [Adding rules]({{< relref "../validation#adding-rules" >}}). |
+| `ValidationRules` | Rules validated with the specified ones (`v0.17.0`); see [Adding rules]({{< relref "validation#adding-rules" >}}). |
 | `ParseOptions`   | Options for parsing `RequestString`; see [Parser limits](#parser-limits). |
-| `ValidationOptions` | Limits of validating `RequestString` (`v0.17.0`); see [Validation limits]({{< relref "../validation#validation-limits" >}}). |
+| `ValidationOptions` | Limits of validating `RequestString` (`v0.17.0`); see [Validation limits]({{< relref "validation#validation-limits" >}}). |
 
 `Do` parses the document, validates it with the
 [specified rules](https://pkg.go.dev/github.com/gql-go/graphql#SpecifiedRules),
@@ -74,12 +74,12 @@ A `MaxTokens` of zero has no limit. A `MaxDepth` of zero allows
 validation, so these limits stop an oversized document before any rule walks
 it, and the depth limit also bounds the parser's recursion. `Subscribe` takes
 the same field, and
-[`PlanCacheOptions`]({{< relref "../query-plans#plan-cache" >}}) has its own.
+[`PlanCacheOptions`]({{< relref "query-plans#plan-cache" >}}) has its own.
 
 Each limit error matches a sentinel with `errors.Is` (`v0.18.0`), so that a
 server can tell a document that is too large or too costly from one that is
 malformed or invalid without comparing messages: `parser.ErrMaxTokens`,
-`parser.ErrMaxDepth`, and, for the [validation limits]({{< relref "../validation#validation-limits" >}}),
+`parser.ErrMaxDepth`, and, for the [validation limits]({{< relref "validation#validation-limits" >}}),
 `graphql.ErrMaxMergedFields` and `graphql.ErrMaxErrors`. All four match
 `gqlerrors.ErrLimit`. They match the error `parser.Parse` returns and each
 `FormattedError` in `Result.Errors` or `PlanResult.Errors`, a cached result
@@ -118,7 +118,7 @@ than 1000 levels, counting fragment spreads.` and no `data`, whatever
 of an interface or union type, which is planned for each type the request
 meets, the error is a field error of that field. A lower limit on the depth
 of the selections a query reaches is a validation rule; see
-[Adding rules]({{< relref "../validation#adding-rules" >}}).
+[Adding rules]({{< relref "validation#adding-rules" >}}).
 
 ## Operations
 

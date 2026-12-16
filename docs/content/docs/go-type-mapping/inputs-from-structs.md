@@ -1,7 +1,8 @@
 ---
 title: Inputs and arguments from structs
 description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, including create, update and patch inputs, and use one struct as model, input and arguments."
-weight: 9
+url: /docs/schema/inputs-from-structs/
+weight: 2
 ---
 
 `graphql.InputOf` and `graphql.ArgsOf` (`v0.15.0`) derive input object types
@@ -90,7 +91,7 @@ escaped quotes, and a semicolon in it as `\\;`, as in any value of the tag.
 
 - The default does not change the type: a non-null field with a default, such
   as `from` above, is
-  [optional]({{< relref "objects-and-fields#arguments" >}}), but a client
+  [optional]({{< relref "../schema/objects-and-fields#arguments" >}}), but a client
   cannot send `null` for it; `?` makes it nullable.
 - The literal is checked against the field's type when the type or the
   arguments are derived. One that is not a valid value of it, has a variable,
@@ -331,7 +332,7 @@ as they are decoded, so `Given` and the struct always agree:
   it with a default, of the schema or of a variable, so there a `null` is not
   given, nor is a value that code sets in its place, and a patch cannot
   clear a field with it. To clear fields, enable
-  [`CoercionSpec`]({{< relref "objects-and-fields#null-and-omitted-arguments" >}}),
+  [`CoercionSpec`]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}),
   which keeps the `null`, or use an `Optional[T]` field, which tells it in
   every mode.
 - With a `ResolveParams` built by hand, as in a unit test of a resolver, the

@@ -37,7 +37,7 @@ case, or when its `json` tag gives exactly that name (the part before the
 first comma, so `json:"publisher,omitempty"` gives `publisher`), or the
 `name:` option of its `gql` tag does (`v0.15.0`), as in
 `gql:"name:publisher"`, or the
-[deprecated `graphql` tag]({{< relref "../schema/objects-from-structs#the-graphql-tag" >}})
+[deprecated `graphql` tag]({{< relref "../go-type-mapping/objects-from-structs#the-graphql-tag" >}})
 does; a `gql` tag in another format is ignored, unless
 [strict tags](#strict-tags) are on:
 
@@ -102,7 +102,7 @@ With it, `id` and `createdAt` of a `Book` come from `Base`. The direct fields
 of the source are still checked first, as described in [Structs](#structs),
 so nothing that resolves without the option changes. When no direct field
 matches, the promoted fields are selected as
-[`ObjectOf`]({{< relref "../schema/objects-from-structs#nested-recursive-and-embedded-structs" >}})
+[`ObjectOf`]({{< relref "../go-type-mapping/objects-from-structs#nested-recursive-and-embedded-structs" >}})
 selects them for the source's type, by their Go names as Go selects them; the
 same selection serves `InputOf`, `ArgsOf` and `ArgsAs` (`v0.15.0`). Each then
 publishes what its role keeps: a field tagged `gql:"nooutput"` is left out

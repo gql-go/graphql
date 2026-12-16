@@ -83,7 +83,7 @@ including the handler and the Go version.
 - The [`examples/`](https://github.com/gql-go/graphql/tree/master/examples)
   directory has complete programs: CRUD, context, concurrent resolvers,
   custom scalars, HTTP servers and more.
-- To serve the schema over HTTP, see
-  [`gql-go/handler`](https://github.com/gql-go/handler).
+- [Serving over HTTP]({{< relref "serving-over-http" >}}) shows how to use
+  your own handler or `gql-go/handler`.
 - The [API reference](https://pkg.go.dev/github.com/gql-go/graphql) documents
   every type and function.

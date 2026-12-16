@@ -2,7 +2,9 @@
 title: Migrating from graphql-go
 description: "Move from graphql-go/graphql to gql-go/graphql by changing the module path: the steps, what stays the same, why some behaviour changes and where each change is listed."
 linkTitle: Migrating from graphql-go
-weight: 2
+weight: 10
+prev: /docs/language-tools
+next: /docs/upgrading
 ---
 
 `github.com/gql-go/graphql` continues
