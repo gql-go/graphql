@@ -51,11 +51,10 @@ Syntax Error broken.graphql (1:18) Expected Name, found EOF
 Without a name, the message says `GraphQL`; `graphql.Do` names its source
 `GraphQL request`.
 
-Each node records where it is in the text in `Loc`, as byte offsets (`Start`,
-`End`) and a pointer to the source. A comment that contains a multibyte
-character, such as `# café`, shifts the offsets of everything after it
-([#164](https://github.com/gql-go/graphql/issues/164)), so check the text before
-slicing the source with them. `ParseOptions{NoLocation: true}` leaves `Loc`
+Each node records its span (`Start`, `End`) and a pointer to the source in
+`Loc`. Both offsets can differ from byte offsets for names after a byte
+order mark. See [Tokens and locations](#tokens-and-locations).
+`ParseOptions{NoLocation: true}` leaves `Loc`
 out, and `NoSource: true` keeps the offsets without the source; both save memory
 when the positions are not needed.
 
@@ -111,7 +110,14 @@ books.graphql:2:3 books
 books.graphql:2:11 title
 ```
 
-Line and column numbers start at one. Tokenization alone cannot tell an
+Line and column numbers start at one. This example uses ASCII without a
+byte order mark. `location.GetLocation` expects a byte offset. A name
+immediately after a UTF-8 byte order mark and whitespace can have a
+`Start` and `End` that count the mark as one position instead of three bytes. For
+files with a leading mark, strip it before creating the source and use
+that same source for the lookup.
+
+Tokenization alone cannot tell an
 alias from a field name. Use the parser when the role of a name matters.
 
 ## The tree
@@ -283,6 +289,10 @@ collector := &visitor.VisitorOptions{
 visitor.Visit(doc, visitor.VisitInParallel(counter, collector), nil)
 fmt.Println(count, names) // 2 [books title]
 ```
+
+Create a fresh `VisitInParallel` wrapper for each walk. It remembers
+which visitors stopped, so reusing the wrapper after `ActionBreak` would
+leave those visitors out of the next walk.
 
 On entry, `ActionSkip` skips the subtree for that visitor alone and
 `ActionBreak` stops that visitor. If one returns `ActionUpdate`, later
