@@ -28,6 +28,17 @@ func TestPrinter_ExecutableDescriptions(t *testing.T) {
 			"\"\"\"\nTwo\nlines\n\"\"\"\nfragment F on T @d {\n  f\n}\n",
 		},
 		{
+			`query ("x" $a: Int = 1 @d(n: 2) @e, $b: Int) { f }`,
+			"query (
+\"\"\"x\"\"\"
+$a: Int = 1 @d(n: 2) @e
+$b: Int
+) {
+  f
+}
+",
+		},
+		{
 			`query Q($a: Int, $b: Int) { f }`,
 			"query Q($a: Int, $b: Int) {\n  f\n}\n",
 		},
