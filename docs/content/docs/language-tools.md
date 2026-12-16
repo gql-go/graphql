@@ -299,6 +299,46 @@ On entry, `ActionSkip` skips the subtree for that visitor alone and
 visitors miss that entry. When another pass needs to see the rewritten
 document, run it separately on the result.
 
+## Schema coordinates
+
+A schema coordinate names an element of a schema in one string (`v0.19.0`),
+as in the September 2025 edition of the specification:
+
+| Coordinate | Names |
+|------------|-------|
+| `Book` | a type |
+| `Book.title` | a field, an input field or an enum value |
+| `Query.books(author:)` | an argument of a field |
+| `@deprecated` | a directive |
+| `@deprecated(reason:)` | an argument of a directive |
+
+`parser.ParseSchemaCoordinate` parses one into an `ast.SchemaCoordinate`, one
+of `*ast.TypeCoordinate`, `*ast.MemberCoordinate`, `*ast.ArgumentCoordinate`,
+`*ast.DirectiveCoordinate` and `*ast.DirectiveArgumentCoordinate`, which
+`printer.Print` prints back. A coordinate has no spaces, commas or comments.
+
+`graphql.ResolveSchemaCoordinate` finds the element in a schema, as
+`resolveSchemaCoordinate` does in `graphql-js`:
+
+```go
+element, err := graphql.ResolveSchemaCoordinate(&schema, "Query.books(author:)")
+if err != nil {
+	return err
+}
+if element == nil {
+	return fmt.Errorf("Query.books has no author argument")
+}
+fmt.Println(element.Kind, element.Field.Name, element.Argument.Name())
+// FieldArgument books author
+```
+
+The result's `Kind` tells which of its fields are set. It is `nil` when the
+element does not exist, and the error is set when the coordinate is not valid
+or what would hold the element does not exist, as for `Unknown.field`:
+`Expected "Unknown" to be defined as a type in the schema.` Meta-fields, such
+as `Query.__typename`, are not fields of their type and resolve to `nil`.
+`graphql.ResolveASTSchemaCoordinate` does the same for a parsed coordinate.
+
 ## Type information
 
 To know the schema types at each point of a document, wrap the visitor with a
