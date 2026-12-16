@@ -1851,3 +1851,37 @@ func TestVisitor_RemovingAListElementVisitsEachSiblingOnce(t *testing.T) {
 		}
 	}
 }
+
+// Keys replaced by as many other keys also apply to the nodes entered after
+// the change.
+func TestVisitor_KeyMapReorderedDuringAVisit(t *testing.T) {
+	astDoc := parse(t, `{ a(x: 1) b(y: 2) }`)
+
+	keyMap := visitor.KeyMap{}
+	for kind, keys := range visitor.QueryDocumentKeys {
+		keyMap[kind] = keys
+	}
+	var visited []string
+	record := func(p visitor.VisitFuncParams) (string, interface{}) {
+		if _, ok := p.Parent.(*ast.Argument); ok {
+			visited = append(visited, p.Node.(ast.Node).GetKind())
+		}
+		return visitor.ActionNoChange, nil
+	}
+	visitor.Visit(astDoc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if p.Node.(*ast.Field).Name.Value == "b" {
+					keyMap[kinds.Argument] = []string{"Value", "Name"}
+				}
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.Name:     {Kind: record},
+			kinds.IntValue: {Kind: record},
+		},
+	}, keyMap)
+
+	if want := []string{kinds.Name, kinds.IntValue, kinds.IntValue, kinds.Name}; !reflect.DeepEqual(visited, want) {
+		t.Errorf("visited %v under the arguments, want %v", visited, want)
+	}
+}
