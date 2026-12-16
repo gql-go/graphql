@@ -45,26 +45,31 @@ func TestVariables_OneOfInputObject(t *testing.T) {
 }
 
 // Executed without validation, a literal of a OneOf Input Object that is not
-// exactly one non-null field gives the argument no value, in both coercion
-// modes, as graphql-js's valueFromAST does.
+// exactly one non-null field gives the argument no value, as graphql-js's
+// valueFromAST does.
 func TestExecute_InvalidOneOfLiteral(t *testing.T) {
-	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
-		schema := oneOfSchema(t, mode)
-		for request, want := range map[string]string{
-			`{ f(by: {id: "1"}) }`:             `map[f:map[id:1]]`,
-			`{ f(by: {id: "1", name: "n"}) }`:  `map[f:<nil>]`,
-			`{ f(by: {}) }`:                    `map[f:<nil>]`,
-			`{ f(by: {id: null}) }`:            `map[f:<nil>]`,
-			`{ f(by: {id: "1", name: null}) }`: `map[f:<nil>]`,
-		} {
-			doc, err := parser.Parse(parser.ParseParams{Source: request})
-			if err != nil {
-				t.Fatal(err)
-			}
-			result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
-			if got := fmt.Sprint(result.Data); got != want {
-				t.Errorf("mode %v, %s: got %s (errors %v), want %s", mode, request, got, result.Errors, want)
-			}
+	expectInvalidOneOfLiteral(t, graphql.CoercionLegacy)
+}
+
+// expectInvalidOneOfLiteral runs TestExecute_InvalidOneOfLiteral's cases in
+// the given coercion mode.
+func expectInvalidOneOfLiteral(t *testing.T, mode graphql.CoercionMode) {
+	t.Helper()
+	schema := oneOfSchema(t, mode)
+	for request, want := range map[string]string{
+		`{ f(by: {id: "1"}) }`:             `map[f:map[id:1]]`,
+		`{ f(by: {id: "1", name: "n"}) }`:  `map[f:<nil>]`,
+		`{ f(by: {}) }`:                    `map[f:<nil>]`,
+		`{ f(by: {id: null}) }`:            `map[f:<nil>]`,
+		`{ f(by: {id: "1", name: null}) }`: `map[f:<nil>]`,
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: request})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+		if got := fmt.Sprint(result.Data); got != want {
+			t.Errorf("mode %v, %s: got %s (errors %v), want %s", mode, request, got, result.Errors, want)
 		}
 	}
 }
