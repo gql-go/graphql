@@ -73,14 +73,21 @@ func getMapValueString(m map[string]interface{}, key string) string {
 }
 func getDescription(raw interface{}) string {
 	var desc string
+	present := false
 
 	switch node := raw.(type) {
 	case ast.DescribableNode:
 		if sval := node.GetDescription(); sval != nil {
-			desc = sval.Value
+			desc, present = sval.Value, true
 		}
 	case map[string]interface{}:
-		desc = getMapValueString(node, "Description.Value")
+		if description, ok := getMapValue(node, "Description").(map[string]interface{}); ok {
+			desc, present = getMapValueString(description, "Value"), true
+		}
+	}
+	if present && desc == "" {
+		// An empty description is still one, as graphql-js prints it.
+		return `""`
 	}
 	if desc != "" {
 		// A block string value is normalized when parsed; a description that
@@ -689,7 +696,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			}
 			hasArgDesc := false
 			for _, arg := range node.Arguments {
-				if arg.Description != nil && arg.Description.Value != "" {
+				if arg.Description != nil {
 					hasArgDesc = true
 					break
 				}
@@ -990,7 +997,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			args := toSliceString(node.Arguments)
 			hasArgDesc := false
 			for _, arg := range node.Arguments {
-				if arg.Description != nil && arg.Description.Value != "" {
+				if arg.Description != nil {
 					hasArgDesc = true
 					break
 				}

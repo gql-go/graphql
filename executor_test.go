@@ -11,6 +11,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/location"
 	"github.com/gql-go/graphql/testutil"
 )
@@ -2849,30 +2850,21 @@ func TestDefaultResolveTypeFn_NoMatch(t *testing.T) {
 func TestDefaultResolveFn_ReflectMapWithFunc(t *testing.T) {
 	// DefaultResolveFn when source is a reflect.Map (not map[string]interface{})
 	// where the value is a func() interface{}.
-	type customMap map[string]interface{}
-	source := customMap{
+	// The element type is a function type, so the reflected value is a
+	// function. Called directly, since execution would call a returned
+	// function as a thunk and hide a resolver that does not call it.
+	source := map[string]func() interface{}{
 		"greeting": func() interface{} { return "hello" },
 	}
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"greeting": &graphql.Field{Type: graphql.String},
-		},
+	got, err := graphql.DefaultResolveFn(graphql.ResolveParams{
+		Source: source,
+		Info:   graphql.ResolveInfo{FieldName: "greeting"},
 	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("unexpected error: %v", err)
 	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ greeting }`,
-		RootObject:    map[string]interface{}(source),
-	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-	if result.Data.(map[string]interface{})["greeting"] != "hello" {
-		t.Fatal("expected greeting from reflect.Map with func")
+	if got != "hello" {
+		t.Fatalf("expected the function to be called and give hello, got %#v", got)
 	}
 }
 
@@ -2902,29 +2894,17 @@ func TestDefaultResolveFn_InvalidSource(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetFieldDef_NilParentType(t *testing.T) {
-	// When parentType is nil, getFieldDef returns nil immediately.
-	// We exercise this via a query that resolves to a non-object type
-	// which would cause the parentType to be nil somewhere in the chain.
-	// The simpler path: an unknown field on a leaf type is silently skipped.
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"name": &graphql.Field{Type: graphql.String},
-		},
+	// A zero Schema has no query type, so the root fields are looked up on
+	// a nil parent type. Execution must not panic and must not resolve them.
+	result := graphql.Execute(graphql.ExecuteParams{
+		Schema: graphql.Schema{},
+		AST:    testutil.TestParse(t, `{ name }`),
+		Root:   map[string]interface{}{"name": "unused"},
 	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: `{ name }`,
-	})
-	if len(result.Errors) > 0 {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-	if result.Data.(map[string]interface{})["name"] != nil {
-		t.Fatal("expected nil result for missing source")
+	if data, ok := result.Data.(map[string]interface{}); ok {
+		if _, found := data["name"]; found {
+			t.Fatalf("expected name to be absent, got %#v", data)
+		}
 	}
 }
 
@@ -2960,9 +2940,8 @@ func TestExecute_PlanQueryError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestShouldIncludeNode_NilDirectiveName(t *testing.T) {
-	// A field with a custom (unknown) directive should not crash.
-	// Unknown directives are ignored by shouldIncludeNode.
-	// We bypass validation by using graphql.Execute directly.
+	// A document built by hand can hold a directive without a name; Execute
+	// does not validate, so the directive is skipped and the field kept.
 	queryType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
@@ -2973,14 +2952,19 @@ func TestShouldIncludeNode_NilDirectiveName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ast := testutil.TestParse(t, `{ a }`)
+	doc := testutil.TestParse(t, `{ a }`)
+	field := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Directives = []*ast.Directive{ast.NewDirective(nil)}
 	result := graphql.Execute(graphql.ExecuteParams{
 		Schema: schema,
-		AST:    ast,
+		AST:    doc,
 		Root:   map[string]interface{}{"a": "aye"},
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"a": "aye"}) {
+		t.Fatalf("expected a to be included, got %#v", result.Data)
 	}
 }
 
@@ -3391,8 +3375,8 @@ func TestDethunkListDepthFirst_WithFuncThunk(t *testing.T) {
 }
 
 func TestDethunkListDepthFirst_NestedStringList(t *testing.T) {
-	// A mutation returning [[String]] where inner items are plain strings
-	// exercises the nested-list branch (line 235-236).
+	// A mutation returning [[String]] with a thunk inside the inner list: the
+	// thunk is called only when dethunking descends into the nested list.
 	mutationType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Mutation",
 		Fields: graphql.Fields{
@@ -3400,7 +3384,7 @@ func TestDethunkListDepthFirst_NestedStringList(t *testing.T) {
 				Type: graphql.NewList(graphql.NewList(graphql.String)),
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					return []interface{}{
-						[]interface{}{"a", "b"},
+						[]interface{}{func() (interface{}, error) { return "a", nil }, "b"},
 						[]interface{}{"c", "d"},
 					}, nil
 				},
@@ -3424,6 +3408,13 @@ func TestDethunkListDepthFirst_NestedStringList(t *testing.T) {
 	})
 	if len(result.Errors) > 0 {
 		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{"items": []interface{}{
+		[]interface{}{"a", "b"},
+		[]interface{}{"c", "d"},
+	}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Fatalf("unexpected data: %#v", result.Data)
 	}
 }
 
@@ -3460,5 +3451,604 @@ func TestDefaultResolveFn_StructTagMismatch(t *testing.T) {
 	data := result.Data.(map[string]interface{})
 	if data["val"] != "matched" {
 		t.Fatalf("expected val=matched, got %v", data["val"])
+	}
+}
+
+func testSchema(t *testing.T, testField *graphql.Field) graphql.Schema {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"test": testField,
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("Invalid schema: %v", err)
+	}
+	return schema
+}
+
+func TestExecutesResolveFunction_DefaultFunctionAccessesProperties(t *testing.T) {
+	schema := testSchema(t, &graphql.Field{Type: graphql.String})
+
+	source := map[string]interface{}{
+		"test": "testValue",
+	}
+
+	expected := map[string]interface{}{
+		"test": "testValue",
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test }`,
+		RootObject:    source,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+}
+
+func TestExecutesResolveFunction_DefaultFunctionCallsMethods(t *testing.T) {
+	schema := testSchema(t, &graphql.Field{Type: graphql.String})
+
+	source := map[string]interface{}{
+		"test": func() interface{} {
+			return "testValue"
+		},
+	}
+
+	expected := map[string]interface{}{
+		"test": "testValue",
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test }`,
+		RootObject:    source,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+}
+
+func TestExecutesResolveFunction_UsesProvidedResolveFunction(t *testing.T) {
+	schema := testSchema(t, &graphql.Field{
+		Type: graphql.String,
+		Args: graphql.FieldConfigArgument{
+			"aStr": &graphql.ArgumentConfig{Type: graphql.String},
+			"aInt": &graphql.ArgumentConfig{Type: graphql.Int},
+		},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			b, err := json.Marshal(p.Args)
+			return string(b), err
+		},
+	})
+
+	expected := map[string]interface{}{
+		"test": "{}",
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+
+	expected = map[string]interface{}{
+		"test": `{"aStr":"String!"}`,
+	}
+	result = graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test(aStr: "String!") }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+
+	expected = map[string]interface{}{
+		"test": `{"aInt":-123,"aStr":"String!"}`,
+	}
+	result = graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test(aInt: -123, aStr: "String!") }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+}
+
+func TestExecutesResolveFunction_UsesProvidedResolveFunction_SourceIsStruct_WithoutJSONTags(t *testing.T) {
+
+	// For structs without JSON tags, it will map to upper-cased exported field names
+	type SubObjectWithoutJSONTags struct {
+		Str string
+		Int int
+	}
+
+	schema := testSchema(t, &graphql.Field{
+		Type: graphql.NewObject(graphql.ObjectConfig{
+			Name:        "SubObject",
+			Description: "Maps GraphQL Object `SubObject` to Go struct `SubObjectWithoutJSONTags`",
+			Fields: graphql.Fields{
+				"Str": &graphql.Field{Type: graphql.String},
+				"Int": &graphql.Field{Type: graphql.Int},
+			},
+		}),
+		Args: graphql.FieldConfigArgument{
+			"aStr": &graphql.ArgumentConfig{Type: graphql.String},
+			"aInt": &graphql.ArgumentConfig{Type: graphql.Int},
+		},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			aStr, _ := p.Args["aStr"].(string)
+			aInt, _ := p.Args["aInt"].(int)
+			return &SubObjectWithoutJSONTags{
+				Str: aStr,
+				Int: aInt,
+			}, nil
+		},
+	})
+
+	expected := map[string]interface{}{
+		"test": map[string]interface{}{
+			"Str": "",
+			"Int": 0,
+		},
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test { Str, Int } }`,
+	})
+
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+
+	expected = map[string]interface{}{
+		"test": map[string]interface{}{
+			"Str": "String!",
+			"Int": 0,
+		},
+	}
+	result = graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test(aStr: "String!") { Str, Int } }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+
+	expected = map[string]interface{}{
+		"test": map[string]interface{}{
+			"Str": "String!",
+			"Int": -123,
+		},
+	}
+	result = graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test(aInt: -123, aStr: "String!") { Str, Int } }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+}
+
+func TestExecutesResolveFunction_UsesProvidedResolveFunction_SourceIsStruct_WithJSONTags(t *testing.T) {
+
+	// For structs without JSON tags, it will map to upper-cased exported field names
+	type SubObjectWithJSONTags struct {
+		OtherField string `json:""`
+		Str        string `json:"str"`
+		Int        int    `json:"int"`
+	}
+
+	schema := testSchema(t, &graphql.Field{
+		Type: graphql.NewObject(graphql.ObjectConfig{
+			Name:        "SubObject",
+			Description: "Maps GraphQL Object `SubObject` to Go struct `SubObjectWithJSONTags`",
+			Fields: graphql.Fields{
+				"str": &graphql.Field{Type: graphql.String},
+				"int": &graphql.Field{Type: graphql.Int},
+			},
+		}),
+		Args: graphql.FieldConfigArgument{
+			"aStr": &graphql.ArgumentConfig{Type: graphql.String},
+			"aInt": &graphql.ArgumentConfig{Type: graphql.Int},
+		},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			aStr, _ := p.Args["aStr"].(string)
+			aInt, _ := p.Args["aInt"].(int)
+			return &SubObjectWithJSONTags{
+				Str: aStr,
+				Int: aInt,
+			}, nil
+		},
+	})
+
+	expected := map[string]interface{}{
+		"test": map[string]interface{}{
+			"str": "",
+			"int": 0,
+		},
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test { str, int } }`,
+	})
+
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+
+	expected = map[string]interface{}{
+		"test": map[string]interface{}{
+			"str": "String!",
+			"int": 0,
+		},
+	}
+	result = graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test(aStr: "String!") { str, int } }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+
+	expected = map[string]interface{}{
+		"test": map[string]interface{}{
+			"str": "String!",
+			"int": -123,
+		},
+	}
+	result = graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ test(aInt: -123, aStr: "String!") { str, int } }`,
+	})
+	if !reflect.DeepEqual(expected, result.Data) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result.Data))
+	}
+}
+
+// TODO: have a separate package for other tests for eg `parser`
+// maybe for:
+// - tests that supposed to be black-boxed (no reason to access private identifiers)
+// - tests that create internal tests structs, we might not want to pollute the package with too many test structs
+
+type testPic struct {
+	Url    string `json:"url"`
+	Width  string `json:"width"`
+	Height string `json:"height"`
+}
+
+type testPicFn func(width, height string) *testPic
+
+type testAuthor struct {
+	Id            int          `json:"id"`
+	Name          string       `json:"name"`
+	Pic           testPicFn    `json:"pic"`
+	RecentArticle *testArticle `json:"recentArticle"`
+}
+type testArticle struct {
+	Id          string        `json:"id"`
+	IsPublished string        `json:"isPublished"`
+	Author      *testAuthor   `json:"author"`
+	Title       string        `json:"title"`
+	Body        string        `json:"body"`
+	Hidden      string        `json:"hidden"`
+	Keywords    []interface{} `json:"keywords"`
+}
+
+func getPic(id int, width, height string) *testPic {
+	return &testPic{
+		Url:    fmt.Sprintf("cdn://%v", id),
+		Width:  width,
+		Height: height,
+	}
+}
+
+var johnSmith *testAuthor
+
+func article(id interface{}) *testArticle {
+	return &testArticle{
+		Id:          fmt.Sprintf("%v", id),
+		IsPublished: "true",
+		Author:      johnSmith,
+		Title:       fmt.Sprintf("My Article %v", id),
+		Body:        "This is a post",
+		Hidden:      "This data is not exposed in the schema",
+		Keywords: []interface{}{
+			"foo", "bar", 1, true, nil,
+		},
+	}
+}
+
+func TestExecutesUsingAComplexSchema(t *testing.T) {
+
+	johnSmith = &testAuthor{
+		Id:   123,
+		Name: "John Smith",
+		Pic: func(width string, height string) *testPic {
+			return getPic(123, width, height)
+		},
+		RecentArticle: article("1"),
+	}
+
+	blogImage := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Image",
+		Fields: graphql.Fields{
+			"url": &graphql.Field{
+				Type: graphql.String,
+			},
+			"width": &graphql.Field{
+				Type: graphql.Int,
+			},
+			"height": &graphql.Field{
+				Type: graphql.Int,
+			},
+		},
+	})
+	blogAuthor := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Author",
+		Fields: graphql.Fields{
+			"id": &graphql.Field{
+				Type: graphql.String,
+			},
+			"name": &graphql.Field{
+				Type: graphql.String,
+			},
+			"pic": &graphql.Field{
+				Type: blogImage,
+				Args: graphql.FieldConfigArgument{
+					"width": &graphql.ArgumentConfig{
+						Type: graphql.Int,
+					},
+					"height": &graphql.ArgumentConfig{
+						Type: graphql.Int,
+					},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					if author, ok := p.Source.(*testAuthor); ok {
+						width := fmt.Sprintf("%v", p.Args["width"])
+						height := fmt.Sprintf("%v", p.Args["height"])
+						return author.Pic(width, height), nil
+					}
+					return nil, nil
+				},
+			},
+			"recentArticle": &graphql.Field{},
+		},
+	})
+	blogArticle := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Article",
+		Fields: graphql.Fields{
+			"id": &graphql.Field{
+				Type: graphql.NewNonNull(graphql.String),
+			},
+			"isPublished": &graphql.Field{
+				Type: graphql.Boolean,
+			},
+			"author": &graphql.Field{
+				Type: blogAuthor,
+			},
+			"title": &graphql.Field{
+				Type: graphql.String,
+			},
+			"body": &graphql.Field{
+				Type: graphql.String,
+			},
+			"keywords": &graphql.Field{
+				Type: graphql.NewList(graphql.String),
+			},
+		},
+	})
+
+	blogAuthor.AddFieldConfig("recentArticle", &graphql.Field{
+		Type: blogArticle,
+	})
+
+	blogQuery := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"article": &graphql.Field{
+				Type: blogArticle,
+				Args: graphql.FieldConfigArgument{
+					"id": &graphql.ArgumentConfig{
+						Type: graphql.ID,
+					},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					id := p.Args["id"]
+					return article(id), nil
+				},
+			},
+			"feed": &graphql.Field{
+				Type: graphql.NewList(blogArticle),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return []*testArticle{
+						article(1),
+						article(2),
+						article(3),
+						article(4),
+						article(5),
+						article(6),
+						article(7),
+						article(8),
+						article(9),
+						article(10),
+					}, nil
+				},
+			},
+		},
+	})
+
+	blogSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: blogQuery,
+	})
+	if err != nil {
+		t.Fatalf("Error in schema %v", err.Error())
+	}
+
+	request := `
+      {
+        feed {
+          id,
+          title
+        },
+        article(id: "1") {
+          ...articleFields,
+          author {
+            id,
+            name,
+            pic(width: 640, height: 480) {
+              url,
+              width,
+              height
+            },
+            recentArticle {
+              ...articleFields,
+              keywords
+            }
+          }
+        }
+      }
+
+      fragment articleFields on Article {
+        id,
+        isPublished,
+        title,
+        body,
+        hidden,
+        notdefined
+      }
+	`
+
+	expected := &graphql.Result{
+		Data: map[string]interface{}{
+			"article": map[string]interface{}{
+				"title": "My Article 1",
+				"body":  "This is a post",
+				"author": map[string]interface{}{
+					"id":   "123",
+					"name": "John Smith",
+					"pic": map[string]interface{}{
+						"url":    "cdn://123",
+						"width":  640,
+						"height": 480,
+					},
+					"recentArticle": map[string]interface{}{
+						"id":          "1",
+						"isPublished": bool(true),
+						"title":       "My Article 1",
+						"body":        "This is a post",
+						"keywords": []interface{}{
+							"foo",
+							"bar",
+							"1",
+							"true",
+							nil,
+						},
+					},
+				},
+				"id":          "1",
+				"isPublished": bool(true),
+			},
+			"feed": []interface{}{
+				map[string]interface{}{
+					"id":    "1",
+					"title": "My Article 1",
+				},
+				map[string]interface{}{
+					"id":    "2",
+					"title": "My Article 2",
+				},
+				map[string]interface{}{
+					"id":    "3",
+					"title": "My Article 3",
+				},
+				map[string]interface{}{
+					"id":    "4",
+					"title": "My Article 4",
+				},
+				map[string]interface{}{
+					"id":    "5",
+					"title": "My Article 5",
+				},
+				map[string]interface{}{
+					"id":    "6",
+					"title": "My Article 6",
+				},
+				map[string]interface{}{
+					"id":    "7",
+					"title": "My Article 7",
+				},
+				map[string]interface{}{
+					"id":    "8",
+					"title": "My Article 8",
+				},
+				map[string]interface{}{
+					"id":    "9",
+					"title": "My Article 9",
+				},
+				map[string]interface{}{
+					"id":    "10",
+					"title": "My Article 10",
+				},
+			},
+		},
+	}
+
+	// parse query
+	ast := testutil.TestParse(t, request)
+
+	// execute
+	ep := graphql.ExecuteParams{
+		Schema: blogSchema,
+		AST:    ast,
+	}
+	result := testutil.TestExecute(t, ep)
+	if len(result.Errors) > 0 {
+		t.Fatalf("wrong result, unexpected errors: %v", result.Errors)
+	}
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+type translationKey string
+
+func TestDefaultResolveFn_MapWithNamedStringKey(t *testing.T) {
+	translations := graphql.NewObject(graphql.ObjectConfig{Name: "Translations", Fields: graphql.Fields{
+		"hello":   &graphql.Field{Type: graphql.String},
+		"missing": &graphql.Field{Type: graphql.String},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"named": &graphql.Field{Type: translations, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return map[translationKey]string{"hello": "olá"}, nil
+			}},
+			"plain": &graphql.Field{Type: translations, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return map[string]string{"hello": "hi"}, nil
+			}},
+		},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		named { hello missing }
+		plain { hello missing }
+	}`})
+	if len(result.Errors) != 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{
+		"named": map[string]interface{}{"hello": "olá", "missing": nil},
+		"plain": map[string]interface{}{"hello": "hi", "missing": nil},
+	}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("data = %v, want %v", result.Data, want)
 	}
 }

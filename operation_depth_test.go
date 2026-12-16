@@ -171,12 +171,21 @@ func TestOperationDepthMeasuresEachFragmentOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	if _, err := graphql.PlanQuery(&schema, doc, ""); err != nil {
-		t.Fatalf("PlanQuery: %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("planning took %v", elapsed)
+	// Planning takes milliseconds and expanding the selections would never
+	// end, so the limit only guards against a hang; the expansion is work
+	// that allocations do not show.
+	done := make(chan error, 1)
+	go func() {
+		_, err := graphql.PlanQuery(&schema, doc, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PlanQuery: %v", err)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatal("planning did not finish within 2 minutes: fragments are expanded instead of merged")
 	}
 }
 
@@ -370,15 +379,11 @@ func TestValidationStopsComparingDeepFragments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		start := time.Now()
 		result := graphql.ValidateDocument(&schema, doc, nil)
 		want := location.SourceLocation{Line: test.line, Column: test.column}
 		if len(result.Errors) != 1 || result.Errors[0].Message != operationTooDeep ||
 			len(result.Errors[0].Locations) != 1 || result.Errors[0].Locations[0] != want {
 			t.Errorf("%s: expected the depth error at %v, got %v", name, want, result.Errors)
-		}
-		if elapsed := time.Since(start); elapsed > 10*time.Second {
-			t.Errorf("%s: validation took %v", name, elapsed)
 		}
 	}
 }

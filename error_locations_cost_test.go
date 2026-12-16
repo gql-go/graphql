@@ -3,17 +3,17 @@ package graphql_test
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql"
 )
 
 // TestErrorLocationCostIsLinear makes documents with many errors, from
-// validation and from execution, and requires four times the errors to cost
-// less than eight times as much, where locating each error by scanning the
-// document costs sixteen times as much.
+// validation and from execution, and requires four times the errors to
+// allocate less than eight times as much, where locating each error by
+// scanning the document allocates sixteen times as much.
 func TestErrorLocationCostIsLinear(t *testing.T) {
 	failing := &graphql.Field{
 		Type:    graphql.String,
@@ -52,24 +52,19 @@ func TestErrorLocationCostIsLinear(t *testing.T) {
 			return b.String()
 		}},
 	}
-	measure := func(query string, n int) time.Duration {
-		best := time.Duration(0)
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			// Every error is located, past the limit of validation errors.
-			result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.ValidationOptions{MaxErrors: -1}})
-			elapsed := time.Since(start)
-			if len(result.Errors) != n {
-				t.Fatalf("%d errors, want %d", len(result.Errors), n)
-			}
-			if last := result.Errors[n-1].Locations; len(last) != 1 || last[0].Line != n+1 || last[0].Column != 3 {
-				t.Fatalf("the last error is at %v, want line %d, column 3", last, n+1)
-			}
-			if i == 0 || elapsed < best {
-				best = elapsed
-			}
+	measure := func(query string, n int) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		// Every error is located, past the limit of validation errors.
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.ValidationOptions{MaxErrors: -1}})
+		runtime.ReadMemStats(&after)
+		if len(result.Errors) != n {
+			t.Fatalf("%d errors, want %d", len(result.Errors), n)
 		}
-		return best
+		if last := result.Errors[n-1].Locations; len(last) != 1 || last[0].Line != n+1 || last[0].Column != 3 {
+			t.Fatalf("the last error is at %v, want line %d, column 3", last, n+1)
+		}
+		return after.TotalAlloc - before.TotalAlloc
 	}
 	n := 2000
 	if raceEnabled {
@@ -79,18 +74,10 @@ func TestErrorLocationCostIsLinear(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			small := measure(d.generate(n), n)
 			large := measure(d.generate(4*n), 4*n)
-			if large > 8*small && large > 50*time.Millisecond {
-				// A busy machine, such as one running the tests of other
-				// packages, can slow down every run of one size; a
-				// quadratic stage grows again.
-				t.Logf("%d errors took %v, %d took %v; measuring again", n, small, 4*n, large)
-				small = measure(d.generate(n), n)
-				large = measure(d.generate(4*n), 4*n)
+			if large > 8*small {
+				t.Fatalf("%d errors allocated %d bytes, %d allocated %d", n, small, 4*n, large)
 			}
-			if large > 8*small && large > 50*time.Millisecond {
-				t.Fatalf("%d errors took %v, %d took %v", n, small, 4*n, large)
-			}
-			t.Logf("%d errors took %v, %d took %v", n, small, 4*n, large)
+			t.Logf("%d errors allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 		})
 	}
 }
