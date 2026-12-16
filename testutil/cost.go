@@ -7,9 +7,17 @@ import (
 	"time"
 )
 
-// costGrowth is the most the cost of a size may grow, from n to 4n: linear
-// work grows about fourfold and quadratic work sixteenfold.
+// costGrowth is the most the allocations of a size may grow, from n to 4n:
+// linear work grows fourfold and quadratic work sixteenfold.
 const costGrowth = 8
+
+// costTimeGrowth is the most the time of a size may grow, from n/4 to 4n:
+// linear work grows sixteenfold, and up to two or three times more once its
+// data no longer fits in the processor's caches or the machine is busy, and
+// quadratic work 256-fold. The sizes are further apart than for the
+// allocations, which are exact, so that caches and load cannot pass for
+// quadratic growth.
+const costTimeGrowth = 100
 
 // The floors under which a growth is not reported: so little work measures
 // mostly noise, and a quadratic stage passes them at the sizes tests use.
@@ -19,7 +27,7 @@ const (
 	costFloorTime   = 50 * time.Millisecond
 )
 
-// costRuns is how many times the work is timed; the fastest run counts,
+// costRuns is how many batches of the work are timed; the fastest counts,
 // which leaves out the pauses of a busy machine.
 const costRuns = 5
 
@@ -27,10 +35,11 @@ const costRuns = 5
 // of its input, or faster; growth a little faster than linear, such as
 // n log n, passes. prepare builds the input of size n outside the
 // measurement and returns the work to measure, which must be repeatable; it
-// is called for n and 4n. The bytes and the number of allocations, which are exact, and the
-// fastest of several runs, which also catches work that does not allocate,
-// may each grow at most eightfold, unless they stay under a floor; a growth
-// past that is measured again, and reported only if it repeats. The check is
+// is called for n/4, n and 4n. The bytes and the number of allocations,
+// which are exact, may grow at most eightfold from n to 4n, and the fastest
+// of several runs, which also catches work that does not allocate, at most
+// 100-fold from n/4 to 4n, unless they stay under a floor; a growth past that
+// is measured again, and reported only if it repeats. The check is
 // skipped under the race detector, which slows code down and allocates for
 // its own bookkeeping. The tests of a package must not run in parallel with
 // a measurement, since the allocation counters are those of the process.
@@ -41,18 +50,20 @@ func ExpectLinearCost(t testing.TB, n int, prepare func(n int) func()) {
 	}
 	measure := func() []string {
 		t.Helper()
+		tiny := max(n/4, 1)
+		first := measureTime(prepare(tiny))
 		small, large := measureCost(prepare(n)), measureCost(prepare(4*n))
-		t.Logf("size %d: %v; size %d: %v", n, small, 4*n, large)
+		t.Logf("size %d: %v; size %d: %v; size %d: %v", tiny, first, n, small, 4*n, large)
 		var growths []string
-		check := func(what string, small, large, floor float64) {
-			if large > costGrowth*small && large > floor {
+		check := func(what string, from, to int, small, large, growth, floor float64) {
+			if large > growth*small && large > floor {
 				growths = append(growths, fmt.Sprintf("%s grew %.1f times from size %d to %d (%v to %v), more than linear",
-					what, large/max(small, 1), n, 4*n, small, large))
+					what, large/max(small, 1), from, to, small, large))
 			}
 		}
-		check("bytes allocated", float64(small.bytes), float64(large.bytes), costFloorBytes)
-		check("allocations", float64(small.allocs), float64(large.allocs), costFloorAllocs)
-		check("time", float64(small.time), float64(large.time), float64(costFloorTime))
+		check("bytes allocated", n, 4*n, float64(small.bytes), float64(large.bytes), costGrowth, costFloorBytes)
+		check("allocations", n, 4*n, float64(small.allocs), float64(large.allocs), costGrowth, costFloorAllocs)
+		check("time", tiny, 4*n, float64(first), float64(large.time), costTimeGrowth, float64(costFloorTime))
 		return growths
 	}
 	if measure() == nil {
@@ -86,13 +97,46 @@ func measureCost(work func()) cost {
 	runtime.ReadMemStats(&after)
 	c.bytes = after.TotalAlloc - before.TotalAlloc
 	c.allocs = after.Mallocs - before.Mallocs
+	c.time = fastestRun(work)
+	return c
+}
+
+// measureTime returns the fastest of several runs of work, after one that
+// fills the caches.
+func measureTime(work func()) time.Duration {
+	work()
+	return fastestRun(work)
+}
+
+// costBatch is the least time a timed batch of runs takes: the clock of some
+// systems ticks every half millisecond or so, and the smallest size of a
+// measurement can take less than one tick.
+const costBatch = 5 * time.Millisecond
+
+// fastestRun returns the time of one run of work, from the fastest of
+// several batches, each of as many runs as costBatch needs.
+func fastestRun(work func()) time.Duration {
+	runs := 1
+	for {
+		start := time.Now()
+		for i := 0; i < runs; i++ {
+			work()
+		}
+		if time.Since(start) >= costBatch || runs >= 1<<20 {
+			break
+		}
+		runs *= 2
+	}
+	var fastest time.Duration
 	for i := 0; i < costRuns; i++ {
 		runtime.GC()
 		start := time.Now()
-		work()
-		if d := time.Since(start); i == 0 || d < c.time {
-			c.time = d
+		for j := 0; j < runs; j++ {
+			work()
+		}
+		if d := time.Since(start) / time.Duration(runs); i == 0 || d < fastest {
+			fastest = d
 		}
 	}
-	return c
+	return fastest
 }

@@ -82,7 +82,8 @@ func TestExpectLinearCost_IgnoresAGrowthThatDoesNotRepeat(t *testing.T) {
 	prepared := 0
 	testutil.ExpectLinearCost(r, 1000, func(n int) func() {
 		prepared++
-		slow := prepared == 2
+		// The third size prepared is the largest, 4n.
+		slow := prepared == 3
 		return func() {
 			if slow {
 				time.Sleep(60 * time.Millisecond)
@@ -90,10 +91,28 @@ func TestExpectLinearCost_IgnoresAGrowthThatDoesNotRepeat(t *testing.T) {
 			costSink += n
 		}
 	})
-	if prepared != 4 {
+	if prepared != 6 {
 		t.Fatalf("the growth was not measured again: prepare was called %d times", prepared)
 	}
 	if len(r.errors) > 0 {
 		t.Fatalf("a growth that did not repeat was reported: %v", r.errors)
+	}
+}
+
+// TestExpectLinearCost_AcceptsLinearWorkThatSlowsDownWithSize takes more
+// time per item past a size, as work does once its data no longer fits in
+// the processor's caches: from n to 4n its time grows about ninefold, which
+// is still linear work.
+func TestExpectLinearCost_AcceptsLinearWorkThatSlowsDownWithSize(t *testing.T) {
+	r := &costRecorder{TB: t}
+	testutil.ExpectLinearCost(r, 10000, func(n int) func() {
+		perItem := time.Microsecond
+		if n > 10000 {
+			perItem = 2300 * time.Nanosecond
+		}
+		return func() { time.Sleep(time.Duration(n) * perItem) }
+	})
+	if len(r.errors) > 0 {
+		t.Fatalf("linear work that slows down with size was reported: %v", r.errors)
 	}
 }
