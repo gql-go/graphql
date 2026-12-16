@@ -4,9 +4,8 @@
 # and Example functions live in the root, in example_test.go or in a
 # whole-file example, example_<name>_test.go.
 #
-# During the transition of #392, a root X_test.go may also be in package
-# graphql_test and X_internal_test.go (package graphql) is accepted; that
-# acceptance goes away when #392 completes.
+# TODO(#392): stop accepting a root X_test.go in package graphql_test and
+# X_internal_test.go once the moves are done.
 #
 # Go declarations are read by the helper in .github/scripts/testlayout, which
 # parses the files as the go tool does.
