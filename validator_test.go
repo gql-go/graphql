@@ -1,6 +1,7 @@
 package graphql_test
 
 import (
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
@@ -418,4 +419,45 @@ func BenchmarkValidateDocument(b *testing.B) {
 			}
 		})
 	}
+}
+
+// addDocumentSeeds adds to f documents that reach most of the parser,
+// validation and execution: the kitchen sinks, the introspection query, and
+// queries with fragments, variables, directives and errors.
+func addDocumentSeeds(f *testing.F) {
+	for _, name := range []string{"kitchen-sink.graphql", "schema-kitchen-sink.graphql"} {
+		body, err := os.ReadFile(name)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(string(body))
+	}
+	for _, document := range []string{
+		testutil.IntrospectionQuery,
+		`{ hero { name friends { name ... on Human { homePlanet } ... on Droid { primaryFunction } } } }`,
+		`query Q($id: String!, $skip: Boolean = false) { human(id: $id) @skip(if: $skip) { ...F } } fragment F on Human { a: name b: name }`,
+		`{ dog { name(surname: true) ... on Dog { barks: barkVolume } x: name x: nickname } }`,
+		`{ complicatedArgs { complexArgField(complexArg: { requiredField: true, stringListField: ["a", null] }) } }`,
+		`fragment A on Dog { ...B } fragment B on Dog { ...A } { dog { ...A } }`,
+		`{ unknown { field } __typename __schema { types { name } } }`,
+		`mutation { a } subscription { b c } query { d }`,
+		`{ f(a: """block "string" with \""" quotes""", b: "\u00e9\n", c: [[[1]]], d: {e: {f: $v}}) }`,
+	} {
+		f.Add(document)
+	}
+}
+
+// FuzzValidateDocument validates documents with the specified rules against
+// a schema with most kinds of types: no document may make validation panic,
+// or take more time or memory than its budget.
+func FuzzValidateDocument(f *testing.F) {
+	addDocumentSeeds(f)
+	f.Fuzz(func(t *testing.T, document string) {
+		testutil.ExpectWithinBudget(t, len(document), func() {
+			doc, err := parser.Parse(parser.ParseParams{Source: document})
+			if err == nil {
+				graphql.ValidateDocument(testutil.TestSchema, doc, graphql.SpecifiedRules)
+			}
+		})
+	})
 }

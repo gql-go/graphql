@@ -2,6 +2,7 @@ package parser_test
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -188,4 +189,33 @@ func TestParseCostIsLinear(t *testing.T) {
 			})
 		})
 	}
+}
+
+// FuzzParse parses documents, executable and type system: no document may
+// make the parser panic, or take more time or memory than its budget.
+func FuzzParse(f *testing.F) {
+	for _, name := range []string{"../../kitchen-sink.graphql", "../../schema-kitchen-sink.graphql"} {
+		body, err := os.ReadFile(name)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(string(body))
+	}
+	for _, document := range []string{
+		`query Q($a: [Int!]! = [1] @d) { f(a: $a, b: {c: [null, true, 1.5e3]}) @include(if: true) { ...F ... on T { g } } }`,
+		`"""description""" type T implements I & J @d { f(a: Int = 1 @d): [T!]! } extend schema @d { query: Q }`,
+		`{ f(a: """block "string" with \""" quotes""", b: "\u00e9\n") }`,
+		`{ a { b { c { d { e { f { g } } } } } } }`,
+		`# comment` + "\n" + `{ a, b, , c }`,
+		`{ f(a: [[[[[[1]]]]]]) }`,
+		`{`,
+		`"unterminated`,
+	} {
+		f.Add(document)
+	}
+	f.Fuzz(func(t *testing.T, document string) {
+		testutil.ExpectWithinBudget(t, len(document), func() {
+			parser.Parse(parser.ParseParams{Source: document})
+		})
+	})
 }

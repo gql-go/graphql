@@ -385,3 +385,23 @@ func nFieldsyItemsQueryBenchmark(x int, y int) func(b *testing.B) {
 		}
 	}
 }
+
+// FuzzDo runs documents through graphql.Do against the Star Wars schema: no
+// document may make Do panic, or take more time or memory than its budget.
+func FuzzDo(f *testing.F) {
+	addDocumentSeeds(f)
+	// Documents that pass validation against the Star Wars schema, so that
+	// fuzzing starts from documents that reach execution.
+	for _, document := range []string{
+		`{ hero(episode: EMPIRE) { id name appearsIn friends { name ... on Human { homePlanet } ... on Droid { primaryFunction } } } }`,
+		`query Q($id: String!) { human(id: $id) { name friends { name friends { name } } } droid(id: "2001") { ...D } } fragment D on Droid { name primaryFunction }`,
+		`{ a: hero { name } b: hero(episode: JEDI) { name __typename } }`,
+	} {
+		f.Add(document)
+	}
+	f.Fuzz(func(t *testing.T, document string) {
+		testutil.ExpectWithinBudget(t, len(document), func() {
+			graphql.Do(graphql.Params{Schema: testutil.StarWarsSchema, RequestString: document})
+		})
+	})
+}
