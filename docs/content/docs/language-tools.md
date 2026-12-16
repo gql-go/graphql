@@ -14,6 +14,8 @@ them.
 
 | Package | Use |
 |---------|-----|
+| `language/lexer` | Reads tokens from a source. |
+| `language/location` | Converts a position in a source to a line and column. |
 | `language/parser` | Parses a document, or a single value, into a tree. |
 | `language/ast` | The node types of the tree, such as `ast.Document`, `ast.OperationDefinition` and `ast.Field`. |
 | `language/kinds` | Names for each kind of node, such as `kinds.Field`. |
@@ -76,6 +78,41 @@ The parser also reads the type system language (SDL): `type`, `interface`,
 `schema` and the other definitions parse into their own nodes, and print back.
 Building a schema from SDL, or printing a schema as SDL, is on the roadmap
 ([#40](https://github.com/gql-go/graphql/issues/40)).
+
+## Tokens and locations
+
+For a tool that only needs token positions, call `lexer.Lex` once per
+source. Each call to the returned function with `0` advances from the end
+of the last token. Stop at `lexer.EOF` or the first error.
+
+```go
+src := source.NewSource(&source.Source{
+	Name: "books.graphql",
+	Body: []byte("{\n  books { title }\n}"),
+})
+next := lexer.Lex(src)
+for {
+	token, err := next(0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if token.Kind == lexer.EOF {
+		break
+	}
+	if token.Kind == lexer.NAME {
+		pos := location.GetLocation(src, token.Start)
+		fmt.Printf("%s:%d:%d %s\n", src.Name, pos.Line, pos.Column, token.Value)
+	}
+}
+```
+
+```text
+books.graphql:2:3 books
+books.graphql:2:11 title
+```
+
+Line and column numbers start at one. Tokenization alone cannot tell an
+alias from a field name. Use the parser when the role of a name matters.
 
 ## The tree
 
@@ -213,6 +250,44 @@ before sending or executing it. Even adding a field can conflict: the helper
 skips a selection set that already uses the `__typename` response key, but an
 alias of that name inside a fragment still clashes with the field it adds
 around the fragment.
+
+### Combine visitors
+
+`VisitInParallel` lets several visitors share a single walk. It calls
+them in order on each node in the same goroutine. For example, count the
+field selections and collect their names in separate visitors.
+
+```go
+doc, err := parser.Parse(parser.ParseParams{Source: "{ books { title } }"})
+if err != nil {
+	log.Fatal(err)
+}
+count := 0
+var names []string
+counter := &visitor.VisitorOptions{
+	Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+		if _, ok := p.Node.(*ast.Field); ok {
+			count++
+		}
+		return visitor.ActionNoChange, nil
+	},
+}
+collector := &visitor.VisitorOptions{
+	Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+		if field, ok := p.Node.(*ast.Field); ok {
+			names = append(names, field.Name.Value)
+		}
+		return visitor.ActionNoChange, nil
+	},
+}
+visitor.Visit(doc, visitor.VisitInParallel(counter, collector), nil)
+fmt.Println(count, names) // 2 [books title]
+```
+
+On entry, `ActionSkip` skips the subtree for that visitor alone and
+`ActionBreak` stops that visitor. If one returns `ActionUpdate`, later
+visitors miss that entry. When another pass needs to see the rewritten
+document, run it separately on the result.
 
 ## Type information
 
