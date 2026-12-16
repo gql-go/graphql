@@ -185,21 +185,25 @@ func TestResolverErrorExtensionsSurviveFormatting(t *testing.T) {
 	}
 }
 
-// TestFormatErrorsCostIsLinear formats errors located in a document of one
-// line per error, at two sizes, and requires the cost to grow linearly.
+// TestFormatErrorsCostIsLinear locates and formats errors in a document of
+// one line per error, at two sizes, and requires the cost to grow linearly.
 func TestFormatErrorsCostIsLinear(t *testing.T) {
 	testutil.ExpectLinearCost(t, 20000, func(n int) func() {
 		body := strings.Repeat("{ a }\n", n)
 		src := source.NewSource(&source.Source{Body: []byte(body)})
-		errs := make([]error, n)
-		for i := range errs {
-			errs[i] = gqlerrors.NewErrorWithPath(fmt.Sprintf("error %d", i), nil, "", src, []int{6*i + 2},
-				[]interface{}{"items", i, "a"}, errors.New("cause"))
-		}
+		cause := errors.New("cause")
 		return func() {
+			errs := make([]error, n)
+			for i := range errs {
+				errs[i] = gqlerrors.NewErrorWithPath(fmt.Sprintf("error %d", i), nil, "", src, []int{6*i + 2},
+					[]interface{}{"items", i, "a"}, cause)
+			}
 			formatted := gqlerrors.FormatErrors(errs...)
-			if last := formatted[n-1]; len(formatted) != n || len(last.Locations) != 1 || last.Locations[0].Line != n {
-				t.Fatalf("size %d: %d errors, the last at %v", n, len(formatted), last.Locations)
+			if len(formatted) != n {
+				t.Fatalf("size %d: %d errors", n, len(formatted))
+			}
+			if last := formatted[n-1].Locations; len(last) != 1 || last[0].Line != n {
+				t.Fatalf("size %d: the last error is at %v", n, last)
 			}
 		}
 	})

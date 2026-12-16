@@ -97,70 +97,73 @@ type costRequest struct {
 var costShapes = []struct {
 	name string
 	n    int
-	// errors is how many field errors a request of size n reports.
-	errors func(n int) int
-	// inDocument tells that the size is in the document, so that planning
-	// it costs more too; otherwise only execution does.
-	inDocument bool
-	request    func(n int) costRequest
+	// errors is how many field errors a request of size n reports, and
+	// leaves how many scalar values, nulls included, its data holds, so
+	// that a request that stopped doing its work is noticed.
+	errors, leaves func(n int) int
+	// planned tells that PlanQuery does more work as the size grows: the
+	// size is in the selections of the operation it plans, and not in
+	// abstract fields, which are planned as they execute.
+	planned bool
+	request func(n int) costRequest
 }{
-	{"aliases", 2000, none, true, func(n int) costRequest {
+	{"aliases", 2000, none, same, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: name", i) }) + "} }"}
 	}},
-	{"repeated field", 4000, none, true, func(n int) costRequest {
+	{"repeated field", 4000, none, one, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + repeatParts(n, func(int) string { return "name" }) + "} }"}
 	}},
-	{"directives", 1000, none, true, func(n int) costRequest {
+	{"directives", 1000, none, same, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + repeatParts(n, func(i int) string {
 			return fmt.Sprintf("a%d: name @include(if: true) @skip(if: false)", i)
 		}) + "} }"}
 	}},
-	{"fragments", 1000, none, true, func(n int) costRequest {
+	{"fragments", 1000, none, same, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + repeatParts(n, func(i int) string { return fmt.Sprintf("...F%d", i) }) + "} } " +
 			repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on Item { a%d: name }", i, i) })}
 	}},
-	{"abstract fragments", 1000, none, true, func(n int) costRequest {
+	{"abstract fragments", 1000, none, times(10), false, func(n int) costRequest {
 		return costRequest{document: "{ nodes(n: 10) { " + repeatParts(n, func(i int) string {
 			return fmt.Sprintf("... on Item { a%d: name }", i)
 		}) + "} }"}
 	}},
-	{"nesting", 200, none, true, func(n int) costRequest {
+	{"nesting", 200, none, one, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + strings.Repeat("child { ", n) + "id" + strings.Repeat(" }", n) + " } }"}
 	}},
-	{"failing fields", 2000, same, true, func(n int) costRequest {
+	{"failing fields", 2000, same, same, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + repeatParts(n, func(i int) string { return fmt.Sprintf("f%d: fail", i) }) + "} }"}
 	}},
-	{"failing deep field", 200, one, true, func(n int) costRequest {
+	{"failing deep field", 200, one, one, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + strings.Repeat("child { ", n) + "fail" + strings.Repeat(" }", n) + " } }"}
 	}},
-	{"list literal", 10000, none, true, func(n int) costRequest {
+	{"list literal", 10000, none, one, true, func(n int) costRequest {
 		return costRequest{document: "{ echo(list: [" + repeatParts(n, func(int) string { return "1" }) + "]) }"}
 	}},
-	{"operations", 1000, none, true, func(n int) costRequest {
+	{"operations", 1000, none, one, false, func(n int) costRequest {
 		return costRequest{
 			document:  repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { item { id } }", i) }),
 			operation: fmt.Sprintf("Q%d", n-1),
 		}
 	}},
-	{"list items", 20000, none, false, func(n int) costRequest {
+	{"list items", 20000, none, times(4), false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ items(n: %d) { id name tags } }", n)}
 	}},
-	{"list items through a fragment", 20000, none, false, func(n int) costRequest {
+	{"list items through a fragment", 20000, none, times(2), false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ items(n: %d) { ...F } } fragment F on Item { id name }", n)}
 	}},
-	{"abstract list items", 20000, none, false, func(n int) costRequest {
+	{"abstract list items", 20000, none, times(2), false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ nodes(n: %d) { id ... on Item { name } } }", n)}
 	}},
-	{"failing list items", 5000, same, false, func(n int) costRequest {
+	{"failing list items", 5000, same, same, false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ items(n: %d) { fail } }", n)}
 	}},
-	{"list variable", 20000, none, false, func(n int) costRequest {
+	{"list variable", 20000, none, one, false, func(n int) costRequest {
 		return costRequest{
 			document:  "query Q($list: [Int]) { echo(list: $list) }",
 			variables: map[string]interface{}{"list": intList(n)},
 		}
 	}},
-	{"input object variable", 20000, none, false, func(n int) costRequest {
+	{"input object variable", 20000, none, one, false, func(n int) costRequest {
 		return costRequest{
 			document:  "query Q($input: Input) { echo(input: $input) }",
 			variables: map[string]interface{}{"input": map[string]interface{}{"a": 1, "list": intList(n)}},
@@ -172,6 +175,27 @@ func none(int) int   { return 0 }
 func one(int) int    { return 1 }
 func same(n int) int { return n }
 
+func times(k int) func(n int) int { return func(n int) int { return k * n } }
+
+// countLeaves counts the scalar values and nulls in the data of a result.
+func countLeaves(value interface{}) int {
+	switch value := value.(type) {
+	case map[string]interface{}:
+		count := 0
+		for _, v := range value {
+			count += countLeaves(v)
+		}
+		return count
+	case []interface{}:
+		count := 0
+		for _, v := range value {
+			count += countLeaves(v)
+		}
+		return count
+	}
+	return 1
+}
+
 func intList(n int) []interface{} {
 	list := make([]interface{}, n)
 	for i := range list {
@@ -182,43 +206,61 @@ func intList(n int) []interface{} {
 
 // TestExecutionCostIsLinear runs requests of the shapes a client controls,
 // in the document or in its variables and results, at two sizes through
-// graphql.Do, and requires the cost to grow linearly with the size.
+// graphql.Do, without and with a plan cache, and requires the cost to grow
+// linearly with the size. With a new cache for each request, Do parses,
+// normalizes, validates, plans and runs the plan every time.
 func TestExecutionCostIsLinear(t *testing.T) {
 	schema := costSchema(t)
 	for _, shape := range costShapes {
-		t.Run(shape.name, func(t *testing.T) {
-			testutil.ExpectLinearCost(t, shape.n, func(n int) func() {
-				request := shape.request(n)
-				run := func() *graphql.Result {
-					return graphql.Do(graphql.Params{
-						Schema:            *schema,
-						RequestString:     request.document,
-						VariableValues:    request.variables,
-						OperationName:     request.operation,
-						ValidationOptions: graphql.NoValidationLimits(),
-					})
-				}
-				// The request runs as intended, so that what is measured
-				// is its execution.
-				if result := run(); result.Data == nil || len(result.Errors) != shape.errors(n) {
-					t.Fatalf("size %d: data %v, %d errors, want %d: %v", n, result.Data != nil, len(result.Errors), shape.errors(n), result.Errors)
-				}
-				return func() { run() }
+		for _, cached := range []bool{false, true} {
+			name := shape.name + "/Execute"
+			if cached {
+				name = shape.name + "/PlanCache"
+			}
+			t.Run(name, func(t *testing.T) {
+				testutil.ExpectLinearCost(t, shape.n, func(n int) func() {
+					request := shape.request(n)
+					run := func() *graphql.Result {
+						params := graphql.Params{
+							Schema:            *schema,
+							RequestString:     request.document,
+							VariableValues:    request.variables,
+							OperationName:     request.operation,
+							ValidationOptions: graphql.NoValidationLimits(),
+						}
+						if cached {
+							params.PlanCache = graphql.NewPlanCache(graphql.PlanCacheOptions{
+								Normalize:         true,
+								MaxQueryBytes:     1 << 30,
+								ValidationOptions: graphql.NoValidationLimits(),
+							})
+						}
+						return graphql.Do(params)
+					}
+					// The request runs as intended, so that what is
+					// measured is its execution.
+					result := run()
+					if result.Data == nil || len(result.Errors) != shape.errors(n) || countLeaves(result.Data) != shape.leaves(n) {
+						t.Fatalf("size %d: %d values, want %d; %d errors, want %d: %v",
+							n, countLeaves(result.Data), shape.leaves(n), len(result.Errors), shape.errors(n), result.Errors)
+					}
+					return func() { run() }
+				})
 			})
-		})
+		}
 	}
 }
 
-// TestPlanningCostIsLinear plans the shapes whose size is in the document,
-// with PlanQuery and with a PlanCache that normalizes, at two sizes, and
-// requires the cost to grow linearly with the size.
+// TestPlanningCostIsLinear plans the shapes whose planning grows with their
+// size with PlanQuery, at two sizes, and requires the cost to grow linearly
+// with the size.
 func TestPlanningCostIsLinear(t *testing.T) {
 	schema := costSchema(t)
 	for _, shape := range costShapes {
-		if !shape.inDocument {
+		if !shape.planned {
 			continue
 		}
-		t.Run(shape.name+"/PlanQuery", func(t *testing.T) {
+		t.Run(shape.name, func(t *testing.T) {
 			testutil.ExpectLinearCost(t, shape.n, func(n int) func() {
 				request := shape.request(n)
 				document, err := parser.Parse(parser.ParseParams{Source: request.document})
@@ -228,22 +270,6 @@ func TestPlanningCostIsLinear(t *testing.T) {
 				return func() {
 					if plan, err := graphql.PlanQuery(schema, document, request.operation); plan == nil || err != nil {
 						t.Fatalf("size %d: %v", n, err)
-					}
-				}
-			})
-		})
-		t.Run(shape.name+"/PlanCache", func(t *testing.T) {
-			testutil.ExpectLinearCost(t, shape.n, func(n int) func() {
-				request := shape.request(n)
-				return func() {
-					// A new cache each time, so that every Get plans.
-					cache := graphql.NewPlanCache(graphql.PlanCacheOptions{
-						Normalize:         true,
-						MaxQueryBytes:     1 << 30,
-						ValidationOptions: graphql.NoValidationLimits(),
-					})
-					if result := cache.Get(schema, request.document, request.operation); result.Plan == nil {
-						t.Fatalf("size %d: %v", n, result.Errors)
 					}
 				}
 			})
