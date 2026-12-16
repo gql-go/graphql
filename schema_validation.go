@@ -139,13 +139,14 @@ func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
 		states[input] = st
 		order = append(order, input)
 		fields := input.Fields()
-		for _, name := range slices.Sorted(maps.Keys(fields)) {
+		names := slices.Sorted(maps.Keys(fields))
+		for _, name := range names {
 			if target := finiteValueTarget(input, fields[name].Type); target != nil {
 				st.fields = append(st.fields, name)
 				st.targets = append(st.targets, target)
 			}
 		}
-		for _, name := range slices.Sorted(maps.Keys(fields)) {
+		for _, name := range names {
 			if named, ok := GetNamed(fields[name].Type).(*InputObject); ok {
 				collect(named)
 			}
@@ -168,8 +169,9 @@ func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
 			states[target].dependents = append(states[target].dependents, input)
 		}
 		if input.IsOneOf() {
-			// One field that needs no input object is enough.
-			if len(st.targets) < len(input.Fields()) {
+			// One field that needs no input object is enough. One without
+			// fields, which a map of nil fields leaves, has no cycle to report.
+			if fields := len(input.Fields()); fields == 0 || len(st.targets) < fields {
 				markFinite(input)
 			}
 		} else {

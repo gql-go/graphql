@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 )
@@ -229,7 +230,7 @@ func TestNewSchema_OneOfFiniteValuesSharedChain(t *testing.T) {
 		if escape && err != nil {
 			t.Errorf("with an escape: %v", err)
 		}
-		if !escape && (err == nil || !strings.Contains(err.Error(), "Input Object O0 cannot be provided a finite value because it references itself through fields: O0.self.")) {
+		if !escape && (err == nil || err.Error() != "Input Object O0 cannot be provided a finite value because it references itself through fields: O0.self.") {
 			t.Errorf("without an escape: %v", err)
 		}
 	}
@@ -250,5 +251,26 @@ func TestAppendType_OneOfFiniteValues(t *testing.T) {
 	want := "Input Object OSelf cannot be provided a finite value because it references itself through fields: OSelf.self."
 	if err := schema.AppendType(self); err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// A OneOf Input Object whose fields are all nil has no fields, and is not
+// reported as a cycle, as graphql-js does not report one without fields.
+func TestNewSchema_OneOfWithoutFields(t *testing.T) {
+	empty := graphql.NewInputObject(graphql.InputObjectConfig{Name: "OEmpty", IsOneOf: true, Fields: graphql.InputObjectConfigFieldMap{"a": nil}})
+	done := make(chan error, 1)
+	go func() {
+		_, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"arg": {Type: empty}}},
+		}})})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("NewSchema did not return")
 	}
 }
