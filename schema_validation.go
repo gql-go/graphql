@@ -116,7 +116,10 @@ func finiteValueTarget(input *InputObject, fieldType Type) *InputObject {
 // in time linear in their fields: it marks the input objects that have a
 // finite value, propagating from those that need no other, and returns a
 // cycle among the rest, as the input object it starts from and its fields,
-// such as "A.b" and "B.a". It returns nil when every one has a finite value.
+// such as "A.b" and "B.a". The cycle is the first that a walk from the first
+// input object without a finite value reaches, in the order of the walk from
+// starts, and starts where that walk comes back. It returns nil when every
+// one has a finite value.
 func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
 	type state struct {
 		fields     []string

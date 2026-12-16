@@ -221,6 +221,10 @@ Variable "$by" got invalid value {}.
 Exactly one key must be specified for OneOf type "BookBy".
 ```
 
+Introspection reports such a type with `isOneOf: true`, and `false` for other
+input objects. `graphql.SpecifiedDirectives` includes `@oneOf`, so that
+introspection lists it.
+
 A OneOf input object counts as a cycle when every one of its fields leads
 back to it, since a value must give one of them: with `input BookBy @oneOf
 { related: Related }` and `input Related { book: BookBy! }`, no finite value
@@ -233,10 +237,6 @@ Input Object BookBy cannot be provided a finite value because it references itse
 
 A field of another type, such as `id: ID`, or a list, which can be empty,
 gives a way out.
-
-Introspection reports such a type with `isOneOf: true`, and `false` for other
-input objects. `graphql.SpecifiedDirectives` includes `@oneOf`, so that
-introspection lists it.
 
 ## Mutations
 
