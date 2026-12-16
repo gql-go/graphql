@@ -45,9 +45,12 @@ jobs:
           fi
           # A package that does not build or set up runs no input, so its
           # output is safe to show.
-          if grep -qE '^FAIL.*\[(build|setup) failed\]' fuzz.log; then
+          if grep -qE '^FAIL\s+\S+ \[(build|setup) failed\]$' fuzz.log; then
             cat fuzz.log
             exit "$status"
           fi
+          # Lines that never hold an input: errors of the go command, the
+          # progress of the fuzzer, and a worker killed for its memory.
+          grep -E '^go: |^fuzz: elapsed|no crash will be recorded' fuzz.log || true
           echo "::error::$TARGET failed. Run it locally with: go test -run='^\$' -fuzz='^$TARGET\$' -fuzztime=10m $PACKAGE"
           exit 1
