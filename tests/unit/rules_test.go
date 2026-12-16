@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/testutil"
 )
 
 func TestValidate_FieldsOnCorrectTypeErrorMessage_WorksWithNoSuggestions(t *testing.T) {
@@ -153,4 +155,30 @@ func TestValidate_OneOfInputObject(t *testing.T) {
 			t.Errorf("%s: got %v, want %q", request, result.Errors, want)
 		}
 	}
+}
+
+// KnownDirectivesRule accepts @deprecated on the arguments and input fields
+// of an SDL document, and still rejects it on a type.
+func TestValidate_KnownDirectives_DeprecatedOnInputValues(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.ExpectPassesRuleWithSchema(t, &schema, graphql.KnownDirectivesRule, `
+      type Query {
+        f(old: Int @deprecated(reason: "Use new."), new: Int): String
+      }
+      input In {
+        old: Int @deprecated
+      }
+    `)
+	testutil.ExpectFailsRuleWithSchema(t, &schema, graphql.KnownDirectivesRule, `
+      type Query @deprecated {
+        f: String
+      }
+    `, []gqlerrors.FormattedError{
+		testutil.RuleError(`Directive "deprecated" may not be used on OBJECT.`, 2, 18),
+	})
 }

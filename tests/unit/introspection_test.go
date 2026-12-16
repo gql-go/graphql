@@ -1856,3 +1856,64 @@ func TestIntrospection_IsOneOf(t *testing.T) {
 		t.Errorf("got %s (errors %v), want %s", got, result.Errors, want)
 	}
 }
+
+// Introspection reports the deprecation of arguments and input fields, and
+// lists deprecated ones in __Field.args, __Directive.args and
+// __Type.inputFields only with includeDeprecated: true.
+func TestIntrospection_DeprecatedArgumentsAndInputFields(t *testing.T) {
+	args := graphql.FieldConfigArgument{
+		"new": {Type: graphql.Int},
+		"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+	}
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{
+		"new": {Type: graphql.Int},
+		"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+	}})
+	directive := graphql.NewDirective(graphql.DirectiveConfig{Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: args})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.String, Args: args},
+			"g": {Type: graphql.String, Args: graphql.FieldConfigArgument{"in": {Type: input}}},
+		}}),
+		Directives: []*graphql.Directive{directive},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const inputValue = `{ name isDeprecated deprecationReason }`
+	for _, tc := range []struct{ query, want string }{
+		{
+			`{ __type(name: "Query") { fields { name args ` + inputValue + ` } } }`,
+			`map[__type:map[fields:[map[args:[map[deprecationReason:<nil> isDeprecated:false name:new]] name:f] map[args:[map[deprecationReason:<nil> isDeprecated:false name:in]] name:g]]]]`,
+		},
+		{
+			`{ __type(name: "Query") { fields { name args(includeDeprecated: true) ` + inputValue + ` } } }`,
+			`map[__type:map[fields:[map[args:[map[deprecationReason:<nil> isDeprecated:false name:new] map[deprecationReason:Use new. isDeprecated:true name:old]] name:f] map[args:[map[deprecationReason:<nil> isDeprecated:false name:in]] name:g]]]]`,
+		},
+		{
+			`{ __type(name: "In") { inputFields ` + inputValue + ` } }`,
+			`map[__type:map[inputFields:[map[deprecationReason:<nil> isDeprecated:false name:new]]]]`,
+		},
+		{
+			`{ __type(name: "In") { inputFields(includeDeprecated: true) ` + inputValue + ` } }`,
+			`map[__type:map[inputFields:[map[deprecationReason:<nil> isDeprecated:false name:new] map[deprecationReason:Use new. isDeprecated:true name:old]]]]`,
+		},
+		{
+			`{ __schema { directives { args ` + inputValue + ` } } }`,
+			`map[__schema:map[directives:[map[args:[map[deprecationReason:<nil> isDeprecated:false name:new]]]]]]`,
+		},
+		{
+			`{ __schema { directives { args(includeDeprecated: true) ` + inputValue + ` } } }`,
+			`map[__schema:map[directives:[map[args:[map[deprecationReason:<nil> isDeprecated:false name:new] map[deprecationReason:Use new. isDeprecated:true name:old]]]]]]`,
+		},
+		{
+			`{ __type(name: "Query") { inputFields(includeDeprecated: true) { name } } }`,
+			`map[__type:map[inputFields:<nil>]]`,
+		},
+	} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query})
+		if got := fmt.Sprint(result.Data); got != tc.want || len(result.Errors) > 0 {
+			t.Errorf("%s:\ngot  %s (errors %v)\nwant %s", tc.query, got, result.Errors, tc.want)
+		}
+	}
+}

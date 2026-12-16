@@ -3137,3 +3137,29 @@ func TestInputObject_IsOneOf(t *testing.T) {
 		t.Error("Plain is OneOf")
 	}
 }
+
+// The DeprecationReason of an argument or input field config reaches the
+// Argument and InputObjectField that NewObject, NewDirective and
+// NewInputObject define.
+func TestDeprecationReason_ArgumentsAndInputFields(t *testing.T) {
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Obj", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{
+			"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+		}},
+	}})
+	if got := object.Fields()["f"].Args[0].DeprecationReason; got != "Use new." {
+		t.Errorf("field argument: %q", got)
+	}
+	directive := graphql.NewDirective(graphql.DirectiveConfig{Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: graphql.FieldConfigArgument{
+		"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+	}})
+	if got := directive.Args[0].DeprecationReason; got != "Use new." {
+		t.Errorf("directive argument: %q", got)
+	}
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{
+		"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+	}})
+	if got := input.Fields()["old"].DeprecationReason; got != "Use new." {
+		t.Errorf("input field: %q", got)
+	}
+}

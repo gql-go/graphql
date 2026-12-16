@@ -7,6 +7,23 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `@deprecated` applies to arguments and input fields
+
+**Who is affected:** code that snapshots or compares introspection results,
+and code that validates SDL documents with `@deprecated` on an argument or an
+input field.
+
+**What changed:** `graphql.DeprecatedDirective` lists the locations
+`ARGUMENT_DEFINITION` and `INPUT_FIELD_DEFINITION`, as in the September 2025
+edition of the specification and in `graphql-js`, so introspection reports
+them and validation accepts `@deprecated` there; it reported
+`Directive "deprecated" may not be used on ARGUMENT_DEFINITION.` before.
+`__InputValue` has the new fields `isDeprecated` and `deprecationReason`, and
+`__Field.args`, `__Directive.args` and `__Type.inputFields` take
+`includeDeprecated` ([#28](https://github.com/gql-go/graphql/issues/28)).
+
+**How to adjust:** update introspection snapshots once.
+
 ## `SpecifiedDirectives` includes `@oneOf`
 
 **Who is affected:** code that snapshots or compares introspection results
@@ -60,6 +77,23 @@ returns a function, and queries, are not affected.
 function of an earlier field waited for. That work does not start until the
 earlier field is complete; start it in the earlier field, or move the two
 into one field.
+
+## A field node shared between two places is checked in each
+
+**Who is affected:** code that builds a document by hand, rather than with
+the parser, and puts the same `*ast.Field` in two places of different types,
+such as two inline fragments or two fragments, then validates it.
+
+**What changed:** `OverlappingFieldsCanBeMergedRule` compares the field in
+each place it appears, so a field that returns different types in the two
+places, such as `size` of type `Int` on `Dog` and `String` on `Cat`, is
+reported as a conflict, as comparing every pair of fields, and `v0.8.1`,
+always did. Before, the rule's faster check met the node once, kept the
+first, and accepted the document. Documents from the parser never share a
+node and are not affected.
+
+**How to adjust:** nothing, unless such a document must be accepted; build
+each field node once for each place it appears.
 
 ## Functions returned by resolvers are called in document order
 

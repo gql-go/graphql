@@ -54,8 +54,9 @@ and an error:
 ```
 
 `p.Source` is the value returned for the parent object; here, the `*Book` that
-the `book` or `books` field returned. On the root type it is the `RootObject`
-given to `graphql.Do`, or an empty `map[string]interface{}` when none is given.
+the `book` or `books` field returned. On the root type it is the non-nil `Root`
+(`v0.19.0`) or the `RootObject` given to `graphql.Do`, or a nil
+`map[string]interface{}` when neither is given.
 
 A field without `Resolve` uses the default resolver, which reads the field from
 the source: a map key with the field's name, or the first struct field whose name
@@ -145,6 +146,18 @@ resolver gets `10`, a nullable variable such as `$l: Int` may be passed to
 declares no default of its own. `books(limit: null)` is still a validation
 error; a variable sent as `null` gets a default by default, and is a field
 error in spec mode. Validation treats directive arguments the same way.
+
+An argument with a `DeprecationReason` is deprecated (`v0.19.0`), as
+`@deprecated` marks it in SDL. It keeps working; introspection leaves it out
+of `args` unless the client asks with `args(includeDeprecated: true)`, and
+then reports `isDeprecated` and `deprecationReason`. Only an optional argument
+can be deprecated, since a client cannot stop sending a required one:
+`NewSchema` rejects a non-null argument without a `DefaultValue` that has a
+`DeprecationReason`, as `graphql-js` does:
+
+```text
+Required argument Query.books(limit:) cannot be deprecated.
+```
 
 ### Null and omitted arguments
 

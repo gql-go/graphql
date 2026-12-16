@@ -607,3 +607,22 @@ func TestDirectives_OneOf(t *testing.T) {
 		t.Errorf("errors %v", result.Errors)
 	}
 }
+
+// @deprecated goes on arguments and input fields too.
+func TestDirectives_DeprecatedLocations(t *testing.T) {
+	got := graphql.DeprecatedDirective.Locations
+	want := []string{
+		graphql.DirectiveLocationFieldDefinition,
+		graphql.DirectiveLocationArgumentDefinition,
+		graphql.DirectiveLocationInputFieldDefinition,
+		graphql.DirectiveLocationEnumValue,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+}

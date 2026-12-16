@@ -277,7 +277,7 @@ any other item leaves the list.
 September 2025 edition:
 
 - `@oneOf` input objects. In the next release. ([#27](https://github.com/gql-go/graphql/issues/27))
-- `@deprecated` on arguments and input fields. ([#28](https://github.com/gql-go/graphql/issues/28))
+- `@deprecated` on arguments and input fields. In the next release. ([#28](https://github.com/gql-go/graphql/issues/28))
 - Schema coordinates. ([#29](https://github.com/gql-go/graphql/issues/29))
 - Descriptions on executable documents. ([#30](https://github.com/gql-go/graphql/issues/30))
 - Full Unicode support in the lexer. ([#31](https://github.com/gql-go/graphql/issues/31))
@@ -322,7 +322,7 @@ Divergences from the specification:
   ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - An option to serialize values that implement `encoding.TextMarshaler`
   through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
-- Any value as the root in `Do`, not only a map. ([#70](https://github.com/gql-go/graphql/issues/70))
+- Any value as the root in `Do`, not only a map. In the next release. ([#70](https://github.com/gql-go/graphql/issues/70))
 - Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 - A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
 - Text decoded into the value of a database null type whose `Scan` rejects

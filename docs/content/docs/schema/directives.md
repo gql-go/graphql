@@ -16,7 +16,7 @@ resolvers decide what they do. This page adds both to the catalogue; the
 |---------------|-------|--------|
 | `@include(if: Boolean!)` | fields, fragment spreads, inline fragments | Keeps the selection only when `if` is `true`. |
 | `@skip(if: Boolean!)`    | fields, fragment spreads, inline fragments | Removes the selection when `if` is `true`. |
-| `@deprecated(reason: String)` | field definitions, enum values | Marks part of the schema as deprecated. |
+| `@deprecated(reason: String)` | field definitions, arguments and input fields (`v0.19.0`), enum values | Marks part of the schema as deprecated. |
 | `@specifiedBy(url: String!)` | scalars | Links a custom scalar to the specification of its format (`v0.18.0`). |
 | `@oneOf` | input objects | Makes an input object take exactly one of its fields (`v0.19.0`). |
 
@@ -34,7 +34,8 @@ A removed field is absent from the response, not `null`, and its resolver does
 not run.
 
 `@deprecated` belongs to the schema rather than to queries. In Go code it is the
-`DeprecationReason` of a field or enum value, which introspection reports; see
+`DeprecationReason` of a field, argument, input field or enum value, which
+introspection reports; see
 [Objects and fields]({{< relref "objects-and-fields" >}}) and
 [Enums]({{< relref "enums" >}}).
 `@specifiedBy` belongs to the schema too: in Go code it is the
