@@ -287,7 +287,7 @@ September 2025 edition:
 - `@deprecated` on arguments and input fields. In the next release. ([#28](https://github.com/gql-go/graphql/issues/28))
 - Schema coordinates. In the next release. ([#29](https://github.com/gql-go/graphql/issues/29))
 - Descriptions on executable documents. In the next release. ([#30](https://github.com/gql-go/graphql/issues/30))
-- Full Unicode support in the lexer. ([#31](https://github.com/gql-go/graphql/issues/31))
+- Full Unicode support in the lexer. In the next release. ([#31](https://github.com/gql-go/graphql/issues/31))
 
 September 2026 edition:
 

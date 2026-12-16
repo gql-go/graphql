@@ -7,6 +7,38 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Parsing leaves the source unchanged
+
+**Who is affected:** code that reads `Source.Body`, or `Loc.Source`, after
+parsing a document with an escaped triple quote, `\"""`, in a block string.
+
+**What changed:** the lexer replaced the backslash of `\"""` with a quote in
+the source body it was given, so the body, and the source lines that syntax
+errors quote, no longer matched the document. It leaves the body as it is
+([#434](https://github.com/gql-go/graphql/issues/434)); the block string's
+value is the same.
+
+**How to adjust:** nothing.
+
+## Unicode escapes in strings follow the specification
+
+**Who is affected:** code that parses strings with `\u{...}` escapes, with
+escaped surrogate pairs such as `"\uD83D\uDE00"`, or with an escaped surrogate
+on its own, such as `"\uD83D"`.
+
+**What changed:** as the September 2025 edition of the specification and
+`graphql-js` define them ([#31](https://github.com/gql-go/graphql/issues/31)):
+
+- `\u{1F600}` escapes a character by its code point; it was a syntax error.
+- An escaped surrogate pair is the character it encodes; it gave two
+  replacement characters, U+FFFD.
+- An escaped surrogate that is not part of a pair is a syntax error, such as
+  `Invalid character escape sequence: \uD83D`; it gave a replacement
+  character.
+
+**How to adjust:** send the character, or escape it as a pair or as
+`\u{...}`, instead of an unpaired surrogate.
+
 ## Operations, fragments and variable definitions take descriptions
 
 **Who is affected:** code that parses documents with a string before an
