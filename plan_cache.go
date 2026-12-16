@@ -487,7 +487,7 @@ func doCached(p Params, c *PlanCache) *Result {
 	}
 	return executePlan(pr.Plan, ExecuteParams{
 		Schema:        p.Schema,
-		Root:          p.RootObject,
+		Root:          p.rootValue(),
 		AST:           doc,
 		OperationName: p.OperationName,
 		Args:          args,

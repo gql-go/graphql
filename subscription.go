@@ -57,7 +57,7 @@ func Subscribe(p Params) chan *Result {
 	return ExecuteSubscription(ExecuteParams{
 		Schema:         p.Schema,
 		ErrorPresenter: p.ErrorPresenter,
-		Root:           p.RootObject,
+		Root:           p.rootValue(),
 		AST:            AST,
 		OperationName:  p.OperationName,
 		Args:           p.VariableValues,
