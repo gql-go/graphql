@@ -40,7 +40,7 @@ type SchemaElement struct {
 // schema it names, as graphql-js's resolveSchemaCoordinate does. It returns
 // nil and no error when the element does not exist, and an error when the
 // coordinate is not valid or the type, field or directive that would hold
-// the element does not exist.
+// the element does not exist. schema must not be nil.
 func ResolveSchemaCoordinate(schema *Schema, coordinate string) (*SchemaElement, error) {
 	parsed, err := parser.ParseSchemaCoordinate(parser.ParseParams{Source: coordinate})
 	if err != nil {
@@ -50,7 +50,8 @@ func ResolveSchemaCoordinate(schema *Schema, coordinate string) (*SchemaElement,
 }
 
 // ResolveASTSchemaCoordinate returns the element of schema that a parsed
-// schema coordinate names, as ResolveSchemaCoordinate does.
+// schema coordinate names, as ResolveSchemaCoordinate does. A nil coordinate
+// gives an error; schema must not be nil.
 func ResolveASTSchemaCoordinate(schema *Schema, coordinate ast.SchemaCoordinate) (*SchemaElement, error) {
 	switch c := coordinate.(type) {
 	case *ast.TypeCoordinate:

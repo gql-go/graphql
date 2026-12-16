@@ -557,7 +557,6 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		return visitor.ActionNoChange, nil
 	},
 
-	// Type
 	// Schema Coordinates
 	"TypeCoordinate": func(p visitor.VisitFuncParams) (string, interface{}) {
 		switch node := p.Node.(type) {
@@ -595,6 +594,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		return visitor.ActionNoChange, nil
 	},
 
+	// Type
 	"Named": func(p visitor.VisitFuncParams) (string, interface{}) {
 		switch node := p.Node.(type) {
 		case *ast.Named:
