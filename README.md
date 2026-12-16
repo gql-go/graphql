@@ -288,6 +288,7 @@ September 2025 edition:
 - Schema coordinates. In the next release. ([#29](https://github.com/gql-go/graphql/issues/29))
 - Descriptions on executable documents. In the next release. ([#30](https://github.com/gql-go/graphql/issues/30))
 - Full Unicode support in the lexer. In the next release. ([#31](https://github.com/gql-go/graphql/issues/31))
+- No `@skip` or `@include` on the root fields of a subscription. ([#438](https://github.com/gql-go/graphql/issues/438))
 
 September 2026 edition:
 

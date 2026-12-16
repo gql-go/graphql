@@ -194,8 +194,12 @@ past the first, and a root field of introspection such as `__typename` fails
 too. Validation cannot know the variables, so a root field that `@skip` or
 `@include` leaves out with a variable still counts there; execution then
 reports an operation left with no root field, with the error in the table,
-before calling any `Subscribe` function. Selecting the same field twice under
-one response name, for example through a fragment, counts as one field.
+before calling any `Subscribe` function. The September 2025 edition of the
+specification forbids `@skip` and `@include` on the root fields of a
+subscription; validation does not report them yet
+([#438](https://github.com/gql-go/graphql/issues/438)). Selecting the same
+field twice under one response name, for example through a fragment, counts
+as one field.
 
 ## Extensions
 
