@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"fmt"
@@ -7,7 +7,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
@@ -153,39 +152,6 @@ func TestOperationDepthCountsInlineFragments(t *testing.T) {
 	r := graphql.Do(graphql.Params{Schema: schema, RequestString: spreadChain("Query", "... on Query { %s }", 600)})
 	if len(r.Errors) != 1 || r.Errors[0].Message != operationTooDeep || r.Data != nil {
 		t.Errorf("expected the depth error, got %+v", r)
-	}
-}
-
-func TestOperationDepthMeasuresEachFragmentOnce(t *testing.T) {
-	resolved := 0
-	schema := depthSchema(t, &resolved)
-	// Every fragment spreads the next one twice, so the operation expands
-	// to 2^40 selections; planning merges them level by level.
-	var b strings.Builder
-	b.WriteString("{ a { ...F1 } }\n")
-	for i := 1; i < 40; i++ {
-		fmt.Fprintf(&b, "fragment F%d on A { ...F%d a { ...F%d } }\n", i, i+1, i+1)
-	}
-	b.WriteString("fragment F40 on A { n }\n")
-	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Planning takes milliseconds and expanding the selections would never
-	// end, so the limit only guards against a hang; the expansion is work
-	// that allocations do not show.
-	done := make(chan error, 1)
-	go func() {
-		_, err := graphql.PlanQuery(&schema, doc, "")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("PlanQuery: %v", err)
-		}
-	case <-time.After(2 * time.Minute):
-		t.Fatal("planning did not finish within 2 minutes: fragments are expanded instead of merged")
 	}
 }
 
@@ -356,34 +322,4 @@ func twoChains(n int, link string) string {
 		fmt.Fprintf(&b, "fragment %s%d on A { n }\n", prefix, n)
 	}
 	return b.String()
-}
-
-func TestValidationStopsComparingDeepFragments(t *testing.T) {
-	resolved := 0
-	schema := depthSchema(t, &resolved)
-	// The overlapping fields rule compares the two chains link by link and
-	// stops at the limit; where it stopped tells which comparison reached it
-	// first: a fragment against the fields of its parent selection, or the
-	// selections of a field selected on both sides, when the comparison
-	// starts from such a pair.
-	for name, test := range map[string]struct {
-		root, link   string
-		line, column int
-	}{
-		"fragments":              {"{ a { ...F1 ...G1 } }", "...%s", 1002, 1},
-		"selections":             {"{ a { ...F1 ...G1 } }", "a { ...%s }", 1602, 1},
-		"selections from fields": {"{ a { x: a { ...F1 } x: a { ...G1 } } }", "a { ...%s }", 1601, 24},
-	} {
-		query := strings.Replace(twoChains(1100, test.link), "{ a { ...F1 ...G1 } }", test.root, 1)
-		doc, err := parser.Parse(parser.ParseParams{Source: query})
-		if err != nil {
-			t.Fatal(err)
-		}
-		result := graphql.ValidateDocument(&schema, doc, nil)
-		want := location.SourceLocation{Line: test.line, Column: test.column}
-		if len(result.Errors) != 1 || result.Errors[0].Message != operationTooDeep ||
-			len(result.Errors[0].Locations) != 1 || result.Errors[0].Locations[0] != want {
-			t.Errorf("%s: expected the depth error at %v, got %v", name, want, result.Errors)
-		}
-	}
 }

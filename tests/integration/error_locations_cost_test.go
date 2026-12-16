@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"errors"
@@ -67,9 +67,6 @@ func TestErrorLocationCostIsLinear(t *testing.T) {
 		return after.TotalAlloc - before.TotalAlloc
 	}
 	n := 2000
-	if raceEnabled {
-		n = 500
-	}
 	for _, d := range documents {
 		t.Run(d.name, func(t *testing.T) {
 			small := measure(d.generate(n), n)
