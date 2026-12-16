@@ -3340,7 +3340,8 @@ func TestQuery_CallsFunctionsOfALevelInResultOrder(t *testing.T) {
 }
 
 // failingFunctionSchema has fields whose functions fail, below nullable and
-// non-null values. called receives the name of each function called.
+// non-null values. called receives the path of the field of each function
+// called.
 func failingFunctionSchema(t *testing.T, called *[]string) graphql.Schema {
 	t.Helper()
 	function := func(fieldType graphql.Output, fail bool) *graphql.Field {
@@ -3348,7 +3349,7 @@ func failingFunctionSchema(t *testing.T, called *[]string) graphql.Schema {
 			Type: fieldType,
 			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 				return func() (interface{}, error) {
-					*called = append(*called, p.Info.FieldName)
+					*called = append(*called, strings.Trim(fmt.Sprint(p.Info.Path.AsArray()), "[]"))
 					if fail {
 						return nil, errors.New(p.Info.FieldName + " failed")
 					}
@@ -3529,13 +3530,15 @@ func TestFunctionsInAValueAFunctionNulledAreNotCalled(t *testing.T) {
 		wantCalled []string
 	}{
 		// At the same depth, after the one that fails.
-		{`{ object { optional required } end }`, []string{"optional", "required"}},
-		{`{ object { required optional lazy } end }`, []string{"required"}},
+		{`{ object { optional required } end }`, []string{"object optional", "object required"}},
+		{`{ object { required optional lazy } end }`, []string{"object required"}},
 		// Deeper, and those a deeper function would bring.
-		{`{ object { self { optional lazySelf { optional } } required } }`, []string{"required"}},
+		{`{ object { self { optional lazySelf { optional } } required } }`, []string{"object required"}},
 		// Outside the value, they are called.
-		{`{ strictList { required optional } list { optional } }`, []string{"required", "optional", "optional"}},
-		{`mutation { object { required optional } list { optional } }`, []string{"required", "optional", "optional"}},
+		{`{ strictList { required optional } list { optional } }`,
+			[]string{"strictList 0 required", "list 0 optional", "list 1 optional"}},
+		{`mutation { object { required optional } list { optional } }`,
+			[]string{"object required", "list 0 optional", "list 1 optional"}},
 	}
 	for _, c := range cases {
 		called = nil
