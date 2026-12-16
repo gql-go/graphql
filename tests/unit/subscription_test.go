@@ -1021,3 +1021,35 @@ func TestSubscription_CollectFields_VisitedFragment(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", res.Errors)
 	}
 }
+
+func TestSubscribeRootValue(t *testing.T) {
+	type root struct{ Name string }
+	want := &root{"root"}
+	var source interface{}
+	schema := makeSubscriptionSchema(t, graphql.ObjectConfig{
+		Name: "Subscription",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{
+				Type: graphql.String,
+				Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+					source = p.Source
+					return makeSubscribeToMapFunction([]map[string]interface{}{{"name": "Ada"}})(p)
+				},
+			},
+		},
+	})
+	results := graphql.Subscribe(graphql.Params{
+		Schema:        schema,
+		RequestString: "subscription { name }",
+		Root:          want,
+		RootObject:    map[string]interface{}{"name": "legacy"},
+	})
+	for result := range results {
+		if len(result.Errors) != 0 {
+			t.Fatalf("errors: %v", result.Errors)
+		}
+	}
+	if source != want {
+		t.Fatalf("Subscribe received Source = %#v, want the Root %#v", source, want)
+	}
+}
