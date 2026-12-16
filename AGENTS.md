@@ -184,32 +184,45 @@ around 95%; new code is expected to be covered by tests, error paths included.
 
 Each test has one place, so that the tests of a file are found by its name.
 
-- The tests of `X.go` live in `X_test.go`, in `package graphql_test`, using
-  only the exported API. Tests that need unexported symbols live in
-  `X_internal_test.go`, in `package graphql`. The root package has no other
-  test file names. Benchmarks follow the same rule.
-- A test for a fix or feature that changes a single source file goes next to
-  that file, even when it runs a whole request through `graphql.Do`.
+- The tests of `X.go` that need its implementation live next to it, in
+  `X_test.go`, in `package graphql`. The root package has no other test file
+  names.
+- The tests of `X.go` that use only the exported API live in
+  `tests/unit/X_test.go`, in `package unit_test`, named after the root source
+  file they test.
+- Benchmarks follow the same placement as tests.
+- A test for a fix or feature that changes a single source file goes in the
+  test file named after that source file, even when it runs a whole request
+  through `graphql.Do`: `tests/unit/X_test.go` when it uses only the
+  exported API, the root `X_test.go` when it needs unexported symbols.
 - `tests/integration` holds tests whose result depends on two or more source
   files, or that run complete requests against a schema built the way
   applications build it. The tests of the usage patterns in rule 3 live
   there.
 - `tests/data` holds cases stored as JSON files and the runner that executes
   them. Multi-line queries are arrays of lines, joined with newlines.
-- Both directories use only the exported API and hold no Go file other than
-  `_test.go` files, so that they are not importable packages; data such as
-  the JSON cases goes under `testdata`. Each one is created with its first
-  test, with a `doc_test.go` whose comment states what belongs in it.
-  Coverage of the root package from these tests counts only with
-  `-coverpkg`, as CI measures it.
-- `Example` functions live in `example_test.go`, except a whole-file
-  example: a file `example_<name>_test.go` with exactly one `Example`, no
-  other test function and declarations of its own, which pkg.go.dev shows
-  whole and runnable. The files `race_{enabled,disabled}_test.go` and
-  `race_{on,off}_internal_test.go` stay apart for their build tags.
+- `tests/unit`, `tests/integration` and `tests/data` use only the exported
+  API and hold no Go file other than `_test.go` files, so that they are not
+  importable packages; data such as the JSON cases goes under `testdata`.
+  Each one is created with its first test, with a `doc_test.go` whose comment
+  states what belongs in it. Coverage of the root package from these tests
+  counts only with `-coverpkg`, as CI measures it.
+- `Example` functions live in the root, in `package graphql_test`, in
+  `example_test.go`, except a whole-file example: a file
+  `example_<name>_test.go` with exactly one `Example`, no other test function
+  and declarations of its own, which pkg.go.dev shows whole and runnable. The
+  files `race_{on,off}_internal_test.go` in the root and
+  `race_{enabled,disabled}_test.go` in `tests/unit` stay apart for their
+  build tags.
 
-`.github/scripts/testlayout.sh` checks the root package in CI. A new case in an
-existing table stays in that table, as rule 1 allows for inherited tests.
+Until [#392](https://github.com/gql-go/graphql/issues/392) completes, a root
+`X_test.go` may still be in `package graphql_test`, and `X_internal_test.go`
+and `race_{enabled,disabled}_test.go` may still exist in the root. A new test
+follows the layout its target file already uses.
+
+`.github/scripts/testlayout.sh` checks the root package and `tests/unit` in
+CI. A new case in an existing table stays in that table, as rule 1 allows for
+inherited tests.
 
 ### Comments
 
