@@ -594,10 +594,16 @@ func TestDirectives_OneOf(t *testing.T) {
 	if d.Description != "Indicates exactly one field must be supplied and this field must not be `null`." {
 		t.Errorf("description %q", d.Description)
 	}
+	found := false
 	for _, specified := range graphql.SpecifiedDirectives {
-		if specified == d {
-			return
-		}
+		found = found || specified == d
 	}
-	t.Error("@oneOf is not in SpecifiedDirectives")
+	if !found {
+		t.Error("@oneOf is not in SpecifiedDirectives")
+	}
+	// Validation knows it, and rejects it outside an input object.
+	result := graphql.Do(graphql.Params{Schema: directivesTestSchema, RequestString: `{ a @oneOf }`})
+	if len(result.Errors) != 1 || result.Errors[0].Message != `Directive "oneOf" may not be used on FIELD.` {
+		t.Errorf("errors %v", result.Errors)
+	}
 }
