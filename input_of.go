@@ -210,7 +210,7 @@ func (reg *TypeRegistry) args(t reflect.Type, op Operation) (FieldConfigArgument
 	for name, field := range fields {
 		// A nil field is left out, as NewInputObject leaves it out.
 		if field != nil {
-			args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description}
+			args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description, DeprecationReason: field.DeprecationReason}
 		}
 	}
 	if op != 0 && len(args) == 0 {

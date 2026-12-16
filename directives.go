@@ -110,6 +110,7 @@ func NewDirective(config DirectiveConfig) *Directive {
 			Type:               argConfig.Type,
 			DefaultValue:       argConfig.DefaultValue,
 			Metadata:           argConfig.Metadata,
+			DeprecationReason:  argConfig.DeprecationReason,
 		})
 	}
 
@@ -201,6 +202,8 @@ var DeprecatedDirective = NewDirective(DirectiveConfig{
 	},
 	Locations: []string{
 		DirectiveLocationFieldDefinition,
+		DirectiveLocationArgumentDefinition,
+		DirectiveLocationInputFieldDefinition,
 		DirectiveLocationEnumValue,
 	},
 })

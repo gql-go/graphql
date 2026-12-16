@@ -7,6 +7,23 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## `@deprecated` applies to arguments and input fields
+
+**Who is affected:** code that snapshots or compares introspection results,
+and code that validates SDL documents with `@deprecated` on an argument or an
+input field.
+
+**What changed:** `graphql.DeprecatedDirective` lists the locations
+`ARGUMENT_DEFINITION` and `INPUT_FIELD_DEFINITION`, as in the September 2025
+edition of the specification and in `graphql-js`, so introspection reports
+them and validation accepts `@deprecated` there; it reported
+`Directive "deprecated" may not be used on ARGUMENT_DEFINITION.` before.
+`__InputValue` has the new fields `isDeprecated` and `deprecationReason`, and
+`__Field.args`, `__Directive.args` and `__Type.inputFields` take
+`includeDeprecated` ([#28](https://github.com/gql-go/graphql/issues/28)).
+
+**How to adjust:** update introspection snapshots once.
+
 ## `SpecifiedDirectives` includes `@oneOf`
 
 **Who is affected:** code that snapshots or compares introspection results

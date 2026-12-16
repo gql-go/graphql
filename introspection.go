@@ -283,6 +283,21 @@ func init() {
 					return nil, nil
 				},
 			},
+			"isDeprecated": &Field{
+				Type: NewNonNull(Boolean),
+				Resolve: func(p ResolveParams) (interface{}, error) {
+					return inputValueDeprecationReason(p.Source) != "", nil
+				},
+			},
+			"deprecationReason": &Field{
+				Type: String,
+				Resolve: func(p ResolveParams) (interface{}, error) {
+					if reason := inputValueDeprecationReason(p.Source); reason != "" {
+						return reason, nil
+					}
+					return nil, nil
+				},
+			},
 		},
 	})
 
@@ -299,9 +314,10 @@ func init() {
 			},
 			"args": &Field{
 				Type: NewNonNull(NewList(NewNonNull(InputValueType))),
+				Args: includeDeprecatedArgs(),
 				Resolve: func(p ResolveParams) (interface{}, error) {
 					if field, ok := p.Source.(*FieldDefinition); ok {
-						return field.Args, nil
+						return argumentsShown(field.Args, p), nil
 					}
 					return []interface{}{}, nil
 				},
@@ -356,6 +372,13 @@ func init() {
 				Type: NewNonNull(NewList(
 					NewNonNull(InputValueType),
 				)),
+				Args: includeDeprecatedArgs(),
+				Resolve: func(p ResolveParams) (interface{}, error) {
+					if dir, ok := p.Source.(*Directive); ok {
+						return argumentsShown(dir.Args, p), nil
+					}
+					return []interface{}{}, nil
+				},
 			},
 			"isRepeatable": &Field{
 				Type: NewNonNull(Boolean),
@@ -637,11 +660,15 @@ func init() {
 	})
 	TypeType.AddFieldConfig("inputFields", &Field{
 		Type: NewList(NewNonNull(InputValueType)),
+		Args: includeDeprecatedArgs(),
 		Resolve: func(p ResolveParams) (interface{}, error) {
 			if ttype, ok := p.Source.(*InputObject); ok {
+				includeDeprecated, _ := p.Args["includeDeprecated"].(bool)
 				fields := []*InputObjectField{}
 				for _, field := range ttype.Fields() {
-					fields = append(fields, field)
+					if includeDeprecated || field.DeprecationReason == "" {
+						fields = append(fields, field)
+					}
 				}
 				slices.SortFunc(fields, func(a, b *InputObjectField) int { return strings.Compare(a.PrivateName, b.PrivateName) })
 				return fields, nil
@@ -859,4 +886,42 @@ func serializeDefault(t Leaf, value interface{}) (serialized interface{}) {
 		return nil
 	}
 	return serialized
+}
+
+// includeDeprecatedArgs returns the includeDeprecated argument of the
+// introspection fields that list arguments and input fields.
+func includeDeprecatedArgs() FieldConfigArgument {
+	return FieldConfigArgument{
+		"includeDeprecated": &ArgumentConfig{
+			Type:         Boolean,
+			DefaultValue: false,
+		},
+	}
+}
+
+// argumentsShown returns args without the deprecated ones, unless the
+// includeDeprecated argument of p is true.
+func argumentsShown(args []*Argument, p ResolveParams) []*Argument {
+	if includeDeprecated, _ := p.Args["includeDeprecated"].(bool); includeDeprecated {
+		return args
+	}
+	shown := make([]*Argument, 0, len(args))
+	for _, arg := range args {
+		if arg.DeprecationReason == "" {
+			shown = append(shown, arg)
+		}
+	}
+	return shown
+}
+
+// inputValueDeprecationReason returns the deprecation reason of an argument
+// or input field, and "" for any other value.
+func inputValueDeprecationReason(source interface{}) string {
+	switch value := source.(type) {
+	case *Argument:
+		return value.DeprecationReason
+	case *InputObjectField:
+		return value.DeprecationReason
+	}
+	return ""
 }
