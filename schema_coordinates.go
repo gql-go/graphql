@@ -1,7 +1,7 @@
 package graphql
 
 import (
-	"fmt"
+	"errors"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
@@ -50,36 +50,51 @@ func ResolveSchemaCoordinate(schema *Schema, coordinate string) (*SchemaElement,
 }
 
 // ResolveASTSchemaCoordinate returns the element of schema that a parsed
-// schema coordinate names, as ResolveSchemaCoordinate does. A nil coordinate
-// gives an error; schema must not be nil.
+// schema coordinate names, as ResolveSchemaCoordinate does. A nil coordinate,
+// or a nil node in it, gives an error; schema must not be nil.
 func ResolveASTSchemaCoordinate(schema *Schema, coordinate ast.SchemaCoordinate) (*SchemaElement, error) {
 	switch c := coordinate.(type) {
 	case *ast.TypeCoordinate:
-		if t := schema.Type(coordinateName(c.Name)); t != nil {
-			return &SchemaElement{Kind: SchemaElementNamedType, Type: t}, nil
+		if c != nil {
+			if t := schema.Type(coordinateName(c.Name)); t != nil {
+				return &SchemaElement{Kind: SchemaElementNamedType, Type: t}, nil
+			}
+			return nil, nil
 		}
-		return nil, nil
 	case *ast.MemberCoordinate:
-		return resolveMemberCoordinate(schema, coordinateName(c.Name), coordinateName(c.MemberName))
+		if c != nil {
+			return resolveMemberCoordinate(schema, coordinateName(c.Name), coordinateName(c.MemberName))
+		}
 	case *ast.ArgumentCoordinate:
-		return resolveArgumentCoordinate(schema, coordinateName(c.Name), coordinateName(c.FieldName), coordinateName(c.ArgumentName))
+		if c != nil {
+			return resolveArgumentCoordinate(schema, coordinateName(c.Name), coordinateName(c.FieldName), coordinateName(c.ArgumentName))
+		}
 	case *ast.DirectiveCoordinate:
-		if d := schema.Directive(coordinateName(c.Name)); d != nil {
-			return &SchemaElement{Kind: SchemaElementDirective, Directive: d}, nil
+		if c != nil {
+			if d := schema.Directive(coordinateName(c.Name)); d != nil {
+				return &SchemaElement{Kind: SchemaElementDirective, Directive: d}, nil
+			}
+			return nil, nil
 		}
-		return nil, nil
 	case *ast.DirectiveArgumentCoordinate:
-		name := coordinateName(c.Name)
-		d := schema.Directive(name)
-		if d == nil {
-			return nil, invariantf(false, `Expected %q to be defined as a directive in the schema.`, name)
+		if c != nil {
+			return resolveDirectiveArgumentCoordinate(schema, coordinateName(c.Name), coordinateName(c.ArgumentName))
 		}
-		if arg := argumentNamed(d.Args, coordinateName(c.ArgumentName)); arg != nil {
-			return &SchemaElement{Kind: SchemaElementDirectiveArgument, Directive: d, Argument: arg}, nil
-		}
-		return nil, nil
 	}
-	return nil, fmt.Errorf("graphql: unknown schema coordinate %T", coordinate)
+	// SchemaCoordinate is implemented by the five nodes only, so what is
+	// left is a nil interface or a nil node.
+	return nil, errors.New("graphql: nil schema coordinate")
+}
+
+func resolveDirectiveArgumentCoordinate(schema *Schema, directiveName, argumentName string) (*SchemaElement, error) {
+	d := schema.Directive(directiveName)
+	if d == nil {
+		return nil, invariantf(false, `Expected %q to be defined as a directive in the schema.`, directiveName)
+	}
+	if arg := argumentNamed(d.Args, argumentName); arg != nil {
+		return &SchemaElement{Kind: SchemaElementDirectiveArgument, Directive: d, Argument: arg}, nil
+	}
+	return nil, nil
 }
 
 func resolveMemberCoordinate(schema *Schema, typeName, memberName string) (*SchemaElement, error) {

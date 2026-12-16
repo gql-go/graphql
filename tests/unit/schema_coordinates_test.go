@@ -104,15 +104,24 @@ func TestResolveSchemaCoordinate(t *testing.T) {
 	}
 }
 
-// ResolveASTSchemaCoordinate rejects a nil coordinate, and resolves one
+// ResolveASTSchemaCoordinate rejects a nil coordinate or node, and resolves one
 // built by hand.
 func TestResolveASTSchemaCoordinate_Nil(t *testing.T) {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if element, err := graphql.ResolveASTSchemaCoordinate(&schema, nil); element != nil || err == nil {
-		t.Errorf("got %v, %v", element, err)
+	for _, coordinate := range []ast.SchemaCoordinate{
+		nil,
+		(*ast.TypeCoordinate)(nil),
+		(*ast.MemberCoordinate)(nil),
+		(*ast.ArgumentCoordinate)(nil),
+		(*ast.DirectiveCoordinate)(nil),
+		(*ast.DirectiveArgumentCoordinate)(nil),
+	} {
+		if element, err := graphql.ResolveASTSchemaCoordinate(&schema, coordinate); element != nil || err == nil {
+			t.Errorf("%T: got %v, %v", coordinate, element, err)
+		}
 	}
 	// A coordinate built by hand without a name names nothing.
 	if element, err := graphql.ResolveASTSchemaCoordinate(&schema, ast.NewTypeCoordinate(nil)); element != nil || err != nil {
