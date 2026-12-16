@@ -28,4 +28,12 @@ func TestParseVariableDirectives(t *testing.T) {
 	if _, err := Parse(ParseParams{Source: `query ($a: Int @) { f }`}); err == nil || !strings.Contains(err.Error(), "Expected Name") {
 		t.Errorf("malformed directive: %v", err)
 	}
+	// Their arguments are constant, as graphql-js parses them, and the
+	// directives of fields keep taking variables.
+	if _, err := Parse(ParseParams{Source: `query ($a: Int @v(x: $zz)) { f }`}); err == nil || !strings.Contains(err.Error(), "(1:22) Unexpected $") {
+		t.Errorf("variable in a constant directive: %v", err)
+	}
+	if _, err := Parse(ParseParams{Source: `query ($a: Int @v(x: [1, {y: "z"}])) { f @v(x: $a) }`}); err != nil {
+		t.Errorf("constant arguments: %v", err)
+	}
 }

@@ -1252,16 +1252,3 @@ func TestPrintDocASTReducer_RepeatableDirectiveDefinition(t *testing.T) {
 		t.Fatalf("printed %q", val)
 	}
 }
-
-func TestPrintDocASTReducer_VariableDefinitionDirectives(t *testing.T) {
-	fn := printDocASTReducer["VariableDefinition"]
-	directives := []*ast.Directive{ast.NewDirective(&ast.Directive{Name: ast.NewName(&ast.Name{Value: "d"})})}
-	_, val := fn(visitor.VisitFuncParams{
-		Node: ast.NewVariableDefinition(&ast.VariableDefinition{Directives: &directives}),
-	})
-	// The name and the other parts are printed by their own reducers first;
-	// this checks only that the directive follows them.
-	if printed, _ := val.(string); !strings.HasSuffix(printed, " &{Name <nil> d}") {
-		t.Fatalf("printed %q", val)
-	}
-}

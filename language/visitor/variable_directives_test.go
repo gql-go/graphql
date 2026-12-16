@@ -48,3 +48,25 @@ func TestVisit_VariableDirectives(t *testing.T) {
 		}
 	}
 }
+
+// Removing every directive of a variable definition leaves Directives nil, as
+// for one parsed without directives.
+func TestVisit_VariableDirectivesRemoved(t *testing.T) {
+	for _, copyOnEdit := range []bool{false, true} {
+		doc, err := parser.Parse(parser.ParseParams{Source: `query ($a: Int @d) { f }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited := visitor.Visit(doc, &visitor.VisitorOptions{
+			CopyOnEdit: copyOnEdit,
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.Directive: {Kind: func(visitor.VisitFuncParams) (string, interface{}) {
+					return visitor.ActionUpdate, nil
+				}},
+			},
+		}, nil).(*ast.Document)
+		if directives := edited.Definitions[0].(*ast.OperationDefinition).VariableDefinitions[0].Directives; directives != nil {
+			t.Errorf("copyOnEdit %v: %v", copyOnEdit, *directives)
+		}
+	}
+}

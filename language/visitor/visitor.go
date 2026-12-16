@@ -614,10 +614,14 @@ func updateNodeField(src interface{}, targetName string, target interface{}) int
 		srcFieldValue.Kind() == reflect.Pointer && srcFieldValue.Type().Elem().Kind() == reflect.Slice {
 		// A pointer to a slice, as VariableDefinition.Directives, is set to
 		// point to a new slice with the edited items.
-		items := reflect.New(srcFieldValue.Type().Elem())
-		items.Elem().Set(reflect.MakeSlice(srcFieldValue.Type().Elem(), targetVal.Len(), targetVal.Len()))
-		for index := 0; index < targetVal.Len(); index++ {
-			items.Elem().Index(index).Set(reflect.ValueOf(targetVal.Index(index).Interface()))
+		// No items leave it nil, as for a node without them.
+		items := reflect.Zero(srcFieldValue.Type())
+		if targetVal.Len() > 0 {
+			items = reflect.New(srcFieldValue.Type().Elem())
+			items.Elem().Set(reflect.MakeSlice(srcFieldValue.Type().Elem(), targetVal.Len(), targetVal.Len()))
+			for index := 0; index < targetVal.Len(); index++ {
+				items.Elem().Index(index).Set(reflect.ValueOf(targetVal.Index(index).Interface()))
+			}
 		}
 		targetVal = items
 	}

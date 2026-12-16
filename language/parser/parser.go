@@ -322,7 +322,7 @@ func parseVariableDefinition(parser *Parser) (interface{}, error) {
 			return nil, err
 		}
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseConstDirectives(parser)
 	if err != nil {
 		return nil, err
 	}
@@ -451,10 +451,16 @@ func parseField(parser *Parser) (*ast.Field, error) {
  * Arguments : ( Argument+ )
  */
 func parseArguments(parser *Parser) ([]*ast.Argument, error) {
+	return parseArgumentList(parser, false)
+}
+
+// parseArgumentList parses Arguments, with constant values only when
+// isConst is set.
+func parseArgumentList(parser *Parser, isConst bool) ([]*ast.Argument, error) {
 	arguments := []*ast.Argument{}
 	if peek(parser, lexer.PAREN_L) {
 		if iArguments, err := reverse(parser,
-			lexer.PAREN_L, parseArgument, lexer.PAREN_R,
+			lexer.PAREN_L, func(parser *Parser) (interface{}, error) { return parseArgumentWith(parser, isConst) }, lexer.PAREN_R,
 			true,
 		); err != nil {
 			return arguments, err
@@ -471,6 +477,10 @@ func parseArguments(parser *Parser) ([]*ast.Argument, error) {
  * Argument : Name : Value
  */
 func parseArgument(parser *Parser) (interface{}, error) {
+	return parseArgumentWith(parser, false)
+}
+
+func parseArgumentWith(parser *Parser, isConst bool) (interface{}, error) {
 	var (
 		err   error
 		name  *ast.Name
@@ -483,7 +493,7 @@ func parseArgument(parser *Parser) (interface{}, error) {
 	if _, err = expect(parser, lexer.COLON); err != nil {
 		return nil, err
 	}
-	if value, err = parseValueLiteral(parser, false); err != nil {
+	if value, err = parseValueLiteral(parser, isConst); err != nil {
 		return nil, err
 	}
 	return ast.NewArgument(&ast.Argument{
@@ -793,9 +803,19 @@ func parseObjectField(parser *Parser, isConst bool) (*ast.ObjectField, error) {
  * Directives : Directive+
  */
 func parseDirectives(parser *Parser) ([]*ast.Directive, error) {
+	return parseDirectiveList(parser, false)
+}
+
+// parseConstDirectives parses Directives[Const], whose arguments take no
+// variables, as on a variable definition.
+func parseConstDirectives(parser *Parser) ([]*ast.Directive, error) {
+	return parseDirectiveList(parser, true)
+}
+
+func parseDirectiveList(parser *Parser, isConst bool) ([]*ast.Directive, error) {
 	directives := []*ast.Directive{}
 	for peek(parser, lexer.AT) {
-		if directive, err := parseDirective(parser); err != nil {
+		if directive, err := parseDirectiveWith(parser, isConst); err != nil {
 			return directives, err
 		} else {
 			directives = append(directives, directive)
@@ -808,6 +828,10 @@ func parseDirectives(parser *Parser) ([]*ast.Directive, error) {
  * Directive : @ Name Arguments?
  */
 func parseDirective(parser *Parser) (*ast.Directive, error) {
+	return parseDirectiveWith(parser, false)
+}
+
+func parseDirectiveWith(parser *Parser, isConst bool) (*ast.Directive, error) {
 	var (
 		err  error
 		name *ast.Name
@@ -820,7 +844,7 @@ func parseDirective(parser *Parser) (*ast.Directive, error) {
 	if name, err = parseName(parser); err != nil {
 		return nil, err
 	}
-	if args, err = parseArguments(parser); err != nil {
+	if args, err = parseArgumentList(parser, isConst); err != nil {
 		return nil, err
 	}
 	return ast.NewDirective(&ast.Directive{

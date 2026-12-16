@@ -451,3 +451,32 @@ func TestPlanCache_NormalizeTypeDefinitionKeyIsLinear(t *testing.T) {
 		t.Errorf("a cache hit allocated %d bytes at depth 4000 and %d at depth 1000, want linear growth", large, small)
 	}
 }
+
+// With Normalize, documents that differ only in the directives of a variable
+// definition do not share an entry, so each is validated.
+func TestPlanCache_NormalizeVariableDirectives(t *testing.T) {
+	onVariable := graphql.NewDirective(graphql.DirectiveConfig{Name: "v", Locations: []string{graphql.DirectiveLocationVariableDefinition}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int}}},
+		}}),
+		Directives: append(append([]*graphql.Directive{}, graphql.SpecifiedDirectives...), onVariable),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query ($a: Int @v) { f(a: $a) }`, PlanCache: cache}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	for _, request := range []string{
+		`query ($a: Int @unknown) { f(a: $a) }`,
+		`query ($a: Int @skip(if: true)) { f(a: $a) }`,
+	} {
+		want := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+		got := graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache})
+		if len(want.Errors) == 0 || len(got.Errors) != len(want.Errors) || got.Errors[0].Message != want.Errors[0].Message {
+			t.Errorf("%s: got %v, want %v", request, got.Errors, want.Errors)
+		}
+	}
+}
