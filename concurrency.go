@@ -46,7 +46,9 @@ const (
 	// of a mutation still runs after the one before it is complete.
 	FieldConcurrencyOn
 	// FieldConcurrencyOff keeps the resolver on the goroutine of the
-	// execution, for one that is cheap or not safe for concurrent use.
+	// execution, for one that is cheap. Two such resolvers of one request
+	// never run at once, but concurrent resolvers that have started may
+	// still be running.
 	FieldConcurrencyOff
 )
 
@@ -141,6 +143,16 @@ func (eCtx *executionContext) acquire() error {
 			}
 			return eCtx.callerContext.Err()
 		}
+	}
+	// A place that was free is taken even when the context has ended.
+	if err := eCtx.callerContext.Err(); err != nil {
+		if c.limit > 0 {
+			<-c.slots
+		}
+		if c.total != nil {
+			<-c.total
+		}
+		return err
 	}
 	return nil
 }

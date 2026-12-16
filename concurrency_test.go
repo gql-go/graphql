@@ -107,3 +107,20 @@ func TestRunsConcurrently(t *testing.T) {
 		}
 	}
 }
+
+// A place that is free when the context has already ended is given back.
+func TestAcquireAfterTheContextEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	eCtx := &executionContext{callerContext: ctx}
+	eCtx.setConcurrency(newConcurrencyOptions(ConcurrencyConfig{MaxPerRequest: 1, MaxTotal: 1}), 0)
+	for range 3 {
+		if err := eCtx.acquire(); err != context.Canceled {
+			t.Fatalf("acquire returned %v, want the context's error", err)
+		}
+	}
+	if len(eCtx.concurrency.slots) != 0 || len(eCtx.concurrency.total) != 0 {
+		t.Errorf("%d places of the request and %d of the schema are taken, want none",
+			len(eCtx.concurrency.slots), len(eCtx.concurrency.total))
+	}
+}

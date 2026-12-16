@@ -38,7 +38,7 @@ costs. `Field.Concurrency` decides for one field, whatever the schema says:
 ```go
 "total": &graphql.Field{
 	Type:        graphql.Int,
-	Concurrency: graphql.FieldConcurrencyOff, // cheap, or not safe to run with others
+	Concurrency: graphql.FieldConcurrencyOff, // cheap: not worth a goroutine
 	Resolve:     resolveTotal,
 },
 "report": &graphql.Field{
@@ -60,9 +60,13 @@ then starts those of the next level, as described
 
 **What a resolver must respect.** Other resolvers of the same request run at
 the same time: guard what they share, such as a value in `p.Source` that two
-fields change, or a transaction that does not allow concurrent use. A panic
-in the resolver is recovered and becomes a field error, as without
-concurrency.
+fields change, or a transaction that does not allow concurrent use. Each
+resolver has its own `p.Args`, but a list or an input object inside it may be
+the one other calls receive: read it, do not change it. A field
+that is `FieldConcurrencyOff` is not protected from the others: its resolver
+runs on the goroutine of the execution, never with another such resolver, but
+concurrent resolvers that started before it may still be running. A panic in
+the resolver is recovered and becomes a field error, as without concurrency.
 
 **Limits.** `MaxPerRequest` is how many resolvers of one request run at once;
 zero means `graphql.DefaultMaxConcurrentResolvers`, 64, and a negative value
@@ -96,7 +100,8 @@ other. One difference: when a non-null field fails and its nearest nullable
 parent becomes `null`, the fields inside that parent whose results were not
 collected yet are not waited for, so their errors are not reported, and when
 two failures would each make the same value `null`, the one reported may be
-the other. Every `null` in `data` still has an error at or below it. The
+the other. Every `null` that a failure put in `data` still has an error at
+or below it. The
 resolvers of those fields had already started, where without concurrency the
 ones after the failure are not called: a resolver with an effect of its own
 should not count on a sibling failing first.
