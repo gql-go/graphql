@@ -1178,3 +1178,21 @@ func TestLexer_UnicodeOutsideStrings(t *testing.T) {
 		t.Errorf("outside a string: got %v", err)
 	}
 }
+
+// Lexing a block string with an escaped triple quote leaves the source body
+// unchanged (#434).
+func TestLexer_BlockStringEscapeKeepsSourceBody(t *testing.T) {
+	body := `"""a \""" b""" c`
+	src := createSource(body)
+	lex := Lex(src)
+	token, err := lex(0)
+	if err != nil || token.Value != `a """ b` {
+		t.Fatalf("got %+v, %v", token, err)
+	}
+	if string(src.Body) != body {
+		t.Errorf("body changed to %q", src.Body)
+	}
+	if next, err := lex(token.End); err != nil || next.Value != "c" {
+		t.Errorf("next token %+v, %v", next, err)
+	}
+}
