@@ -19,8 +19,8 @@ func TestParseVariableDirectives(t *testing.T) {
 		(*defs[0].Directives)[0].Name.Value != "d" || (*defs[0].Directives)[1].Name.Value != "e" {
 		t.Errorf("$a: %v", defs[0].Directives)
 	}
-	if defs[0].DefaultValue == nil {
-		t.Error("$a lost its default value")
+	if value, ok := defs[0].DefaultValue.(*ast.IntValue); !ok || value.Value != "1" {
+		t.Errorf("$a default value: %#v", defs[0].DefaultValue)
 	}
 	if defs[1].Directives != nil {
 		t.Errorf("$b: %v", *defs[1].Directives)
