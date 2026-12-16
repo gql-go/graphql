@@ -225,6 +225,19 @@ Introspection reports such a type with `isOneOf: true`, and `false` for other
 input objects. `graphql.SpecifiedDirectives` includes `@oneOf`, so that
 introspection lists it.
 
+A OneOf input object counts as a cycle when every one of its fields leads
+back to it, since a value must give one of them: with `input BookBy @oneOf
+{ related: Related }` and `input Related { book: BookBy! }`, no finite value
+fits, and `NewSchema` reports it, as the September 2026 edition of the
+specification requires:
+
+```text
+Input Object BookBy cannot be provided a finite value because it references itself through fields: BookBy.related, Related.book.
+```
+
+A field of another type, such as `id: ID`, or a list, which can be empty,
+gives a way out.
+
 ## Mutations
 
 The example uses an input object in a mutation, the usual place for one. A
