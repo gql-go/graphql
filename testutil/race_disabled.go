@@ -2,6 +2,6 @@
 
 package testutil
 
-// raceEnabled tells ExpectLinearCost that the race detector, which makes code
-// several times slower, is on.
+// raceEnabled tells ExpectLinearCost and ExpectWithinBudget that the race
+// detector, which makes code several times slower, is on.
 const raceEnabled = false
