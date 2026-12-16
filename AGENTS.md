@@ -79,7 +79,11 @@ the migration guide, under "Why some behaviour changes".
   equivalence is checked mechanically: the pull request runs the old and the
   new form side by side before it removes the old one, and shows that the
   number of cases and the names of the tests run, subtests included (the
-  `=== RUN` lines of `go test -v`), are the same before and after.
+  `=== RUN` lines of `go test -v`), are the same before and after. When the
+  test moves to another package, an expected string that contains the
+  package-qualified name of one of the test's own types may change only that
+  qualifier, such as `graphql_test.T` to `unit_test.T`; the pull request
+  names each test whose expected string changes this way.
 
 ### 2. Specification compliance
 
@@ -215,11 +219,6 @@ Each test has one place, so that the tests of a file are found by its name.
   `race_{enabled,disabled}_test.go` in `tests/unit` stay apart for their
   build tags.
 
-Until [#392](https://github.com/gql-go/graphql/issues/392) completes, a root
-`X_test.go` may still be in `package graphql_test`, and `X_internal_test.go`
-and `race_{enabled,disabled}_test.go` may still exist in the root. A new test
-follows the layout its target file already uses.
-
 `.github/scripts/testlayout.sh` checks the root package and the directories
 under `tests` in CI. A new case in an existing table stays in that table, as
 rule 1 allows for inherited tests.
@@ -306,7 +305,10 @@ how to use the library and link there instead of repeating signatures.
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
   When a ported commit adds a test where the [test layout](#test-layout)
-  does not put it, a commit of our own on top moves it.
+  does not put it, a commit of our own on top moves it. A ported hunk for an
+  upstream `X_test.go` in `package graphql_test` belongs in
+  `tests/unit/X_test.go`, and one in `package graphql` in the root
+  `X_test.go`; check with `git show --stat` where each hunk landed.
 - Before the first push of a pull request branch, and before each later push,
   review the change against the [code review rules](#code-review-rules). A
   change an AI agent wrote is reviewed by a session or subagent that did not

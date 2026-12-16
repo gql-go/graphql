@@ -4,9 +4,6 @@
 # and Example functions live in the root, in example_test.go or in a
 # whole-file example, example_<name>_test.go.
 #
-# TODO(#392): stop accepting a root X_test.go in package graphql_test and
-# X_internal_test.go once the moves are done.
-#
 # Go declarations are read by the helper in .github/scripts/testlayout, which
 # parses the files as the go tool does.
 #
@@ -20,14 +17,12 @@ trap 'rm -rf "$tmp"' EXIT
 helper=$tmp/testlayout.exe
 GOWORK=off go build -o "$helper" ./.github/scripts/testlayout
 
-# Files the layout names besides X_test.go and X_internal_test.go: every
-# Example function, and the files that exist only for their build tags.
+# Files the layout names besides X_test.go, with their package: every Example
+# function, and the files that exist only for their build tags.
 permanent=(
-	example_test.go
-	race_disabled_test.go
-	race_enabled_test.go
-	race_off_test.go
-	race_on_test.go
+	example_test.go:graphql_test
+	race_off_test.go:graphql
+	race_on_test.go:graphql
 )
 
 # Files in tests/unit that are not named after a root source file.
@@ -39,26 +34,31 @@ unit_permanent=(
 
 failed=0
 
-# Sets pkg to the package name declared in the Go file.
+# Sets pkg to the package name of the Go file, as the helper parsed it.
 package_of() {
-	local word name rest
+	local rest
 	pkg=
-	while read -r word name rest; do
-		if [[ $word == package ]]; then
-			pkg=${name%$'\r'}
-			break
-		fi
-	done <"$1"
+	if [[ $packages == *$'\n'"$1"$'\t'* ]]; then
+		rest=${packages#*$'\n'"$1"$'\t'}
+		pkg=${rest%%$'\n'*}
+	fi
 }
 
 # Sets reason to why a root test file breaks the layout, or to nothing.
 violation() {
 	local file=$1 stem name
 	reason=
-	for name in "${permanent[@]}"; do
-		[[ $file == "$name" ]] && return
-	done
 	package_of "$file"
+	for name in "${permanent[@]}"; do
+		[[ $file == "${name%%:*}" ]] || continue
+		[[ $pkg == "${name#*:}" ]] || reason="package $pkg, want ${name#*:}"
+		if [[ -z $reason && $file == example_test.go && $tests == *$'\n'"$file"$'\n'* ]]; then
+			reason="only Example functions belong here; tests of the exported API go in tests/unit"
+		elif [[ -z $reason && $file != example_test.go && $examples == *$'\n'"$file"$'\n'* ]]; then
+			reason="Example functions belong in example_test.go or a whole-file example"
+		fi
+		return
+	done
 	if [[ $file == example_*_test.go ]]; then
 		local rc=0
 		"$helper" wholefile "$file" || rc=$?
@@ -70,15 +70,9 @@ violation() {
 		return
 	fi
 	stem=${file%_test.go}
-	# A test of X_internal.go is X_internal_test.go too.
-	if [[ $stem == *_internal && ! -f $stem.go ]]; then
-		[[ -f ${stem%_internal}.go ]] || reason="no source file ${stem%_internal}.go"
-		[[ -n $reason || $pkg == graphql ]] || reason="package $pkg, want graphql"
-	else
-		[[ -f $stem.go ]] || reason="no source file $stem.go"
-		[[ -n $reason || $pkg == graphql || $pkg == graphql_test ]] ||
-			reason="package $pkg, want graphql"
-	fi
+	[[ -f $stem.go ]] || reason="no source file $stem.go"
+	[[ -n $reason || $pkg == graphql ]] ||
+		reason="package $pkg, want graphql; tests of the exported API go in tests/unit/$file"
 	if [[ -z $reason && $examples == *$'\n'"$file"$'\n'* ]]; then
 		reason="Example functions belong in example_test.go or a whole-file example"
 	fi
@@ -120,12 +114,22 @@ while IFS= read -r file; do
 	fi
 done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
-# Files that declare an Example function, from one helper run over all files.
-# The output is captured first so that a parse error stops the check.
+# The package of each file, the files that declare an Example function, and
+# the files that declare any other test function, from one helper run over
+# all files. The output is captured first so that a parse error stops the
+# check.
 out=$("$helper" names "${files[@]}" ${unit[@]+"${unit[@]}"})
+packages=$'\n'
 examples=$'\n'
+tests=$'\n'
 while IFS=$'\t' read -r file name; do
-	[[ $name == Example* && $examples != *$'\n'"$file"$'\n'* ]] && examples+=$file$'\n'
+	if [[ $name == "package "* ]]; then
+		packages+=$file$'\t'${name#package }$'\n'
+	elif [[ $name == Example* ]]; then
+		[[ $examples == *$'\n'"$file"$'\n'* ]] || examples+=$file$'\n'
+	elif [[ -n $name ]]; then
+		[[ $tests == *$'\n'"$file"$'\n'* ]] || tests+=$file$'\n'
+	fi
 done <<<"$out"
 
 for file in "${files[@]}"; do
