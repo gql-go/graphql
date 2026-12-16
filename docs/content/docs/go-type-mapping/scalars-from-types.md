@@ -1,7 +1,9 @@
 ---
 title: Scalars and enums from Go types
 description: "Map Go types to custom scalars and enums in derived types with ConfigureType: ready types, or scalars and enums derived from the Go type."
-weight: 10
+url: /docs/schema/scalars-from-types/
+weight: 3
+next: /docs/resolvers
 ---
 
 A Go type with a meaning of its own, such as an amount in cents, a point
@@ -26,8 +28,8 @@ objects, inputs and arguments, also behind a pointer, in a list, in an
 ## Ready scalars and enums
 
 A scalar written with
-[`graphql.NewScalar`]({{< relref "custom-scalars" >}}) or an enum written
-with [`graphql.NewEnum` or `graphql.TypedEnum`]({{< relref "enums" >}}) is
+[`graphql.NewScalar`]({{< relref "../schema/custom-scalars" >}}) or an enum written
+with [`graphql.NewEnum` or `graphql.TypedEnum`]({{< relref "../schema/enums" >}}) is
 given as is:
 
 ```go

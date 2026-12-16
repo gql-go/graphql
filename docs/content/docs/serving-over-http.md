@@ -1,7 +1,9 @@
 ---
 title: Serving over HTTP
 description: "Serve a GraphQL API over HTTP in Go: a handler of your own for any router, authentication middleware, or the ready-made gql-go/handler."
-weight: 1
+url: /docs/http/serving-over-http/
+weight: 7
+prev: /docs/execution/subscriptions
 ---
 
 This page shows how to serve a schema over HTTP: with a handler of your own,
@@ -79,7 +81,7 @@ Choices this handler makes, which you can change to suit your API:
 
 The result encodes with `encoding/json` as it is. To change errors before they
 are sent, such as hiding internal details, see
-[Presenting errors]({{< relref "../execution/errors#presenting-errors" >}}).
+[Presenting errors]({{< relref "execution/errors#presenting-errors" >}}).
 
 ## Any router or framework
 
@@ -118,7 +120,7 @@ func WithUser(next http.Handler) http.Handler {
 ```
 
 Resolvers then read the user from `p.Context`, as described in
-[Context]({{< relref "../resolvers/context" >}}).
+[Context]({{< relref "resolvers/context" >}}).
 
 ## Doing more per request
 
@@ -126,14 +128,14 @@ The handler is the place to add work around execution:
 
 - **Limits on the document**, its number of tokens and its nesting depth,
   with `Params.ParseOptions`, as in
-  [Parser limits]({{< relref "../execution/do-and-execute#parser-limits" >}}).
+  [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}).
 - **Caching** the parsed and validated document of repeated queries, with
-  a [`PlanCache`]({{< relref "../query-plans" >}}), which `graphql.Do` takes
+  a [`PlanCache`]({{< relref "execution/query-plans" >}}), which `graphql.Do` takes
   in `Params.PlanCache`.
 - **Validation rules of your own**, such as a depth limit, by running the
   parse, validate and execute steps yourself, as in
-  [Adding rules]({{< relref "../validation#adding-rules" >}}).
-- **Tracing and metrics**, with [extensions]({{< relref "../execution/extensions" >}}).
+  [Adding rules]({{< relref "execution/validation#adding-rules" >}}).
+- **Tracing and metrics**, with [extensions]({{< relref "execution/extensions" >}}).
 
 ## gql-go/handler
 
@@ -209,7 +211,7 @@ handler: run mutations only from a `POST` with an `application/json` or
 
 Subscriptions need a WebSocket or server-sent events transport, which neither
 the library nor `gql-go/handler` provides yet; see
-[Serving subscriptions]({{< relref "../subscriptions#serving-subscriptions" >}})
+[Serving subscriptions]({{< relref "execution/subscriptions#serving-subscriptions" >}})
 and [gql-go/handler#4](https://github.com/gql-go/handler/issues/4). File uploads
 with multipart requests are planned in
 [gql-go/handler#15](https://github.com/gql-go/handler/issues/15).

@@ -2,6 +2,7 @@
 title: Metadata
 description: "Attach your own values to GraphQL schema elements in Go, such as a table name, a field cost or a required role, and read them back."
 weight: 7
+next: /docs/go-type-mapping
 ---
 
 Metadata attaches values of your own to a schema element: the database table

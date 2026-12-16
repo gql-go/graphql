@@ -2,6 +2,7 @@
 title: Why code-first
 description: "Why define a GraphQL schema in Go code instead of generating Go from a schema file: no generator, no generated files, the whole language at hand."
 weight: 2
+next: /docs/schema
 ---
 
 Your schema is not a file that a tool turns into Go. It **is** Go: every type,

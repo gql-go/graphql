@@ -31,7 +31,7 @@ params:
   {{< hextra/feature-card
     icon="shield-check"
     title="Backward compatible"
-    subtitle="Code written against graphql-go/graphql v0.8.1 keeps compiling and behaving the same way. Changes in behaviour are opt-in."
+    subtitle="Code written for graphql-go/graphql v0.8.1 keeps compiling. Bug fixes apply by default. Changes to valid behaviour are opt-in."
     style="background: radial-gradient(ellipse at 50% 80%,rgba(225,0,152,0.15),hsla(0,0%,100%,0));"
     link="docs/migrating" >}}
   {{< hextra/feature-card

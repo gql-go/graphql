@@ -1,7 +1,8 @@
 ---
 title: Language tools
 description: "Parse, walk, rewrite and print GraphQL documents in Go with the parser, visitor and printer packages."
-weight: 9
+weight: 8
+next: /docs/migrating
 ---
 
 The packages under `language/` work on GraphQL documents without executing
@@ -96,7 +97,7 @@ for _, def := range doc.Definitions {
 
 Selections are `*ast.Field`, `*ast.FragmentSpread` or `*ast.InlineFragment`. The
 same tree is what resolvers see in `p.Info.FieldASTs`, and what
-[validation rules]({{< relref "validation#writing-a-rule" >}}) walk.
+[validation rules]({{< relref "execution/validation#writing-a-rule" >}}) walk.
 
 ## Printing
 

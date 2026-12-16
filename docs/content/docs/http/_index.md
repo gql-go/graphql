@@ -1,7 +1,9 @@
 ---
 title: HTTP
 description: "Serve a GraphQL schema over HTTP in Go, with a handler of your own or with gql-go/handler."
-weight: 10
+weight: 12
+sidebar:
+  exclude: true
 ---
 
 `graphql.Do` runs a request given as text; serving it over HTTP takes a handler

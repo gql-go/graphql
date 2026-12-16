@@ -2,6 +2,7 @@
 title: Field middleware
 description: "Wrap GraphQL resolvers in Go with field middleware registered on the schema: authorization that fails closed, argument rewriting and logging."
 weight: 5
+next: /docs/execution
 ---
 
 Field middleware (`v0.16.0`) wraps the resolvers of a schema in one place,
@@ -98,7 +99,7 @@ fields it is interested in, since a field it leaves out only misses a line.
 A middleware runs before the resolver reads its arguments, so it can change
 `p.Args` for it. A [`TypedField`]({{< relref "resolve-functions#typed-fields" >}})
 decodes its arguments inside its resolver, so it gets the changed ones, and so
-does [`ArgsAsGiven`]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
+does [`ArgsAsGiven`]({{< relref "../go-type-mapping/inputs-from-structs#fields-a-patch-gave" >}}).
 Here a secret argument is encrypted and the plain one removed from the
 arguments, so that the resolver does not read the plain value from them. It
 only changes `p.Args`: the plain value is still in the operation, in
@@ -149,7 +150,7 @@ func Log(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.Fi
   one, on every execution path: `graphql.Do`, `Execute` and `ExecutePlan`.
 - **Not the introspection fields:** `__typename`, `__schema`, `__type` and the
   fields of the introspection types. To limit introspection, use a
-  [validation rule]({{< relref "../validation#writing-a-rule" >}}).
+  [validation rule]({{< relref "../execution/validation#writing-a-rule" >}}).
 - **For a subscription, `Resolve`,** which runs once for each event. The
   `Subscribe` function, which opens the stream, is not wrapped.
 

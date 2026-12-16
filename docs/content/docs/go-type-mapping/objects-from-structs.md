@@ -1,7 +1,9 @@
 ---
 title: Objects from structs
 description: "Derive GraphQL object types from Go structs with ObjectOf: names, descriptions and nullability from struct tags, embedded and recursive structs, and database null types."
-weight: 8
+url: /docs/schema/objects-from-structs/
+weight: 1
+prev: /docs/schema/metadata
 ---
 
 `graphql.ObjectOf` (`v0.15.0`) derives an object type from a Go struct, with a

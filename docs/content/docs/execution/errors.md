@@ -1,7 +1,7 @@
 ---
 title: Errors
 description: "How GraphQL errors reach the response in Go: request and field errors, error codes in extensions, the original error and an error presenter that masks internal details."
-weight: 2
+weight: 3
 ---
 
 A response can carry errors next to its data. This page shows which errors

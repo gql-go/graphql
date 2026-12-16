@@ -9,7 +9,7 @@ new book passed to a mutation. Its fields can be scalars, enums, lists and other
 input objects, but not object types. This page adds an `addBook` mutation to the
 catalogue; the [complete program](#complete-program) is at the end. An input
 object can also be derived from a Go struct; see
-[Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
+[Inputs and arguments from structs]({{< relref "../go-type-mapping/inputs-from-structs" >}}).
 
 ## Defining an input object
 
