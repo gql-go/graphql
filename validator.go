@@ -113,8 +113,13 @@ func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 		// functions, and so do rules that set ShareAncestors; any other rule,
 		// including one an application put in SpecifiedRules, gets its own
 		// copy, at the nodes it visits only.
-		if opts != nil && !opts.ShareAncestors && !onlyLibraryRules([]ValidationRuleFn{rule}) {
+		library := onlyLibraryRules([]ValidationRuleFn{rule})
+		if opts != nil && !opts.ShareAncestors && !library {
 			opts = copyingAncestors(opts, ancestors)
+		}
+		// The library's rules do not change their options during the visit.
+		if opts != nil && library {
+			opts.FixedVisitFuncs = true
 		}
 		visitors = append(visitors, opts)
 	}
