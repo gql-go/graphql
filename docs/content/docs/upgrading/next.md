@@ -191,16 +191,22 @@ of the field, and the error had neither.
 ## `Int` literals outside the signed 32-bit range fail validation
 
 **Who is affected:** clients that write an `Int` literal past
-`-2147483648..2147483647` in a document, such as `{ x(a: 2147483648) }`,
-and code that calls `graphql.Int.ParseLiteral` with one.
+`-2147483648..2147483647` in a document, such as `{ x(a: 2147483648) }`;
+code that calls `graphql.Int.ParseLiteral` with one; and schemas derived
+from Go types whose integer field has a `default:` past that range in its
+`gql` tag, such as `gql:"?;default:5000000000"` on an `int64`.
 
 **What changed:** `Int.ParseLiteral` returns `nil` for such a literal, so
 validation reports `Argument "a" has invalid value 2147483648.`, as the
 specification requires and as `graphql-js` does
 ([#288](https://github.com/gql-go/graphql/issues/288)). Before, on a 64-bit
 platform, the resolver got the value, while a variable with the same value
-was already rejected by `ParseValue`.
+was already rejected by `ParseValue`; through a `PlanCache` with
+`Normalize`, the request already failed, with `Variable "$__pcv0" got
+invalid value 2147483648.`, and now gets the validation error. A tag default
+past the range makes `ObjectOf`, `InputOf` or `ArgsOf`, and so `NewSchema`,
+return an error.
 
 **How to adjust:** send a value that fits, or declare the argument with a
 scalar of your own for larger integers, such as one backed by `int64` or a
-string.
+string; give a tag default a value in range, or the field such a scalar.

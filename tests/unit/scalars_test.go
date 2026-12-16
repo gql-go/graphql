@@ -580,8 +580,13 @@ func TestIntLiteralOutOfRangeFailsValidation(t *testing.T) {
 		result.Data.(map[string]interface{})["x"] != 2147483647 {
 		t.Errorf("the largest Int: %v, %v", result.Data, result.Errors)
 	}
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x(a: 2147483648) }"})
-	if result.Data != nil || len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Argument "a" has invalid value 2147483648.`) {
-		t.Errorf("past the largest Int: %v, %v", result.Data, result.Errors)
+	// A plan cache that normalizes keeps the literal in the document, so the
+	// first request and the cached one fail validation alike.
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, c := range []*graphql.PlanCache{nil, cache, cache} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x(a: 2147483648) }", PlanCache: c})
+		if result.Data != nil || len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Argument "a" has invalid value 2147483648.`) {
+			t.Errorf("past the largest Int, cache %v: %v, %v", c != nil, result.Data, result.Errors)
+		}
 	}
 }
