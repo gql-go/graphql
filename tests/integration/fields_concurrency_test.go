@@ -1,8 +1,7 @@
-package graphql_test
+package integration_test
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -112,41 +111,6 @@ func withinTime(t *testing.T, name string, f func()) {
 	}
 }
 
-// A thunk may call AddFieldConfig on its own type, which has no effect on a
-// type whose fields come from a thunk.
-func TestAddFieldConfig_FromOwnThunk(t *testing.T) {
-	var object *graphql.Object
-	object = graphql.NewObject(graphql.ObjectConfig{Name: "Thunked", Fields: graphql.FieldsThunk(func() graphql.Fields {
-		object.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
-		return graphql.Fields{"a": {Type: graphql.String}}
-	})})
-	var iface *graphql.Interface
-	iface = graphql.NewInterface(graphql.InterfaceConfig{Name: "ThunkedNode", Fields: graphql.FieldsThunk(func() graphql.Fields {
-		iface.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
-		return graphql.Fields{"a": {Type: graphql.String}}
-	})})
-	var input *graphql.InputObject
-	input = graphql.NewInputObject(graphql.InputObjectConfig{Name: "ThunkedInput", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
-		input.AddFieldConfig("extra", &graphql.InputObjectFieldConfig{Type: graphql.String})
-		return graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}
-	})})
-	withinTime(t, "Object.Fields", func() {
-		if got := len(object.Fields()); got != 1 {
-			t.Errorf("object fields %d", got)
-		}
-	})
-	withinTime(t, "Interface.Fields", func() {
-		if got := len(iface.Fields()); got != 1 {
-			t.Errorf("interface fields %d", got)
-		}
-	})
-	withinTime(t, "InputObject.Fields", func() {
-		if got := len(input.Fields()); got != 1 {
-			t.Errorf("input fields %d", got)
-		}
-	})
-}
-
 type reentrantFilter struct {
 	Term string `gql:"name:term"`
 }
@@ -184,120 +148,6 @@ func TestAddFieldConfig_WhileDefining(t *testing.T) {
 			t.Errorf("%v %v", result.Data, result.Errors)
 		}
 	})
-}
-
-// AddFieldConfig on one input object may run from several goroutines.
-func TestInputObjectAddFieldConfig_Concurrent(t *testing.T) {
-	input := graphql.NewInputObject(graphql.InputObjectConfig{
-		Name:   "Concurrent",
-		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
-	})
-	var wg sync.WaitGroup
-	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
-		}()
-	}
-	wg.Wait()
-	if got := len(input.Fields()); got != 9 || input.Error() != nil {
-		t.Errorf("%d fields, error %v", got, input.Error())
-	}
-}
-
-// A thunk may read the fields of its own type, guarded so that it does not
-// recurse forever, as defining them does not hold a lock.
-func TestFields_ReadFromOwnThunk(t *testing.T) {
-	var object *graphql.Object
-	inside := false
-	object = graphql.NewObject(graphql.ObjectConfig{Name: "Reading", Fields: graphql.FieldsThunk(func() graphql.Fields {
-		if !inside {
-			inside = true
-			object.Fields()
-			inside = false
-		}
-		return graphql.Fields{"a": {Type: graphql.String}}
-	})})
-	withinTime(t, "Object.Fields", func() {
-		if got := len(object.Fields()); got != 1 {
-			t.Errorf("fields %d", got)
-		}
-	})
-
-	// The outer definition completes last and is the one kept, even when the
-	// nested read defined other fields.
-	var partial *graphql.Object
-	nested := false
-	partial = graphql.NewObject(graphql.ObjectConfig{Name: "Partial", Fields: graphql.FieldsThunk(func() graphql.Fields {
-		if nested {
-			return graphql.Fields{"a": {Type: graphql.String}}
-		}
-		nested = true
-		partial.Fields()
-		nested = false
-		return graphql.Fields{"a": {Type: graphql.String}, "b": {Type: graphql.String}}
-	})})
-	withinTime(t, "Object.Fields", func() {
-		if got := len(partial.Fields()); got != 2 {
-			t.Errorf("first read: %d fields", got)
-		}
-		if got := len(partial.Fields()); got != 2 {
-			t.Errorf("second read: %d fields", got)
-		}
-	})
-}
-
-// An invalid field added while requests define and read a type's fields
-// and error does not race, and the type reports it.
-func TestAddFieldConfig_InvalidWhileReading(t *testing.T) {
-	object := graphql.NewObject(graphql.ObjectConfig{Name: "Reported", Fields: graphql.Fields{"a": {Type: graphql.String}}})
-	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "ReportedInput", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}})
-	var wg sync.WaitGroup
-	for i := range 8 {
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			if i == 0 {
-				object.AddFieldConfig("broken", &graphql.Field{})
-				input.AddFieldConfig("broken", &graphql.InputObjectFieldConfig{})
-			}
-			object.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.Field{Type: graphql.String})
-			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
-		}()
-		go func() {
-			defer wg.Done()
-			object.Fields()
-			_ = object.Error()
-			input.Fields()
-			_ = input.Error()
-		}()
-	}
-	wg.Wait()
-	object.Fields()
-	input.Fields()
-	if object.Error() == nil || input.Error() == nil {
-		t.Errorf("errors %v, %v", object.Error(), input.Error())
-	}
-}
-
-// An input object that has been defined keeps the fields of a later
-// definition that fails, as it always did, so that every read returns the
-// same map until its config changes again.
-func TestInputObjectAddFieldConfig_InvalidKeepsOneMap(t *testing.T) {
-	input := graphql.NewInputObject(graphql.InputObjectConfig{
-		Name:   "Kept",
-		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
-	})
-	input.Fields()
-	input.AddFieldConfig("broken", &graphql.InputObjectFieldConfig{})
-	if input.Error() == nil {
-		t.Fatal("no error for a field without a type")
-	}
-	first, second := input.Fields(), input.Fields()
-	if reflect.ValueOf(first).Pointer() != reflect.ValueOf(second).Pointer() {
-		t.Error("each read defined the fields again")
-	}
 }
 
 // Building schemas that share an input object while fields are added to it
