@@ -1816,3 +1816,24 @@ func TestIntrospection_InterfacesOfInterfaces(t *testing.T) {
 		t.Errorf("got %v, %v", result.Data, result.Errors)
 	}
 }
+
+// __DirectiveLocation has VARIABLE_DEFINITION.
+func TestIntrospection_VariableDefinitionLocation(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"a": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ __type(name: "__DirectiveLocation") { enumValues { name description } } }`})
+	for _, value := range result.Data.(map[string]interface{})["__type"].(map[string]interface{})["enumValues"].([]interface{}) {
+		value := value.(map[string]interface{})
+		if value["name"] == "VARIABLE_DEFINITION" {
+			if value["description"] != "Location adjacent to a variable definition." {
+				t.Errorf("description %v", value["description"])
+			}
+			return
+		}
+	}
+	t.Error("VARIABLE_DEFINITION missing")
+}
