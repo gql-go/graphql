@@ -2459,3 +2459,88 @@ func TestExtensions_ChangeResolveInfo(t *testing.T) {
 		t.Errorf("errors %v", result.Errors)
 	}
 }
+
+func depthSchema(t *testing.T, resolved *int) graphql.Schema {
+	t.Helper()
+	node := map[string]interface{}{"n": 1}
+	node["a"] = node
+	node["node"] = node
+	nodeInterface := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Node",
+		Fields: graphql.Fields{"n": &graphql.Field{Type: graphql.Int}},
+	})
+	var a *graphql.Object
+	a = graphql.NewObject(graphql.ObjectConfig{
+		Name:       "A",
+		Interfaces: []*graphql.Interface{nodeInterface},
+		IsTypeOf:   func(graphql.IsTypeOfParams) bool { return true },
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{
+				"n": &graphql.Field{Type: graphql.Int},
+				"a": &graphql.Field{Type: a, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					*resolved++
+					return node, nil
+				}},
+				"node": &graphql.Field{Type: nodeInterface},
+			}
+		}),
+	})
+	root := func(graphql.ResolveParams) (interface{}, error) { return node, nil }
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": &graphql.Field{Type: a, Resolve: root}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"a": &graphql.Field{
+				Type:    a,
+				Resolve: root,
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					c := make(chan interface{}, 1)
+					c <- node
+					close(c)
+					return c, nil
+				},
+			}},
+		}),
+		Types: []graphql.Type{a},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func TestOperationDepthMeasuresEachFragmentOnce(t *testing.T) {
+	resolved := 0
+	schema := depthSchema(t, &resolved)
+	// Every fragment spreads the next one twice, so the operation expands
+	// to 2^40 selections; planning merges them level by level.
+	var b strings.Builder
+	b.WriteString("{ a { ...F1 } }\n")
+	for i := 1; i < 40; i++ {
+		fmt.Fprintf(&b, "fragment F%d on A { ...F%d a { ...F%d } }\n", i, i+1, i+1)
+	}
+	b.WriteString("fragment F40 on A { n }\n")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Planning takes milliseconds and expanding the selections would never
+	// end, so the limit only guards against a hang; the expansion is work
+	// that allocations do not show.
+	done := make(chan error, 1)
+	go func() {
+		_, err := graphql.PlanQuery(&schema, doc, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PlanQuery: %v", err)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatal("planning did not finish within 2 minutes: fragments are expanded instead of merged")
+	}
+}
