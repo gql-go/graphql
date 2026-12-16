@@ -22,9 +22,9 @@ jobs:
           - target: FuzzParse
             package: ./language/parser
           - target: FuzzValidateDocument
-            package: .
+            package: ./tests/unit
           - target: FuzzDo
-            package: .
+            package: ./tests/unit
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
