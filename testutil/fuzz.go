@@ -67,6 +67,11 @@ func ExpectWithinBudget(t testing.TB, size int, work func()) {
 	if bytes := after.TotalAlloc - before.TotalAlloc; !raceEnabled && bytes > bytesBudget {
 		t.Fatalf("an input of %d bytes allocated %d bytes, more than its budget of %d", size, bytes, bytesBudget)
 	}
+	// Most inputs finish before the watchdog's first tick, so the memory the
+	// process keeps across them is checked after each one too.
+	if live := readMetric("/gc/heap/live:bytes"); live > fuzzLiveHeapMax {
+		t.Fatalf("after an input of %d bytes the process holds %d bytes, more than %d", size, live, fuzzLiveHeapMax)
+	}
 }
 
 // allocatedBytes returns the bytes the process has allocated so far, without

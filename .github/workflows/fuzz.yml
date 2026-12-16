@@ -12,6 +12,9 @@ jobs:
   fuzz:
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
+    # Ten minutes of fuzzing and the setup around them; go test sets no
+    # timeout of its own while fuzzing.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +41,7 @@ jobs:
           # uploaded. The maintainer reproduces it locally and reports it
           # privately, as the security policy says.
           status=0
-          go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime=10m -timeout=30m "$PACKAGE" >fuzz.log 2>&1 || status=$?
+          go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime=10m "$PACKAGE" >fuzz.log 2>&1 || status=$?
           if [ "$status" -eq 0 ]; then
             tail -n 1 fuzz.log
             exit 0
