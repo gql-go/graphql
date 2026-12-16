@@ -115,7 +115,7 @@ func TestParamsValidationOptions(t *testing.T) {
 	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.NoValidationLimits()}); len(r.Errors) != 0 {
 		t.Errorf("Do without limits: %v", r.Errors)
 	}
-	subscription := "subscription { a: dog { name } b: dog { name } }"
+	subscription := "subscription { dog { a: name b: name } }"
 	for result := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: subscription, ValidationOptions: graphql.ValidationOptions{MaxMergedFields: 1}}) {
 		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "more than 1 fields") {
 			t.Errorf("Subscribe with a limit: %v", result.Errors)

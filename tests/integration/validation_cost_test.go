@@ -143,3 +143,37 @@ func TestValidationCostIsLinear(t *testing.T) {
 		})
 	}
 }
+
+// TestValidationCostIsLinear_Subscriptions validates subscriptions that
+// share a fragment, at two sizes, so that the check of a single root field
+// does not walk the fragment again for each operation. It runs that rule
+// alone: OverlappingFieldsCanBeMergedRule examines the fragment from each
+// operation, which ValidationOptions.MaxMergedFields bounds.
+func TestValidationCostIsLinear_Subscriptions(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": &graphql.Field{Type: graphql.String},
+		}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+			"a": &graphql.Field{Type: graphql.String},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []graphql.ValidationRuleFn{graphql.SingleFieldSubscriptionsRule}
+	testutil.ExpectLinearCost(t, 1000, func(n int) func() {
+		document, err := parser.Parse(parser.ParseParams{Source: repeatParts(n, func(i int) string {
+			return fmt.Sprintf("subscription S%d { ...F }", i)
+		}) + "fragment F on Subscription { " + repeatParts(n, func(int) string { return "a" }) + "}"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.NoValidationLimits()); !result.IsValid {
+			t.Fatalf("size %d: %v", n, result.Errors)
+		}
+		return func() {
+			graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.NoValidationLimits())
+		}
+	})
+}

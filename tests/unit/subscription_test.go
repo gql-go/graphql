@@ -93,7 +93,7 @@ func TestSchemaSubscribe(t *testing.T) {
 				}
 			`,
 			ExpectedResults: []testutil.TestResponse{
-				{Errors: []string{"Cannot query field \"xxx\" on type \"Subscription\"."}},
+				{Errors: []string{"Anonymous Subscription must select only one top level field.", "Cannot query field \"xxx\" on type \"Subscription\"."}},
 			},
 		},
 		{
@@ -290,22 +290,28 @@ func TestSubscribeInvalidRootFieldCount(t *testing.T) {
 		},
 	})
 
-	for _, query := range []string{
-		`subscription { name @skip(if: true) }`,
-		`subscription { name @include(if: false) }`,
-		`subscription { name age }`,
-		`subscription { first: name second: name }`,
+	// No root field left after @skip and @include fails in execution, at the
+	// selection set; more than one fails validation, at the fields past the
+	// first.
+	for _, test := range []struct {
+		query  string
+		want   string
+		column int
+	}{
+		{`subscription { name @skip(if: true) }`, "Subscription must select exactly one top level field.", 14},
+		{`subscription { name @include(if: false) }`, "Subscription must select exactly one top level field.", 14},
+		{`subscription { name age }`, "Anonymous Subscription must select only one top level field.", 21},
+		{`subscription { first: name second: name }`, "Anonymous Subscription must select only one top level field.", 28},
 	} {
-		t.Run(query, func(t *testing.T) {
-			results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: query})
+		t.Run(test.query, func(t *testing.T) {
+			results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: test.query})
 			result := <-results
-			const want = "Subscription must select exactly one top level field."
-			if result == nil || len(result.Errors) != 1 || result.Errors[0].Message != want {
-				t.Fatalf("expected one error %q, got %+v", want, result)
+			if result == nil || len(result.Errors) != 1 || result.Errors[0].Message != test.want {
+				t.Fatalf("expected one error %q, got %+v", test.want, result)
 			}
 			loc := result.Errors[0].Locations
-			if len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != 14 {
-				t.Errorf("expected the selection set at 1:14, got %v", loc)
+			if len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != test.column {
+				t.Errorf("expected the error at 1:%d, got %v", test.column, loc)
 			}
 			if _, ok := <-results; ok {
 				t.Error("expected the result channel to be closed")
