@@ -54,8 +54,9 @@ and an error:
 ```
 
 `p.Source` is the value returned for the parent object; here, the `*Book` that
-the `book` or `books` field returned. On the root type it is the non-nil `Root` or the `RootObject`
-given to `graphql.Do`, or an empty `map[string]interface{}` when none is given.
+the `book` or `books` field returned. On the root type it is the non-nil `Root`
+or the `RootObject` given to `graphql.Do`, or a nil `map[string]interface{}` when
+neither is given.
 
 A field without `Resolve` uses the default resolver, which reads the field from
 the source: a map key with the field's name, or the first struct field whose name

@@ -26,7 +26,7 @@ result := graphql.Do(graphql.Params{
 | `RequestString`  | The GraphQL document, as sent by the client. |
 | `OperationName`  | Which operation to run, when the document has more than one. |
 | `VariableValues` | The values of the operation's variables, usually decoded from JSON. |
-| `Root` | An optional root value of any Go type; takes precedence over `RootObject` when non-nil (unreleased). |
+| `Root` | An optional root value of any Go type; takes precedence over `RootObject` when non-nil (`v0.19.0`). |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
 | `ValidationRules` | Rules validated with the specified ones (`v0.17.0`); see [Adding rules]({{< relref "../validation#adding-rules" >}}). |
@@ -147,10 +147,11 @@ of being rejected ([#10](https://github.com/gql-go/graphql/issues/10)).
 
 ## Root value
 
-The `Source` of the root fields is `Root` when non-nil, otherwise `RootObject`.
-`Root` accepts any Go value, including a struct or pointer (unreleased). A typed
-nil pointer is a supplied root value; an unset or nil `Root` uses `RootObject`.
-Use the root for values that every root resolver may need:
+The `Source` of the root fields is `Root` when non-nil, otherwise `RootObject`,
+in `Do` and in `Subscribe`, with or without a plan cache. `Root` accepts any Go
+value, including a struct or pointer (`v0.19.0`). A typed nil pointer is a
+supplied root value; an unset or nil `Root` uses `RootObject`. Use the root for
+values that every root resolver may need:
 
 ```go
 graphql.Do(graphql.Params{
