@@ -84,6 +84,16 @@ func TestHoldsFunc_WideMapAllocations(t *testing.T) {
 	if n := testing.AllocsPerRun(10, func() { holdsFunc(value) }); n > 5 {
 		t.Errorf("%v allocations", n)
 	}
+	// A walk that skipped wide maps would also allocate little, so the
+	// result must show that the walk entered the wide map.
+	withFunc := map[string]interface{}{}
+	for i := range 100 {
+		withFunc[string(rune('a'+i%26))+string(rune('0'+i/26))] = i
+	}
+	withFunc["z9"] = func() interface{} { return nil }
+	if !holdsFunc([]interface{}{withFunc}) {
+		t.Error("function in a wide map not found")
+	}
 }
 
 func TestPlanSelectionSet_NilSelectionSet(t *testing.T) {
