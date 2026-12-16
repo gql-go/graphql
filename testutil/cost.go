@@ -52,7 +52,7 @@ func ExpectLinearCost(t testing.TB, n int, prepare func(n int) func()) {
 		t.Helper()
 		tiny := max(n/4, 1)
 		first := measureTime(prepare(tiny))
-		small, large := measureCost(prepare(n)), measureCost(prepare(4*n))
+		small, large := measureCost(prepare(n), false), measureCost(prepare(4*n), true)
 		t.Logf("size %d: %v; size %d: %v; size %d: %v", tiny, first, n, small, 4*n, large)
 		var growths []string
 		check := func(what string, from, to int, small, large, growth, floor float64) {
@@ -82,10 +82,15 @@ type cost struct {
 }
 
 func (c cost) String() string {
+	if c.time == 0 {
+		return fmt.Sprintf("%d bytes, %d allocations", c.bytes, c.allocs)
+	}
 	return fmt.Sprintf("%d bytes, %d allocations, %v", c.bytes, c.allocs, c.time)
 }
 
-func measureCost(work func()) cost {
+// measureCost measures the allocations of work and, when timed is set, its
+// time.
+func measureCost(work func(), timed bool) cost {
 	// The first run fills the caches that later runs reuse, such as the
 	// fields of a schema built on first use.
 	work()
@@ -97,7 +102,9 @@ func measureCost(work func()) cost {
 	runtime.ReadMemStats(&after)
 	c.bytes = after.TotalAlloc - before.TotalAlloc
 	c.allocs = after.Mallocs - before.Mallocs
-	c.time = fastestRun(work)
+	if timed {
+		c.time = fastestRun(work)
+	}
 	return c
 }
 
