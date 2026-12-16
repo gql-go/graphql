@@ -742,4 +742,7 @@ func BenchmarkDo_CachedField(b *testing.B) {
 			b.Fatal(result.Errors)
 		}
 	}
+	if _, misses := cache.HitsMisses(); misses != 1 {
+		b.Fatalf("%d requests missed the cache, want only the first", misses)
+	}
 }

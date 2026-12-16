@@ -290,4 +290,9 @@ func TestPlanCache_OperationNameAndTextAreKeptApart(t *testing.T) {
 			}
 		}
 	}
+	// The cache keeps the request that parses and answers its second run;
+	// the one that does not parse is parsed each time.
+	if hits, misses := cache.HitsMisses(); hits != 1 || misses != 3 {
+		t.Errorf("%d hits and %d misses, want 1 and 3", hits, misses)
+	}
 }
