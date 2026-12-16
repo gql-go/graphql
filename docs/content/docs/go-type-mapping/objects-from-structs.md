@@ -309,6 +309,35 @@ is reported by the types that use it too:
 graphql: field Data of main.User: no GraphQL type for map[string]string; leave it out with gql:"-" or give the field in ObjectOfConfig.Fields
 ```
 
+## Existing code using BindFields and BindArg
+
+`BindFields` builds a `graphql.Fields` map from a struct value. For a
+simple field, the part of its `json` tag before the comma supplies the
+GraphQL name. The generated resolver reads the same tag from the source
+struct. `BindArg` takes the names you want to expose as arguments. Passing
+no names produces an empty argument map.
+
+```go
+type Book struct {
+	Title string `json:"title,omitempty"`
+	Year  int    `json:"year"`
+}
+
+fields := graphql.BindFields(Book{})
+args := graphql.BindArg(Book{}, "year")
+fmt.Println(fields["title"].Type, args["year"].Type, len(args))
+// String Int 1
+```
+
+Use exported fields and pass a struct or a non-nil pointer to one.
+`BindFields` descends into nested structs and cannot handle recursive
+types. For recursive models use `ObjectOf` (see
+[Nested, recursive and embedded structs](#nested-recursive-and-embedded-structs)).
+When moving to `ObjectOf` and
+[`ArgsOf`]({{< relref "inputs-from-structs" >}}), check the exposed names,
+field selection and nullability. In particular, an exported field without
+a `json` tag can become visible.
+
 ## Complete program
 
 {{% details title="main.go" closed="true" %}}
