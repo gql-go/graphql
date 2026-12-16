@@ -89,7 +89,7 @@ or a rule applied several times, is declared repeatable (`v0.18.0`), as
 ```go
 var tagDirective = graphql.NewDirective(graphql.DirectiveConfig{
 	Name:         "tag",
-	Locations:    []string{graphql.DirectiveLocationField},
+	Locations:    []string{graphql.DirectiveLocationField, graphql.DirectiveLocationVariableDefinition},
 	Args:         graphql.FieldConfigArgument{"name": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
 	IsRepeatable: true,
 })
@@ -106,8 +106,8 @@ field uses them, so a variable can pass the argument:
 `query ($n: Int!) { title @truncate(length: $n) }` (`v0.15.0`; before, such a
 type had to be listed in `SchemaConfig.Types`).
 
-A directive declared on `DirectiveLocationVariableDefinition` goes on a
-variable of an operation, after its type and default value:
+A directive declared on `DirectiveLocationVariableDefinition`, as `tag` is
+above, goes on a variable of an operation, after its type and default value:
 `query ($n: Int = 10 @tag(name: "limit")) { ... }` (`v0.18.0`). The executor
 leaves it in the document, in the variable definition's `Directives`.
 
