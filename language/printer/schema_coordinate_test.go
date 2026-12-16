@@ -27,8 +27,7 @@ func TestPrinter_SchemaCoordinates(t *testing.T) {
 	}
 }
 
-// A coordinate without its names cannot be printed: Print returns nil, as
-// for other nodes it cannot print.
+// A coordinate built without its names prints as nil.
 func TestPrinter_SchemaCoordinatesWithoutNames(t *testing.T) {
 	for _, c := range []ast.SchemaCoordinate{
 		ast.NewTypeCoordinate(nil),
