@@ -214,11 +214,11 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   [limit errors](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#parser-limits)
   that `errors.Is` matches, to tell a rejected document from a failed one.
 - The [October 2021](https://spec.graphql.org/October2021/) edition of the
-  specification: [interfaces that implement interfaces](https://gql-go.github.io/graphql/docs/schema/interfaces-and-unions/),
+  specification: [interfaces that implement interfaces](https://gql-go.github.io/graphql/docs/schema/interfaces-and-unions/#interfaces-that-implement-interfaces),
   [repeatable directives](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive),
   [`@specifiedBy`](https://gql-go.github.io/graphql/docs/schema/custom-scalars/#defining-a-scalar),
   a [description on the schema](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#the-schema)
-  and [directives on variable definitions](https://gql-go.github.io/graphql/docs/language-tools/#parsing).
+  and [directives on variable definitions](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive).
 
 ## Roadmap
 
@@ -289,9 +289,9 @@ September 2026 edition:
 - Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
 - Reject recursive `@oneOf` input objects that have no finite value. ([#330](https://github.com/gql-go/graphql/issues/330))
 
-Introspection for these features includes `isRepeatable`, `specifiedByURL`,
-`isOneOf`, `includeDeprecated` on arguments, input fields and directives, and
-`isDeprecated` and `deprecationReason` on directives.
+Introspection for these features includes `isOneOf`, `includeDeprecated` on
+arguments, input fields and directives, and `isDeprecated` and
+`deprecationReason` on directives.
 
 Divergences from the specification:
 
