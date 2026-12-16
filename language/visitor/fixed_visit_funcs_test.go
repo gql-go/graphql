@@ -99,7 +99,7 @@ func tracingVisitors(trace *[]string, fixed bool) []*visitor.VisitorOptions {
 }
 
 func TestVisitor_VisitInParallel_FixedVisitFuncsCallsTheSameFunctions(t *testing.T) {
-	kitchenSink, err := os.ReadFile("../../kitchen-sink.graphql")
+	kitchenSink, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatal(err)
 	}
