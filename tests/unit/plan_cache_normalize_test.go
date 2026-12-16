@@ -532,17 +532,20 @@ func TestPlanCache_NormalizeKeepsOperationDescription(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
-	for _, tc := range []struct{ request, want string }{
-		{`"A" query { f(a: 1) }`, "A"},
-		{`"B" query { f(a: 2) }`, "B"},
-		{`"C" query { f }`, "C"},
-		{`"D" query { f }`, "D"},
-		{`"E" query { ...F } fragment F on Query { f }`, "E"},
-		{`"E" query { ...F } "G" fragment F on Query { f }`, "E"},
-		{`"E" query ("V" $a: Int) { f(a: $a) }`, "E"},
+	for _, tc := range []struct{ request, operation, want string }{
+		{`"A" query { f(a: 1) }`, "", "A"},
+		{`"B" query { f(a: 2) }`, "", "B"},
+		{`"C" query { f }`, "", "C"},
+		{`"D" query { f }`, "", "D"},
+		{`"E" query { ...F } fragment F on Query { f }`, "", "E"},
+		{`"E" query { ...F } "G" fragment F on Query { f }`, "", "E"},
+		{`"E" query ("V" $a: Int) { f(a: $a) }`, "", "E"},
+		{`"E" query ("W" $a: Int) { f(a: $a) }`, "", "E"},
+		{`"E" query Q { f } "X" query R { f }`, "Q", "E"},
+		{`"E" query Q { f } "Y" query R { f }`, "Q", "E"},
 	} {
 		got = ""
-		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.request, PlanCache: cache})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.request, OperationName: tc.operation, PlanCache: cache})
 		if len(result.Errors) > 0 || got != tc.want {
 			t.Errorf("%s: errors %v, description %q", tc.request, result.Errors, got)
 		}
