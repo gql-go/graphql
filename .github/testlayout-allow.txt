@@ -5,16 +5,11 @@
 adoption_test.go
 cancel_execution_internal_test.go
 cancel_execution_test.go
-default_resolver_named_key_test.go
 do_cache_test.go
 do_validation_rules_test.go
 error_locations_cost_test.go
-executor_resolve_test.go
-executor_schema_test.go
 field_context_test.go
 fields_concurrency_test.go
-graphql_bench_test.go
-holds_func_internal_test.go
 input_cycles_test.go
 introspection_order_test.go
 json_number_scalars_test.go
@@ -32,7 +27,6 @@ repeatable_directives_test.go
 resolve_info_extension_test.go
 schema_description_test.go
 specified_by_test.go
-suggested_list_internal_test.go
 tag_equivalence_test.go
 thunk_skip_test.go
 union_interface_test.go
