@@ -543,7 +543,7 @@ func TestThreadsContextCorrectly(t *testing.T) {
 	ep := graphql.ExecuteParams{
 		Schema:  schema,
 		AST:     ast,
-		Context: context.WithValue(context.Background(), "foo", "bar"),
+		Context: context.WithValue(context.Background(), "foo", "bar"), //nolint:staticcheck // SA1029: inherited test, the string key is what it threads.
 	}
 	result := testutil.TestExecute(t, ep)
 	if len(result.Errors) > 0 {
