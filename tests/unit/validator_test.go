@@ -425,7 +425,7 @@ func BenchmarkValidateDocument(b *testing.B) {
 // validation and execution: the kitchen sinks, the introspection query, and
 // queries with fragments, variables, directives and errors.
 func addDocumentSeeds(f *testing.F) {
-	for _, name := range []string{"kitchen-sink.graphql", "schema-kitchen-sink.graphql"} {
+	for _, name := range []string{"../../kitchen-sink.graphql", "../../schema-kitchen-sink.graphql"} {
 		body, err := os.ReadFile(name)
 		if err != nil {
 			f.Fatal(err)
