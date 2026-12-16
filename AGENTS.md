@@ -164,7 +164,7 @@ CI also runs:
   `.github/scripts/apidiff.sh origin/master`.
 - A Conventional Commits check on the pull request title.
 - A [test layout](#test-layout) check. Run it locally with
-  `.github/scripts/testlayout.sh origin/master`.
+  `.github/scripts/testlayout.sh`.
 
 Lint, the API check, the test layout check and the title check run on pull
 requests only.
@@ -208,11 +208,7 @@ Each test has one place, so that the tests of a file are found by its name.
   whole and runnable. The files `race_{enabled,disabled}_test.go` and
   `race_{on,off}_internal_test.go` stay apart for their build tags.
 
-`.github/scripts/testlayout.sh` checks the root package in CI. The files that
-do not follow the layout yet are listed in `.github/testlayout-allow.txt`
-while [#345](https://github.com/gql-go/graphql/issues/345) moves them. Put a
-new test function in the file the layout names, not in a listed file, and
-never add a line to the list; the check fails on both. A new case in an
+`.github/scripts/testlayout.sh` checks the root package in CI. A new case in an
 existing table stays in that table, as rule 1 allows for inherited tests.
 
 ### Comments
@@ -296,9 +292,8 @@ how to use the library and link there instead of repeating signatures.
 - Exception: a pull request that brings over commits from
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
-  When a ported commit adds a test function to a file listed in
-  `.github/testlayout-allow.txt`, a commit of our own on top moves it where
-  the [test layout](#test-layout) names.
+  When a ported commit adds a test where the [test layout](#test-layout)
+  does not put it, a commit of our own on top moves it.
 - Before the first push of a pull request branch, and before each later push,
   review the change against the [code review rules](#code-review-rules). A
   change an AI agent wrote is reviewed by a session or subagent that did not
