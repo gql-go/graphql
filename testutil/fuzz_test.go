@@ -90,3 +90,26 @@ func TestExpectWithinBudget_StopsWorkThatDoesNotReturn(t *testing.T) {
 		t.Fatalf("work that does not return was not stopped: %v\n%s", err, output)
 	}
 }
+
+// TestExpectWithinBudget_StopsTheWatchdogWhenWorkPanics runs, in a process
+// of its own, work that panics, recovers as the fuzzer does, and waits past
+// the hard limit: the watchdog must not crash the process for an input that
+// did not hang.
+func TestExpectWithinBudget_StopsTheWatchdogWhenWorkPanics(t *testing.T) {
+	if os.Getenv("TESTUTIL_FUZZ_PANIC") == "1" {
+		func() {
+			defer func() { _ = recover() }()
+			testutil.ExpectWithinBudget(t, 0, func() { panic("a crash the fuzzer looks for") })
+		}()
+		time.Sleep(4500 * time.Millisecond)
+		return
+	}
+	if raceEnabled {
+		t.Skip("the hard limit is forty seconds under the race detector")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestExpectWithinBudget_StopsTheWatchdogWhenWorkPanics$")
+	cmd.Env = append(os.Environ(), "TESTUTIL_FUZZ_PANIC=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the watchdog outlived work that panicked: %v: %s", err, output)
+	}
+}

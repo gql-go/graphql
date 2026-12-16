@@ -40,13 +40,15 @@ func ExpectWithinBudget(t testing.TB, size int, work func()) {
 	bytesBudget := uint64(fuzzBytesBase + size*fuzzBytesPerByte)
 	done := make(chan struct{})
 	go fuzzWatchdog(done, size, fuzzHardLimit*timeBudget, fuzzHardLimit*bytesBudget)
+	// Closed also when work panics, which the fuzzer recovers to go on with
+	// the same process: the watchdog must not outlive the input.
+	defer close(done)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	start := time.Now()
 	work()
 	elapsed := time.Since(start)
 	runtime.ReadMemStats(&after)
-	close(done)
 	if elapsed > timeBudget {
 		t.Fatalf("an input of %d bytes took %v, more than its budget of %v", size, elapsed, timeBudget)
 	}
