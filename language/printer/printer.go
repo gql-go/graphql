@@ -326,8 +326,12 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			variable := getMapValueString(node, "Variable")
 			ttype := getMapValueString(node, "Type")
 			defaultValue := getMapValueString(node, "DefaultValue")
+			directives := []string{}
+			for _, directive := range getMapSliceValue(node, "Directives") {
+				directives = append(directives, fmt.Sprintf("%v", directive))
+			}
 
-			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "")
+			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "") + wrap(" ", join(directives, " "), "")
 
 		}
 		return visitor.ActionNoChange, nil

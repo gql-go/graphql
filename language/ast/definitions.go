@@ -130,6 +130,10 @@ type VariableDefinition struct {
 	Variable     *Variable
 	Type         Type
 	DefaultValue Value
+	// Directives are the directives after the variable's type and default
+	// value, or nil when it has none. A pointer keeps VariableDefinition
+	// comparable.
+	Directives *[]*Directive
 }
 
 func NewVariableDefinition(vd *VariableDefinition) *VariableDefinition {

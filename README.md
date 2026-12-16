@@ -272,6 +272,7 @@ October 2021 edition:
 - Repeatable directives. In the next release. ([#24](https://github.com/gql-go/graphql/issues/24))
 - `@specifiedBy` on custom scalars. In the next release. ([#25](https://github.com/gql-go/graphql/issues/25))
 - Description on the schema definition. In the next release. ([#26](https://github.com/gql-go/graphql/issues/26))
+- Directives on variable definitions. In the next release. ([#343](https://github.com/gql-go/graphql/issues/343))
 
 September 2025 edition:
 

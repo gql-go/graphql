@@ -247,3 +247,14 @@ func TestValidate_UniqueDirectivesPerLocation_DocumentCannotRedefineSchemaDirect
 		duplicateDirective("directive", 5, 15, 5, 26),
 	})
 }
+
+// A variable definition is a location of its own.
+func TestValidate_UniqueDirectivesPerLocation_DuplicateDirectivesOnVariableDefinition(t *testing.T) {
+	expectUniqueDirectivesFail(t, `
+      query ($a: Int @directive @directive, $b: Int @directive) {
+        field
+      }
+    `, []gqlerrors.FormattedError{
+		duplicateDirective("directive", 2, 22, 2, 33),
+	})
+}

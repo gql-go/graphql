@@ -623,6 +623,9 @@ func getDirectiveLocationForASTPath(ancestors []ast.Node) string {
 	if kind == kinds.FragmentDefinition {
 		return DirectiveLocationFragmentDefinition
 	}
+	if kind == kinds.VariableDefinition {
+		return DirectiveLocationVariableDefinition
+	}
 	if kind == kinds.SchemaDefinition {
 		return DirectiveLocationSchema
 	}

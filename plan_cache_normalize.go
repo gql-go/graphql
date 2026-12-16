@@ -213,6 +213,10 @@ func (w *fingerprintWriter) writeVariableDefs(defs []*ast.VariableDefinition) {
 			w.writeByte('=')
 			w.writeValue(d.DefaultValue)
 		}
+		if d.Directives != nil {
+			// Validation checks them, and runs only on a miss.
+			w.writeDirectives(*d.Directives)
+		}
 		w.writeByte(',')
 	}
 	w.writeByte(')')
