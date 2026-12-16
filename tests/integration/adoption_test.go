@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"database/sql"
@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
@@ -244,6 +245,38 @@ func TestReadyTypeRefusals(t *testing.T) {
 	}
 }
 
+func ofFields(t *testing.T, object *graphql.Object) map[string]*graphql.FieldDefinition {
+	t.Helper()
+	if err := object.Error(); err != nil {
+		t.Fatal(err)
+	}
+	return object.Fields()
+}
+
+func inputFields(t *testing.T, input *graphql.InputObject) graphql.InputObjectFieldMap {
+	t.Helper()
+	fields := input.Fields()
+	if err := input.Error(); err != nil {
+		t.Fatal(err)
+	}
+	return fields
+}
+
+type ofNode struct {
+	ID int
+}
+
+type rdAuthor struct{ Name string }
+
+type rdBook struct {
+	Title  string
+	Author rdAuthor
+	Editor *rdAuthor
+	Others []rdAuthor
+}
+
+type rdFilter struct{ Term string }
+
 type scBlob []byte
 
 type scBlobHolder struct{ B scBlob }
@@ -478,8 +511,78 @@ func TestConfigureType_LeafEdges(t *testing.T) {
 		}
 	}
 	if err := graphql.ConfigureType[*scStatus](graphql.NewTypeRegistry(), graphql.EnumOfConfig[*scStatus]{Values: map[string]*scStatus{"A": &active}}); err == nil ||
-		!strings.Contains(err.Error(), "use EnumOfConfig[graphql_test.scStatus]") {
+		!strings.Contains(err.Error(), "use EnumOfConfig[integration_test.scStatus]") {
 		t.Errorf("pointer enum: %v", err)
 	}
 	_ = scHiddenNull{}.v
+}
+
+type scMoney int64
+
+type scLevel int8
+
+type scPoint struct{ Lat, Lng float64 }
+
+func (p scPoint) MarshalText() ([]byte, error) {
+	if p.Lat > 90 {
+		return nil, fmt.Errorf("latitude out of range")
+	}
+	return []byte(fmt.Sprintf("%g,%g", p.Lat, p.Lng)), nil
+}
+
+func (p *scPoint) UnmarshalText(text []byte) error {
+	_, err := fmt.Sscanf(string(text), "%g,%g", &p.Lat, &p.Lng)
+	return err
+}
+
+type scStatus string
+
+const (
+	scActive   scStatus = "active"
+	scInactive scStatus = "inactive"
+)
+
+var scDate = graphql.NewScalar(graphql.ScalarConfig{
+	Name: "Date",
+	Serialize: func(value interface{}) interface{} {
+		if t, ok := value.(time.Time); ok {
+			return t.Format(time.DateOnly)
+		}
+		return nil
+	},
+	ParseValue: func(value interface{}) interface{} {
+		t, err := time.Parse(time.DateOnly, fmt.Sprint(value))
+		if err != nil {
+			return nil
+		}
+		return t
+	},
+	ParseLiteral: func(valueAST ast.Value) interface{} {
+		if s, ok := valueAST.(*ast.StringValue); ok {
+			if t, err := time.Parse(time.DateOnly, s.Value); err == nil {
+				return t
+			}
+		}
+		return nil
+	},
+})
+
+func scRegistry(t *testing.T) *graphql.TypeRegistry {
+	t.Helper()
+	reg := graphql.NewTypeRegistry()
+	for _, err := range []error{
+		graphql.ConfigureType[*scMoney](reg, graphql.ScalarOfConfig{Name: "Money", Description: "An amount in cents."}),
+		graphql.ConfigureType[scLevel](reg, graphql.ScalarOfConfig{}),
+		graphql.ConfigureType[scPoint](reg, graphql.ScalarOfConfig{Name: "Point"}),
+		graphql.ConfigureType[scStatus](reg, graphql.EnumOfConfig[scStatus]{
+			Name:   "Status",
+			Values: map[string]scStatus{"ACTIVE": scActive, "INACTIVE": scInactive},
+		}),
+		graphql.ConfigureType[time.Time](reg, graphql.ScalarOfConfig{Scalar: scDate}),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return reg
 }

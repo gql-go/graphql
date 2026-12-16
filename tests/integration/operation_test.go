@@ -1,4 +1,4 @@
-package graphql_test
+package integration_test
 
 import (
 	"reflect"
@@ -227,7 +227,7 @@ func TestOperationInputs_Errors(t *testing.T) {
 		{graphql.InputOf[struct {
 			X string `gql:"key;noinput"`
 		}](reg, graphql.InputOfConfig{Name: "NoInputKey", Operation: graphql.Update}), "gql tag has noinput with key"},
-		{graphql.InputOf[OpEmbeddedTokens](reg, graphql.InputOfConfig{Operation: graphql.Create}), "field OpAddress of graphql_test.OpEmbeddedTokens embeds a struct whose fields are promoted"},
+		{graphql.InputOf[OpEmbeddedTokens](reg, graphql.InputOfConfig{Operation: graphql.Create}), "field OpAddress of integration_test.OpEmbeddedTokens embeds a struct whose fields are promoted"},
 		{graphql.InputOf[struct {
 			X string
 		}](reg, graphql.InputOfConfig{Name: "NoToken", Operation: graphql.Create}), "has no field to derive"},
