@@ -4,9 +4,6 @@
 # and Example functions live in the root, in example_test.go or in a
 # whole-file example, example_<name>_test.go.
 #
-# TODO(#392): stop accepting a root X_test.go in package graphql_test and
-# X_internal_test.go once the moves are done.
-#
 # Go declarations are read by the helper in .github/scripts/testlayout, which
 # parses the files as the go tool does.
 #
@@ -20,12 +17,10 @@ trap 'rm -rf "$tmp"' EXIT
 helper=$tmp/testlayout.exe
 GOWORK=off go build -o "$helper" ./.github/scripts/testlayout
 
-# Files the layout names besides X_test.go and X_internal_test.go: every
-# Example function, and the files that exist only for their build tags.
+# Files the layout names besides X_test.go: every Example function, and the
+# files that exist only for their build tags.
 permanent=(
 	example_test.go
-	race_disabled_test.go
-	race_enabled_test.go
 	race_off_test.go
 	race_on_test.go
 )
@@ -70,15 +65,9 @@ violation() {
 		return
 	fi
 	stem=${file%_test.go}
-	# A test of X_internal.go is X_internal_test.go too.
-	if [[ $stem == *_internal && ! -f $stem.go ]]; then
-		[[ -f ${stem%_internal}.go ]] || reason="no source file ${stem%_internal}.go"
-		[[ -n $reason || $pkg == graphql ]] || reason="package $pkg, want graphql"
-	else
-		[[ -f $stem.go ]] || reason="no source file $stem.go"
-		[[ -n $reason || $pkg == graphql || $pkg == graphql_test ]] ||
-			reason="package $pkg, want graphql"
-	fi
+	[[ -f $stem.go ]] || reason="no source file $stem.go"
+	[[ -n $reason || $pkg == graphql ]] ||
+		reason="package $pkg, want graphql; tests of the exported API go in tests/unit/$file"
 	if [[ -z $reason && $examples == *$'\n'"$file"$'\n'* ]]; then
 		reason="Example functions belong in example_test.go or a whole-file example"
 	fi

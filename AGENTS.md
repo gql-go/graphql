@@ -219,11 +219,6 @@ Each test has one place, so that the tests of a file are found by its name.
   `race_{enabled,disabled}_test.go` in `tests/unit` stay apart for their
   build tags.
 
-Until [#392](https://github.com/gql-go/graphql/issues/392) completes, a root
-`X_test.go` may still be in `package graphql_test`, and `X_internal_test.go`
-and `race_{enabled,disabled}_test.go` may still exist in the root. A new test
-follows the layout its target file already uses.
-
 `.github/scripts/testlayout.sh` checks the root package and the directories
 under `tests` in CI. A new case in an existing table stays in that table, as
 rule 1 allows for inherited tests.
