@@ -7,6 +7,19 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Parsing leaves the source unchanged
+
+**Who is affected:** code that reads `Source.Body`, or `Loc.Source`, after
+parsing a document with an escaped triple quote, `\"""`, in a block string.
+
+**What changed:** the lexer replaced the backslash of `\"""` with a quote in
+the source body it was given, so the body, and the source lines that syntax
+errors quote, no longer matched the document. It leaves the body as it is
+([#434](https://github.com/gql-go/graphql/issues/434)); the block string's
+value is the same.
+
+**How to adjust:** nothing.
+
 ## Unicode escapes in strings follow the specification
 
 **Who is affected:** code that parses strings with `\u{...}` escapes, with
