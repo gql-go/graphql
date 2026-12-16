@@ -29,6 +29,7 @@ constructor and configuration option.
   {{< card link="interfaces-and-unions" title="Interfaces and unions" icon="collection" subtitle="Abstract types, choosing the object type of a value, listing implementations, and querying with fragments." >}}
   {{< card link="enums" title="Enums" icon="view-list" subtitle="Named values mapped to Go values, enum fields and arguments, and deprecated values." >}}
   {{< card link="input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments, reading and decoding them, literals and variables, and mutations." >}}
+  {{< card link="inspecting-a-schema" title="Inspecting a schema" icon="search" subtitle="Look up types, fields and arguments in Go and find the objects an interface or union can return." >}}
   {{< card link="custom-scalars" title="Custom scalars" icon="hashtag" subtitle="The built-in scalars, and defining your own with Serialize, ParseValue and ParseLiteral." >}}
   {{< card link="directives" title="Directives" icon="at-symbol" subtitle="@include, @skip and @deprecated, declaring custom directives, and acting on them in resolvers." >}}
   {{< card link="metadata" title="Metadata" icon="tag" subtitle="Values of your own on types, fields and arguments, for generic resolvers and middleware." >}}

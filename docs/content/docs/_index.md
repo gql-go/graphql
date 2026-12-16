@@ -30,6 +30,7 @@ Changes to valid behaviour are opt-in.
   {{< card link="schema/interfaces-and-unions" title="Interfaces and unions" icon="collection" subtitle="Abstract types, ResolveType and IsTypeOf, and querying them with fragments." >}}
   {{< card link="schema/enums" title="Enums" icon="view-list" subtitle="Named values mapped to Go values, in fields and arguments." >}}
   {{< card link="schema/input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments for mutations, from literals and variables." >}}
+  {{< card link="schema/inspecting-a-schema" title="Inspecting a schema" icon="search" subtitle="Look up types, fields and arguments in Go and find the objects an interface or union can return." >}}
   {{< card link="schema/custom-scalars" title="Custom scalars" icon="hashtag" subtitle="Leaf types with your own conversion to and from Go." >}}
   {{< card link="schema/directives" title="Directives" icon="at-symbol" subtitle="Built-in and custom directives in queries." >}}
   {{< card link="schema/metadata" title="Metadata" icon="tag" subtitle="Values of your own attached to schema elements." >}}
