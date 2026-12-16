@@ -1746,3 +1746,70 @@ func TestVisitor_VisitWithTypeInfo_MaintainsTypeInfoDuringEdit(t *testing.T) {
 	}
 
 }
+
+// A visit function may start another visit with the same parallel options;
+// the skip the outer call recorded is still honoured afterwards.
+func TestVisitor_VisitInParallel_KeepsASkipAcrossANestedVisit(t *testing.T) {
+	astDoc := parse(t, `{ a { b } c }`)
+
+	var seen []string
+	skipsA := &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				name := p.Node.(*ast.Field).Name.Value
+				seen = append(seen, name)
+				if name == "a" {
+					return visitor.ActionSkip, nil
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}
+	var parallel *visitor.VisitorOptions
+	nests := &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if field := p.Node.(*ast.Field); field.Name.Value == "a" {
+					visitor.Visit(field.Name, parallel, nil)
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}
+	parallel = visitor.VisitInParallel(skipsA, nests)
+	visitor.Visit(astDoc, parallel, nil)
+
+	if want := []string{"a", "c"}; !reflect.DeepEqual(seen, want) {
+		t.Errorf("the skipping visitor saw fields %v, want %v", seen, want)
+	}
+}
+
+// A key map changed by a visit function applies to the nodes entered after
+// the change.
+func TestVisitor_KeyMapChangedDuringAVisit(t *testing.T) {
+	astDoc := parse(t, `{ a(x: 1) b(y: 2) }`)
+
+	keyMap := visitor.KeyMap{}
+	for kind, keys := range visitor.QueryDocumentKeys {
+		keyMap[kind] = keys
+	}
+	var arguments []string
+	visitor.Visit(astDoc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if p.Node.(*ast.Field).Name.Value == "b" {
+					keyMap[kinds.Field] = []string{"Name"}
+				}
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.Argument: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				arguments = append(arguments, p.Node.(*ast.Argument).Name.Value)
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}, keyMap)
+
+	if want := []string{"x"}; !reflect.DeepEqual(arguments, want) {
+		t.Errorf("visited arguments %v, want %v", arguments, want)
+	}
+}

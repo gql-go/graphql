@@ -5,6 +5,7 @@ import (
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/typeInfo"
 	"reflect"
+	"slices"
 )
 
 const (
@@ -148,7 +149,6 @@ type stack struct {
 	Keys    []interface{}
 	Edits   []*edit
 	inSlice bool
-	Prev    *stack
 }
 type edit struct {
 	Key   interface{}
@@ -206,7 +206,7 @@ func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{
 	var (
 		result         interface{}
 		newRoot        ast.Node = root
-		sstack         *stack
+		sstack         []stack
 		parent         interface{}
 		parentSlice    []interface{}
 		inSlice        = false
@@ -221,6 +221,10 @@ func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{
 		// with it, so that a visit function gets them without copying the
 		// whole stack at every node.
 		ancestorsConcrete = []ast.Node{}
+		// boxedKeys holds the keys of each kind as the interface values the
+		// loop reads, built again only when a visit function changed the
+		// key map.
+		boxedKeys = map[string][]interface{}{}
 	)
 	// these algorithm must be simple!!!
 	// abstract algorithm
@@ -292,17 +296,20 @@ Loop:
 					}
 				}
 			}
-			index, keys, edits, inSlice, sstack = sstack.Index, sstack.Keys, sstack.Edits, sstack.inSlice, sstack.Prev
+			frame := sstack[len(sstack)-1]
+			sstack = sstack[:len(sstack)-1]
+			index, keys, edits, inSlice = frame.Index, frame.Keys, frame.Edits, frame.inSlice
 		} else {
 			// get key & value
+			parentIsNil := isNilNode(parent)
 			if inSlice {
 				key = index
-			} else if !isNilNode(parent) {
-				key = getFieldValue(keys, index)
+			} else if !parentIsNil {
+				key = keys[index]
 			}
 			// get node
 			var tmp interface{}
-			if !isNilNode(parent) {
+			if !parentIsNil {
 				tmp = parent
 			} else if len(parentSlice) != 0 {
 				tmp = parentSlice
@@ -310,12 +317,19 @@ Loop:
 				node, nodeSlice = newRoot, []interface{}{}
 			}
 			if tmp != nil {
-				fieldValue := getFieldValue(tmp, key)
-				switch {
-				case isNode(fieldValue):
-					node = fieldValue.(ast.Node)
-				case isSlice(fieldValue):
-					nodeSlice = toSliceInterfaces(fieldValue)
+				if child, list, ok := children(tmp, key); ok {
+					if child != nil {
+						node = child
+					}
+					nodeSlice = list
+				} else {
+					fieldValue := getFieldValue(tmp, key)
+					switch {
+					case isNode(fieldValue):
+						node = fieldValue.(ast.Node)
+					case isSlice(fieldValue):
+						nodeSlice = toSliceInterfaces(fieldValue)
+					}
 				}
 			}
 
@@ -411,27 +425,33 @@ Loop:
 		}
 		if !isLeaving {
 			// add to stack
-			prevStack := sstack
-			sstack = &stack{
+			sstack = append(sstack, stack{
 				inSlice: inSlice,
 				Index:   index,
 				Keys:    keys,
 				Edits:   edits,
-				Prev:    prevStack,
-			}
+			})
 
 			// replace keys
 			keys, index, edits = []interface{}{}, -1, []*edit{}
 			if len(nodeSlice) > 0 {
 				inSlice = true
-				keys = append(keys, nodeSlice...)
+				// The keys of a list are only counted, so the list itself
+				// stands for them.
+				keys = nodeSlice
 			} else {
 				inSlice = false
 				if !isNilNode(node) {
 					kind := node.(ast.Node).GetKind()
-					for _, m := range visitorKeys[kind] {
-						keys = append(keys, m)
+					kindKeys := boxedKeys[kind]
+					if !sameKeys(kindKeys, visitorKeys[kind]) {
+						kindKeys = make([]interface{}, len(visitorKeys[kind]))
+						for i, m := range visitorKeys[kind] {
+							kindKeys[i] = m
+						}
+						boxedKeys[kind] = kindKeys
 					}
+					keys = kindKeys
 				}
 			}
 			ancestors = append(ancestors, parent)
@@ -444,7 +464,7 @@ Loop:
 		}
 
 		// loop guard
-		if sstack == nil {
+		if len(sstack) == 0 {
 			break Loop
 		}
 	}
@@ -457,6 +477,19 @@ Loop:
 		result = edits[len(edits)-1].Value
 	}
 	return result
+}
+
+// sameKeys reports whether boxed holds the keys of a kind as they are now.
+func sameKeys(boxed []interface{}, keys []string) bool {
+	if len(boxed) != len(keys) {
+		return false
+	}
+	for i, key := range keys {
+		if boxed[i] != key {
+			return false
+		}
+	}
+	return true
 }
 
 // shallowCopy returns a copy of a node about to be edited, so that the edit
@@ -596,6 +629,180 @@ func getFieldValue(obj interface{}, key interface{}) interface{} {
 	return value.Interface()
 }
 
+// children returns what Visit descends into for key in parent: a node, a
+// list of nodes, or neither when there is nothing there. It knows the nodes
+// of executable documents and the lists Visit builds from them; ok is false
+// for anything else, which the caller reads through getFieldValue.
+func children(parent interface{}, key interface{}) (child ast.Node, list []interface{}, ok bool) {
+	if elements, isList := parent.([]interface{}); isList {
+		index, isIndex := key.(int)
+		if !isIndex || index < 0 || index >= len(elements) {
+			return nil, nil, false
+		}
+		child, ok = elements[index].(ast.Node)
+		return child, nil, ok
+	}
+	name, isName := key.(string)
+	if !isName {
+		return nil, nil, false
+	}
+	switch n := parent.(type) {
+	case *ast.Document:
+		if name == "Definitions" {
+			return nil, nodeList(n.Definitions), true
+		}
+	case *ast.OperationDefinition:
+		switch name {
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "VariableDefinitions":
+			return nil, nodeList(n.VariableDefinitions), true
+		case "Directives":
+			return nil, nodeList(n.Directives), true
+		case "SelectionSet":
+			return selectionSetNode(n.SelectionSet), nil, true
+		}
+	case *ast.VariableDefinition:
+		switch name {
+		case "Variable":
+			if n.Variable != nil {
+				return n.Variable, nil, true
+			}
+			return nil, nil, true
+		case "Type":
+			return n.Type, nil, true
+		case "DefaultValue":
+			return n.DefaultValue, nil, true
+		}
+	case *ast.Variable:
+		if name == "Name" {
+			return nameNode(n.Name), nil, true
+		}
+	case *ast.SelectionSet:
+		if name == "Selections" {
+			return nil, nodeList(n.Selections), true
+		}
+	case *ast.Field:
+		switch name {
+		case "Alias":
+			return nameNode(n.Alias), nil, true
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "Arguments":
+			return nil, nodeList(n.Arguments), true
+		case "Directives":
+			return nil, nodeList(n.Directives), true
+		case "SelectionSet":
+			return selectionSetNode(n.SelectionSet), nil, true
+		}
+	case *ast.Argument:
+		switch name {
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "Value":
+			return n.Value, nil, true
+		}
+	case *ast.FragmentSpread:
+		switch name {
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "Directives":
+			return nil, nodeList(n.Directives), true
+		}
+	case *ast.InlineFragment:
+		switch name {
+		case "TypeCondition":
+			return namedNode(n.TypeCondition), nil, true
+		case "Directives":
+			return nil, nodeList(n.Directives), true
+		case "SelectionSet":
+			return selectionSetNode(n.SelectionSet), nil, true
+		}
+	case *ast.FragmentDefinition:
+		switch name {
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "TypeCondition":
+			return namedNode(n.TypeCondition), nil, true
+		case "Directives":
+			return nil, nodeList(n.Directives), true
+		case "SelectionSet":
+			return selectionSetNode(n.SelectionSet), nil, true
+		}
+	case *ast.Directive:
+		switch name {
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "Arguments":
+			return nil, nodeList(n.Arguments), true
+		}
+	case *ast.Named:
+		if name == "Name" {
+			return nameNode(n.Name), nil, true
+		}
+	case *ast.List:
+		if name == "Type" {
+			return n.Type, nil, true
+		}
+	case *ast.NonNull:
+		if name == "Type" {
+			return n.Type, nil, true
+		}
+	case *ast.ListValue:
+		if name == "Values" {
+			return nil, nodeList(n.Values), true
+		}
+	case *ast.ObjectValue:
+		if name == "Fields" {
+			return nil, nodeList(n.Fields), true
+		}
+	case *ast.ObjectField:
+		switch name {
+		case "Name":
+			return nameNode(n.Name), nil, true
+		case "Value":
+			return n.Value, nil, true
+		}
+	}
+	return nil, nil, false
+}
+
+// nodeList returns the nodes of a field as the list Visit walks, which is a
+// copy, so that an edit does not reach the slice of the node it came from.
+func nodeList[T any](nodes []T) []interface{} {
+	if len(nodes) == 0 {
+		return nil
+	}
+	list := make([]interface{}, len(nodes))
+	for i, node := range nodes {
+		list[i] = node
+	}
+	return list
+}
+
+// nameNode, namedNode and selectionSetNode return a nil ast.Node, instead of
+// one that holds a nil pointer, for a field that is not set.
+func nameNode(n *ast.Name) ast.Node {
+	if n == nil {
+		return nil
+	}
+	return n
+}
+
+func namedNode(n *ast.Named) ast.Node {
+	if n == nil {
+		return nil
+	}
+	return n
+}
+
+func selectionSetNode(n *ast.SelectionSet) ast.Node {
+	if n == nil {
+		return nil
+	}
+	return n
+}
+
 // currently only supports update struct field value
 func updateNodeField(src interface{}, targetName string, target interface{}) interface{} {
 	var isPtr bool
@@ -730,23 +937,34 @@ func isNilNode(node interface{}) bool {
 //
 // If a prior visitor edits a node, no following visitors will see that node.
 func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
-	// skipping holds, for a visitor that skipped a node, how many nodes
-	// entered since then are still to be left before that node is, or
-	// ActionBreak for a visitor that stopped. Counting the frames instead of
-	// comparing nodes keeps it right when the node left is not the one
-	// entered, as when an edit replaces it or CopyOnEdit copies it.
-	skipping := map[int]interface{}{}
+	// state holds, for each visitor, visiting, stopped after it returned
+	// ActionBreak, or, after it skipped a node, how many nodes entered since
+	// then are still to be left before that node is. Counting the frames
+	// instead of comparing nodes keeps it right when the node left is not the
+	// one entered, as when an edit replaces it or CopyOnEdit copies it.
+	const (
+		visiting = -1
+		stopped  = -2
+	)
+	state := make([]int, len(visitorOptsSlice))
+	for i := range state {
+		state[i] = visiting
+	}
+	// away counts the visitors that are not visiting; while it is zero, as
+	// for most nodes, there are no frames to count.
+	away := 0
 
 	return &VisitorOptions{
 		Enter: func(p VisitFuncParams) (string, interface{}) {
 			action, result := ActionNoChange, interface{}(nil)
 			var skipped []int
 			if node, ok := p.Node.(ast.Node); ok {
+				kind := node.GetKind()
 				for i, visitorOpts := range visitorOptsSlice {
-					if _, ok := skipping[i]; ok {
+					if state[i] != visiting {
 						continue
 					}
-					fn := GetVisitFn(visitorOpts, node.GetKind(), false)
+					fn := GetVisitFn(visitorOpts, kind, false)
 					if fn == nil {
 						continue
 					}
@@ -754,7 +972,8 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 					case ActionSkip:
 						skipped = append(skipped, i)
 					case ActionBreak:
-						skipping[i] = ActionBreak
+						state[i] = stopped
+						away++
 					case ActionUpdate:
 						action, result = ActionUpdate, r
 					}
@@ -768,27 +987,31 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 			if action == ActionUpdate && (!isNode(result) || isNilNode(result)) {
 				return action, result
 			}
-			for i, s := range skipping {
-				if n, ok := s.(int); ok {
-					skipping[i] = n + 1
+			if away != 0 {
+				for i, n := range state {
+					if n >= 0 {
+						state[i] = n + 1
+					}
 				}
 			}
 			for _, i := range skipped {
-				skipping[i] = 0
+				state[i] = 0
+				away++
 			}
 			return action, result
 		},
 		Leave: func(p VisitFuncParams) (string, interface{}) {
-			resumed := map[int]bool{}
-			for i, s := range skipping {
-				if n, ok := s.(int); ok {
+			var resumed []int
+			if away != 0 {
+				for i, n := range state {
 					if n == 0 {
 						// The skipped node itself; its visitor gets no
 						// Leave for it.
-						delete(skipping, i)
-						resumed[i] = true
-					} else {
-						skipping[i] = n - 1
+						state[i] = visiting
+						away--
+						resumed = append(resumed, i)
+					} else if n > 0 {
+						state[i] = n - 1
 					}
 				}
 			}
@@ -796,17 +1019,19 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 			if !ok {
 				return ActionNoChange, nil
 			}
+			kind := node.GetKind()
 			for i, visitorOpts := range visitorOptsSlice {
-				if _, ok := skipping[i]; ok || resumed[i] {
+				if state[i] != visiting || slices.Contains(resumed, i) {
 					continue
 				}
-				fn := GetVisitFn(visitorOpts, node.GetKind(), true)
+				fn := GetVisitFn(visitorOpts, kind, true)
 				if fn == nil {
 					continue
 				}
 				switch action, result := fn(p); action {
 				case ActionBreak:
-					skipping[i] = ActionBreak
+					state[i] = stopped
+					away++
 				case ActionUpdate:
 					return ActionUpdate, result
 				}
