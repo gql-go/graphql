@@ -260,6 +260,25 @@ func TestExecutionCostIsLinear(t *testing.T) {
 // with the size.
 func TestPlanningCostIsLinear(t *testing.T) {
 	schema := costSchema(t)
+	// PlanQuery looks the operation up among every definition, without
+	// allocating; a document of many operations is large enough that a
+	// lookup costing the square of their number passes the time floor.
+	t.Run("operation lookup", func(t *testing.T) {
+		testutil.ExpectLinearCost(t, 20000, func(n int) func() {
+			document, err := parser.Parse(parser.ParseParams{
+				Source: repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { item { id } }", i) }),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := fmt.Sprintf("Q%d", n-1)
+			return func() {
+				if plan, err := graphql.PlanQuery(schema, document, last); plan == nil || err != nil {
+					t.Fatalf("size %d: %v", n, err)
+				}
+			}
+		})
+	})
 	for _, shape := range costShapes {
 		if !shape.planned {
 			continue
