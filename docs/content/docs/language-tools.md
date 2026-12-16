@@ -99,6 +99,21 @@ Selections are `*ast.Field`, `*ast.FragmentSpread` or `*ast.InlineFragment`. The
 same tree is what resolvers see in `p.Info.FieldASTs`, and what
 [validation rules]({{< relref "execution/validation#writing-a-rule" >}}) walk.
 
+An operation, a fragment and a variable definition may have a description
+(`v0.19.0`), as in the September 2025 edition of the specification, in their
+`Description` field, nil when there is none:
+
+```graphql
+"""Lists the books of an author."""
+query Books("The author's id." $id: ID!) { ...BookList }
+
+"Fields shown in every list." fragment BookList on Query { books(author: $id) { title } }
+```
+
+Validation and execution ignore descriptions. A shorthand query, `{ ... }`,
+cannot have one: the parser reports
+`Unexpected description, descriptions are not supported on shorthand queries.`
+
 ## Printing
 
 `printer.Print` returns the text of a node, as an `interface{}` that holds a
@@ -123,7 +138,9 @@ trailing blank lines, common indentation, a carriage return or a control
 character, as `graphql-js` does (`v0.16.0`). An empty description prints as
 `""` (`v0.18.0`). A printed document parses back to the same descriptions. A schema definition takes a description too, as
 `"""The API""" schema { query: Query }` (`v0.18.0`), in
-`ast.SchemaDefinition.Description`.
+`ast.SchemaDefinition.Description`. Descriptions of operations, fragments and
+variable definitions print before them, and when a variable definition has
+one, the variable definitions print one per line (`v0.19.0`).
 
 ## Visiting
 

@@ -279,7 +279,7 @@ September 2025 edition:
 - `@oneOf` input objects. In the next release. ([#27](https://github.com/gql-go/graphql/issues/27))
 - `@deprecated` on arguments and input fields. In the next release. ([#28](https://github.com/gql-go/graphql/issues/28))
 - Schema coordinates. ([#29](https://github.com/gql-go/graphql/issues/29))
-- Descriptions on executable documents. ([#30](https://github.com/gql-go/graphql/issues/30))
+- Descriptions on executable documents. In the next release. ([#30](https://github.com/gql-go/graphql/issues/30))
 - Full Unicode support in the lexer. ([#31](https://github.com/gql-go/graphql/issues/31))
 
 September 2026 edition:

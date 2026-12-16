@@ -130,7 +130,7 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 //
 // The fingerprint captures: operation type, operation name, variable
 // definitions with their default values, directives wherever they
-// appear, and the selection tree (field names, arg names, sub-
+// appear, descriptions, and the selection tree (field names, arg names, sub-
 // selections, fragment spreads), followed by every other definition
 // of the document. Literal values that survived normalization are
 // encoded by kind and content, strings with their length, so that no
@@ -143,6 +143,7 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 	w.writeByte(0)
 	w.writeString(operationName)
 	w.writeByte(0)
+	w.writeDescription(op.Description)
 	w.writeVariableDefs(op.VariableDefinitions)
 	w.writeDirectives(op.Directives)
 	w.writeSelectionSet(op.SelectionSet)
@@ -207,6 +208,7 @@ func (w *fingerprintWriter) writeVariableDefs(defs []*ast.VariableDefinition) {
 		}
 		w.writeString(d.Variable.Name.Value)
 		w.writeByte(':')
+		w.writeDescription(d.Description)
 		w.writeType(d.Type)
 		if d.DefaultValue != nil {
 			// The plan reads defaults from the document it was built from.
@@ -314,6 +316,17 @@ func (w *fingerprintWriter) writeDocumentSource(def ast.Node) {
 	w.writeString(fmt.Sprintf("%p", def))
 }
 
+// writeDescription writes the description of an operation, a fragment or a
+// variable definition: a hit gives resolvers the document of the request
+// that filled the entry, descriptions included.
+func (w *fingerprintWriter) writeDescription(description *ast.StringValue) {
+	if description == nil {
+		w.writeByte('-')
+		return
+	}
+	w.writeValue(description)
+}
+
 // writeOperation writes an operation other than the one being executed.
 func (w *fingerprintWriter) writeOperation(op *ast.OperationDefinition) {
 	w.writeByte('O')
@@ -323,6 +336,7 @@ func (w *fingerprintWriter) writeOperation(op *ast.OperationDefinition) {
 		w.writeString(op.Name.Value)
 	}
 	w.writeByte(0)
+	w.writeDescription(op.Description)
 	w.writeVariableDefs(op.VariableDefinitions)
 	w.writeDirectives(op.Directives)
 	w.writeSelectionSet(op.SelectionSet)
@@ -339,6 +353,7 @@ func (w *fingerprintWriter) writeFragmentDefinition(frag *ast.FragmentDefinition
 	if frag.TypeCondition != nil && frag.TypeCondition.Name != nil {
 		w.writeString(frag.TypeCondition.Name.Value)
 	}
+	w.writeDescription(frag.Description)
 	w.writeDirectives(frag.Directives)
 	w.writeSelectionSet(frag.SelectionSet)
 }
@@ -711,6 +726,7 @@ func cloneOperation(op *ast.OperationDefinition) *ast.OperationDefinition {
 		Directives:          op.Directives,
 		VariableDefinitions: append([]*ast.VariableDefinition(nil), op.VariableDefinitions...),
 		SelectionSet:        cloneSelectionSet(op.SelectionSet),
+		Description:         op.Description,
 	}
 	return out
 }
