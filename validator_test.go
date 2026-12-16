@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -334,5 +335,66 @@ func TestCollectVariableUsages_EntersVariableDefinitions(t *testing.T) {
 	}
 	if !panics(func() { collectVariableUsages(schema, operation) }) {
 		t.Error("the collector does not panic where the visit does")
+	}
+}
+
+// A tree nested deeper than the parser allows by default is left to the
+// visit, which does not recurse, in selection sets as in values.
+func TestCollectVariableUsages_LeavesDeepTreesToTheVisit(t *testing.T) {
+	schema := variableUsagesSchema(t)
+	shapes := map[string]func(depth int) string{
+		"selection sets": func(depth int) string {
+			return strings.Repeat("{ field(int: $a) ", depth) + "{ leaf }" + strings.Repeat(" }", depth)
+		},
+		"lists": func(depth int) string {
+			return "{ field(list: " + strings.Repeat("[", depth) + "$a" + strings.Repeat("]", depth) + ") { leaf } }"
+		},
+		"objects": func(depth int) string {
+			return "{ field(obj: " + strings.Repeat("{a: ", depth) + "$a" + strings.Repeat("}", depth) + ") { leaf } }"
+		},
+	}
+	operation := func(document string) *ast.OperationDefinition {
+		doc, err := parser.Parse(parser.ParseParams{Source: document, Options: parser.ParseOptions{MaxDepth: -1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.Definitions[0].(*ast.OperationDefinition)
+	}
+	for name, shape := range shapes {
+		shallow := operation(shape(parser.DefaultMaxDepth / 2))
+		if got, ok := collectVariableUsages(schema, shallow); !ok || !sameVariableUsages(got, visitVariableUsages(schema, shallow)) {
+			t.Errorf("%s within the depth: collected %d usages (known: %v), different from the visit", name, len(got), ok)
+		}
+		deep := operation(shape(parser.DefaultMaxDepth + 10))
+		if _, ok := collectVariableUsages(schema, deep); ok {
+			t.Errorf("%s past the depth: collected, want it left to the visit", name)
+		}
+		want := visitVariableUsages(schema, deep)
+		if got := NewValidationContext(schema, nil, nil).VariableUsages(deep); len(want) == 0 || !sameVariableUsages(got, want) {
+			t.Errorf("%s past the depth: VariableUsages gives %d usages, the visit %d", name, len(got), len(want))
+		}
+	}
+}
+
+// The depth counts nesting, not siblings: a wide tree, with more siblings
+// than the depth allows levels, is still collected.
+func TestCollectVariableUsages_CollectsWideTrees(t *testing.T) {
+	schema := variableUsagesSchema(t)
+	wide := parser.DefaultMaxDepth + 10
+	documents := map[string]string{
+		"selection sets": "{ " + strings.Repeat("field(int: $a) { leaf } ", wide) + "}",
+		"lists":          "{ field(list: [" + strings.Repeat("[$a] ", wide) + "]) { leaf } }",
+		"objects":        "{ " + strings.Repeat("field(obj: {a: $a}) { leaf } ", wide) + "}",
+	}
+	for name, document := range documents {
+		doc, err := parser.Parse(parser.ParseParams{Source: document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		operation := doc.Definitions[0].(*ast.OperationDefinition)
+		got, ok := collectVariableUsages(schema, operation)
+		if !ok || len(got) != wide || !sameVariableUsages(got, visitVariableUsages(schema, operation)) {
+			t.Errorf("%s: collected %d usages (known: %v), want the %d of the visit", name, len(got), ok, wide)
+		}
 	}
 }

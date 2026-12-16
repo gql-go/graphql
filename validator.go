@@ -6,6 +6,7 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/visitor"
 )
 
@@ -376,11 +377,24 @@ func visitVariableUsages(schema *Schema, node HasSelectionSet) []*VariableUsage 
 // variableUsageCollector walks an operation or a fragment as the visitor
 // does, without its generality: it enters and leaves in a TypeInfo the nodes
 // that change it and records the variables it meets. unknown is set when it
-// meets a node it cannot walk the way the visitor would.
+// meets a node it cannot walk the way the visitor would, or a tree nested
+// deeper than parser.DefaultMaxDepth, which its recursion does not follow so
+// that it cannot exhaust the stack.
 type variableUsageCollector struct {
 	typeInfo *TypeInfo
 	usages   []*VariableUsage
 	unknown  bool
+	depth    int
+}
+
+// enter counts one more level of nesting and reports whether the collector
+// may go on. Every call is paired with a decrement of depth.
+func (c *variableUsageCollector) enter() bool {
+	c.depth++
+	if c.depth > parser.DefaultMaxDepth {
+		c.unknown = true
+	}
+	return !c.unknown
 }
 
 // collectVariableUsages returns what visitVariableUsages returns, found with
@@ -509,11 +523,14 @@ func (c *variableUsageCollector) value(value ast.Value) {
 			c.unknown = true
 			return
 		}
-		c.typeInfo.Enter(value)
-		for _, item := range value.Values {
-			c.value(item)
+		if c.enter() {
+			c.typeInfo.Enter(value)
+			for _, item := range value.Values {
+				c.value(item)
+			}
+			c.typeInfo.Leave(value)
 		}
-		c.typeInfo.Leave(value)
+		c.depth--
 	case *ast.ObjectValue:
 		if value == nil {
 			return
@@ -522,19 +539,10 @@ func (c *variableUsageCollector) value(value ast.Value) {
 			c.unknown = true
 			return
 		}
-		for _, field := range value.Fields {
-			if field == nil {
-				continue
-			}
-			if field.Kind != kinds.ObjectField {
-				c.unknown = true
-				return
-			}
-			c.typeInfo.Enter(field)
-			c.name(field.Name)
-			c.value(field.Value)
-			c.typeInfo.Leave(field)
+		if c.enter() {
+			c.objectFields(value.Fields)
 		}
+		c.depth--
 	// A value without children: only a kind that is not its own could make
 	// the visit treat it as another node.
 	case *ast.IntValue:
@@ -554,12 +562,32 @@ func (c *variableUsageCollector) value(value ast.Value) {
 	}
 }
 
+func (c *variableUsageCollector) objectFields(fields []*ast.ObjectField) {
+	for _, field := range fields {
+		if field == nil {
+			continue
+		}
+		if field.Kind != kinds.ObjectField {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(field)
+		c.name(field.Name)
+		c.value(field.Value)
+		c.typeInfo.Leave(field)
+	}
+}
+
 func (c *variableUsageCollector) selectionSet(set *ast.SelectionSet) {
 	if set == nil {
 		return
 	}
 	if set.Kind != kinds.SelectionSet {
 		c.unknown = true
+		return
+	}
+	defer func() { c.depth-- }()
+	if !c.enter() {
 		return
 	}
 	c.typeInfo.Enter(set)
