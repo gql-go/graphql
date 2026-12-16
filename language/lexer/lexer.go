@@ -490,12 +490,6 @@ func lineIsBlank(in string) bool {
 	return leadingWhitespaceLen(in) == len(in)
 }
 
-// Converts four hexadecimal chars to the integer that the
-// string represents. For example, uniCharCode('0','0','0','f')
-// will return 15, and uniCharCode('0','0','f','f') returns 255.
-// Returns a negative number on error, if a char was invalid.
-// This is implemented by noting that char2hex() returns -1 on error,
-// which means the result of ORing the char2hex() will also be negative.
 // readVariableWidthEscape reads the escape \u{...} that starts at the
 // backslash at start, as graphql-js does: one to eight hex digits that
 // encode a Unicode scalar value. It returns the character, the length of
@@ -515,6 +509,11 @@ func readVariableWidthEscape(body []byte, start int) (rune, int, bool) {
 		}
 		digit := char2hex(rune(code))
 		if digit < 0 {
+			if code >= utf8.RuneSelf {
+				// Report the whole character, not its first byte.
+				_, width := utf8.DecodeRune(body[start+size-1:])
+				size += width - 1
+			}
 			break
 		}
 		point = point<<4 | rune(digit)
@@ -531,6 +530,12 @@ func isScalarValue(point rune) bool {
 	return point >= 0 && point <= 0x10FFFF && !utf16.IsSurrogate(point)
 }
 
+// Converts four hexadecimal chars to the integer that the
+// string represents. For example, uniCharCode('0','0','0','f')
+// will return 15, and uniCharCode('0','0','f','f') returns 255.
+// Returns a negative number on error, if a char was invalid.
+// This is implemented by noting that char2hex() returns -1 on error,
+// which means the result of ORing the char2hex() will also be negative.
 func uniCharCode(a, b, c, d rune) rune {
 	return rune(char2hex(a)<<12 | char2hex(b)<<8 | char2hex(c)<<4 | char2hex(d))
 }
