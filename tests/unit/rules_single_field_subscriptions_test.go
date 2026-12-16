@@ -1,10 +1,16 @@
 package unit_test
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -274,5 +280,35 @@ func TestSingleFieldSubscriptionsRule_InDo(t *testing.T) {
 	})
 	if len(result.Errors) != 1 || result.Errors[0].Message != `Subscription "S" must select only one top level field.` {
 		t.Fatalf("%v", result.Errors)
+	}
+}
+
+// TestSingleFieldSubscriptionsRule_LongFragmentChain validates a chain of
+// fragments far longer than the parser's depth limit with a small stack, in
+// a process of its own, since exhausting the stack ends the process.
+func TestSingleFieldSubscriptionsRule_LongFragmentChain(t *testing.T) {
+	if os.Getenv("GQL_SUBSCRIPTION_RULE_CHAIN") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSingleFieldSubscriptionsRule_LongFragmentChain$")
+		cmd.Env = append(os.Environ(), "GQL_SUBSCRIPTION_RULE_CHAIN=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%.2000s", err, out)
+		}
+		return
+	}
+	debug.SetMaxStack(8 << 20)
+	const n = 60000
+	var b strings.Builder
+	b.WriteString("subscription { ...F1 }\n")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, "fragment F%d on SubscriptionRoot { ...F%d }\n", i, i+1)
+	}
+	fmt.Fprintf(&b, "fragment F%d on SubscriptionRoot { importantEmails notImportantEmails }\n", n)
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.ValidateDocument(singleFieldSubscriptionsSchema(t, true), doc, []graphql.ValidationRuleFn{graphql.SingleFieldSubscriptionsRule})
+	if len(result.Errors) != 1 || result.Errors[0].Message != "Anonymous Subscription must select only one top level field." {
+		t.Errorf("expected the single root field error, got %v", result.Errors)
 	}
 }

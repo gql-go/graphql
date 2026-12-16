@@ -113,11 +113,67 @@ type rootFieldSummaries struct {
 	fragments        map[string]*rootFieldSummary
 }
 
+// summaryFrame is a fragment, or an operation's selection set, whose summary
+// is being computed: its selections, flattened through the inline fragments
+// that apply, and how many of them are done.
+type summaryFrame struct {
+	summary    *rootFieldSummary
+	selections []ast.Selection
+	next       int
+}
+
 // add adds to summary the root fields of set, with those of the fragments it
-// spreads from their summaries.
+// spreads from their summaries. The fragments are walked with a stack of
+// their own rather than by recursion, so that a long chain of spreads cannot
+// exhaust the goroutine stack. A fragment met again while its own summary is
+// being computed, in a cycle, counts as empty there; NoFragmentCyclesRule
+// reports the cycle.
 func (s *rootFieldSummaries) add(summary *rootFieldSummary, set *ast.SelectionSet) {
+	stack := []*summaryFrame{{summary: summary, selections: s.flatten(set, nil)}}
+	for len(stack) > 0 {
+		frame := stack[len(stack)-1]
+		if frame.next == len(frame.selections) {
+			stack = stack[:len(stack)-1]
+			if len(stack) > 0 {
+				parent := stack[len(stack)-1]
+				parent.summary.merge(frame.summary)
+				parent.next++
+			}
+			continue
+		}
+		switch selection := frame.selections[frame.next].(type) {
+		case *ast.Field:
+			name := selection.Name.Value
+			if selection.Alias != nil {
+				name = selection.Alias.Value
+			}
+			frame.summary.addField(name, selection)
+		case *ast.FragmentSpread:
+			name := selection.Name.Value
+			if known, found := s.fragments[name]; found {
+				frame.summary.merge(known)
+				break
+			}
+			fragmentSummary := &rootFieldSummary{}
+			s.fragments[name] = fragmentSummary
+			var selections []ast.Selection
+			if fragment := s.context.Fragment(name); fragment != nil && fragmentAppliesTo(s.context, fragment.TypeCondition, s.subscriptionType) {
+				selections = s.flatten(fragment.SelectionSet, nil)
+			}
+			stack = append(stack, &summaryFrame{summary: fragmentSummary, selections: selections})
+			continue
+		}
+		frame.next++
+	}
+}
+
+// flatten appends to selections the fields and fragment spreads of set that
+// literal @skip and @include keep, in order, through the inline fragments
+// that apply to the subscription type. Inline fragments nest no deeper than
+// the document, which ParseOptions.MaxDepth bounds.
+func (s *rootFieldSummaries) flatten(set *ast.SelectionSet, selections []ast.Selection) []ast.Selection {
 	if set == nil {
-		return
+		return selections
 	}
 	for _, selection := range set.Selections {
 		if !includedByLiterals(selectionDirectives(selection)) {
@@ -125,93 +181,68 @@ func (s *rootFieldSummaries) add(summary *rootFieldSummary, set *ast.SelectionSe
 		}
 		switch selection := selection.(type) {
 		case *ast.Field:
-			if selection.Name == nil {
-				continue
+			if selection.Name != nil {
+				selections = append(selections, selection)
 			}
-			name := selection.Name.Value
-			if selection.Alias != nil {
-				name = selection.Alias.Value
-			}
-			summary.addField(name, selection)
 		case *ast.InlineFragment:
 			if fragmentAppliesTo(s.context, selection.TypeCondition, s.subscriptionType) {
-				s.add(summary, selection.SelectionSet)
+				selections = s.flatten(selection.SelectionSet, selections)
 			}
 		case *ast.FragmentSpread:
 			if selection.Name != nil {
-				summary.merge(s.fragment(selection.Name.Value))
+				selections = append(selections, selection)
 			}
 		}
 	}
-}
-
-// fragment returns the summary of the fragment name, computed on first use.
-// A fragment met again while its own summary is being computed, in a cycle,
-// counts as empty there; NoFragmentCyclesRule reports the cycle.
-func (s *rootFieldSummaries) fragment(name string) *rootFieldSummary {
-	if summary, found := s.fragments[name]; found {
-		return summary
-	}
-	summary := &rootFieldSummary{}
-	s.fragments[name] = summary
-	if fragment := s.context.Fragment(name); fragment != nil && fragmentAppliesTo(s.context, fragment.TypeCondition, s.subscriptionType) {
-		s.add(summary, fragment.SelectionSet)
-	}
-	return summary
+	return selections
 }
 
 // subscriptionRootFields returns the fields that set selects on
 // subscriptionType, through inline fragments and the fragments it spreads,
-// grouped by response name in the order each name first appears.
+// grouped by response name in the order each name first appears. It walks
+// the fragments with a stack of its own, as rootFieldSummaries.add does.
 func subscriptionRootFields(context *ValidationContext, subscriptionType *Object, set *ast.SelectionSet) [][]*ast.Field {
+	walker := &rootFieldSummaries{context: context, subscriptionType: subscriptionType}
 	var groups [][]*ast.Field
 	index := map[string]int{}
 	visited := map[string]bool{}
-	var collect func(set *ast.SelectionSet)
-	collect = func(set *ast.SelectionSet) {
-		if set == nil {
-			return
+	type frame struct {
+		selections []ast.Selection
+		next       int
+	}
+	stack := []*frame{{selections: walker.flatten(set, nil)}}
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		if top.next == len(top.selections) {
+			stack = stack[:len(stack)-1]
+			continue
 		}
-		for _, selection := range set.Selections {
-			if !includedByLiterals(selectionDirectives(selection)) {
+		selection := top.selections[top.next]
+		top.next++
+		switch selection := selection.(type) {
+		case *ast.Field:
+			name := selection.Name.Value
+			if selection.Alias != nil {
+				name = selection.Alias.Value
+			}
+			i, found := index[name]
+			if !found {
+				i = len(groups)
+				index[name] = i
+				groups = append(groups, nil)
+			}
+			groups[i] = append(groups[i], selection)
+		case *ast.FragmentSpread:
+			name := selection.Name.Value
+			if visited[name] {
 				continue
 			}
-			switch selection := selection.(type) {
-			case *ast.Field:
-				if selection.Name == nil {
-					continue
-				}
-				name := selection.Name.Value
-				if selection.Alias != nil {
-					name = selection.Alias.Value
-				}
-				i, found := index[name]
-				if !found {
-					i = len(groups)
-					index[name] = i
-					groups = append(groups, nil)
-				}
-				groups[i] = append(groups[i], selection)
-			case *ast.InlineFragment:
-				if fragmentAppliesTo(context, selection.TypeCondition, subscriptionType) {
-					collect(selection.SelectionSet)
-				}
-			case *ast.FragmentSpread:
-				if selection.Name == nil {
-					continue
-				}
-				name := selection.Name.Value
-				if visited[name] {
-					continue
-				}
-				visited[name] = true
-				if fragment := context.Fragment(name); fragment != nil && fragmentAppliesTo(context, fragment.TypeCondition, subscriptionType) {
-					collect(fragment.SelectionSet)
-				}
+			visited[name] = true
+			if fragment := context.Fragment(name); fragment != nil && fragmentAppliesTo(context, fragment.TypeCondition, subscriptionType) {
+				stack = append(stack, &frame{selections: walker.flatten(fragment.SelectionSet, nil)})
 			}
 		}
 	}
-	collect(set)
 	return groups
 }
 
