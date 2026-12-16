@@ -811,17 +811,11 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
 			return
 		}
-		data := executePlannedSelection(eCtx, root, p.Root, plan.rootType, nil)
-		// Mutations run serially with each field's result
-		// dethunked depth-first; queries run all then dethunk
-		// breadth-first. The traversal here just runs the appropriate
-		// dethunker on the assembled map.
-		switch {
-		case !eCtx.thunks:
-			// Nothing to call: no resolver returned a function.
-		case plan.isMutation:
-			dethunkMapDepthFirst(data)
-		default:
+		// A mutation completes each root field, the functions in its result
+		// included, before it resolves the next one. A query resolves every
+		// field and then calls the functions breadth-first.
+		data := executePlannedFields(eCtx, root, p.Root, plan.rootType, nil, plan.isMutation)
+		if eCtx.thunks && !plan.isMutation {
 			dethunkMapWithBreadthFirstTraversal(data)
 		}
 		out.Data = data
@@ -841,11 +835,14 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 // executePlannedSelection runs one selection plan against a parent
 // source value, returning the assembled response map. Walks fields
 // in source order (sp.fields is built that way at plan time).
-//
-// Mutation vs. query traversal is handled at the top level in
-// ExecutePlan via dethunkMapDepthFirst / dethunkMapWithBreadthFirstTraversal,
-// so this walker is the same for both.
 func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source interface{}, parentType *Object, path *ResponsePath) map[string]interface{} {
+	return executePlannedFields(eCtx, sp, source, parentType, path, false)
+}
+
+// executePlannedFields is executePlannedSelection, and with serial set, as
+// for the root fields of a mutation, it calls the functions in the result
+// of each field before it resolves the next one.
+func executePlannedFields(eCtx *executionContext, sp *selectionPlan, source interface{}, parentType *Object, path *ResponsePath, serial bool) map[string]interface{} {
 	if sp == nil {
 		return map[string]interface{}{}
 	}
@@ -866,9 +863,36 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 		if !ok {
 			continue
 		}
+		if serial && eCtx.thunks {
+			resolved = callFieldFunctions(eCtx, fp, fieldPath, resolved)
+		}
 		finalResults[fp.responseKey] = resolved
 	}
 	return finalResults
+}
+
+// callFieldFunctions calls the function that value is, then the functions
+// inside the map or list that it is or returned, and returns the result. A
+// failure that nothing below caught fails the field, as a failure of its
+// resolver does: a nullable field is null with the error, and the failure of
+// a non-null field goes on to the caller.
+func callFieldFunctions(eCtx *executionContext, fp *fieldPlan, path *ResponsePath, value interface{}) (result interface{}) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil
+			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, fp.returnType, eCtx)
+		}
+	}()
+	if f, ok := value.(func() interface{}); ok {
+		value = f()
+	}
+	switch val := value.(type) {
+	case map[string]interface{}:
+		dethunkMapDepthFirst(val)
+	case []interface{}:
+		dethunkListDepthFirst(val)
+	}
+	return value
 }
 
 // pathBlockSize is the most paths a pathBlock allocates at once, which a

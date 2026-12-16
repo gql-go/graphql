@@ -30,3 +30,33 @@ your own named `oneOf`, list the built-in directives you keep instead of
 appending `graphql.SpecifiedDirectives`, as shown for `@specifiedBy` in
 [v0.18]({{< relref "v0.18#directive-names-are-unique-in-a-schema" >}}), or
 use `InputObjectConfig.IsOneOf`.
+
+## Mutation fields that return a function run in document order
+
+**Who is affected:** mutations in which a resolver, of a top-level field or
+of a field below one, returns a function (`func() (interface{}, error)`), when
+the order in which those functions run matters, or when one of them relies on
+the resolver of a later top-level field having already been called.
+
+**What changed:** each top-level field of a mutation is completed before the
+next one is resolved, as the specification requires and as `graphql-js` does:
+its resolver is called, then the function it returned, if any, then the
+functions of the fields below it
+([#102](https://github.com/gql-go/graphql/issues/102)). Before, every
+top-level resolver was called first and the functions afterwards, in an order
+that followed the iteration of a map and so changed between executions: for
+`mutation { c a b }` the functions ran as `c`, `a`, `b` most of the time and
+in another order now and then. The errors of the top-level fields follow the
+same order. When the failure of a function reaches a non-null top-level
+field, or the context ends while a function runs, the top-level fields after
+it are not resolved; before, their resolvers had already been called. When a function
+below a nullable top-level field fails in a way that used to make the whole
+`data` null, such as the function of a non-null field
+([#411](https://github.com/gql-go/graphql/issues/411)), that top-level field
+is null and the ones after it are resolved. Mutations in which no resolver
+returns a function, and queries, are not affected.
+
+**How to adjust:** nothing, unless a mutation resolver started work that the
+function of an earlier field waited for. That work does not start until the
+earlier field is complete; start it in the earlier field, or move the two
+into one field.

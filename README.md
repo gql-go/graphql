@@ -243,7 +243,7 @@ any other item leaves the list.
   specification, including a single value passed to a list argument through
   a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
 - Mutation fields whose resolvers return a function run serially, in
-  document order, as the specification requires. ([#102](https://github.com/gql-go/graphql/issues/102))
+  document order, as the specification requires. In the next release. ([#102](https://github.com/gql-go/graphql/issues/102))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))

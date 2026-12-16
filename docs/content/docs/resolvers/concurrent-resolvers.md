@@ -124,12 +124,14 @@ then failed to encode as JSON).
 
 ## Mutations
 
-The top-level fields of a mutation must run one after another. Functions
-returned by mutation resolvers are called only after every mutation resolver has
-run, and in an order that can change between executions
-([#102](https://github.com/gql-go/graphql/issues/102)). Return values directly
-from mutation resolvers whose order matters; fields below them can still be
-concurrent.
+The top-level fields of a mutation run one after another, in the order of the
+document. Each one is completed before the next is resolved: the function its
+resolver returned is called, and so are the functions of the fields below it
+(`v0.19.0`; before, the functions were called after every mutation resolver
+had run, in an order that changed between executions). Work that a mutation
+resolver starts and that the function it returns waits for is therefore over
+when the next field begins. Work the function does not wait for, such as a
+goroutine left running, still overlaps with the fields after it.
 
 ## Without a resolver
 
