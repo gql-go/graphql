@@ -557,6 +557,43 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		return visitor.ActionNoChange, nil
 	},
 
+	// Schema Coordinates
+	"TypeCoordinate": func(p visitor.VisitFuncParams) (string, interface{}) {
+		switch node := p.Node.(type) {
+		case map[string]interface{}:
+			return visitor.ActionUpdate, getMapValueString(node, "Name")
+		}
+		return visitor.ActionNoChange, nil
+	},
+	"MemberCoordinate": func(p visitor.VisitFuncParams) (string, interface{}) {
+		switch node := p.Node.(type) {
+		case map[string]interface{}:
+			return visitor.ActionUpdate, getMapValueString(node, "Name") + "." + getMapValueString(node, "MemberName")
+		}
+		return visitor.ActionNoChange, nil
+	},
+	"ArgumentCoordinate": func(p visitor.VisitFuncParams) (string, interface{}) {
+		switch node := p.Node.(type) {
+		case map[string]interface{}:
+			return visitor.ActionUpdate, getMapValueString(node, "Name") + "." + getMapValueString(node, "FieldName") + "(" + getMapValueString(node, "ArgumentName") + ":)"
+		}
+		return visitor.ActionNoChange, nil
+	},
+	"DirectiveCoordinate": func(p visitor.VisitFuncParams) (string, interface{}) {
+		switch node := p.Node.(type) {
+		case map[string]interface{}:
+			return visitor.ActionUpdate, "@" + getMapValueString(node, "Name")
+		}
+		return visitor.ActionNoChange, nil
+	},
+	"DirectiveArgumentCoordinate": func(p visitor.VisitFuncParams) (string, interface{}) {
+		switch node := p.Node.(type) {
+		case map[string]interface{}:
+			return visitor.ActionUpdate, "@" + getMapValueString(node, "Name") + "(" + getMapValueString(node, "ArgumentName") + ":)"
+		}
+		return visitor.ActionNoChange, nil
+	},
+
 	// Type
 	"Named": func(p visitor.VisitFuncParams) (string, interface{}) {
 		switch node := p.Node.(type) {

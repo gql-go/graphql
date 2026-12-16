@@ -57,4 +57,12 @@ const (
 
 	// Directive Definitions
 	DirectiveDefinition = "DirectiveDefinition"
+
+	// TypeCoordinate and the four kinds after it are the kinds of schema
+	// coordinates.
+	TypeCoordinate              = "TypeCoordinate"
+	MemberCoordinate            = "MemberCoordinate"
+	ArgumentCoordinate          = "ArgumentCoordinate"
+	DirectiveCoordinate         = "DirectiveCoordinate"
+	DirectiveArgumentCoordinate = "DirectiveArgumentCoordinate"
 )
