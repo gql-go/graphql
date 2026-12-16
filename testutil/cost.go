@@ -35,7 +35,7 @@ const costRuns = 5
 // of its input, or faster; growth a little faster than linear, such as
 // n log n, passes. prepare builds the input of size n outside the
 // measurement and returns the work to measure, which must be repeatable; it
-// is called for n/4, n and 4n. The bytes and the number of allocations,
+// is called for n/4, n and 4n, so n is a multiple of 4. The bytes and the number of allocations,
 // which are exact, may grow at most eightfold from n to 4n, and the fastest
 // of several runs, which also catches work that does not allocate, at most
 // 100-fold from n/4 to 4n, unless they stay under a floor; a growth past that
@@ -48,9 +48,13 @@ func ExpectLinearCost(t testing.TB, n int, prepare func(n int) func()) {
 	if raceEnabled {
 		t.Skip("cost is not measured under the race detector")
 	}
+	// The time check relies on n/4 and 4n being sixteen times apart.
+	if n < 4 || n%4 != 0 {
+		t.Fatalf("ExpectLinearCost needs a positive multiple of 4, got %d", n)
+	}
 	measure := func() []string {
 		t.Helper()
-		tiny := max(n/4, 1)
+		tiny := n / 4
 		first := measureTime(prepare(tiny))
 		small, large := measureCost(prepare(n), false), measureCost(prepare(4*n), true)
 		t.Logf("size %d: %v; size %d: %v; size %d: %v", tiny, first, n, small, 4*n, large)

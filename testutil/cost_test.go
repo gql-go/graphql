@@ -23,6 +23,11 @@ func (r *costRecorder) Errorf(format string, args ...interface{}) {
 	r.errors = append(r.errors, fmt.Sprintf(format, args...))
 }
 
+func (r *costRecorder) Fatalf(format string, args ...interface{}) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+	panic(r)
+}
+
 var costSink int
 
 func TestExpectLinearCost_AcceptsLinearWork(t *testing.T) {
@@ -114,5 +119,24 @@ func TestExpectLinearCost_AcceptsLinearWorkThatSlowsDownWithSize(t *testing.T) {
 	})
 	if len(r.errors) > 0 {
 		t.Fatalf("linear work that slows down with size was reported: %v", r.errors)
+	}
+}
+
+// TestExpectLinearCost_RejectsSizesNotAMultipleOfFour checks that sizes for
+// which n/4 and 4n are not sixteen times apart fail the test.
+func TestExpectLinearCost_RejectsSizesNotAMultipleOfFour(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 6} {
+		r := &costRecorder{TB: t}
+		func() {
+			defer func() {
+				if v := recover(); v != nil && v != r {
+					panic(v)
+				}
+			}()
+			testutil.ExpectLinearCost(r, n, func(int) func() { return func() {} })
+		}()
+		if len(r.errors) != 1 || !strings.Contains(r.errors[0], "multiple of 4") {
+			t.Errorf("size %d: %v", n, r.errors)
+		}
 	}
 }
