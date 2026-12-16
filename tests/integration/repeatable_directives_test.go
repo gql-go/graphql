@@ -39,7 +39,7 @@ func TestDirective_IsRepeatable(t *testing.T) {
 		t.Fatalf("errors %v, seen %v", result.Errors, seen)
 	}
 	got, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ __schema { directives { name isRepeatable } } }`}))
-	if want := `{"data":{"__schema":{"directives":[{"isRepeatable":false,"name":"include"},{"isRepeatable":false,"name":"skip"},{"isRepeatable":false,"name":"deprecated"},{"isRepeatable":false,"name":"specifiedBy"},{"isRepeatable":true,"name":"tag"}]}}}`; string(got) != want {
+	if want := `{"data":{"__schema":{"directives":[{"isRepeatable":false,"name":"include"},{"isRepeatable":false,"name":"skip"},{"isRepeatable":false,"name":"deprecated"},{"isRepeatable":false,"name":"specifiedBy"},{"isRepeatable":false,"name":"oneOf"},{"isRepeatable":true,"name":"tag"}]}}}`; string(got) != want {
 		t.Errorf("got %s", got)
 	}
 }

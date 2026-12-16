@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -87,5 +88,45 @@ func TestAppendType_TypePositions(t *testing.T) {
 	}
 	if schema.Type("Bad") != nil || schema.Type("In") != nil {
 		t.Error("the rejected types stayed in the schema")
+	}
+}
+
+// The fields of a OneOf Input Object must be nullable and have no default
+// value: NewSchema and AppendType reject the type with graphql-js's message.
+func TestNewSchema_OneOfFields(t *testing.T) {
+	oneOf := func(name string, field *graphql.InputObjectFieldConfig) *graphql.InputObject {
+		return graphql.NewInputObject(graphql.InputObjectConfig{Name: name, IsOneOf: true, Fields: graphql.InputObjectConfigFieldMap{
+			"a": {Type: graphql.String},
+			"b": field,
+		}})
+	}
+	for _, tc := range []struct {
+		field *graphql.InputObjectFieldConfig
+		want  string
+	}{
+		{&graphql.InputObjectFieldConfig{Type: graphql.Int}, ""},
+		{&graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.NewNonNull(graphql.Int))}, ""},
+		{&graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.Int)}, "OneOf input field In.b must be nullable."},
+		{&graphql.InputObjectFieldConfig{Type: graphql.Int, DefaultValue: 1}, "OneOf input field In.b cannot have a default value."},
+	} {
+		in := oneOf("In", tc.field)
+		query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"in": {Type: in}}},
+		}})
+		_, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+		if got := fmt.Sprint(err); (tc.want == "" && err != nil) || (tc.want != "" && got != tc.want) {
+			t.Errorf("NewSchema %v: got %v, want %q", tc.field.Type, err, tc.want)
+		}
+
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": {Type: graphql.String},
+		}})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = schema.AppendType(oneOf("In", tc.field))
+		if got := fmt.Sprint(err); (tc.want == "" && err != nil) || (tc.want != "" && got != tc.want) {
+			t.Errorf("AppendType %v: got %v, want %q", tc.field.Type, err, tc.want)
+		}
 	}
 }

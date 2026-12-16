@@ -18,6 +18,7 @@ resolvers decide what they do. This page adds both to the catalogue; the
 | `@skip(if: Boolean!)`    | fields, fragment spreads, inline fragments | Removes the selection when `if` is `true`. |
 | `@deprecated(reason: String)` | field definitions, enum values | Marks part of the schema as deprecated. |
 | `@specifiedBy(url: String!)` | scalars | Links a custom scalar to the specification of its format (`v0.18.0`). |
+| `@oneOf` | input objects | Makes an input object take exactly one of its fields (`v0.19.0`). |
 
 `@include` and `@skip` are usually driven by variables, so one document serves
 several cases:
@@ -38,7 +39,9 @@ not run.
 [Enums]({{< relref "enums" >}}).
 `@specifiedBy` belongs to the schema too: in Go code it is the
 `SpecifiedByURL` of a scalar; see
-[Custom scalars]({{< relref "custom-scalars" >}}).
+[Custom scalars]({{< relref "custom-scalars" >}}). So does `@oneOf`, which is
+the `IsOneOf` of an input object; see
+[Input objects]({{< relref "input-objects#oneof-input-objects" >}}).
 
 ## Declaring a directive
 

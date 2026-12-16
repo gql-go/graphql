@@ -276,7 +276,7 @@ any other item leaves the list.
 
 September 2025 edition:
 
-- `@oneOf` input objects. ([#27](https://github.com/gql-go/graphql/issues/27))
+- `@oneOf` input objects. In the next release. ([#27](https://github.com/gql-go/graphql/issues/27))
 - `@deprecated` on arguments and input fields. ([#28](https://github.com/gql-go/graphql/issues/28))
 - Schema coordinates. ([#29](https://github.com/gql-go/graphql/issues/29))
 - Descriptions on executable documents. ([#30](https://github.com/gql-go/graphql/issues/30))

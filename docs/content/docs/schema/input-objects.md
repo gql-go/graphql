@@ -168,6 +168,54 @@ Variables are coerced more leniently than literals in some cases: a variable
 `pages: 3.5` fails validation. Aligning variable coercion with the
 specification is tracked in [#10](https://github.com/gql-go/graphql/issues/10).
 
+## OneOf input objects
+
+A OneOf input object (`v0.19.0`) takes exactly one of its fields, as `@oneOf`
+marks it in SDL. It fits an argument that can be given in several ways, such
+as a book found by its id or by its ISBN:
+
+```go
+bookByType := graphql.NewInputObject(graphql.InputObjectConfig{
+	Name:    "BookBy",
+	IsOneOf: true,
+	Fields: graphql.InputObjectConfigFieldMap{
+		"id":   &graphql.InputObjectFieldConfig{Type: graphql.ID},
+		"isbn": &graphql.InputObjectFieldConfig{Type: graphql.String},
+	},
+})
+```
+
+A value gives one field, not `null`, so the map in `p.Args` has exactly one
+key. The fields themselves are nullable and have no default value; `NewSchema`
+and `AppendType` reject the type otherwise, with `graphql-js`'s messages:
+
+```text
+OneOf input field BookBy.id must be nullable.
+OneOf input field BookBy.isbn cannot have a default value.
+```
+
+Validation reports a literal with no field, several fields or a `null` field,
+and a variable used as a field that is not declared non-null, since it could
+be sent as `null`. A variable of the whole input object is checked when the
+request runs:
+
+```text
+Argument "by" has invalid value {id: "1", isbn: "0-06-093"}.
+OneOf Input Object "BookBy" must specify exactly one key.
+
+Argument "by" has invalid value {id: null}.
+Field "BookBy.id" must be non-null.
+
+Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "BookBy".
+
+Variable "$by" got invalid value {}.
+Exactly one key must be specified for OneOf type "BookBy".
+```
+
+Introspection reports such a type with `isOneOf: true`, and `false` for other
+input objects. `graphql.SpecifiedDirectives` includes `@oneOf`, so that
+introspection lists it.
+
 ## Mutations
 
 The example uses an input object in a mutation, the usual place for one. A

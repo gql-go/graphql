@@ -9,7 +9,8 @@ import (
 // does not allow among the named types of typeMap and the given directives,
 // with the message graphql-js's validateSchema gives: a field whose type is
 // not an output type, an argument or input field whose type is not an input
-// type, and an enum value named true, false or null. Names are checked in
+// type, a field of a OneOf Input Object that is non-null or has a default
+// value, and an enum value named true, false or null. Names are checked in
 // sorted order, so the error does not change between runs. A field, argument
 // or input field without a type is rejected when it is defined; a directive
 // argument without one is rejected here.
@@ -28,8 +29,18 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 		case *InputObject:
 			fields := ttype.Fields()
 			for _, fieldName := range slices.Sorted(maps.Keys(fields)) {
-				if fieldType := fields[fieldName].Type; fieldType != nil && !IsInputType(fieldType) {
-					return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, name, fieldName, fieldType)
+				field := fields[fieldName]
+				if field.Type != nil && !IsInputType(field.Type) {
+					return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, name, fieldName, field.Type)
+				}
+				if !ttype.IsOneOf() {
+					continue
+				}
+				if _, nonNull := field.Type.(*NonNull); nonNull {
+					return invariantf(false, `OneOf input field %v.%v must be nullable.`, name, fieldName)
+				}
+				if field.DefaultValue != nil {
+					return invariantf(false, `OneOf input field %v.%v cannot have a default value.`, name, fieldName)
 				}
 			}
 		case *Enum:

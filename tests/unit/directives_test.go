@@ -584,3 +584,26 @@ func TestDirectivesWorksWithSkipAndIncludeDirectives_NoIncludeOrSkip(t *testing.
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
 	}
 }
+
+// @oneOf is a specified directive on input objects, without arguments.
+func TestDirectives_OneOf(t *testing.T) {
+	d := graphql.OneOfDirective
+	if d.Name != "oneOf" || len(d.Args) != 0 || len(d.Locations) != 1 || d.Locations[0] != graphql.DirectiveLocationInputObject || d.IsRepeatable {
+		t.Errorf("unexpected directive %+v", d)
+	}
+	if d.Description != "Indicates exactly one field must be supplied and this field must not be `null`." {
+		t.Errorf("description %q", d.Description)
+	}
+	found := false
+	for _, specified := range graphql.SpecifiedDirectives {
+		found = found || specified == d
+	}
+	if !found {
+		t.Error("@oneOf is not in SpecifiedDirectives")
+	}
+	// Validation knows it, and rejects it outside an input object.
+	result := graphql.Do(graphql.Params{Schema: directivesTestSchema, RequestString: `{ a @oneOf }`})
+	if len(result.Errors) != 1 || result.Errors[0].Message != `Directive "oneOf" may not be used on FIELD.` {
+		t.Errorf("errors %v", result.Errors)
+	}
+}

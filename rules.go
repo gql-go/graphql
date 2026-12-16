@@ -1730,6 +1730,19 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 										[]ast.Node{varDef, usage.Node},
 									)
 								}
+								// The specification asks for a non-null variable in a field
+								// of a OneOf Input Object, also one in a non-null position,
+								// which graphql-js does not check.
+								if parent := usage.parentObject; parent != nil && parent.IsOneOf() {
+									if _, nonNull := varType.(*NonNull); varType != nil && !nonNull {
+										reportError(
+											context,
+											fmt.Sprintf(`Variable "$%v" is of type "%v" but must be non-nullable `+
+												`to be used for OneOf Input Object "%v".`, varName, varType, parent),
+											[]ast.Node{varDef, usage.Node},
+										)
+									}
+								}
 							}
 						}
 
@@ -1840,6 +1853,17 @@ func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
 			if isValid, messages := isValidLiteralValue(field.Type, fieldASTValue); !isValid {
 				for _, message := range messages {
 					messagesReduce = append(messagesReduce, fmt.Sprintf("In field \"%v\": %v", fieldName, message))
+				}
+			}
+		}
+		if ttype.IsOneOf() {
+			if len(fieldASTMap) != 1 {
+				messagesReduce = append(messagesReduce, fmt.Sprintf(`OneOf Input Object "%v" must specify exactly one key.`, ttype.Name()))
+			} else {
+				for fieldName, fieldAST := range fieldASTMap {
+					if _, isNull := fieldAST.Value.(*ast.NullValue); isNull || fieldAST.Value == nil {
+						messagesReduce = append(messagesReduce, fmt.Sprintf(`Field "%v.%v" must be non-null.`, ttype.Name(), fieldName))
+					}
 				}
 			}
 		}

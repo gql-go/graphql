@@ -124,3 +124,33 @@ func TestValidate_KnownDirectives_OnVariableDefinition(t *testing.T) {
 		}
 	}
 }
+
+// A literal of a OneOf Input Object gives exactly one field, not null, and a
+// variable in one of its fields is non-null, also in a non-null argument.
+func TestValidate_OneOfInputObject(t *testing.T) {
+	schema := oneOfSchema(t, graphql.CoercionLegacy)
+	for request, want := range map[string]string{
+		`{ f(by: {id: "1"}) }`:                                  ``,
+		`{ g(by: {name: "n"}) }`:                                ``,
+		`{ f(by: {id: "1", name: "n"}) }`:                       "Argument \"by\" has invalid value {id: \"1\", name: \"n\"}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`{ f(by: {}) }`:                                         "Argument \"by\" has invalid value {}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`{ f(by: {id: null}) }`:                                 "Argument \"by\" has invalid value {id: null}.\nField \"By.id\" must be non-null.",
+		`{ f(by: {id: "1", name: null}) }`:                      "Argument \"by\" has invalid value {id: \"1\", name: null}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`{ f(by: {id: 1.5}) }`:                                  "Argument \"by\" has invalid value {id: 1.5}.\nIn field \"id\": Expected type \"ID\", found 1.5.",
+		`query ($by: By = {id: "1", name: "n"}) { f(by: $by) }`: "Variable \"$by\" has invalid default value: {id: \"1\", name: \"n\"}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`query ($id: ID!) { f(by: {id: $id}) }`:                 ``,
+		`query ($id: ID) { f(by: {id: $id}) }`:                  `Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "By".`,
+		`query ($id: ID = "1") { f(by: {id: $id}) }`:            `Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "By".`,
+		`query ($id: ID) { g(by: {id: $id}) }`:                  `Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "By".`,
+		`query ($by: By) { f(by: $by) }`:                        ``,
+	} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, VariableValues: map[string]interface{}{"id": "1"}})
+		got := ""
+		if len(result.Errors) > 0 {
+			got = result.Errors[0].Message
+		}
+		if got != want || len(result.Errors) > 1 {
+			t.Errorf("%s: got %v, want %q", request, result.Errors, want)
+		}
+	}
+}

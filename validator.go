@@ -172,6 +172,10 @@ type VariableUsage struct {
 	// hasLocationDefault is whether the argument or input field where the
 	// variable is used has a default value.
 	hasLocationDefault bool
+
+	// parentObject is the input object whose field the variable is the
+	// value of, or nil.
+	parentObject *InputObject
 }
 
 type ValidationContext struct {
@@ -361,6 +365,7 @@ func visitVariableUsages(schema *Schema, node HasSelectionSet) []*VariableUsage 
 							Node:               node,
 							Type:               typeInfo.InputType(),
 							hasLocationDefault: typeInfo.hasDefaultValue(),
+							parentObject:       typeInfo.parentInputObject(),
 						})
 					}
 					return visitor.ActionNoChange, nil
@@ -514,6 +519,7 @@ func (c *variableUsageCollector) value(value ast.Value) {
 			Node:               value,
 			Type:               c.typeInfo.InputType(),
 			hasLocationDefault: c.typeInfo.hasDefaultValue(),
+			parentObject:       c.typeInfo.parentInputObject(),
 		})
 	case *ast.ListValue:
 		if value == nil {

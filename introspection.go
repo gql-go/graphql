@@ -661,6 +661,15 @@ func init() {
 			return nil, nil
 		},
 	})
+	TypeType.AddFieldConfig("isOneOf", &Field{
+		Type: Boolean,
+		Resolve: func(p ResolveParams) (interface{}, error) {
+			if object, ok := p.Source.(*InputObject); ok {
+				return object.IsOneOf(), nil
+			}
+			return nil, nil
+		},
+	})
 
 	SchemaType.ensureCache()
 	DirectiveType.ensureCache()
