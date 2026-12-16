@@ -659,3 +659,63 @@ func TestOverlapFastAndPairwiseFindTheSameConflicts(t *testing.T) {
 		}
 	}
 }
+
+// overlapCount runs the fast check alone on each operation and fragment
+// definition of query and returns its results and the fields it counted
+// against ValidationOptions.MaxMergedFields.
+func overlapCount(t *testing.T, schema *Schema, query string) ([]overlapResult, int) {
+	t.Helper()
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := NewValidationContext(schema, doc, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
+	check := newOverlapCheck(context)
+	start := check.left
+	var results []overlapResult
+	for _, definition := range doc.Definitions {
+		var parentType Named
+		var set *ast.SelectionSet
+		switch d := definition.(type) {
+		case *ast.OperationDefinition:
+			parentType, set = schema.QueryType(), d.SelectionSet
+		case *ast.FragmentDefinition:
+			parentType, set = schema.Type(d.TypeCondition.Name.Value), d.SelectionSet
+		default:
+			continue
+		}
+		results = append(results, check.selectionSet(parentType, set))
+	}
+	return results, start - check.left
+}
+
+// TestOverlapReusedGroupsCountTheSameWork checks the fast check with and
+// without the groups it keeps for each set of selections, on random
+// documents: the results and the fields counted against
+// ValidationOptions.MaxMergedFields must be the same, so that reusing the
+// groups changes no document that the limit accepts or rejects.
+func TestOverlapReusedGroupsCountTheSameWork(t *testing.T) {
+	schema := overlapTestSchema(t)
+	n := overlapDifferentialDocuments
+	if testing.Short() {
+		n /= 10
+	} else if raceEnabled {
+		n /= 4
+	}
+	defer func() { overlapReuseGroups = true }()
+	for _, rare := range []bool{false, true} {
+		r := rand.New(rand.NewSource(3))
+		for i := 0; i < n; i++ {
+			d := &overlapDocument{r: r, schema: schema, rare: rare}
+			query := d.generate()
+			overlapReuseGroups = true
+			reused, reusedCount := overlapCount(t, schema, query)
+			overlapReuseGroups = false
+			fresh, freshCount := overlapCount(t, schema, query)
+			if !reflect.DeepEqual(reused, fresh) || reusedCount != freshCount {
+				t.Fatalf("rare %v, document %d: %q: reused: %v, %d fields; without: %v, %d fields",
+					rare, i, query, reused, reusedCount, fresh, freshCount)
+			}
+		}
+	}
+}

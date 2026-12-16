@@ -784,6 +784,9 @@ type fieldDefPair struct {
 	ParentType Named
 	Field      *ast.Field
 	FieldDef   *FieldDefinition
+	// seen marks the pair as met in the group being grouped by the fast
+	// check, which holds one pair for each field node.
+	seen int
 }
 type astAndDefCollection map[string][]*fieldDefPair
 
