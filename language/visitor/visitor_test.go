@@ -1813,3 +1813,41 @@ func TestVisitor_KeyMapChangedDuringAVisit(t *testing.T) {
 		t.Errorf("visited arguments %v, want %v", arguments, want)
 	}
 }
+
+// Removing an element of a list, on enter or on leave, does not change which
+// of its siblings are visited: the removal is applied when the list is left.
+func TestVisitor_RemovingAListElementVisitsEachSiblingOnce(t *testing.T) {
+	for _, onLeave := range []bool{false, true} {
+		astDoc := parse(t, `{ a b c d e }`)
+
+		var entered []string
+		remove := func(p visitor.VisitFuncParams) (string, interface{}) {
+			if p.Node.(*ast.Field).Name.Value == "b" {
+				return visitor.ActionUpdate, (*ast.Field)(nil)
+			}
+			return visitor.ActionNoChange, nil
+		}
+		funcs := visitor.NamedVisitFuncs{
+			Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				entered = append(entered, p.Node.(*ast.Field).Name.Value)
+				if onLeave {
+					return visitor.ActionNoChange, nil
+				}
+				return remove(p)
+			},
+		}
+		if onLeave {
+			funcs.Leave = remove
+		}
+		edited := visitor.Visit(astDoc, &visitor.VisitorOptions{
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.Field: funcs},
+		}, nil)
+
+		if want := []string{"a", "b", "c", "d", "e"}; !reflect.DeepEqual(entered, want) {
+			t.Errorf("on leave %v: entered fields %v, want %v", onLeave, entered, want)
+		}
+		if got, want := printer.Print(edited.(ast.Node)), "{\n  a\n  c\n  d\n  e\n}\n"; got != want {
+			t.Errorf("on leave %v: edited document %q, want %q", onLeave, got, want)
+		}
+	}
+}

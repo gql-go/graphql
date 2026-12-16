@@ -479,7 +479,7 @@ Loop:
 	return result
 }
 
-// sameKeys reports whether boxed holds the keys of a kind as they are now.
+// sameKeys reports whether boxed holds exactly keys.
 func sameKeys(boxed []interface{}, keys []string) bool {
 	if len(boxed) != len(keys) {
 		return false
