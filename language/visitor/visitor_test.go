@@ -1,7 +1,7 @@
 package visitor_test
 
 import (
-	"io/ioutil"
+	"os"
 	"reflect"
 	"testing"
 
@@ -478,7 +478,7 @@ func TestVisitor_AllowsANamedFunctionsVisitorAPI(t *testing.T) {
 	}
 }
 func TestVisitor_VisitsKitchenSink(t *testing.T) {
-	b, err := ioutil.ReadFile("../../kitchen-sink.graphql")
+	b, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatalf("unable to load kitchen-sink.graphql")
 	}
@@ -1745,4 +1745,143 @@ func TestVisitor_VisitWithTypeInfo_MaintainsTypeInfoDuringEdit(t *testing.T) {
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expectedVisited, visited))
 	}
 
+}
+
+// A visit function may start another visit with the same parallel options;
+// the skip the outer call recorded is still honoured afterwards.
+func TestVisitor_VisitInParallel_KeepsASkipAcrossANestedVisit(t *testing.T) {
+	astDoc := parse(t, `{ a { b } c }`)
+
+	var seen []string
+	skipsA := &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				name := p.Node.(*ast.Field).Name.Value
+				seen = append(seen, name)
+				if name == "a" {
+					return visitor.ActionSkip, nil
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}
+	var parallel *visitor.VisitorOptions
+	nests := &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if field := p.Node.(*ast.Field); field.Name.Value == "a" {
+					visitor.Visit(field.Name, parallel, nil)
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}
+	parallel = visitor.VisitInParallel(skipsA, nests)
+	visitor.Visit(astDoc, parallel, nil)
+
+	if want := []string{"a", "c"}; !reflect.DeepEqual(seen, want) {
+		t.Errorf("the skipping visitor saw fields %v, want %v", seen, want)
+	}
+}
+
+// A key map changed by a visit function applies to the nodes entered after
+// the change.
+func TestVisitor_KeyMapChangedDuringAVisit(t *testing.T) {
+	astDoc := parse(t, `{ a(x: 1) b(y: 2) }`)
+
+	keyMap := visitor.KeyMap{}
+	for kind, keys := range visitor.QueryDocumentKeys {
+		keyMap[kind] = keys
+	}
+	var arguments []string
+	visitor.Visit(astDoc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if p.Node.(*ast.Field).Name.Value == "b" {
+					keyMap[kinds.Field] = []string{"Name"}
+				}
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.Argument: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				arguments = append(arguments, p.Node.(*ast.Argument).Name.Value)
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}, keyMap)
+
+	if want := []string{"x"}; !reflect.DeepEqual(arguments, want) {
+		t.Errorf("visited arguments %v, want %v", arguments, want)
+	}
+}
+
+// Removing an element of a list, on enter or on leave, does not change which
+// of its siblings are visited: the removal is applied when the list is left.
+func TestVisitor_RemovingAListElementVisitsEachSiblingOnce(t *testing.T) {
+	for _, onLeave := range []bool{false, true} {
+		astDoc := parse(t, `{ a b c d e }`)
+
+		var entered []string
+		remove := func(p visitor.VisitFuncParams) (string, interface{}) {
+			if p.Node.(*ast.Field).Name.Value == "b" {
+				return visitor.ActionUpdate, (*ast.Field)(nil)
+			}
+			return visitor.ActionNoChange, nil
+		}
+		funcs := visitor.NamedVisitFuncs{
+			Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				entered = append(entered, p.Node.(*ast.Field).Name.Value)
+				if onLeave {
+					return visitor.ActionNoChange, nil
+				}
+				return remove(p)
+			},
+		}
+		if onLeave {
+			funcs.Leave = remove
+		}
+		edited := visitor.Visit(astDoc, &visitor.VisitorOptions{
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.Field: funcs},
+		}, nil)
+
+		if want := []string{"a", "b", "c", "d", "e"}; !reflect.DeepEqual(entered, want) {
+			t.Errorf("on leave %v: entered fields %v, want %v", onLeave, entered, want)
+		}
+		if got, want := printer.Print(edited.(ast.Node)), "{\n  a\n  c\n  d\n  e\n}\n"; got != want {
+			t.Errorf("on leave %v: edited document %q, want %q", onLeave, got, want)
+		}
+	}
+}
+
+// Keys replaced by as many other keys also apply to the nodes entered after
+// the change.
+func TestVisitor_KeyMapReorderedDuringAVisit(t *testing.T) {
+	astDoc := parse(t, `{ a(x: 1) b(y: 2) }`)
+
+	keyMap := visitor.KeyMap{}
+	for kind, keys := range visitor.QueryDocumentKeys {
+		keyMap[kind] = keys
+	}
+	var visited []string
+	record := func(p visitor.VisitFuncParams) (string, interface{}) {
+		if _, ok := p.Parent.(*ast.Argument); ok {
+			visited = append(visited, p.Node.(ast.Node).GetKind())
+		}
+		return visitor.ActionNoChange, nil
+	}
+	visitor.Visit(astDoc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Field: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if p.Node.(*ast.Field).Name.Value == "b" {
+					keyMap[kinds.Argument] = []string{"Value", "Name"}
+				}
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.Name:     {Kind: record},
+			kinds.IntValue: {Kind: record},
+		},
+	}, keyMap)
+
+	if want := []string{kinds.Name, kinds.IntValue, kinds.IntValue, kinds.Name}; !reflect.DeepEqual(visited, want) {
+		t.Errorf("visited %v under the arguments, want %v", visited, want)
+	}
 }

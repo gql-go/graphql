@@ -1,13 +1,71 @@
 package graphql
 
 import (
+	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gql-go/graphql/language/ast"
 )
+
+func parseJSONNumber(number json.Number) (float64, bool) {
+	if !json.Valid([]byte(number)) {
+		return 0, false
+	}
+	value, err := number.Float64()
+	return value, err == nil && !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+// jsonNumberToInt reports the value of number when it is exactly an integer
+// that fits in 32 bits, such as "7", "1.0" or "1e2". The check is done on the
+// decimal digits, not on a float64, so that "1.0000000000000001" is rejected.
+func jsonNumberToInt(number json.Number) (int, bool) {
+	s := string(number)
+	if n, err := strconv.ParseInt(s, 10, 32); err == nil {
+		return int(n), true
+	}
+	if !json.Valid([]byte(s)) {
+		return 0, false
+	}
+	negative := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var exp int64
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.ParseInt(s[i+1:], 10, 64)
+		// No input is long enough for an exponent beyond this bound to cancel
+		// out, so such a value is out of range or fractional.
+		if err != nil || e > 1<<40 || e < -(1<<40) {
+			e = 1 << 41
+		}
+		exp, s = e, s[:i]
+	}
+	intPart, fracPart, _ := strings.Cut(s, ".")
+	digits := strings.TrimLeft(intPart+fracPart, "0")
+	trimmed := strings.TrimRight(digits, "0")
+	if trimmed == "" {
+		return 0, true
+	}
+	if exp == 1<<41 {
+		return 0, false
+	}
+	shift := exp - int64(len(fracPart)) + int64(len(digits)-len(trimmed))
+	if shift < 0 || int64(len(trimmed))+shift > 10 {
+		return 0, false
+	}
+	if negative {
+		trimmed = "-" + trimmed
+	}
+	n, err := strconv.ParseInt(trimmed+strings.Repeat("0", int(shift)), 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return int(n), true
+}
 
 // As per the GraphQL Spec, Integers are only treated as valid when a valid
 // 32-bit signed integer, providing the broadest support across platforms.
@@ -16,6 +74,17 @@ import (
 // they are internally represented as IEEE 754 doubles.
 func coerceInt(value interface{}) interface{} {
 	switch value := value.(type) {
+	case json.Number:
+		n, ok := jsonNumberToInt(value)
+		if !ok {
+			return nil
+		}
+		return n
+	case *json.Number:
+		if value == nil {
+			return nil
+		}
+		return coerceInt(*value)
 	case bool:
 		if value == true {
 			return 1
@@ -144,9 +213,52 @@ func coerceInt(value interface{}) interface{} {
 		return coerceInt(*value)
 	}
 
+	if number, ok := definedNumber(value); ok {
+		if !finite(number) {
+			return nil
+		}
+		if f, isFloat32 := number.(float32); isFloat32 {
+			// The float32 bounds round MaxInt32 up; float64 holds every float32.
+			number = float64(f)
+		}
+		return coerceInt(number)
+	}
 	// If the value cannot be transformed into an int, return nil instead of '0'
 	// to denote 'no integer found'
 	return nil
+}
+
+// finite reports whether a number is not an infinity or NaN, which neither
+// JSON nor an Int can hold.
+func finite(number interface{}) bool {
+	f := reflect.ValueOf(number)
+	return !f.CanFloat() || !math.IsInf(f.Float(), 0) && !math.IsNaN(f.Float())
+}
+
+// definedNumber converts a value of a defined type whose underlying type is
+// an integer or float type, such as type Code int, or a pointer to one, to
+// that underlying type, so that it serializes as the underlying value does.
+// A type with a Value method says what it stands for, which may be null, so
+// it is not converted.
+func definedNumber(value interface{}) (interface{}, bool) {
+	if _, isValuer := value.(driver.Valuer); isValuer {
+		return nil, false
+	}
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		// A pointer has the Value method of its element too, checked above.
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		underlying := predeclaredTypes[v.Kind()]
+		if v.Type() != underlying {
+			return v.Convert(underlying).Interface(), true
+		}
+	}
+	return nil, false
 }
 
 // Int is the GraphQL Integer type definition.
@@ -169,6 +281,17 @@ var Int = NewScalar(ScalarConfig{
 
 func coerceFloat(value interface{}) interface{} {
 	switch value := value.(type) {
+	case json.Number:
+		n, ok := parseJSONNumber(value)
+		if !ok {
+			return nil
+		}
+		return n
+	case *json.Number:
+		if value == nil {
+			return nil
+		}
+		return coerceFloat(*value)
 	case bool:
 		if value == true {
 			return 1.0
@@ -276,6 +399,12 @@ func coerceFloat(value interface{}) interface{} {
 		return coerceFloat(*value)
 	}
 
+	if number, ok := definedNumber(value); ok {
+		if !finite(number) {
+			return nil
+		}
+		return coerceFloat(number)
+	}
 	// If the value cannot be transformed into an float, return nil instead of '0.0'
 	// to denote 'no float found'
 	return nil
@@ -305,6 +434,10 @@ var Float = NewScalar(ScalarConfig{
 })
 
 func coerceString(value interface{}) interface{} {
+	if v, ok := value.(string); ok {
+		// What fmt would return, without a copy.
+		return v
+	}
 	if v, ok := value.(*string); ok {
 		if v == nil {
 			return nil
@@ -472,7 +605,35 @@ func coerceBool(value interface{}) interface{} {
 		}
 		return coerceBool(*value)
 	}
+	if b, ok, isNil := definedBool(value); ok {
+		if isNil {
+			return nil
+		}
+		return b
+	}
 	return false
+}
+
+// definedBool converts a value of a defined type whose underlying type is
+// bool, such as type Flag bool, or a pointer to one, to bool, so that it
+// serializes as the underlying value does. isNil reports a nil pointer to
+// such a type, which serializes as null, as a nil *bool does. A type with a
+// Value method says what it stands for, so it is not converted.
+func definedBool(value interface{}) (b bool, ok bool, isNil bool) {
+	if _, isValuer := value.(driver.Valuer); isValuer {
+		return false, false, false
+	}
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && v.Type().Elem().Kind() == reflect.Bool {
+		if v.IsNil() {
+			return false, true, true
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Bool {
+		return false, false, false
+	}
+	return v.Bool(), true, false
 }
 
 // Boolean is the GraphQL boolean type definition

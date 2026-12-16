@@ -18,6 +18,9 @@ type Error struct {
 	Locations     []location.SourceLocation
 	OriginalError error
 	Path          []interface{}
+
+	// limit is the sentinel of the document limit the error reports, if any.
+	limit error
 }
 
 // implements Golang's built-in `error` interface

@@ -571,6 +571,17 @@ func specValueFromAST(value ast.Value, t Input, variables map[string]interface{}
 			}
 			fields[name] = fieldValue
 		}
+		if t.IsOneOf() {
+			// A OneOf value is exactly one field, not null.
+			if len(fieldASTs) != 1 || len(fields) != 1 {
+				return nil, true, false
+			}
+			for _, fieldValue := range fields {
+				if isNullish(fieldValue) {
+					return nil, true, false
+				}
+			}
+		}
 		return fields, true, true
 	case *Scalar:
 		return t.ParseLiteral(value), true, true

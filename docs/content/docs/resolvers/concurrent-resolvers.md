@@ -1,5 +1,6 @@
 ---
 title: Concurrent resolvers
+description: "Run slow GraphQL resolvers concurrently in Go by returning a function that waits for work started in a goroutine."
 weight: 4
 ---
 
@@ -113,22 +114,24 @@ here, and guard any state that several goroutines share.
 An error returned by the function, or a panic inside it, is a field error with
 the field's path, like one returned by the resolver itself.
 
-Two shapes are not supported:
+A function of any other type is an error: ``Error resolving func. Expected
+`func() (interface{}, error)` signature``.
 
-- A function of any other type is an error: ``Error resolving func. Expected
-  `func() (interface{}, error)` signature``.
-- A function that returns another function leaves that function in
-  `Result.Data`, which then fails to encode as JSON
-  ([#137](https://github.com/gql-go/graphql/issues/137)). Return the value.
+The function can itself return a function of that type, as a resolver that
+wraps a concurrent one does: the executor calls each in turn until it gets a
+value (`v0.15.0`; before, the inner function was left in `Result.Data`, which
+then failed to encode as JSON).
 
 ## Mutations
 
-The top-level fields of a mutation must run one after another. Functions
-returned by mutation resolvers are called only after every mutation resolver has
-run, and in an order that can change between executions
-([#102](https://github.com/gql-go/graphql/issues/102)). Return values directly
-from mutation resolvers whose order matters; fields below them can still be
-concurrent.
+The top-level fields of a mutation run one after another, in the order of the
+document. Each one is completed before the next is resolved: the function its
+resolver returned is called, and so are the functions of the fields below it
+(`v0.19.0`; before, the functions were called after every mutation resolver
+had run, in an order that changed between executions). Work that a mutation
+resolver starts and that the function it returns waits for is therefore over
+when the next field begins. Work the function does not wait for, such as a
+goroutine left running, still overlaps with the fields after it.
 
 ## Without a resolver
 

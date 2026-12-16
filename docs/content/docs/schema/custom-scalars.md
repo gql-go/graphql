@@ -1,5 +1,6 @@
 ---
 title: Custom scalars
+description: "Write a custom GraphQL scalar in Go, with your own rules for converting values to and from Go, using a Date scalar as the example."
 weight: 5
 ---
 
@@ -8,7 +9,8 @@ responses as a single JSON value. The library has the specification's `Int`,
 `Float`, `String`, `Boolean` and `ID`, plus `DateTime`. A custom scalar adds
 another, with your own rules for converting it to and from Go. This page adds a
 `Date` scalar to the catalogue; the [complete program](#complete-program) is at
-the end.
+the end. A scalar can also be the type of a Go type in derived object and
+input types (`v0.15.0`); see [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
 
 ## Built-in scalars
 
@@ -20,6 +22,10 @@ the end.
 | `Boolean`  | `true` or `false` | `bool` |
 | `ID`       | a string | `string` |
 | `DateTime` | an RFC 3339 string, from a `time.Time` | `time.Time` |
+
+`Int` and `Float` accept `json.Number` from variables decoded with
+`json.Decoder.UseNumber` and from resolver results. `Int` requires a whole value
+in the signed 32-bit range; `Float` requires a finite value.
 
 `DateTime` is not part of the specification; it is inherited from
 `graphql-go/graphql`.
@@ -90,6 +96,21 @@ Date must provide both "parseValue" and "parseLiteral" functions.
 scalar and return `nil` for the others. A `null`, written in the query or sent in
 a variable, never reaches `ParseLiteral` or `ParseValue`: the library handles it
 before calling them.
+
+`SpecifiedByURL` links the scalar to a specification of its format, which
+introspection reports in `specifiedByURL`, as `@specifiedBy` does in SDL
+(`v0.18.0`). Clients and code generators can read it to handle the values.
+It is `null` for a scalar without one, the built-in scalars included.
+
+```go
+var UUID = graphql.NewScalar(graphql.ScalarConfig{
+	Name:           "UUID",
+	SpecifiedByURL: "https://www.rfc-editor.org/rfc/rfc9562",
+	Serialize:      serializeUUID,
+	ParseValue:     parseUUID,
+	ParseLiteral:   parseUUIDLiteral,
+})
+```
 
 ## Serializing
 

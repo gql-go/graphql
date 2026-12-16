@@ -1,7 +1,7 @@
 package printer_test
 
 import (
-	"io/ioutil"
+	"os"
 	"reflect"
 	"testing"
 
@@ -25,7 +25,7 @@ func parse(t *testing.T, query string) *ast.Document {
 }
 
 func TestPrinter_DoesNotAlterAST(t *testing.T) {
-	b, err := ioutil.ReadFile("../../kitchen-sink.graphql")
+	b, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatalf("unable to load kitchen-sink.graphql")
 	}
@@ -56,6 +56,25 @@ func TestPrinter_PrintsMinimalAST(t *testing.T) {
 	expected := "foo"
 	if !reflect.DeepEqual(results, expected) {
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, results))
+	}
+}
+
+func TestPrinter_UnprintableNodeReturnsNil(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		node ast.Node
+	}{
+		{"field without a name", &ast.Field{}},
+		{"nil node", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := printer.Print(tc.node); got != nil {
+				t.Fatalf("Print = %#v, want nil", got)
+			}
+			if _, ok := printer.Print(tc.node).(string); ok {
+				t.Fatal("the two-value type assertion reports a string")
+			}
+		})
 	}
 }
 
@@ -122,7 +141,7 @@ func TestPrinter_CorrectlyPrintsNonQueryOperationsWithoutName(t *testing.T) {
 }
 
 func TestPrinter_PrintsKitchenSink(t *testing.T) {
-	b, err := ioutil.ReadFile("../../kitchen-sink.graphql")
+	b, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatalf("unable to load kitchen-sink.graphql")
 	}
@@ -202,7 +221,7 @@ func TestPrinter_CorrectlyPrintsStringArgumentsWithProperQuoting(t *testing.T) {
 }
 
 func BenchmarkPrint(b *testing.B) {
-	q, err := ioutil.ReadFile("../../kitchen-sink.graphql")
+	q, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
 		b.Fatalf("unable to load kitchen-sink.graphql")
 	}

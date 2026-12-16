@@ -1,5 +1,6 @@
 ---
 title: Language tools
+description: "Parse, walk, rewrite and print GraphQL documents in Go with the parser, visitor and printer packages."
 weight: 9
 ---
 
@@ -55,6 +56,18 @@ slicing the source with them. `ParseOptions{NoLocation: true}` leaves `Loc`
 out, and `NoSource: true` keeps the offsets without the source; both save memory
 when the positions are not needed.
 
+`ParseOptions` also bounds the input (`v0.17.0`): `MaxTokens` limits the
+number of tokens, comments not included, and `MaxDepth` the nesting of
+selection sets, list and object values, and list types. A document over a limit is a syntax error at the token that
+crosses it, such as `Document contains more than 64 levels of nesting. Parsing
+aborted.`, and the parser stops there. A `MaxTokens` of zero has no limit; a
+`MaxDepth` of zero allows `parser.DefaultMaxDepth`, 1000 levels, and a negative
+one has no limit. The error matches `parser.ErrMaxTokens` or
+`parser.ErrMaxDepth` with `errors.Is`, and both match `gqlerrors.ErrLimit`
+(`v0.18.0`). Use them for
+documents that come from clients; `graphql.Do` takes them in
+[`Params.ParseOptions`]({{< relref "execution/do-and-execute#parser-limits" >}}).
+
 `parser.ParseValue` parses a single value, such as `{a: [1, "two", $v]}`, into an
 `ast.Value`.
 
@@ -96,11 +109,20 @@ them:
 text := printer.Print(doc).(string)
 ```
 
-Two known problems: block strings in descriptions can change when printed
-([#86](https://github.com/gql-go/graphql/issues/86)), and a node the printer
-cannot handle makes `Print` return `nil`, which panics the type assertion above
-([#162](https://github.com/gql-go/graphql/issues/162)); check it with
-`s, ok := printer.Print(n).(string)` when the tree was built by hand.
+`Print` returns `nil` for a node it cannot print, such as a field without a
+name, where `graphql-js` throws, rather than a stand-in for the node. Trees from
+the parser always print, so the assertion above is safe for them; for a tree
+built by hand, check the result with `s, ok := printer.Print(n).(string)`.
+`Print` does not validate the tree: a value that is not valid GraphQL, such as
+an `IntValue` of `01`, is printed as given.
+
+Descriptions print as block strings, or as strings with escapes when a block
+string would change them once parsed again, such as one with leading or
+trailing blank lines, common indentation, a carriage return or a control
+character, as `graphql-js` does (`v0.16.0`). An empty description prints as
+`""` (`v0.18.0`). A printed document parses back to the same descriptions. A schema definition takes a description too, as
+`"""The API""" schema { query: Query }` (`v0.18.0`), in
+`ast.SchemaDefinition.Description`.
 
 ## Visiting
 
@@ -121,18 +143,22 @@ Each function returns an action:
 | `visitor.ActionBreak` | Stop the walk. |
 | `visitor.ActionUpdate` | Replace the node with the returned value; `nil` removes it. |
 
-`Visit` returns the tree with the updates applied, or `nil` when no function
-returned `ActionUpdate` ([#165](https://github.com/gql-go/graphql/issues/165)).
-After `ActionBreak`, updates still pending at that point are not applied, and
-the result can be `nil` too. This helper adds `__typename` where it is missing:
+With `CopyOnEdit` set in `VisitorOptions` (`v0.16.0`), `Visit` leaves the tree
+it is given unchanged and returns a new tree with the updates applied, or the
+tree itself when no function returned `ActionUpdate`, as `visit` does in
+`graphql-js`. Without it, `Visit` applies the updates to the tree it is given
+too, and returns `nil` when there are none; a document shared with a cache or
+other requests then changes with it. After `ActionBreak`, updates still pending
+at that point are not applied; with `CopyOnEdit`, `Visit` then returns the tree
+it was given. This helper adds `__typename` where it is missing:
 
 ```go
-// withTypename adds __typename to every selection set that does not
-// already use that response key, so that clients can tell the type of each
-// object, as client caches do. Visit edits doc in place (#161), so pass a
-// document that nothing else uses.
+// withTypename returns a copy of doc with __typename in every selection set
+// that does not already use that response key, so that clients can tell the
+// type of each object, as client caches do. doc is not changed.
 func withTypename(doc *ast.Document) *ast.Document {
-	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+	return visitor.Visit(doc, &visitor.VisitorOptions{
+		CopyOnEdit: true,
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.SelectionSet: {
 				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -158,12 +184,7 @@ func withTypename(doc *ast.Document) *ast.Document {
 				},
 			},
 		},
-	}, nil)
-	// Visit returns nil when nothing changed (#165).
-	if edited == nil {
-		return doc
-	}
-	return edited.(*ast.Document)
+	}, nil).(*ast.Document)
 }
 ```
 
@@ -174,11 +195,6 @@ before sending or executing it. Even adding a field can conflict: the helper
 skips a selection set that already uses the `__typename` response key, but an
 alias of that name inside a fragment still clashes with the field it adds
 around the fragment.
-
-`Visit` applies the updates to the tree it is given as well, not only to the one
-it returns ([#161](https://github.com/gql-go/graphql/issues/161)). Rewrite a
-document that nothing else holds, such as one parsed for the purpose, and not a
-document shared with a cache or other requests.
 
 ## Type information
 
@@ -263,12 +279,12 @@ func fieldTypes(schema *graphql.Schema, doc *ast.Document) []string {
 	return out
 }
 
-// withTypename adds __typename to every selection set that does not
-// already use that response key, so that clients can tell the type of each
-// object, as client caches do. Visit edits doc in place (#161), so pass a
-// document that nothing else uses.
+// withTypename returns a copy of doc with __typename in every selection set
+// that does not already use that response key, so that clients can tell the
+// type of each object, as client caches do. doc is not changed.
 func withTypename(doc *ast.Document) *ast.Document {
-	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+	return visitor.Visit(doc, &visitor.VisitorOptions{
+		CopyOnEdit: true,
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.SelectionSet: {
 				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -294,12 +310,7 @@ func withTypename(doc *ast.Document) *ast.Document {
 				},
 			},
 		},
-	}, nil)
-	// Visit returns nil when nothing changed (#165).
-	if edited == nil {
-		return doc
-	}
-	return edited.(*ast.Document)
+	}, nil).(*ast.Document)
 }
 
 func main() {

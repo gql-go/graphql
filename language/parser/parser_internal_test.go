@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -272,8 +273,8 @@ func TestParseDirectiveErrorArg(t *testing.T) {
 func TestParseTypeErrorBracketAdvance(t *testing.T) {
 	parser := makeTestParser(t, `[`)
 	_, err := parseType(parser)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "Expected Name, found EOF") {
+		t.Fatalf("expected a syntax error for a list type without an item type, got %v", err)
 	}
 }
 
@@ -283,16 +284,16 @@ func TestParseTypeErrorBracketRecursive(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := parseType(parser)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "Expected Name, found EOF") {
+		t.Fatalf("expected a syntax error for a missing type, got %v", err)
 	}
 }
 
 func TestParseTypeErrorBracketR(t *testing.T) {
 	parser := makeTestParser(t, `[String`)
 	_, err := parseType(parser)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "Expected ], found EOF") {
+		t.Fatalf("expected a syntax error for a list type without ], got %v", err)
 	}
 }
 
@@ -1658,5 +1659,21 @@ func TestParseOperationDefinitionParseNameAdvanceAfterNameError(t *testing.T) {
 	_, err := parseOperationDefinition(parser)
 	if err == nil {
 		t.Fatal("expected error from parseName advance after operation type")
+	}
+}
+
+func TestParseSchemaDefinitionDescriptionAdvanceError(t *testing.T) {
+	parser := makeTestParser(t, `"desc" "schema`)
+	_, err := parseSchemaDefinition(parser)
+	if err == nil {
+		t.Fatal("expected error from parseDescription advance")
+	}
+}
+
+func TestParseDirectiveDefinitionRepeatableAdvanceError(t *testing.T) {
+	parser := makeTestParser(t, `directive @tag repeatable "on`)
+	_, err := parseDirectiveDefinition(parser)
+	if err == nil || !strings.Contains(err.Error(), "Unterminated string") {
+		t.Fatalf("expected the lexer error from advancing past repeatable, got %v", err)
 	}
 }

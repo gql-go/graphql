@@ -1,0 +1,362 @@
+{
+  "rule": "VariablesInAllowedPositionRule",
+  "cases": [
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_BooleanToBoolean",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($booleanArg: Boolean)",
+        "      {",
+        "        complicatedArgs {",
+        "          booleanArgField(booleanArg: $booleanArg)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_BooleanToBooleanWithinFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment booleanArgFrag on ComplicatedArgs {",
+        "        booleanArgField(booleanArg: $booleanArg)",
+        "      }",
+        "      query Query($booleanArg: Boolean)",
+        "      {",
+        "        complicatedArgs {",
+        "          ...booleanArgFrag",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_BooleanToBooleanWithinFragment#2",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($booleanArg: Boolean)",
+        "      {",
+        "        complicatedArgs {",
+        "          ...booleanArgFrag",
+        "        }",
+        "      }",
+        "      fragment booleanArgFrag on ComplicatedArgs {",
+        "        booleanArgField(booleanArg: $booleanArg)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_NonNullableBooleanToBoolean",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($nonNullBooleanArg: Boolean!)",
+        "      {",
+        "        complicatedArgs {",
+        "          booleanArgField(booleanArg: $nonNullBooleanArg)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_NonNullableBooleanToBooleanWithinFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment booleanArgFrag on ComplicatedArgs {",
+        "        booleanArgField(booleanArg: $nonNullBooleanArg)",
+        "      }",
+        "",
+        "      query Query($nonNullBooleanArg: Boolean!)",
+        "      {",
+        "        complicatedArgs {",
+        "          ...booleanArgFrag",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_IntToNonNullableIntWithDefault",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($intArg: Int = 1)",
+        "      {",
+        "        complicatedArgs {",
+        "          nonNullIntArgField(nonNullIntArg: $intArg)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_ListOfStringToListOfString",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringListVar: [String])",
+        "      {",
+        "        complicatedArgs {",
+        "          stringListArgField(stringListArg: $stringListVar)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_ListOfNonNullableStringToListOfString",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringListVar: [String!])",
+        "      {",
+        "        complicatedArgs {",
+        "          stringListArgField(stringListArg: $stringListVar)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_StringToListOfStringInItemPosition",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringVar: String)",
+        "      {",
+        "        complicatedArgs {",
+        "          stringListArgField(stringListArg: [$stringVar])",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_NonNullableStringToListOfStringInItemPosition",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringVar: String!)",
+        "      {",
+        "        complicatedArgs {",
+        "          stringListArgField(stringListArg: [$stringVar])",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_ComplexInputToComplexInput",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($complexVar: ComplexInput)",
+        "      {",
+        "        complicatedArgs {",
+        "          complexArgField(complexArg: $complexVar)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_ComplexInputToComplexInputInFieldPosition",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($boolVar: Boolean = false)",
+        "      {",
+        "        complicatedArgs {",
+        "          complexArgField(complexArg: {requiredArg: $boolVar})",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_NonNullableBooleanToNonNullableBooleanInDirective",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($boolVar: Boolean!)",
+        "      {",
+        "        dog @include(if: $boolVar)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_NonNullableBooleanToNonNullableBooleanInDirectiveInDirectiveWithDefault",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($boolVar: Boolean = false)",
+        "      {",
+        "        dog @include(if: $boolVar)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_IntToNonNullableInt",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($intArg: Int) {",
+        "        complicatedArgs {",
+        "          nonNullIntArgField(nonNullIntArg: $intArg)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$intArg\" of type \"Int\" used in position expecting type \"Int!\".",
+          "locations": [{"line": 2, "column": 19}, {"line": 4, "column": 45}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_IntToNonNullableIntWithinFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment nonNullIntArgFieldFrag on ComplicatedArgs {",
+        "        nonNullIntArgField(nonNullIntArg: $intArg)",
+        "      }",
+        "",
+        "      query Query($intArg: Int) {",
+        "        complicatedArgs {",
+        "          ...nonNullIntArgFieldFrag",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$intArg\" of type \"Int\" used in position expecting type \"Int!\".",
+          "locations": [{"line": 6, "column": 19}, {"line": 3, "column": 43}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_IntToNonNullableIntWithinNestedFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment outerFrag on ComplicatedArgs {",
+        "        ...nonNullIntArgFieldFrag",
+        "      }",
+        "",
+        "      fragment nonNullIntArgFieldFrag on ComplicatedArgs {",
+        "        nonNullIntArgField(nonNullIntArg: $intArg)",
+        "      }",
+        "",
+        "      query Query($intArg: Int) {",
+        "        complicatedArgs {",
+        "          ...outerFrag",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$intArg\" of type \"Int\" used in position expecting type \"Int!\".",
+          "locations": [{"line": 10, "column": 19}, {"line": 7, "column": 43}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_StringOverBoolean",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringVar: String) {",
+        "        complicatedArgs {",
+        "          booleanArgField(booleanArg: $stringVar)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$stringVar\" of type \"String\" used in position expecting type \"Boolean\".",
+          "locations": [{"line": 2, "column": 19}, {"line": 4, "column": 39}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_StringToListOfString",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringVar: String) {",
+        "        complicatedArgs {",
+        "          stringListArgField(stringListArg: $stringVar)",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$stringVar\" of type \"String\" used in position expecting type \"[String]\".",
+          "locations": [{"line": 2, "column": 19}, {"line": 4, "column": 45}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_BooleanToNonNullableBooleanInDirective",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($boolVar: Boolean) {",
+        "        dog @include(if: $boolVar)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$boolVar\" of type \"Boolean\" used in position expecting type \"Boolean!\".",
+          "locations": [{"line": 2, "column": 19}, {"line": 3, "column": 26}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariablesInAllowedPosition_StringToNonNullableBooleanInDirective",
+      "schema": "",
+      "query": [
+        "",
+        "      query Query($stringVar: String) {",
+        "        dog @include(if: $stringVar)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$stringVar\" of type \"String\" used in position expecting type \"Boolean!\".",
+          "locations": [{"line": 2, "column": 19}, {"line": 3, "column": 26}]
+        }
+      ]
+    }
+  ]
+}

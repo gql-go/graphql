@@ -1,0 +1,318 @@
+{
+  "rule": "FieldsOnCorrectTypeRule",
+  "cases": [
+    {
+      "name": "TestValidate_FieldsOnCorrectType_ObjectFieldSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment objectFieldSelection on Dog {",
+        "        __typename",
+        "        name",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_AliasedObjectFieldSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment aliasedObjectFieldSelection on Dog {",
+        "        tn : __typename",
+        "        otherName : name",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_InterfaceFieldSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment interfaceFieldSelection on Pet {",
+        "        __typename",
+        "        name",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_AliasedInterfaceFieldSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment interfaceFieldSelection on Pet {",
+        "        otherName : name",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_LyingAliasSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment lyingAliasSelection on Dog {",
+        "        name : nickname",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_IgnoresFieldsOnUnknownType",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment unknownSelection on UnknownType {",
+        "        unknownField",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_ReportErrorsWhenTheTypeIsKnownAgain",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment typeKnownAgain on Pet {",
+        "        unknown_pet_field {",
+        "          ... on Cat {",
+        "            unknown_cat_field",
+        "          }",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"unknown_pet_field\" on type \"Pet\".",
+          "locations": [{"line": 3, "column": 9}]
+        },
+        {
+          "message": "Cannot query field \"unknown_cat_field\" on type \"Cat\".",
+          "locations": [{"line": 5, "column": 13}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_FieldNotDefinedOnFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment fieldNotDefined on Dog {",
+        "        meowVolume",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"meowVolume\" on type \"Dog\". Did you mean \"barkVolume\"?",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_IgnoreDeeplyUnknownField",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment deepFieldNotDefined on Dog {",
+        "        unknown_field {",
+        "          deeper_unknown_field",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"unknown_field\" on type \"Dog\".",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_SubFieldNotDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment subFieldNotDefined on Human {",
+        "        pets {",
+        "          unknown_field",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"unknown_field\" on type \"Pet\".",
+          "locations": [{"line": 4, "column": 11}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_FieldNotDefinedOnInlineFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment fieldNotDefined on Pet {",
+        "        ... on Dog {",
+        "          meowVolume",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"meowVolume\" on type \"Dog\". Did you mean \"barkVolume\"?",
+          "locations": [{"line": 4, "column": 11}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_AliasedFieldTargetNotDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment aliasedFieldTargetNotDefined on Dog {",
+        "        volume : mooVolume",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"mooVolume\" on type \"Dog\". Did you mean \"barkVolume\"?",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_AliasedLyingFieldTargetNotDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment aliasedLyingFieldTargetNotDefined on Dog {",
+        "        barkVolume : kawVolume",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"kawVolume\" on type \"Dog\". Did you mean \"barkVolume\"?",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_NotDefinedOnInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment notDefinedOnInterface on Pet {",
+        "        tailLength",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"tailLength\" on type \"Pet\".",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_DefinedOnImplementorsButNotOnInterface",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment definedOnImplementorsButNotInterface on Pet {",
+        "        nickname",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"nickname\" on type \"Pet\". Did you mean to use an inline fragment on \"Cat\" or \"Dog\"?",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_MetaFieldSelectionOnUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment directFieldSelectionOnUnion on CatOrDog {",
+        "        __typename",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_DirectFieldSelectionOnUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment directFieldSelectionOnUnion on CatOrDog {",
+        "        directField",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"directField\" on type \"CatOrDog\".",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_DefinedImplementorsQueriedOnUnion",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment definedOnImplementorsQueriedOnUnion on CatOrDog {",
+        "        name",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Cannot query field \"name\" on type \"CatOrDog\". Did you mean to use an inline fragment on \"Being\", \"Pet\", \"Canine\", \"Cat\", or \"Dog\"?",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_ValidFieldInInlineFragment",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment objectFieldSelection on Pet {",
+        "        ... on Dog {",
+        "          name",
+        "        }",
+        "        ... {",
+        "          name",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_FieldsOnCorrectType_NilCrash",
+      "schema": "",
+      "query": [
+        "mutation{o}"
+      ],
+      "errors": []
+    }
+  ]
+}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -22,6 +21,10 @@ type ExecuteParams struct {
 	// Context may be provided to pass application-specific per-request
 	// information to resolve functions.
 	Context context.Context
+
+	// ErrorPresenter presents the errors of this call's result instead of
+	// the schema's SchemaConfig.ErrorPresenter.
+	ErrorPresenter ErrorPresenter
 }
 
 // Execute runs an operation against a schema. Behavior is unchanged
@@ -31,11 +34,16 @@ type ExecuteParams struct {
 // returned by PlanQuery and pass it to ExecutePlan to skip the
 // per-call planning work.
 func Execute(p ExecuteParams) (result *Result) {
+	return presentErrors(p.Context, &p.Schema, p.ErrorPresenter, execute(p))
+}
+
+// execute is Execute without presenting the errors.
+func execute(p ExecuteParams) *Result {
 	plan, err := PlanQuery(&p.Schema, p.AST, p.OperationName)
 	if err != nil {
 		return &Result{Errors: gqlerrors.FormatErrors(err)}
 	}
-	return ExecutePlan(plan, p)
+	return executePlan(plan, p)
 }
 
 type buildExecutionCtxParams struct {
@@ -57,9 +65,17 @@ type executionContext struct {
 	Errors         []gqlerrors.FormattedError
 	Context        context.Context
 
+	// thunks is set once the result may hold functions to call: a resolver
+	// returned one, or a leaf serialized to a function, map or list.
+	thunks bool
+
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
+
+	// callerContext is the context ExecutePlan waits on. Once it is done no
+	// resolver is called, since ExecutePlan has returned or is returning.
+	callerContext context.Context
 
 	// rawVariables are the variables as sent, which tell a variable that was
 	// not sent from one sent as null; specVarsValue is coerced from them on
@@ -270,6 +286,9 @@ type collectFieldsParams struct {
 	SelectionSet         *ast.SelectionSet
 	Fields               map[string][]*ast.Field
 	VisitedFragmentNames map[string]bool
+	// nesting counts the selection sets that led to SelectionSet, the
+	// first being 1, so that a chain of fragments cannot exhaust the stack.
+	nesting int
 }
 
 // Given a selectionSet, adds all of the fields in that selection to
@@ -289,6 +308,9 @@ func collectFields(p collectFieldsParams) (fields map[string][]*ast.Field) {
 	if p.VisitedFragmentNames == nil {
 		p.VisitedFragmentNames = map[string]bool{}
 	}
+	if p.nesting == 0 {
+		p.nesting = 1
+	}
 	for _, iSelection := range p.SelectionSet.Selections {
 		switch selection := iSelection.(type) {
 		case *ast.Field:
@@ -306,12 +328,14 @@ func collectFields(p collectFieldsParams) (fields map[string][]*ast.Field) {
 				!doesFragmentConditionMatch(p.ExeContext, selection, p.RuntimeType) {
 				continue
 			}
+			checkPlanDepth(p.nesting+1, selection)
 			innerParams := collectFieldsParams{
 				ExeContext:           p.ExeContext,
 				RuntimeType:          p.RuntimeType,
 				SelectionSet:         selection.SelectionSet,
 				Fields:               fields,
 				VisitedFragmentNames: p.VisitedFragmentNames,
+				nesting:              p.nesting + 1,
 			}
 			collectFields(innerParams)
 		case *ast.FragmentSpread:
@@ -333,12 +357,14 @@ func collectFields(p collectFieldsParams) (fields map[string][]*ast.Field) {
 				if !doesFragmentConditionMatch(p.ExeContext, fragment, p.RuntimeType) {
 					continue
 				}
+				checkPlanDepth(p.nesting+1, selection)
 				innerParams := collectFieldsParams{
 					ExeContext:           p.ExeContext,
 					RuntimeType:          p.RuntimeType,
 					SelectionSet:         fragment.GetSelectionSet(),
 					Fields:               fields,
 					VisitedFragmentNames: p.VisitedFragmentNames,
+					nesting:              p.nesting + 1,
 				}
 				collectFields(innerParams)
 			}
@@ -509,26 +535,17 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 	}
 
 	if sourceVal.Type().Kind() == reflect.Struct {
-		for i := 0; i < sourceVal.NumField(); i++ {
-			valueField := sourceVal.Field(i)
-			typeField := sourceVal.Type().Field(i)
-			// try matching the field name first
-			if strings.EqualFold(typeField.Name, p.Info.FieldName) {
-				return valueField.Interface(), nil
+		if p.Info.Schema.strictTags() {
+			if err := structTagError(sourceVal.Type(), false); err != nil {
+				return nil, err
 			}
-			tag := typeField.Tag
-			checkTag := func(tagName string) bool {
-				t := tag.Get(tagName)
-				tOptions := strings.Split(t, ",")
-				if tOptions[0] != p.Info.FieldName {
-					return false
-				}
-				return true
-			}
-			if checkTag("json") || checkTag("graphql") {
-				return valueField.Interface(), nil
-			} else {
-				continue
+		}
+		if i := directFieldIndex(sourceVal.Type(), p.Info.FieldName, p.Info.ParentType); i >= 0 {
+			return sourceVal.Field(i).Interface(), nil
+		}
+		if p.Info.Schema.embeddedFields() {
+			if value, ok := promotedField(sourceVal, p.Info.FieldName); ok {
+				return value, nil
 			}
 		}
 		return nil, nil
@@ -550,7 +567,9 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 
 	// Try accessing as map via reflection
 	if r := reflect.ValueOf(p.Source); r.Kind() == reflect.Map && r.Type().Key().Kind() == reflect.String {
-		val := r.MapIndex(reflect.ValueOf(p.Info.FieldName))
+		// Converted to the key type, so that a named string key such as
+		// map[Key]string is found too.
+		val := r.MapIndex(reflect.ValueOf(p.Info.FieldName).Convert(r.Type().Key()))
 		if val.IsValid() {
 			property := val.Interface()
 			if val.Type().Kind() == reflect.Func {

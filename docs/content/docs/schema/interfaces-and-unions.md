@@ -1,5 +1,6 @@
 ---
 title: Interfaces and unions
+description: "Define GraphQL interfaces and unions in Go, choose the object type of each value and query them with fragments."
 weight: 2
 ---
 
@@ -68,6 +69,46 @@ The fields of an interface only declare the contract. The values come from the
 fields of the object type that `ResolveType` picked: a `Resolve` on an interface
 field is not used, so put resolvers on the objects.
 
+### Interfaces that implement interfaces
+
+An interface can implement other interfaces (`v0.18.0`), listed in
+`InterfaceConfig.Interfaces` as an object lists its own. Its fields satisfy
+theirs by the same rules, and a type that implements it declares the
+interfaces it implements too:
+
+```go
+videoType := graphql.NewInterface(graphql.InterfaceConfig{
+	Name:       "Video",
+	Interfaces: []*graphql.Interface{mediaType},
+	Fields: graphql.Fields{
+		"id":      &graphql.Field{Type: graphql.NewNonNull(graphql.ID)},
+		"title":   &graphql.Field{Type: graphql.NewNonNull(graphql.String)},
+		"minutes": &graphql.Field{Type: graphql.Int},
+	},
+})
+
+filmType = graphql.NewObject(graphql.ObjectConfig{
+	Name:       "Film",
+	Interfaces: []*graphql.Interface{videoType, mediaType},
+	// ...
+})
+```
+
+`NewSchema` reports a type that leaves one out, and an interface that
+implements itself, directly or through others:
+
+```text
+Type Film must implement Media because it is implemented by Video.
+Type Video cannot implement itself because it would create a circular reference.
+```
+
+A field of a narrower type satisfies the interface's: `parent: Video`
+satisfies `parent: Media`. Queries can select fields through either
+interface, with `... on Video` or `... on Media`, and the possible types of
+both are the objects, here `Film`. Introspection lists the interfaces of an
+interface in `__Type.interfaces`, and SDL writes them as `interface Video
+implements Media`.
+
 ## Unions
 
 `graphql.NewUnion` lists its member types, which must be objects, and has the same
@@ -101,7 +142,12 @@ type. It asks, in this order:
 1. The abstract type's `ResolveType`, if it has one. `p.Value` is the value the
    resolver returned; `p.Context` and `p.Info` are also available.
 2. Otherwise, the `IsTypeOf` function of each possible object type, until one
-   returns `true`:
+   returns `true`. They are tried in the order of `Schema.PossibleTypes`: the
+   members of a union as listed in `Types`, and the implementations of an
+   interface sorted by name, followed by those added later with
+   `AppendType`. Introspection lists `possibleTypes` in the same order
+   (`v0.15.0`; before, the order of an interface's implementations could
+   change between runs):
 
    ```go
    bookType := graphql.NewObject(graphql.ObjectConfig{

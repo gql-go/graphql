@@ -1,0 +1,148 @@
+{
+  "rule": "ScalarLeafsRule",
+  "cases": [
+    {
+      "name": "TestValidate_ScalarLeafs_ValidScalarSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelection on Dog {",
+        "        barks",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ObjectTypeMissingSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      query directQueryOnObjectWithoutSubFields {",
+        "        human",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"human\" of type \"Human\" must have a sub selection.",
+          "locations": [{"line": 3, "column": 9}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_InterfaceTypeMissingSelection",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        human { pets }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"pets\" of type \"[Pet]\" must have a sub selection.",
+          "locations": [{"line": 3, "column": 17}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ValidScalarSelectionWithArgs",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelectionWithArgs on Dog {",
+        "        doesKnowCommand(dogCommand: SIT)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ScalarSelectionNotAllowedOnBoolean",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelectionsNotAllowedOnBoolean on Dog {",
+        "        barks { sinceWhen }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"barks\" of type \"Boolean\" must not have a sub selection.",
+          "locations": [{"line": 3, "column": 15}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ScalarSelectionNotAllowedOnEnum",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelectionsNotAllowedOnEnum on Cat {",
+        "        furColor { inHexdec }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"furColor\" of type \"FurColor\" must not have a sub selection.",
+          "locations": [{"line": 3, "column": 18}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ScalarSelectionNotAllowedWithArgs",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelectionsNotAllowedWithArgs on Dog {",
+        "        doesKnowCommand(dogCommand: SIT) { sinceWhen }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"doesKnowCommand\" of type \"Boolean\" must not have a sub selection.",
+          "locations": [{"line": 3, "column": 42}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ScalarSelectionNotAllowedWithDirectives",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelectionsNotAllowedWithDirectives on Dog {",
+        "        name @include(if: true) { isAlsoHumanName }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"name\" of type \"String\" must not have a sub selection.",
+          "locations": [{"line": 3, "column": 33}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_ScalarLeafs_ScalarSelectionNotAllowedWithDirectivesAndArgs",
+      "schema": "",
+      "query": [
+        "",
+        "      fragment scalarSelectionsNotAllowedWithDirectivesAndArgs on Dog {",
+        "        doesKnowCommand(dogCommand: SIT) @include(if: true) { sinceWhen }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Field \"doesKnowCommand\" of type \"Boolean\" must not have a sub selection.",
+          "locations": [{"line": 3, "column": 61}]
+        }
+      ]
+    }
+  ]
+}

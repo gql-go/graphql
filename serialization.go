@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding"
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -203,6 +205,43 @@ func isCheckedLeaf(t Leaf) bool {
 	return ok
 }
 
+// serializeConverted looks up a value of another Go type than the enum value
+// it stands for, with the same kind, such as a string for a value of a named
+// string type. A TypedEnum converts it to the type of its values; another
+// enum converts it to the type of each value of another type. It must then
+// equal exactly one value; ambiguous lists the names when it equals more.
+func (gt *Enum) serializeConverted(value interface{}) (name interface{}, ambiguous []string) {
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	if !v.IsValid() || !v.Type().Comparable() {
+		return nil, nil
+	}
+	if gt.goType != nil && (v.Kind() != gt.goType.Kind() || !v.Type().ConvertibleTo(gt.goType)) {
+		return nil, nil
+	}
+	var matches []string
+	for _, def := range gt.Values() {
+		ev := reflect.ValueOf(def.Value)
+		if !ev.IsValid() || ev.Type() == v.Type() || ev.Kind() != v.Kind() || !v.Type().ConvertibleTo(ev.Type()) {
+			continue
+		}
+		// Two names of a TypedEnum may share a value; that is ambiguous too.
+		if v.Convert(ev.Type()).Interface() == def.Value {
+			matches = append(matches, def.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, nil
+	case 1:
+		return matches[0], nil
+	}
+	sort.Strings(matches)
+	return nil, matches
+}
+
 func cannotRepresent(t Leaf, value interface{}) string {
 	return fmt.Sprintf("%s cannot represent value: %s", typeLabel(t), inspect(value))
 }
@@ -260,7 +299,14 @@ func strictSerialize(t Leaf, original, unwrapped, lenient interface{}) (result i
 		// does), so a match of the unwrapped value is a correction.
 		name := enum.Serialize(unwrapped)
 		if isNullish(name) {
-			return nil, false, cannotRepresent(enum, original)
+			var ambiguous []string
+			if name, ambiguous = enum.serializeConverted(unwrapped); name == nil {
+				problem := cannotRepresent(enum, original)
+				if len(ambiguous) > 0 {
+					problem += " (ambiguous: " + strings.Join(ambiguous, ", ") + ")"
+				}
+				return nil, false, problem
+			}
 		}
 		return name, true, ""
 	}
@@ -468,6 +514,12 @@ func checkInt(value interface{}) string {
 		parsed, err := strconv.ParseFloat(v.String(), 64)
 		if err != nil || !numericString.MatchString(v.String()) {
 			return "Int cannot represent non-integer value: " + inspect(value)
+		}
+		// A json.Number is a number, not text, so its exact value decides.
+		if n, ok := v.Interface().(json.Number); ok && parsed == math.Trunc(parsed) {
+			if _, exact := jsonNumberToInt(n); !exact && parsed >= math.MinInt32 && parsed <= math.MaxInt32 {
+				return "Int cannot represent non-integer value: " + inspect(value)
+			}
 		}
 		f = parsed
 	default:

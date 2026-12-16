@@ -1,5 +1,6 @@
 ---
 title: Why code-first
+description: "Why define a GraphQL schema in Go code instead of generating Go from a schema file: no generator, no generated files, the whole language at hand."
 weight: 2
 ---
 

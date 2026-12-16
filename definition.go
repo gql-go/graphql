@@ -3,8 +3,11 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
+	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -228,6 +231,11 @@ type ScalarConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// SpecifiedByURL is the URL of a specification of the scalar's data
+	// format, behaviour and serialization, which introspection reports in
+	// __Type.specifiedByURL; empty means none.
+	SpecifiedByURL string `json:"specifiedByURL"`
 }
 
 // NewScalar creates a new GraphQLScalar
@@ -302,6 +310,12 @@ func (st *Scalar) Description() string {
 func (st *Scalar) Metadata() Metadata {
 	return st.scalarConfig.Metadata
 }
+
+// SpecifiedByURL returns ScalarConfig.SpecifiedByURL, or "" when the scalar
+// has none.
+func (st *Scalar) SpecifiedByURL() string {
+	return st.scalarConfig.SpecifiedByURL
+}
 func (st *Scalar) String() string {
 	return st.PrivateName
 }
@@ -349,13 +363,16 @@ type Object struct {
 	PrivateDescription string `json:"description"`
 	IsTypeOf           IsTypeOfFn
 
-	typeConfig            ObjectConfig
-	initialisedFields     bool
-	fields                FieldDefinitionMap
-	initialisedInterfaces bool
-	interfaces            []*Interface
+	typeConfig ObjectConfig
+	fields     fieldsCache[FieldDefinitionMap]
+	// interfaces holds the defined interfaces, published as the fields are,
+	// since several schemas may define them at once.
+	interfaces atomic.Pointer[[]*Interface]
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
+	// derivedErr is an error of ObjectOf, which building the fields and
+	// interfaces must not clear.
+	derivedErr error
 }
 
 // IsTypeOfParams Params for IsTypeOfFn()
@@ -424,8 +441,7 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 		return
 	}
 	if fields, ok := gt.typeConfig.Fields.(Fields); ok {
-		fields[fieldName] = fieldConfig
-		gt.initialisedFields = false
+		gt.fields.change(func() { fields[fieldName] = fieldConfig })
 	}
 }
 func (gt *Object) Name() string {
@@ -443,26 +459,139 @@ func (gt *Object) String() string {
 	return gt.PrivateName
 }
 func (gt *Object) Fields() FieldDefinitionMap {
-	if gt.initialisedFields {
-		return gt.fields
-	}
+	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
+		fields, err := defineFieldMap(gt, configuredFields(config))
+		return fields, err, true
+	})
+}
 
-	var configureFields Fields
-	switch fields := gt.typeConfig.Fields.(type) {
+// setDerivedError records an error of ObjectOf, which defining the fields
+// and interfaces does not clear.
+func (gt *Object) setDerivedError(err error) {
+	gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
+}
+
+// fieldsCache holds the fields of a type, defined from its config the first
+// time they are read and again after AddFieldConfig changes the config.
+// Requests read the defined fields without locking. Defining runs the
+// application's code, such as thunks, which may call AddFieldConfig or read
+// the fields of the same type; so it runs on a copy of the config, without
+// holding a lock, and its result is kept only if the config did not change
+// meanwhile. Callers that find no fields define them each, and the last
+// result kept is the one later calls read, as when a thunk reads its own
+// type's fields and the outer definition completes after the nested one.
+// The type's error is read and written under the same lock, which is never
+// held while the application's code runs, so that Error can take it.
+type fieldsCache[M any] struct {
+	// configMu guards the config map, version, defined fields and the
+	// type's errors.
+	configMu sync.Mutex
+	version  uint64
+	defined  atomic.Pointer[M]
+	// kept records that a definition has been kept: from then on every
+	// definition is, as a type that has been defined keeps its fields.
+	kept bool
+}
+
+// get returns the defined fields, first defining them with define from a
+// copy of config when they are not. define returns the error of the type
+// that the fields make, recorded in *errp with them, unless *derivedp, read
+// then, holds an error that defining does not clear; and whether to keep its
+// fields for later calls. A definition from a config that changed meanwhile
+// records neither.
+func (c *fieldsCache[M]) get(config interface{}, errp, derivedp *error, define func(config interface{}) (M, error, bool)) M {
+	if fields := c.defined.Load(); fields != nil {
+		return *fields
+	}
+	c.configMu.Lock()
+	config = copyFieldsConfig(config)
+	version := c.version
+	c.configMu.Unlock()
+	fields, err, keep := define(config)
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if version == c.version {
+		if derivedp != nil && *derivedp != nil {
+			err = *derivedp
+		}
+		*errp = err
+		if keep || c.kept {
+			c.defined.Store(&fields)
+			c.kept = true
+		}
+	}
+	return fields
+}
+
+// recordError sets *errp to err, or to *derivedp when that holds an error
+// that defining the type does not clear.
+func (c *fieldsCache[M]) recordError(errp, derivedp *error, err error) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if *derivedp != nil {
+		err = *derivedp
+	}
+	*errp = err
+}
+
+// setDerivedError sets *errp and *derivedp, the errors of a derived type, to
+// err at once.
+func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	*errp, *derivedp = err, err
+}
+
+// readError returns *errp, an error of the type.
+func (c *fieldsCache[M]) readError(errp *error) error {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	return *errp
+}
+
+// setError sets *errp, an error of the type, to err.
+func (c *fieldsCache[M]) setError(errp *error, err error) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	*errp = err
+}
+
+// change runs update, which changes the config, and drops the defined
+// fields, so that the next read defines them again.
+func (c *fieldsCache[M]) change(update func()) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	update()
+	c.version++
+	c.defined.Store(nil)
+}
+
+// copyFieldsConfig returns a copy of a fields config that is a map, which
+// AddFieldConfig changes, and the config itself otherwise.
+func copyFieldsConfig(config interface{}) interface{} {
+	switch fields := config.(type) {
 	case Fields:
-		configureFields = fields
-	case FieldsThunk:
-		configureFields = fields()
+		return maps.Clone(fields)
+	case InputObjectConfigFieldMap:
+		return maps.Clone(fields)
 	}
+	return config
+}
 
-	gt.fields, gt.err = defineFieldMap(gt, configureFields)
-	gt.initialisedFields = true
-	return gt.fields
+// configuredFields returns the fields of an Object or Interface config.
+func configuredFields(config interface{}) Fields {
+	switch fields := config.(type) {
+	case Fields:
+		return fields
+	case FieldsThunk:
+		return fields()
+	}
+	return nil
 }
 
 func (gt *Object) Interfaces() []*Interface {
-	if gt.initialisedInterfaces {
-		return gt.interfaces
+	if interfaces := gt.interfaces.Load(); interfaces != nil {
+		return *interfaces
 	}
 
 	var configInterfaces []*Interface
@@ -473,18 +602,22 @@ func (gt *Object) Interfaces() []*Interface {
 		configInterfaces = iface
 	case nil:
 	default:
-		gt.err = fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces)
-		gt.initialisedInterfaces = true
+		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
+		gt.fields.setError(&gt.err, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
+		gt.interfaces.Store(new([]*Interface))
 		return nil
 	}
 
-	gt.interfaces, gt.err = defineInterfaces(gt, configInterfaces)
-	gt.initialisedInterfaces = true
-	return gt.interfaces
+	// Concurrent callers may each define them, from the same config; the
+	// last one published is kept.
+	interfaces, err := defineInterfaces(gt, configInterfaces)
+	gt.fields.recordError(&gt.err, &gt.derivedErr, err)
+	gt.interfaces.Store(&interfaces)
+	return interfaces
 }
 
 func (gt *Object) Error() error {
-	return gt.err
+	return gt.fields.readError(&gt.err)
 }
 
 func defineInterfaces(ttype *Object, interfaces []*Interface) ([]*Interface, error) {
@@ -555,7 +688,10 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 		}
 
 		fieldDef.Args = []*Argument{}
-		for argName, arg := range field.Args {
+		// Sorted, so that the arguments and the first invalid one reported
+		// do not depend on map iteration.
+		for _, argName := range slices.Sorted(maps.Keys(field.Args)) {
+			arg := field.Args[argName]
 			if err = assertValidName(argName); err != nil {
 				return resultFieldMap, err
 			}
@@ -799,10 +935,14 @@ type Interface struct {
 	PrivateDescription string `json:"description"`
 	ResolveType        ResolveTypeFn
 
-	typeConfig        InterfaceConfig
-	initialisedFields bool
-	fields            FieldDefinitionMap
-	err               error
+	typeConfig InterfaceConfig
+	fields     fieldsCache[FieldDefinitionMap]
+	// interfaces holds the defined interfaces, published as an Object's are.
+	interfaces atomic.Pointer[[]*Interface]
+	err        error
+	// interfacesErr is an error of the interfaces, which defining the fields
+	// must not clear.
+	interfacesErr error
 }
 type InterfaceConfig struct {
 	Name        string      `json:"name"`
@@ -813,6 +953,12 @@ type InterfaceConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// Interfaces are the interfaces this interface implements, as
+	// []*Interface or an InterfacesThunk, like ObjectConfig.Interfaces. Its
+	// fields must satisfy theirs, and it must also implement the interfaces
+	// they implement.
+	Interfaces interface{} `json:"interfaces"`
 }
 
 // ResolveTypeParams Params for ResolveTypeFn()
@@ -854,8 +1000,7 @@ func (it *Interface) AddFieldConfig(fieldName string, fieldConfig *Field) {
 		return
 	}
 	if fields, ok := it.typeConfig.Fields.(Fields); ok {
-		fields[fieldName] = fieldConfig
-		it.initialisedFields = false
+		it.fields.change(func() { fields[fieldName] = fieldConfig })
 	}
 }
 
@@ -873,21 +1018,40 @@ func (it *Interface) Metadata() Metadata {
 }
 
 func (it *Interface) Fields() (fields FieldDefinitionMap) {
-	if it.initialisedFields {
-		return it.fields
-	}
+	return it.fields.get(it.typeConfig.Fields, &it.err, &it.interfacesErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
+		fields, err := defineFieldMap(it, configuredFields(config))
+		return fields, err, true
+	})
+}
 
-	var configureFields Fields
-	switch fields := it.typeConfig.Fields.(type) {
-	case Fields:
-		configureFields = fields
-	case FieldsThunk:
-		configureFields = fields()
+// Interfaces returns the interfaces given in InterfaceConfig.Interfaces, or
+// none. A value of another type, or a nil interface, makes Error report it.
+func (it *Interface) Interfaces() []*Interface {
+	if interfaces := it.interfaces.Load(); interfaces != nil {
+		return *interfaces
 	}
-
-	it.fields, it.err = defineFieldMap(it, configureFields)
-	it.initialisedFields = true
-	return it.fields
+	var configInterfaces []*Interface
+	switch iface := it.typeConfig.Interfaces.(type) {
+	case InterfacesThunk:
+		configInterfaces = iface()
+	case []*Interface:
+		configInterfaces = iface
+	case nil:
+	default:
+		it.fields.setDerivedError(&it.err, &it.interfacesErr, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
+		it.interfaces.Store(new([]*Interface))
+		return nil
+	}
+	interfaces := []*Interface{}
+	for _, iface := range configInterfaces {
+		if iface == nil {
+			it.fields.setDerivedError(&it.err, &it.interfacesErr, invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface))
+			break
+		}
+		interfaces = append(interfaces, iface)
+	}
+	it.interfaces.Store(&interfaces)
+	return interfaces
 }
 
 func (it *Interface) String() string {
@@ -895,7 +1059,7 @@ func (it *Interface) String() string {
 }
 
 func (it *Interface) Error() error {
-	return it.err
+	return it.fields.readError(&it.err)
 }
 
 // Union Type Definition
@@ -1067,6 +1231,9 @@ type Enum struct {
 	enumConfig EnumConfig
 	values     []*EnumValueDefinition
 	lookups    *enumLookups
+	// goType is the Go type of every value, set by TypedEnum; nil for an enum
+	// whose values may have different types.
+	goType reflect.Type
 
 	err error
 }
@@ -1126,7 +1293,10 @@ func (gt *Enum) defineEnumValues(valueMap EnumValueConfigMap) ([]*EnumValueDefin
 		return values, err
 	}
 
-	for valueName, valueConfig := range valueMap {
+	// Sorted, so that Values and the first invalid value reported do not
+	// depend on map iteration.
+	for _, valueName := range slices.Sorted(maps.Keys(valueMap)) {
+		valueConfig := valueMap[valueName]
 		if err = invariantf(
 			valueConfig != nil,
 			`%v.%v must refer to an object with a "value" key `+
@@ -1273,9 +1443,11 @@ type InputObject struct {
 	PrivateDescription string `json:"description"`
 
 	typeConfig InputObjectConfig
-	fields     InputObjectFieldMap
-	init       bool
+	fields     fieldsCache[InputObjectFieldMap]
 	err        error
+	// derivedErr is an error of InputOf, which building the fields must not
+	// clear.
+	derivedErr error
 }
 type InputObjectFieldConfig struct {
 	Type         Input       `json:"type"`
@@ -1320,6 +1492,11 @@ type InputObjectConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// IsOneOf makes the type a OneOf Input Object, as @oneOf does in SDL: a
+	// value gives exactly one of its fields, not null. Its fields must be
+	// nullable and have no default value, or NewSchema returns an error.
+	IsOneOf bool `json:"isOneOf"`
 }
 
 func NewInputObject(config InputObjectConfig) *InputObject {
@@ -1334,12 +1511,15 @@ func NewInputObject(config InputObjectConfig) *InputObject {
 	return gt
 }
 
-func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
+// defineFieldMap returns the fields that config defines, the error of the
+// type they make, and whether they are defined, which an invalid field name
+// does not prevent.
+func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, error, bool) {
 	var (
 		fieldMap InputObjectConfigFieldMap
 		err      error
 	)
-	switch fields := gt.typeConfig.Fields.(type) {
+	switch fields := config.(type) {
 	case InputObjectConfigFieldMap:
 		fieldMap = fields
 	case InputObjectConfigFieldMapThunk:
@@ -1347,25 +1527,32 @@ func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
 	}
 	resultFieldMap := InputObjectFieldMap{}
 
-	if gt.err = invariantf(
+	if checkErr := invariantf(
 		len(fieldMap) > 0,
 		`%v fields must be an object with field names as keys or a function which return such an object.`, gt,
-	); gt.err != nil {
-		return resultFieldMap
+	); checkErr != nil {
+		return resultFieldMap, checkErr, false
 	}
 
+	// A field with an invalid name is left out of the map, as it always was,
+	// and makes the type invalid, so that NewSchema rejects it.
+	var invalidName string
+	invalid := false
 	for fieldName, fieldConfig := range fieldMap {
 		if fieldConfig == nil {
 			continue
 		}
 		if err = assertValidName(fieldName); err != nil {
+			if !invalid || fieldName < invalidName {
+				invalidName, invalid = fieldName, true
+			}
 			continue
 		}
-		if gt.err = invariantf(
+		if checkErr := invariantf(
 			fieldConfig.Type != nil,
 			`%v.%v field type must be Input Type but got: %v.`, gt, fieldName, fieldConfig.Type,
-		); gt.err != nil {
-			return resultFieldMap
+		); checkErr != nil {
+			return resultFieldMap, checkErr, false
 		}
 		field := &InputObjectField{}
 		field.PrivateName = fieldName
@@ -1375,8 +1562,10 @@ func (gt *InputObject) defineFieldMap() InputObjectFieldMap {
 		field.Metadata = fieldConfig.Metadata
 		resultFieldMap[fieldName] = field
 	}
-	gt.init = true
-	return resultFieldMap
+	if invalid {
+		return resultFieldMap, assertValidName(invalidName), true
+	}
+	return resultFieldMap, nil, true
 }
 
 func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObjectFieldConfig) {
@@ -1384,18 +1573,27 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		return
 	}
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
-	if gt.err = invariant(ok, "Cannot add field to a thunk"); gt.err != nil {
+	if !ok {
+		gt.fields.setError(&gt.err, invariant(ok, "Cannot add field to a thunk"))
 		return
 	}
-	fieldMap[fieldName] = fieldConfig
-	gt.fields = gt.defineFieldMap()
+	gt.fields.change(func() { fieldMap[fieldName] = fieldConfig })
+	// The fields are defined right away, so that Error reports a bad one.
+	gt.Fields()
 }
 
+// Fields returns the input object's fields. Until they are defined without
+// error, each call defines them again.
 func (gt *InputObject) Fields() InputObjectFieldMap {
-	if !gt.init {
-		gt.fields = gt.defineFieldMap()
-	}
-	return gt.fields
+	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (InputObjectFieldMap, error, bool) {
+		return gt.defineFieldMap(config)
+	})
+}
+
+// setDerivedError records an error of InputOf, which defining the fields
+// does not clear.
+func (gt *InputObject) setDerivedError(err error) {
+	gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
 }
 func (gt *InputObject) Name() string {
 	return gt.PrivateName
@@ -1408,11 +1606,17 @@ func (gt *InputObject) Description() string {
 func (gt *InputObject) Metadata() Metadata {
 	return gt.typeConfig.Metadata
 }
+
+// IsOneOf reports whether the type is a OneOf Input Object, as set by
+// InputObjectConfig.IsOneOf.
+func (gt *InputObject) IsOneOf() bool {
+	return gt.typeConfig.IsOneOf
+}
 func (gt *InputObject) String() string {
 	return gt.PrivateName
 }
 func (gt *InputObject) Error() error {
-	return gt.err
+	return gt.fields.readError(&gt.err)
 }
 
 // List Modifier

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // Plan is a precomputed execution shape for a (schema, document,
@@ -71,6 +72,11 @@ type fieldPlan struct {
 	fieldASTs   []*ast.Field // [0] is the canonical AST for arg lookup; full slice flows into ResolveInfo
 	args        argPlan
 	returnType  Output
+	// resolve is the resolver of the field within the schema's field
+	// middleware, settled when the plan is built so that the rows of a list
+	// do not look it up again; nil without middleware, where execution reads
+	// the field's resolver as it is then.
+	resolve FieldResolveFn
 
 	// sub is set when returnType (after unwrapping NonNull and List)
 	// resolves to a single concrete *Object; abstractAlternatives is
@@ -81,6 +87,11 @@ type fieldPlan struct {
 	// back to runtime collectFields).
 	sub                  *selectionPlan
 	abstractAlternatives map[*Object]*selectionPlan
+	// subDepth is the depth of the field's own selection set, with which
+	// abstractAlternatives are planned.
+	subDepth int
+	// pathKey is responseKey as the Key of a ResponsePath, converted once.
+	pathKey interface{}
 }
 
 // argPlan separates static arg values (resolvable once, at plan
@@ -164,9 +175,51 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 	}
 	plan.directiveVars = directiveVariables(operation, fragments)
 	if len(plan.directiveVars) == 0 {
-		plan.root = plan.planSelectionSet(rootType, operation.GetSelectionSet(), nil, nil)
+		if plan.root, err = plan.planRoot(nil); err != nil {
+			return nil, err
+		}
 	}
 	return plan, nil
+}
+
+// errPlanTooDeep is the panic value with which planning stops at
+// parser.DefaultMaxDepth levels; node is where it stopped.
+type errPlanTooDeep struct{ node ast.Node }
+
+func (e errPlanTooDeep) Error() string {
+	return fmt.Sprintf("Operation is nested deeper than %d levels, counting fragment spreads.", parser.DefaultMaxDepth)
+}
+
+// checkPlanDepth stops planning past parser.DefaultMaxDepth levels. Planning
+// and execution recurse once per level, and fragments can nest an operation
+// far deeper than the parser's limit on its text, so without a bound a
+// document could exhaust the stack, which ends the process.
+func checkPlanDepth(depth int, node ast.Node) {
+	if depth > parser.DefaultMaxDepth {
+		panic(errPlanTooDeep{node: node})
+	}
+}
+
+// planRoot plans the operation's selection set, returning the depth error as
+// a located error.
+func (p *Plan) planRoot(vars map[string]interface{}) (root *selectionPlan, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			tooDeep := planTooDeep(r)
+			err = NewLocatedError(tooDeep.Error(), []ast.Node{tooDeep.node})
+		}
+	}()
+	return p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars), nil
+}
+
+// planTooDeep returns r, recovered from planning, as the depth error, and
+// panics again with any other value.
+func planTooDeep(r interface{}) errPlanTooDeep {
+	tooDeep, ok := r.(errPlanTooDeep)
+	if !ok {
+		panic(r)
+	}
+	return tooDeep
 }
 
 // maxPlanVariants bounds the variants a plan keeps. Requests with other
@@ -174,9 +227,9 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 const maxPlanVariants = 32
 
 // rootFor returns the root selection plan for a request's variables.
-func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
+func (p *Plan) rootFor(vars map[string]interface{}) (*selectionPlan, error) {
 	if len(p.directiveVars) == 0 {
-		return p.root
+		return p.root, nil
 	}
 	key := variantKey(p.directiveVars, vars)
 	p.variantsMu.RLock()
@@ -184,15 +237,15 @@ func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
 	full := len(p.variants) >= maxPlanVariants
 	p.variantsMu.RUnlock()
 	if ok {
-		return root
+		return root, nil
 	}
 	// Plan outside the lock, so that requests for stored variants never
 	// wait for a new one. Concurrent first requests may plan the same
 	// variant twice; the plans are equivalent and the first one stored is
 	// kept.
-	root = p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars)
-	if full {
-		return root
+	root, err := p.planRoot(vars)
+	if err != nil || full {
+		return root, err
 	}
 	p.variantsMu.Lock()
 	defer p.variantsMu.Unlock()
@@ -202,7 +255,7 @@ func (p *Plan) rootFor(vars map[string]interface{}) *selectionPlan {
 		}
 		p.variants[key] = root
 	}
-	return root
+	return root, nil
 }
 
 // variantKey identifies the values of the directive variables. Requests
@@ -304,7 +357,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 	}
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, vars)
+	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, vars, 1)
 	if len(sp.fields) == 0 {
 		return nil
 	}
@@ -313,7 +366,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp, vars)
+		p.planMergedFieldChildren(fp, vars, 2)
 	}
 	return sp
 }
@@ -323,11 +376,12 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 // abstract alternatives). Mirrors completeObjectValue's loop over
 // fieldASTs, but at plan time so the executor can use the result
 // directly.
-func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{}) {
+func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{}, depth int) {
+	fp.subDepth = depth
 	// Object returns resolve to a single concrete type, so plan their
 	// sub-selection eagerly.
 	if obj, ok := unwrapNamedType(fp.returnType).(*Object); ok {
-		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, vars)
+		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, vars, depth)
 		return
 	}
 	// Abstract returns (Interface / Union) are planned lazily, per
@@ -350,13 +404,19 @@ func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{
 func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[string]interface{}) *selectionPlan {
 	p.abstractMu.Lock()
 	defer p.abstractMu.Unlock()
+	defer func() {
+		// Too deep is a field error here, located at the field.
+		if r := recover(); r != nil {
+			panic(errors.New(planTooDeep(r).Error()))
+		}
+	}()
 	if fp.abstractAlternatives == nil {
 		fp.abstractAlternatives = map[*Object]*selectionPlan{}
 	}
 	if sub, ok := fp.abstractAlternatives[runtimeType]; ok {
 		return sub
 	}
-	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, vars)
+	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, vars, fp.subDepth)
 	fp.abstractAlternatives[runtimeType] = sub
 	return sub
 }
@@ -365,7 +425,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[
 // SelectionSet under one concrete parent type, returning a
 // selectionPlan that mirrors what completeObjectValue's runtime
 // collectFields loop would produce.
-func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, vars map[string]interface{}) *selectionPlan {
+func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, vars map[string]interface{}, depth int) *selectionPlan {
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
 	visited := map[string]bool{}
@@ -373,7 +433,8 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if f == nil || f.SelectionSet == nil {
 			continue
 		}
-		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, vars)
+		checkPlanDepth(depth, f)
+		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, vars, depth)
 	}
 	if len(sp.fields) == 0 {
 		return nil
@@ -382,7 +443,7 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp, vars)
+		p.planMergedFieldChildren(fp, vars, depth+1)
 	}
 	return sp
 }
@@ -391,8 +452,10 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 // follows fragment spreads and inline fragments, evaluating @include and
 // @skip with the variant's variables, so each selection is kept or
 // dropped on its own. keyed maps responseKey to its index in sp.fields
-// so repeated selections of a response key merge their fieldASTs.
-func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, vars map[string]interface{}) {
+// so repeated selections of a response key merge their fieldASTs. nesting
+// is the depth of selectionSet, counting the inline fragments and fragment
+// spreads that led to it.
+func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, vars map[string]interface{}, nesting int) {
 	eCtx := &executionContext{VariableValues: vars}
 	for _, iSelection := range selectionSet.Selections {
 		switch sel := iSelection.(type) {
@@ -416,6 +479,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			// ExecutePlan can skip its response key, as executeFields does.
 			fp := &fieldPlan{
 				responseKey: responseKey,
+				pathKey:     responseKey,
 				fieldName:   fieldName,
 				fieldDef:    fieldDef,
 				fieldASTs:   []*ast.Field{sel},
@@ -423,6 +487,13 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if fieldDef != nil {
 				fp.returnType = fieldDef.Type
 				fp.args = planArguments(fieldDef.Args, sel.Arguments)
+				if p.schema.fieldMiddleware() != nil {
+					resolve := fieldDef.Resolve
+					if resolve == nil {
+						resolve = p.schema.defaultResolveFn(parentType)
+					}
+					fp.resolve = p.schema.resolverOf(parentType, fieldDef, resolve)
+				}
 			}
 			keyed[responseKey] = len(sp.fields)
 			sp.fields = append(sp.fields, fp)
@@ -435,7 +506,8 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				continue
 			}
 			if sel.SelectionSet != nil {
-				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, vars)
+				checkPlanDepth(nesting+1, sel)
+				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, vars, nesting+1)
 			}
 
 		case *ast.FragmentSpread:
@@ -459,7 +531,8 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 				continue
 			}
 			if fragDef.GetSelectionSet() != nil {
-				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, vars)
+				checkPlanDepth(nesting+1, sel)
+				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, vars, nesting+1)
 			}
 		}
 	}
@@ -648,20 +721,34 @@ func planFragmentMatches(schema Schema, typeConditionAST *ast.Named, runtime *Ob
 // getFieldDef on the hot path. Per-field arguments come from the
 // argPlan: static (no variables) bypasses getArgumentValues entirely.
 func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
+	schema := &p.Schema
+	if plan != nil {
+		schema = plan.schema
+	}
+	return presentErrors(p.Context, schema, p.ErrorPresenter, executePlan(plan, p))
+}
+
+// executePlan is ExecutePlan without presenting the errors.
+func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if plan == nil {
 		return &Result{Errors: gqlerrors.FormatErrors(errors.New("graphql: ExecutePlan: plan is nil"))}
 	}
-	ctx := p.Context
-	if ctx == nil {
-		ctx = context.Background()
+	// Execution uses the plan's schema, so the extension hooks come from it
+	// too, whatever ExecuteParams.Schema holds.
+	p.Schema = *plan.schema
+	// Match resolvers and Do: unset Context becomes Background before
+	// ExecutionDidStart so extension hooks never see a nil parent.
+	if p.Context == nil {
+		p.Context = context.Background()
 	}
+	ctx := p.Context
 
 	extErrs, executionFinishFn := handleExtensionsExecutionDidStart(&p)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
 	// Resolvers get the context returned by the extensions; the wait below
-	// watches the caller's context.
+	// watches the caller's context (or Background when none was given).
 	execCtx := p.Context
 	if execCtx == nil {
 		execCtx = ctx
@@ -688,6 +775,12 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			resultChannel <- out
 		}()
 
+		// The caller already has the context's error; resolvers do not run.
+		if err := ctx.Err(); err != nil {
+			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+			return
+		}
+
 		// Plan is bound to plan.schema (sub-plans, abstractAlternatives,
 		// and field defs were resolved against it). Use that same schema
 		// here so variable coercion and abstract-type resolution stay
@@ -710,16 +803,19 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			Context:        execCtx,
 			plan:           plan,
 			rawVariables:   p.Args,
+			callerContext:  ctx,
 		}
 
-		data := executePlannedSelection(eCtx, plan.rootFor(variableValues), p.Root, plan.rootType, nil)
-		// Mutations run serially with each field's result
-		// dethunked depth-first; queries run all then dethunk
-		// breadth-first. The traversal here just runs the appropriate
-		// dethunker on the assembled map.
-		if plan.isMutation {
-			dethunkMapDepthFirst(data)
-		} else {
+		root, err := plan.rootFor(variableValues)
+		if err != nil {
+			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+			return
+		}
+		// A mutation completes each root field, the functions in its result
+		// included, before it resolves the next one. A query resolves every
+		// field and then calls the functions breadth-first.
+		data := executePlannedFields(eCtx, root, p.Root, plan.rootType, nil, plan.isMutation)
+		if eCtx.thunks && !plan.isMutation {
 			dethunkMapWithBreadthFirstTraversal(data)
 		}
 		out.Data = data
@@ -739,11 +835,14 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 // executePlannedSelection runs one selection plan against a parent
 // source value, returning the assembled response map. Walks fields
 // in source order (sp.fields is built that way at plan time).
-//
-// Mutation vs. query traversal is handled at the top level in
-// ExecutePlan via dethunkMapDepthFirst / dethunkMapWithBreadthFirstTraversal,
-// so this walker is the same for both.
 func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source interface{}, parentType *Object, path *ResponsePath) map[string]interface{} {
+	return executePlannedFields(eCtx, sp, source, parentType, path, false)
+}
+
+// executePlannedFields is executePlannedSelection, and with serial set, as
+// for the root fields of a mutation, it calls the functions in the result
+// of each field before it resolves the next one.
+func executePlannedFields(eCtx *executionContext, sp *selectionPlan, source interface{}, parentType *Object, path *ResponsePath, serial bool) map[string]interface{} {
 	if sp == nil {
 		return map[string]interface{}{}
 	}
@@ -751,21 +850,84 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 		source = map[string]interface{}{}
 	}
 	finalResults := make(map[string]interface{}, len(sp.fields))
-	for _, fp := range sp.fields {
+	var paths pathBlock
+	for i, fp := range sp.fields {
 		if fp.fieldDef == nil {
 			// Mirrors executeSubFields' hasNoFieldDefs branch: silently
 			// skip unknown fields. Validation should have rejected
 			// these but we match runtime behavior for safety.
 			continue
 		}
-		fieldPath := path.WithKey(fp.responseKey)
+		fieldPath := paths.next(len(sp.fields)-i, path, fp.pathKey)
 		resolved, ok := resolvePlannedField(eCtx, parentType, source, fp, fieldPath)
 		if !ok {
 			continue
 		}
+		if serial && eCtx.thunks {
+			resolved = callFieldFunctions(eCtx, fp, fieldPath, resolved)
+		}
 		finalResults[fp.responseKey] = resolved
 	}
 	return finalResults
+}
+
+// callFieldFunctions calls the function that value is, then the functions
+// inside the map or list that it is or returned, and returns the result. A
+// failure that nothing below caught fails the field, as a failure of its
+// resolver does: a nullable field is null with the error, and the failure of
+// a non-null field goes on to the caller.
+func callFieldFunctions(eCtx *executionContext, fp *fieldPlan, path *ResponsePath, value interface{}) (result interface{}) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil
+			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, fp.returnType, eCtx)
+		}
+	}()
+	if f, ok := value.(func() interface{}); ok {
+		value = f()
+	}
+	switch val := value.(type) {
+	case map[string]interface{}:
+		dethunkMapDepthFirst(val)
+	case []interface{}:
+		dethunkListDepthFirst(val)
+	}
+	return value
+}
+
+// pathBlockSize is the most paths a pathBlock allocates at once, which a
+// path that a resolver keeps after the execution keeps alive with it.
+const pathBlockSize = 64
+
+// pathBlock hands out the paths of the fields of a selection or the items
+// of a list from blocks of up to pathBlockSize, allocated as needed. A
+// block is never reused, so a path that a resolver keeps stays valid.
+type pathBlock []ResponsePath
+
+// next returns a path with prev and key, from the current block or from a
+// new one sized for the remaining paths still to hand out.
+func (b *pathBlock) next(remaining int, prev *ResponsePath, key interface{}) *ResponsePath {
+	if len(*b) == 0 {
+		*b = make([]ResponsePath, max(1, min(remaining, pathBlockSize)))
+	}
+	p := &(*b)[0]
+	*b = (*b)[1:]
+	p.Prev, p.Key = prev, key
+	return p
+}
+
+// stopIfCallerDone fails the field with the context's error, through the
+// caller's recover, once the context ExecutePlan waits on is done, so that a
+// cancelled request starts no new resolver. Resolvers already running finish,
+// and so do the functions concurrent resolvers returned, which continue work
+// already started and may be the only receiver its goroutine waits for.
+func (eCtx *executionContext) stopIfCallerDone() {
+	if eCtx.callerContext == nil {
+		return
+	}
+	if err := eCtx.callerContext.Err(); err != nil {
+		panic(gqlerrors.FormatError(err))
+	}
 }
 
 // resolvePlannedField mirrors resolveField but uses the plan's
@@ -781,11 +943,14 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			ok = true
 		}
 	}()
-	fieldDef := fp.fieldDef
 	returnType = fp.returnType
-	resolveFn := fieldDef.Resolve
+	eCtx.stopIfCallerDone()
+	resolveFn := fp.resolve
 	if resolveFn == nil {
-		resolveFn = DefaultResolveFn
+		resolveFn = fp.fieldDef.Resolve
+		if resolveFn == nil {
+			resolveFn = eCtx.Schema.defaultResolveFn(parentType)
+		}
 	}
 
 	// Resolvers expect a non-nil Args map (the existing resolveField
@@ -827,13 +992,28 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// registered. Skip entirely on the common no-extensions schema —
 	// saves ~22% of allocs per resolved field on hot paths.
 	var resolveFieldFinishFn resolveFieldFinishFuncHandler
+	// The hooks take the info by pointer and may change it; they get a copy,
+	// so that info stays off the heap when there are none, and their changes
+	// are read back before the resolver and the completion use it.
+	var extInfo *ResolveInfo
 	if len(eCtx.Schema.extensions) > 0 {
+		// The context ResolveFieldDidStart returns applies to this field:
+		// restored after the sub-fields are completed, so that they see it
+		// and the next field starts from the parent's.
+		parentCtx := eCtx.Context
+		defer func() { eCtx.Context = parentCtx }()
+		extInfo = new(ResolveInfo)
+		*extInfo = info
 		var extErrs []gqlerrors.FormattedError
-		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, &info)
+		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, extInfo)
+		info = *extInfo
 		if len(extErrs) != 0 {
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
 	}
+	// Again after the hooks, which may take long enough for the context to
+	// end, or end it.
+	eCtx.stopIfCallerDone()
 
 	var resolveFnError error
 	result, resolveFnError = resolveFn(ResolveParams{
@@ -846,6 +1026,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 
 	if resolveFieldFinishFn != nil {
 		extErrs := resolveFieldFinishFn(result, resolveFnError)
+		info = *extInfo
 		if len(extErrs) != 0 {
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
@@ -873,9 +1054,7 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
-		return func() interface{} {
-			return completePlannedThunkValueCatchingError(eCtx, returnType, fp, info, path, result)
-		}
+		return plannedThunk(eCtx, returnType, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*NonNull); ok {
 		completed := completePlannedValue(eCtx, rt.OfType, fp, info, path, result)
@@ -896,10 +1075,10 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		return completePlannedListValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Scalar); ok {
-		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
+		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Enum); ok {
-		return completePlannedLeafValue(eCtx, rt, fp, info, path, result)
+		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Union); ok {
 		return completePlannedAbstractValue(eCtx, rt, fp, info, path, result)
@@ -917,22 +1096,117 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	return nil
 }
 
+// noteFuncs returns the value of a leaf, and sets thunks when the value
+// holds a function for the dethunk pass to call, as a scalar that serializes
+// maps and lists of its own may return.
+func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
+	if !eCtx.thunks && holdsFunc(value) {
+		eCtx.thunks = true
+	}
+	return value
+}
+
+// holdsFunc reports whether value is a function the dethunk pass calls, or
+// a map or list that holds one at any depth. It walks with a stack of its
+// own, one frame per level of nesting, so that neither a deep nor a wide
+// value can exhaust memory or the goroutine's stack.
+func holdsFunc(value interface{}) bool {
+	// holdsFuncFrame is the position of the walk in one map or list.
+	type holdsFuncFrame struct {
+		list []interface{}
+		next int
+		iter *reflect.MapIter
+	}
+	var stack []holdsFuncFrame
+	// visit reports whether v is a function, and stacks a frame when it is
+	// a map or list.
+	visit := func(v interface{}) bool {
+		switch v := v.(type) {
+		case func() interface{}:
+			return true
+		case map[string]interface{}:
+			stack = append(stack, holdsFuncFrame{iter: reflect.ValueOf(v).MapRange()})
+		case []interface{}:
+			stack = append(stack, holdsFuncFrame{list: v})
+		}
+		return false
+	}
+	if visit(value) {
+		return true
+	}
+	// Map values are read into one reusable value, which allocates none.
+	var mapValue reflect.Value
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		var e interface{}
+		switch {
+		case top.iter != nil && top.iter.Next():
+			if !mapValue.IsValid() {
+				mapValue = reflect.New(reflect.TypeFor[interface{}]()).Elem()
+			}
+			mapValue.SetIterValue(top.iter)
+			e = mapValue.Interface()
+		case top.iter == nil && top.next < len(top.list):
+			e = top.list[top.next]
+			top.next++
+		default:
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		if visit(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// plannedThunk returns the function that completes result, a function a
+// resolver returned, once its field has returned. It is a function of its
+// own so that only its copies of info and path, which the returned function
+// keeps, move to the heap, and only when there is a thunk; inlined, it would
+// move those of its caller on every call.
+//
+//go:noinline
+func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) func() interface{} {
+	eCtx.thunks = true
+	// The thunk is completed after its field returns, so it carries the
+	// field's context, which extensions may have set, for its sub-fields.
+	var fieldCtx context.Context
+	withExtensions := len(eCtx.Schema.extensions) > 0
+	if withExtensions {
+		fieldCtx = eCtx.Context
+	}
+	return func() interface{} {
+		if withExtensions {
+			parentCtx := eCtx.Context
+			eCtx.Context = fieldCtx
+			defer func() { eCtx.Context = parentCtx }()
+		}
+		return completePlannedThunkValueCatchingError(eCtx, returnType, fp, info, path, result)
+	}
+}
+
 func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
 	defer func() {
 		if r := recover(); r != nil {
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 		}
 	}()
-	propertyFn, ok := result.(func() (interface{}, error))
-	if !ok {
-		err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")
-		panic(gqlerrors.FormatError(err))
+	// A function may return another function, as a resolver that wraps a
+	// concurrent one does; call them until a value comes back, as graphql-js
+	// flattens a promise that resolves to a promise.
+	for resultVal := reflect.ValueOf(result); resultVal.IsValid() && resultVal.Kind() == reflect.Func; resultVal = reflect.ValueOf(result) {
+		propertyFn, ok := result.(func() (interface{}, error))
+		if !ok {
+			err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")
+			panic(gqlerrors.FormatError(err))
+		}
+		fnResult, err := propertyFn()
+		if err != nil {
+			panic(gqlerrors.FormatError(err))
+		}
+		result = fnResult
 	}
-	fnResult, err := propertyFn()
-	if err != nil {
-		panic(gqlerrors.FormatError(err))
-	}
-	result = fnResult
 	if rt, ok := returnType.(*NonNull); ok {
 		return completePlannedValue(eCtx, rt, fp, info, path, result)
 	}
@@ -957,9 +1231,12 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 	}
 	itemType := returnType.OfType
 	completedResults := make([]interface{}, 0, resultVal.Len())
+	var paths pathBlock
 	for i := 0; i < resultVal.Len(); i++ {
 		val := resultVal.Index(i).Interface()
-		fieldPath := path.WithKey(i)
+		// The length is read again: an item may grow a list it reaches
+		// through a pointer, and the loop completes the new items too.
+		fieldPath := paths.next(resultVal.Len()-i, path, i)
 		completedItem := completePlannedValueCatchingError(eCtx, itemType, fp, info, fieldPath, val)
 		completedResults = append(completedResults, completedItem)
 	}

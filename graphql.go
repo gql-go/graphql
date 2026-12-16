@@ -19,8 +19,9 @@ type Params struct {
 	// level type (e.g. the query object type).
 	RootObject map[string]interface{}
 
-	// Root is the value provided to top-level resolvers. When non-nil, it
-	// takes precedence over RootObject; otherwise RootObject is used.
+	// Root is the value provided to top-level resolvers, in Do and in
+	// Subscribe. When non-nil, it takes precedence over RootObject; otherwise
+	// RootObject is used.
 	Root interface{}
 
 	// A mapping of variable name to runtime value to use for all variables
@@ -35,9 +36,56 @@ type Params struct {
 	// Context may be provided to pass application-specific per-request
 	// information to resolve functions.
 	Context context.Context
+
+	// ErrorPresenter presents the errors of this call's result instead of
+	// the schema's SchemaConfig.ErrorPresenter.
+	ErrorPresenter ErrorPresenter
+
+	// PlanCache, when set, keeps the validated document and plan of the
+	// request, so that a later call with the same request and schema skips
+	// validation and planning, and parsing too unless the cache normalizes,
+	// which parses each request to compute its key. The extensions' parse
+	// and validation hooks still run, with the result the cache keeps. A
+	// cache may be shared by calls, schemas and ExecutePlan, and is safe for
+	// concurrent use.
+	PlanCache *PlanCache
+
+	// ValidationRules are added to graphql.SpecifiedRules, and all of them
+	// validate the document in one walk, so that a document any of them
+	// rejects is not executed; without them, only the specified rules apply.
+	// No element may be nil. With PlanCache, an entry is reused only by calls
+	// that pass the same slice, and the request is not normalized, so that
+	// the rules see its literals: define the rules once, and change neither
+	// the slice nor its backing array after using it, appending to a shared
+	// prefix included, or calls may reuse what other rules validated. A hit
+	// does not run the rules again, so with PlanCache a rule must decide from
+	// the document and the schema alone, not from state that changes between
+	// requests, such as the caller's role.
+	ValidationRules []ValidationRuleFn
+
+	// ParseOptions are passed to the parser for RequestString, for example
+	// to limit its tokens and nesting depth. The zero value has no token
+	// limit and the default depth limit, parser.DefaultMaxDepth.
+	ParseOptions parser.ParseOptions
+
+	// ValidationOptions limit the work of validating RequestString. The zero
+	// value has the default limits, and NoValidationLimits removes them.
+	ValidationOptions ValidationOptions
 }
 
 func Do(p Params) *Result {
+	// Match resolvers: when no context is given, extension hooks receive
+	// Background so context.WithValue in Init and later hooks is safe.
+	if p.Context == nil {
+		p.Context = context.Background()
+	}
+	return presentErrors(p.Context, &p.Schema, p.ErrorPresenter, do(p))
+}
+
+// do is Do without presenting the errors.
+func do(p Params) *Result {
+	// Init hooks may change p, but the request is the one Do was given.
+	request := p.RequestString
 	source := source.NewSource(&source.Source{
 		Body: []byte(p.RequestString),
 		Name: "GraphQL request",
@@ -50,6 +98,10 @@ func Do(p Params) *Result {
 			Errors: extErrs,
 		}
 	}
+	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
+		p.RequestString = request
+		return doCached(p, p.PlanCache)
+	}
 
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
 	if len(extErrs) != 0 {
@@ -59,7 +111,7 @@ func Do(p Params) *Result {
 	}
 
 	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source})
+	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
 	if err != nil {
 		// run parseFinishFuncs for extensions
 		extErrs = parseFinishFn(err)
@@ -88,7 +140,7 @@ func Do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, nil)
+	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
@@ -109,17 +161,21 @@ func Do(p Params) *Result {
 		}
 	}
 
-	root := p.Root
-	if root == nil {
-		root = p.RootObject
-	}
-
-	return Execute(ExecuteParams{
+	return execute(ExecuteParams{
 		Schema:        p.Schema,
-		Root:          root,
+		Root:          p.rootValue(),
 		AST:           AST,
 		OperationName: p.OperationName,
 		Args:          p.VariableValues,
 		Context:       p.Context,
 	})
+}
+
+// rootValue is the root value of the request: Root when set, RootObject
+// otherwise.
+func (p Params) rootValue() interface{} {
+	if p.Root != nil {
+		return p.Root
+	}
+	return p.RootObject
 }

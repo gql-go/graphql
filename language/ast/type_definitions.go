@@ -44,6 +44,7 @@ type SchemaDefinition struct {
 	Loc            *Location
 	Directives     []*Directive
 	OperationTypes []*OperationTypeDefinition
+	Description    *StringValue
 }
 
 func NewSchemaDefinition(def *SchemaDefinition) *SchemaDefinition {
@@ -55,7 +56,13 @@ func NewSchemaDefinition(def *SchemaDefinition) *SchemaDefinition {
 		Loc:            def.Loc,
 		Directives:     def.Directives,
 		OperationTypes: def.OperationTypes,
+		Description:    def.Description,
 	}
+}
+
+// GetDescription returns the description of the schema definition, or nil.
+func (def *SchemaDefinition) GetDescription() *StringValue {
+	return def.Description
 }
 
 func (def *SchemaDefinition) GetKind() string {
@@ -294,6 +301,8 @@ type InterfaceDefinition struct {
 	Description *StringValue
 	Directives  []*Directive
 	Fields      []*FieldDefinition
+	// Interfaces are the interfaces it implements.
+	Interfaces []*Named
 }
 
 func NewInterfaceDefinition(def *InterfaceDefinition) *InterfaceDefinition {
@@ -307,6 +316,7 @@ func NewInterfaceDefinition(def *InterfaceDefinition) *InterfaceDefinition {
 		Description: def.Description,
 		Directives:  def.Directives,
 		Fields:      def.Fields,
+		Interfaces:  def.Interfaces,
 	}
 }
 

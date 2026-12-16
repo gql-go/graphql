@@ -2,6 +2,7 @@ package printer
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -195,6 +196,37 @@ func TestPrint_PanicRecover(t *testing.T) {
 	})
 
 	_ = Print(doc)
+}
+
+func TestPrint_PanicRecoverReturnsNil(t *testing.T) {
+	// A panic while printing makes Print return nil, as for any node it
+	// cannot print.
+	originalFn := printDocASTReducer["Name"]
+	printDocASTReducer["Name"] = func(p visitor.VisitFuncParams) (string, interface{}) {
+		panic("simulated panic")
+	}
+	defer func() {
+		printDocASTReducer["Name"] = originalFn
+	}()
+
+	doc := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewOperationDefinition(&ast.OperationDefinition{
+				Operation: ast.OperationTypeQuery,
+				SelectionSet: ast.NewSelectionSet(&ast.SelectionSet{
+					Selections: []ast.Selection{
+						ast.NewField(&ast.Field{
+							Name: ast.NewName(&ast.Name{Value: "foo"}),
+						}),
+					},
+				}),
+			}),
+		},
+	})
+
+	if got := Print(doc); got != nil {
+		t.Fatalf("Print = %#v, want nil", got)
+	}
 }
 
 func TestPrintDocASTReducer_Name(t *testing.T) {
@@ -1202,5 +1234,21 @@ func TestGetMapValue_Coverage(t *testing.T) {
 	result3 := getMapValue(m3, "k")
 	if fmt.Sprintf("%v", result3) != "[a b]" {
 		t.Fatalf("unexpected: %v", result3)
+	}
+}
+
+func TestPrintDocASTReducer_RepeatableDirectiveDefinition(t *testing.T) {
+	fn := printDocASTReducer["DirectiveDefinition"]
+	_, val := fn(visitor.VisitFuncParams{
+		Node: ast.NewDirectiveDefinition(&ast.DirectiveDefinition{
+			Name:       ast.NewName(&ast.Name{Value: "tag"}),
+			Locations:  []*ast.Name{ast.NewName(&ast.Name{Value: "FIELD"})},
+			Repeatable: true,
+		}),
+	})
+	// Name and locations are printed by their own reducers first; this
+	// checks only where repeatable goes.
+	if printed, _ := val.(string); !strings.Contains(printed, " repeatable on ") {
+		t.Fatalf("printed %q", val)
 	}
 }

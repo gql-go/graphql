@@ -73,16 +73,28 @@ func getMapValueString(m map[string]interface{}, key string) string {
 }
 func getDescription(raw interface{}) string {
 	var desc string
+	present := false
 
 	switch node := raw.(type) {
 	case ast.DescribableNode:
 		if sval := node.GetDescription(); sval != nil {
-			desc = sval.Value
+			desc, present = sval.Value, true
 		}
 	case map[string]interface{}:
-		desc = getMapValueString(node, "Description.Value")
+		if description, ok := getMapValue(node, "Description").(map[string]interface{}); ok {
+			desc, present = getMapValueString(description, "Value"), true
+		}
+	}
+	if present && desc == "" {
+		// An empty description is still one, as graphql-js prints it.
+		return `""`
 	}
 	if desc != "" {
+		// A block string value is normalized when parsed; a description that
+		// would change is printed as a string, as graphql-js does.
+		if !isPrintableAsBlockString(desc) {
+			return printString(desc)
+		}
 		const delimiter = `"""`
 		desc = strings.ReplaceAll(desc, delimiter, `\`+delimiter)
 		if strings.ContainsRune(desc, '\n') {
@@ -95,6 +107,69 @@ func getDescription(raw interface{}) string {
 		return delimiter + desc + delimiter
 	}
 	return desc
+}
+
+// isPrintableAsBlockString reports whether a block string holding value
+// parses back to value: it has no control characters but tab and newline,
+// no carriage return, no leading or trailing blank line, and no indentation
+// common to every line after the first. It follows graphql-js.
+func isPrintableAsBlockString(value string) bool {
+	isEmptyLine, hasIndent, hasCommonIndent, seenNonEmptyLine := true, false, true, false
+	for _, r := range value {
+		switch {
+		case r == '\r':
+			return false
+		case r < 0x20 && r != '\t' && r != '\n':
+			return false
+		case r == '\n':
+			if isEmptyLine && !seenNonEmptyLine {
+				return false
+			}
+			seenNonEmptyLine, isEmptyLine, hasIndent = true, true, false
+		case r == '\t' || r == ' ':
+			hasIndent = hasIndent || isEmptyLine
+		default:
+			hasCommonIndent = hasCommonIndent && hasIndent
+			isEmptyLine = false
+		}
+	}
+	if isEmptyLine {
+		return false
+	}
+	return !hasCommonIndent || !seenNonEmptyLine
+}
+
+// printString prints value as a GraphQL string, escaping quotes,
+// backslashes and control characters, as graphql-js does.
+func printString(value string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r >= 0x7f && r <= 0x9f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func toSliceString(slice interface{}) []string {
@@ -251,8 +326,12 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			variable := getMapValueString(node, "Variable")
 			ttype := getMapValueString(node, "Type")
 			defaultValue := getMapValueString(node, "DefaultValue")
+			directives := []string{}
+			for _, directive := range getMapSliceValue(node, "Directives") {
+				directives = append(directives, fmt.Sprintf("%v", directive))
+			}
 
-			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "")
+			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "") + wrap(" ", join(directives, " "), "")
 
 		}
 		return visitor.ActionNoChange, nil
@@ -497,6 +576,9 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				join(directives, " "),
 				block(node.OperationTypes),
 			}, " ")
+			if desc := getDescription(node); desc != "" {
+				str = fmt.Sprintf("%s\n%s", desc, str)
+			}
 			return visitor.ActionUpdate, str
 		case map[string]interface{}:
 			operationTypes := toSliceString(getMapValue(node, "OperationTypes"))
@@ -509,6 +591,9 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				join(directives, " "),
 				block(operationTypes),
 			}, " ")
+			if desc := getDescription(node); desc != "" {
+				str = fmt.Sprintf("%s\n%s", desc, str)
+			}
 			return visitor.ActionUpdate, str
 		}
 		return visitor.ActionNoChange, nil
@@ -615,7 +700,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			}
 			hasArgDesc := false
 			for _, arg := range node.Arguments {
-				if arg.Description != nil && arg.Description.Value != "" {
+				if arg.Description != nil {
 					hasArgDesc = true
 					break
 				}
@@ -641,7 +726,8 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			}
 			hasArgDesc := false
 			for _, arg := range args {
-				if strings.HasPrefix(strings.TrimSpace(arg), `"""`) {
+				// A description, printed as a block string or a string.
+				if strings.HasPrefix(strings.TrimSpace(arg), `"`) {
 					hasArgDesc = true
 					break
 				}
@@ -703,6 +789,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		switch node := p.Node.(type) {
 		case *ast.InterfaceDefinition:
 			name := fmt.Sprintf("%v", node.Name)
+			interfaces := toSliceString(node.Interfaces)
 			fields := node.Fields
 			directives := []string{}
 			for _, directive := range node.Directives {
@@ -711,6 +798,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			str := join([]string{
 				"interface",
 				name,
+				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
 				block(fields),
 			}, " ")
@@ -720,6 +808,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			return visitor.ActionUpdate, str
 		case map[string]interface{}:
 			name := getMapValueString(node, "Name")
+			interfaces := toSliceString(getMapValue(node, "Interfaces"))
 			fields := getMapValue(node, "Fields")
 			directives := []string{}
 			for _, directive := range getMapSliceValue(node, "Directives") {
@@ -728,6 +817,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			str := join([]string{
 				"interface",
 				name,
+				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
 				block(fields),
 			}, " ")
@@ -911,7 +1001,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			args := toSliceString(node.Arguments)
 			hasArgDesc := false
 			for _, arg := range node.Arguments {
-				if arg.Description != nil && arg.Description.Value != "" {
+				if arg.Description != nil {
 					hasArgDesc = true
 					break
 				}
@@ -922,7 +1012,11 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			} else {
 				argsStr = wrap("(", join(args, ", "), ")")
 			}
-			str := fmt.Sprintf("directive @%v%v on %v", node.Name, argsStr, join(toSliceString(node.Locations), " | "))
+			repeatable := ""
+			if node.Repeatable {
+				repeatable = " repeatable"
+			}
+			str := fmt.Sprintf("directive @%v%v%v on %v", node.Name, argsStr, repeatable, join(toSliceString(node.Locations), " | "))
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
 			}
@@ -933,7 +1027,8 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			args := toSliceString(getMapValue(node, "Arguments"))
 			hasArgDesc := false
 			for _, arg := range args {
-				if strings.HasPrefix(strings.TrimSpace(arg), `"""`) {
+				// A description, printed as a block string or a string.
+				if strings.HasPrefix(strings.TrimSpace(arg), `"`) {
 					hasArgDesc = true
 					break
 				}
@@ -944,7 +1039,11 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			} else {
 				argsStr = wrap("(", join(args, ", "), ")")
 			}
-			str := fmt.Sprintf("directive @%v%v on %v", name, argsStr, join(locations, " | "))
+			repeatable := ""
+			if getMapValue(node, "Repeatable") == true {
+				repeatable = " repeatable"
+			}
+			str := fmt.Sprintf("directive @%v%v%v on %v", name, argsStr, repeatable, join(locations, " | "))
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
 			}
@@ -954,12 +1053,16 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 	},
 }
 
+// Print returns the GraphQL text of astNode as a string held in an
+// interface{}. It returns nil when the node cannot be printed, such as a nil
+// node or a field without a name, so check the result with a two-value type
+// assertion when the tree was not produced by the parser.
 func Print(astNode ast.Node) (printed interface{}) {
-	defer func() interface{} {
-		if r := recover(); r != nil {
-			return fmt.Sprintf("%v", astNode)
+	defer func() {
+		// A node the reducers cannot handle panics while printing.
+		if recover() != nil {
+			printed = nil
 		}
-		return printed
 	}()
 	if value, ok := astNode.(ast.Value); ok {
 		if printedValue, ok := printValue(value); ok {

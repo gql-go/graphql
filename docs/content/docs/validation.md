@@ -1,5 +1,6 @@
 ---
 title: Validation
+description: "Validate GraphQL documents against a schema in Go with the rules of the specification, and write validation rules of your own."
 weight: 7
 ---
 
@@ -8,11 +9,11 @@ exist, that arguments have the right types, that fragments are used, and so on.
 `graphql.Do` validates every request with the rules of the specification. This
 page shows what those rules cover, how to validate a document yourself, and how
 to write and add rules of your own; the [complete program](#complete-program)
-adds a depth limit.
+adds limits on depth and aliases and turns introspection off.
 
 ## The specified rules
 
-`graphql.SpecifiedRules` holds the 24 rules that `graphql.Do` applies. A
+`graphql.SpecifiedRules` holds the 25 rules that `graphql.Do` applies. A
 document that breaks one of them is not executed: the response has `data: null`
 and an error for every problem found, with its location and, for misspelled
 names, a suggestion:
@@ -21,20 +22,23 @@ names, a suggestion:
 {"message":"Cannot query field \"nme\" on type \"Author\". Did you mean \"name\"?","locations":[{"line":1,"column":12}]}
 ```
 
-Validation reports every problem it finds, without a limit, and suggestions name
-fields and types of the schema. A cap on the number of errors
-([#19](https://github.com/gql-go/graphql/issues/19)) and an option to turn
-suggestions off ([#74](https://github.com/gql-go/graphql/issues/74)) are on the
-roadmap.
+Validation reports the first 100 problems it finds (`v0.17.0`), as
+`graphql-js` does, and then stops with one more error saying so; see
+[Validation limits](#validation-limits) to change the cap. Suggestions name
+fields and types of the schema; an option to turn them off
+([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
 
-Three rules of the specification are not implemented yet, so documents that
+Two rules of the specification are not implemented yet, so documents that
 break them pass validation:
 
 | Rule | Example | Issue |
 |------|---------|-------|
 | Executable definitions | `type Foo { a: Int } { book { title } }` passes, and fails later in execution. | [#155](https://github.com/gql-go/graphql/issues/155) |
-| Directives are unique per location | `title @include(if: true) @include(if: false)` | [#24](https://github.com/gql-go/graphql/issues/24) |
 | Single root field in subscriptions | `subscription { a b }` | [#150](https://github.com/gql-go/graphql/issues/150) |
+
+`UniqueDirectivesPerLocationRule` (`v0.18.0`) rejects a directive used twice
+at one location, such as `title @include(if: true) @include(if: false)`, with
+`The directive "@include" can only be used once at this location.`
 
 ## Validating a document
 
@@ -93,69 +97,169 @@ func NoIntrospectionRule(ctx *graphql.ValidationContext) *graphql.ValidationRule
   `FieldDef`, `Type`, `Argument`. See
   [`ValidationContext`](https://pkg.go.dev/github.com/gql-go/graphql#ValidationContext).
 
+The library has this rule as `graphql.NoSchemaIntrospectionRule`, described in
+[Limits and introspection](#limits-and-introspection); the example shows the
+shape of a rule.
+
 All rules walk the document together, so a rule cannot rely on another one
-having passed. The depth rule in the complete program follows fragment spreads
-through `ctx.Fragment`, and guards against two kinds of documents that reach it
-like any other:
+having passed. A rule that follows fragment spreads through `ctx.Fragment`, as a
+limit on depth or cost does, has to guard against two kinds of documents that
+reach it like any other:
 
 - **Fragment cycles.** It stops at a fragment it is already inside;
   `NoFragmentCyclesRule` reports the cycle.
 - **Fragments spread many times.** A document where each fragment spreads the
   next one twice has as many paths as 2 to the power of its fragments. The rule
-  computes each fragment's depth once and reuses it, so its work grows with the
-  size of the document, not with the number of paths.
+  computes each fragment's measure once and reuses it, so its work grows with
+  the size of the document, not with the number of paths.
+
+`graphql.MaxDepthRule` and `graphql.MaxAliasesRule` do both.
+
+Each visit function of a rule gets the ancestors of its node in
+`p.Ancestors`, as a copy shared with the other rules that get one at that
+node, which costs as much as the node is deep and adds up over a deeply
+nested document. A rule that reads the ancestors
+only during the call, and keeps none of them, sets `ShareAncestors: true` in
+its `VisitorOptions` and gets a view of the walk's stack instead, for free,
+as the library's rules do; validation honours it since `v0.16.3`.
+
+Validation asks each rule, at every node, for its function for that kind of
+node, so that a rule may add or replace its visit functions during the visit.
+A rule that never does sets `FixedVisitFuncs: true` in its `VisitorOptions`
+(`v0.18.0`), and its functions are found once for each kind instead, as those
+of the library's rules are. Validation honours it only for a rule that also
+sets `ShareAncestors: true`.
 
 ## Adding rules
 
-To keep the specified rules and add your own, copy the list before appending, so
-that `graphql.SpecifiedRules` itself never changes:
+`graphql.Do` and `graphql.Subscribe` take rules of your own in
+`Params.ValidationRules` (`v0.17.0`). They validate the document together with
+the specified rules, and a document any of them rejects is not executed:
 
 ```go
-// rules are the specified rules plus a depth limit. The specified rules are
-// copied so that appending never changes graphql.SpecifiedRules.
-var rules = append(
-	append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
-	MaxDepthRule(3),
-)
+// rules are added to the specified rules.
+var rules = []graphql.ValidationRuleFn{graphql.MaxDepthRule(3)}
+
+result := graphql.Do(graphql.Params{
+	Schema:          schema,
+	RequestString:   request,
+	ValidationRules: rules,
+})
 ```
 
-`graphql.Do` always uses the specified rules; passing your own is on the roadmap
-([#17](https://github.com/gql-go/graphql/issues/17)). Until then, run the three
-steps yourself:
+All the rules walk the document together, so their errors come roughly in
+the order of the document. No element of the slice may be nil.
+
+Define the slice once, as above. With
+[`Params.PlanCache`]({{< relref "query-plans#plan-cache" >}}), an entry is
+reused only by calls that pass the same slice, since functions cannot be
+compared, and the request is cached as it is, without
+[normalization]({{< relref "query-plans#normalization" >}}), so that rules
+that read literals see them. A slice built for each request is validated
+every time. Change neither the slice nor its backing array after using it,
+appending to a shared prefix included: calls could then reuse what other
+rules accepted or rejected. A query keeps one entry, so calls with different
+rules replace each other's; use a cache for each set of rules. A hit does not
+run the rules again, so a rule used with a cache must decide from the document
+and the schema alone, not from state that changes between requests, such as
+the caller's role; check that in a resolver or a
+[field middleware]({{< relref "resolvers/field-middleware" >}}) instead.
+
+`graphql.ValidateDocument` takes the whole list instead, for a document you
+run with `graphql.Execute`. To keep the specified rules there, copy them
+before appending, so that `graphql.SpecifiedRules` itself never changes:
 
 ```go
-// do runs a request like graphql.Do, validating it with rules.
-func do(schema graphql.Schema, request string) *graphql.Result {
-	doc, err := parser.Parse(parser.ParseParams{
-		Source: source.NewSource(&source.Source{Body: []byte(request), Name: "GraphQL request"}),
-	})
-	if err != nil {
-		return &graphql.Result{Errors: gqlerrors.FormatErrors(err)}
-	}
-	if v := graphql.ValidateDocument(&schema, doc, rules); !v.IsValid {
-		return &graphql.Result{Errors: v.Errors}
-	}
-	return graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
-}
+all := append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...), rules...)
+result := graphql.ValidateDocument(&schema, doc, all)
 ```
 
-This keeps the same responses as `graphql.Do` for parse and validation errors.
-It does not call the `Init`, parse and validation hooks of
-[extensions]({{< relref "execution/extensions" >}}), so execution hooks do not
-get the context that `Init` would have returned; `graphql.Execute` calls the
-execution hooks as usual.
+## Limits and introspection
 
-Ready-made rules for depth, aliases and introspection
-([#20](https://github.com/gql-go/graphql/issues/20)) and query cost analysis
-([#21](https://github.com/gql-go/graphql/issues/21)) are on the roadmap.
+Three rules (`v0.17.0`) keep a public endpoint from running documents that cost
+too much or ask for the schema; add them to the specified rules as above:
+
+| Rule | Rejects | Error |
+|------|---------|-------|
+| `graphql.MaxDepthRule(n)` | An operation whose fields nest more than `n` levels, fragments followed. `{ author { books { title } } }` is three levels deep; fragment spreads and inline fragments add no level of their own. | `Operation is nested more than 3 levels deep.`, at the first field past the limit, or at the fragment spread that leads to it. |
+| `graphql.MaxAliasesRule(n)` | An operation with more than `n` aliases once its fragments are expanded: a fragment with five aliases spread ten times counts fifty. | `Operation has more than 2 aliases.`, at the operation. |
+| `graphql.NoSchemaIntrospectionRule` | The fields of introspection types, such as `__schema` and `__type`; `__typename` stays allowed. | `GraphQL introspection has been disabled, but the requested query contained the field "__schema".`, for each such field. |
+
+The depth and alias rules check every operation of the document, measure
+each fragment once and stop counting past their limit, so their work grows
+with the size of the document. Turning introspection off also stops tools such as GraphiQL from
+reading the schema from the endpoint.
+
+These limits are the application's choice. Whatever the rules, the parser
+stops at 1000 levels of nesting and planning rejects operations deeper than
+1000 levels, which keeps deep documents from exhausting the stack; see
+[Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}).
+Query cost analysis ([#21](https://github.com/gql-go/graphql/issues/21)) is on
+the roadmap.
+
+## Validation limits
+
+Validation itself has limits (`v0.16.2` and `v0.9.3`), on by default, so that a document
+written to be costly to validate cannot keep a server busy. The rule that
+requires fields of the same response name to be mergeable,
+`OverlappingFieldsCanBeMergedRule`, merges the selections of fields that share
+a response name instead of comparing every pair of them. Its work grows when
+the same selection is merged in many places, such as a fragment of many fields
+spread under many aliases, so it stops after examining
+`graphql.DefaultMaxMergedFields` fields and fragment spreads, counting each
+selection once for the shapes of its fields, once for their names and
+arguments, and again each time it is merged with others. The document is
+rejected with one error, at the operation or fragment it was checking:
+
+```text
+Validating the document examines more than 1000000 fields; it is too costly to validate.
+```
+
+When the fields cannot be merged, the rule compares pairs of them to report
+each conflict, and stops after 100,000 steps in the document: each pair of
+fields compared, each fragment reached against a set of fields or another
+fragment, and each response name walked when comparing two sets of fields
+counts as one. An
+operation or fragment left without an error then reports one conflict, or,
+when none was found, the document is rejected with
+`Document has too many fields of the same response name to compare; it is too
+costly to validate.` This bound is fixed.
+
+Validation also stops after `graphql.DefaultMaxErrors`, 100, errors
+(`v0.17.0`), as `graphql-js` does, so that a small document cannot produce a
+response of megabytes; the last error then reads `Too many validation errors,
+error limit reached. Validation aborted.`
+
+Real documents stay far below these limits. `ValidationOptions` (`v0.17.0`)
+sets the merged fields with `MaxMergedFields` and the errors with
+`MaxErrors`, in `graphql.Params` for `Do` and `Subscribe`, in
+`graphql.PlanCacheOptions` for `PlanCache.Get`, and in
+`graphql.ValidateDocumentWithOptions`; zero keeps the default, a negative
+value removes the limit, and `graphql.NoValidationLimits()` removes both, for
+documents from trusted sources only. `errors.Is` tells these errors apart
+(`v0.18.0`): the merged fields error matches `graphql.ErrMaxMergedFields`,
+the last error past `MaxErrors` matches `graphql.ErrMaxErrors`, the errors
+before it keep their own identity, and both sentinels match
+`gqlerrors.ErrLimit`, as the [parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}) do:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:            schema,
+	RequestString:     document,
+	ValidationOptions: graphql.ValidationOptions{MaxMergedFields: 500000},
+})
+```
+
+With `Params.PlanCache`, an entry is reused only by requests with the same
+`ValidationOptions` as the request that validated it.
 
 ## Cost
 
-`graphql.Do` parses and validates every request, even when clients send the
-same document again and again. Validating once, when a document is first seen
-or registered, and executing the parsed document after that saves the work; a
-document cache in `graphql.Do` is on the roadmap
-([#33](https://github.com/gql-go/graphql/issues/33)).
+Without a cache, `graphql.Do` parses and validates every request, even when
+clients send the same document again and again. With
+[`Params.PlanCache`]({{< relref "query-plans#in-graphqldo" >}}) (`v0.17.0`),
+a repeated document is validated and planned once, and later requests reuse
+the result.
 
 ## Complete program
 
@@ -170,102 +274,14 @@ import (
 	"log"
 
 	"github.com/gql-go/graphql"
-	"github.com/gql-go/graphql/gqlerrors"
-	"github.com/gql-go/graphql/language/ast"
-	"github.com/gql-go/graphql/language/kinds"
-	"github.com/gql-go/graphql/language/parser"
-	"github.com/gql-go/graphql/language/source"
-	"github.com/gql-go/graphql/language/visitor"
 )
 
-// MaxDepthRule returns a validation rule that rejects operations whose
-// selections are nested more than max fields deep, fragments included.
-func MaxDepthRule(max int) graphql.ValidationRuleFn {
-	return func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
-		// Fragment depths are computed once per document, so that fragments
-		// spread many times do not multiply the work.
-		fragmentDepths := map[string]int{}
-		inProgress := map[string]bool{}
-		var depth func(set *ast.SelectionSet) int
-		fragmentDepth := func(name string) int {
-			if d, ok := fragmentDepths[name]; ok {
-				return d
-			}
-			frag := ctx.Fragment(name)
-			// NoFragmentCyclesRule reports cycles; stop here so that this
-			// rule does not loop on them.
-			if frag == nil || inProgress[name] {
-				return 0
-			}
-			inProgress[name] = true
-			d := depth(frag.SelectionSet)
-			delete(inProgress, name)
-			fragmentDepths[name] = d
-			return d
-		}
-		depth = func(set *ast.SelectionSet) int {
-			if set == nil {
-				return 0
-			}
-			deepest := 0
-			for _, sel := range set.Selections {
-				d := 0
-				switch sel := sel.(type) {
-				case *ast.Field:
-					if sel.SelectionSet != nil {
-						d = 1 + depth(sel.SelectionSet)
-					}
-				case *ast.InlineFragment:
-					d = depth(sel.SelectionSet)
-				case *ast.FragmentSpread:
-					d = fragmentDepth(sel.Name.Value)
-				}
-				if d > deepest {
-					deepest = d
-				}
-			}
-			return deepest
-		}
-		return &graphql.ValidationRuleInstance{
-			VisitorOpts: &visitor.VisitorOptions{
-				KindFuncMap: map[string]visitor.NamedVisitFuncs{
-					kinds.OperationDefinition: {
-						Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-							op := p.Node.(*ast.OperationDefinition)
-							if d := depth(op.SelectionSet); d > max {
-								ctx.ReportError(graphql.NewLocatedError(
-									fmt.Sprintf("Operation is %d levels deep; the maximum is %d.", d, max),
-									[]ast.Node{op},
-								))
-							}
-							return visitor.ActionNoChange, nil
-						},
-					},
-				},
-			},
-		}
-	}
-}
-
-// rules are the specified rules plus a depth limit. The specified rules are
-// copied so that appending never changes graphql.SpecifiedRules.
-var rules = append(
-	append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
-	MaxDepthRule(3),
-)
-
-// do runs a request like graphql.Do, validating it with rules.
-func do(schema graphql.Schema, request string) *graphql.Result {
-	doc, err := parser.Parse(parser.ParseParams{
-		Source: source.NewSource(&source.Source{Body: []byte(request), Name: "GraphQL request"}),
-	})
-	if err != nil {
-		return &graphql.Result{Errors: gqlerrors.FormatErrors(err)}
-	}
-	if v := graphql.ValidateDocument(&schema, doc, rules); !v.IsValid {
-		return &graphql.Result{Errors: v.Errors}
-	}
-	return graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+// rules are added to the specified rules: limits on depth and aliases and a
+// ban on introspection.
+var rules = []graphql.ValidationRuleFn{
+	graphql.MaxDepthRule(3),
+	graphql.MaxAliasesRule(2),
+	graphql.NoSchemaIntrospectionRule,
 }
 
 type Author struct {
@@ -318,9 +334,12 @@ func main() {
 		`{ author { books { author { books { title } } } } }`,
 		`{ ...Deep } fragment Deep on Query { author { ...Books } }
 		 fragment Books on Author { books { author { books { title } } } }`,
+		`{ a: author { name } b: author { name } c: author { name } }`,
+		`{ __schema { queryType { name } } }`,
 		`{ author { nme } }`,
 	} {
-		out, _ := json.Marshal(do(schema, request))
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, ValidationRules: rules})
+		out, _ := json.Marshal(result)
 		fmt.Println(string(out))
 	}
 }
@@ -328,13 +347,16 @@ func main() {
 
 {{% /details %}}
 
-The program runs four requests through `do`, with a depth limit of three: one
-within the limit, one four levels deep, one four levels deep through fragments,
-and one with a misspelled field, which the specified rules reject:
+The program runs six requests through `graphql.Do`, with a depth limit of three and an
+alias limit of two: one within the limits, one four levels deep, one four
+levels deep through fragments, one with three aliases, one that asks for the
+schema, and one with a misspelled field, which the specified rules reject:
 
 ```text
 {"data":{"author":{"books":[{"title":"A Wizard of Earthsea"}],"name":"Ursula K. Le Guin"}}}
-{"data":null,"errors":[{"message":"Operation is 4 levels deep; the maximum is 3.","locations":[{"line":1,"column":1}]}]}
-{"data":null,"errors":[{"message":"Operation is 4 levels deep; the maximum is 3.","locations":[{"line":1,"column":1}]}]}
+{"data":null,"errors":[{"message":"Operation is nested more than 3 levels deep.","locations":[{"line":1,"column":29}]}]}
+{"data":null,"errors":[{"message":"Operation is nested more than 3 levels deep.","locations":[{"line":1,"column":3}]}]}
+{"data":null,"errors":[{"message":"Operation has more than 2 aliases.","locations":[{"line":1,"column":1}]}]}
+{"data":null,"errors":[{"message":"GraphQL introspection has been disabled, but the requested query contained the field \"__schema\".","locations":[{"line":1,"column":3}]},{"message":"GraphQL introspection has been disabled, but the requested query contained the field \"queryType\".","locations":[{"line":1,"column":14}]}]}
 {"data":null,"errors":[{"message":"Cannot query field \"nme\" on type \"Author\". Did you mean \"name\"?","locations":[{"line":1,"column":12}]}]}
 ```

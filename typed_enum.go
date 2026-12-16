@@ -1,5 +1,7 @@
 package graphql
 
+import "reflect"
+
 // TypedEnumValue is a value of a TypedEnum. Value is used as it is, a zero
 // value such as 0 or "" included; only a nil interface stands for the name of
 // the value, as in EnumValueConfig, whose other fields these are.
@@ -23,6 +25,11 @@ type TypedEnumConfig[T comparable] struct {
 // TypedEnum returns an Enum whose values are all of the Go type T, so that a
 // value of another type does not compile. It is otherwise the Enum that
 // NewEnum returns for the same names and values.
+//
+// A resolver result of another Go type with the same kind, such as a string
+// for an enum of a named string type, is still null in the lenient
+// serialization mode. The report and strict modes convert it to T and
+// report it as corrected when that names a value.
 func TypedEnum[T comparable](config TypedEnumConfig[T]) *Enum {
 	values := make(EnumValueConfigMap, len(config.Values))
 	for name, value := range config.Values {
@@ -33,10 +40,15 @@ func TypedEnum[T comparable](config TypedEnumConfig[T]) *Enum {
 			Metadata:          value.Metadata,
 		}
 	}
-	return NewEnum(EnumConfig{
+	enum := NewEnum(EnumConfig{
 		Name:        config.Name,
 		Values:      values,
 		Description: config.Description,
 		Metadata:    config.Metadata,
 	})
+	// An interface type holds values of any type, so it tells nothing.
+	if t := reflect.TypeFor[T](); t.Kind() != reflect.Interface {
+		enum.goType = t
+	}
+	return enum
 }

@@ -1,5 +1,6 @@
 ---
 title: Directives
+description: "Use the built-in GraphQL directives such as @include, and declare, validate and act on custom directives in Go."
 weight: 6
 ---
 
@@ -16,6 +17,8 @@ resolvers decide what they do. This page adds both to the catalogue; the
 | `@include(if: Boolean!)` | fields, fragment spreads, inline fragments | Keeps the selection only when `if` is `true`. |
 | `@skip(if: Boolean!)`    | fields, fragment spreads, inline fragments | Removes the selection when `if` is `true`. |
 | `@deprecated(reason: String)` | field definitions, enum values | Marks part of the schema as deprecated. |
+| `@specifiedBy(url: String!)` | scalars | Links a custom scalar to the specification of its format (`v0.18.0`). |
+| `@oneOf` | input objects | Makes an input object take exactly one of its fields (`v0.19.0`). |
 
 `@include` and `@skip` are usually driven by variables, so one document serves
 several cases:
@@ -34,6 +37,11 @@ not run.
 `DeprecationReason` of a field or enum value, which introspection reports; see
 [Objects and fields]({{< relref "objects-and-fields" >}}) and
 [Enums]({{< relref "enums" >}}).
+`@specifiedBy` belongs to the schema too: in Go code it is the
+`SpecifiedByURL` of a scalar; see
+[Custom scalars]({{< relref "custom-scalars" >}}). So does `@oneOf`, which is
+the `IsOneOf` of an input object; see
+[Input objects]({{< relref "input-objects#oneof-input-objects" >}}).
 
 ## Declaring a directive
 
@@ -61,6 +69,9 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 ```
 
 Without it, `@include` and `@skip` stop working: `Unknown directive "skip".`
+Each name appears once in the list; `NewSchema` rejects a second directive
+with the same name, such as one of your own named like a built-in one
+(`v0.18.0`).
 
 Validation then checks every use of the directive against its declaration:
 
@@ -72,8 +83,36 @@ Argument "length" has invalid value "5".
 Expected type "Int", found "5".
 ```
 
-Introspection lists the directive with its locations and arguments, so tools
-such as GraphiQL offer it.
+A directive appears at most once at each location: `title @truncate(length:
+5) @truncate(length: 3)` fails with `The directive "@truncate" can only be
+used once at this location.` (`v0.18.0`). One meant to repeat, such as a tag
+or a rule applied several times, is declared repeatable (`v0.18.0`), as
+`repeatable` does in SDL:
+
+```go
+var tagDirective = graphql.NewDirective(graphql.DirectiveConfig{
+	Name:         "tag",
+	Locations:    []string{graphql.DirectiveLocationField, graphql.DirectiveLocationVariableDefinition},
+	Args:         graphql.FieldConfigArgument{"name": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
+	IsRepeatable: true,
+})
+```
+
+Then `title @tag(name: "a") @tag(name: "b")` validates, and the resolver
+finds both in `Info.FieldASTs`, in the order of the document.
+
+Introspection lists the directive with its locations and arguments, and
+whether it is repeatable in `isRepeatable`, so tools such as GraphiQL offer it.
+
+The types of the directive's arguments are part of the schema, even when no
+field uses them, so a variable can pass the argument:
+`query ($n: Int!) { title @truncate(length: $n) }` (`v0.15.0`; before, such a
+type had to be listed in `SchemaConfig.Types`).
+
+A directive declared on `DirectiveLocationVariableDefinition`, as `tag` is
+above, goes on a variable of an operation, after its type and default value:
+`query ($n: Int = 10 @tag(name: "limit")) { ... }` (`v0.18.0`). The executor
+leaves it in the document, in the variable definition's `Directives`.
 
 The `DirectiveLocation` constants also include schema locations, such as
 `DirectiveLocationFieldDefinition`. A schema built in Go code has no syntax to
@@ -133,20 +172,6 @@ fixed in `v0.12.1` ([#107](https://github.com/gql-go/graphql/issues/107)).
 Running custom directives in the executor, through field middleware, is on the
 roadmap ([#12](https://github.com/gql-go/graphql/issues/12),
 [#13](https://github.com/gql-go/graphql/issues/13)).
-
-## Current limitations
-
-- **Types used only by a directive.** The schema does not collect the types of
-  directive arguments, so a type that no field or argument uses is unknown, and a
-  variable of that type fails with `Unknown type "Int".`
-  ([#105](https://github.com/gql-go/graphql/issues/105)). Literals still work.
-  Until it is fixed, list such types in `SchemaConfig.Types`, for example
-  `Types: []graphql.Type{graphql.Int}`. The example does not need this, because
-  `Book.pages` already uses `Int`.
-- **Repeated directives.** A directive can be used twice in the same place, and
-  the resolver sees both, although the specification allows that only for
-  directives declared repeatable
-  ([#24](https://github.com/gql-go/graphql/issues/24)).
 
 ## Complete program
 

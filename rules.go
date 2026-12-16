@@ -2,7 +2,6 @@ package graphql
 
 import (
 	"fmt"
-	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -34,6 +33,7 @@ var SpecifiedRules = []ValidationRuleFn{
 	ProvidedNonNullArgumentsRule,
 	ScalarLeafsRule,
 	UniqueArgumentNamesRule,
+	UniqueDirectivesPerLocationRule,
 	UniqueFragmentNamesRule,
 	UniqueInputFieldNamesRule,
 	UniqueOperationNamesRule,
@@ -623,6 +623,9 @@ func getDirectiveLocationForASTPath(ancestors []ast.Node) string {
 	if kind == kinds.FragmentDefinition {
 		return DirectiveLocationFragmentDefinition
 	}
+	if kind == kinds.VariableDefinition {
+		return DirectiveLocationVariableDefinition
+	}
 	if kind == kinds.SchemaDefinition {
 		return DirectiveLocationSchema
 	}
@@ -833,24 +836,47 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 
 	// This does a straight-forward DFS to find cycles.
 	// It does not terminate when a cycle was found but continues to explore
-	// the graph to find all possible cycles.
-	var detectCycleRecursive func(fragment *ast.FragmentDefinition)
-	detectCycleRecursive = func(fragment *ast.FragmentDefinition) {
+	// the graph to find all possible cycles. The DFS keeps its own stack
+	// instead of recursing, so that a long chain of fragments cannot exhaust
+	// the goroutine's stack.
+	type cycleFrame struct {
+		name    string
+		spreads []*ast.FragmentSpread
+		next    int
+	}
+	detectCycles := func(fragment *ast.FragmentDefinition) {
+		var stack []*cycleFrame
+		// enter marks fragment as visited and pushes a frame for its
+		// spreads, if it has any.
+		enter := func(fragment *ast.FragmentDefinition) bool {
+			fragmentName := ""
+			if fragment.Name != nil {
+				fragmentName = fragment.Name.Value
+			}
+			visitedFrags[fragmentName] = true
 
-		fragmentName := ""
-		if fragment.Name != nil {
-			fragmentName = fragment.Name.Value
+			spreadNodes := context.FragmentSpreads(fragment.SelectionSet)
+			if len(spreadNodes) == 0 {
+				return false
+			}
+			spreadPathIndexByName[fragmentName] = len(spreadPath)
+			stack = append(stack, &cycleFrame{name: fragmentName, spreads: spreadNodes})
+			return true
 		}
-		visitedFrags[fragmentName] = true
-
-		spreadNodes := context.FragmentSpreads(fragment.SelectionSet)
-		if len(spreadNodes) == 0 {
-			return
-		}
-
-		spreadPathIndexByName[fragmentName] = len(spreadPath)
-
-		for _, spreadNode := range spreadNodes {
+		enter(fragment)
+		for len(stack) > 0 {
+			frame := stack[len(stack)-1]
+			if frame.next == len(frame.spreads) {
+				delete(spreadPathIndexByName, frame.name)
+				stack = stack[:len(stack)-1]
+				if len(stack) > 0 {
+					// The spread that led to the finished fragment.
+					spreadPath = spreadPath[:len(spreadPath)-1]
+				}
+				continue
+			}
+			spreadNode := frame.spreads[frame.next]
+			frame.next++
 
 			spreadName := ""
 			if spreadNode.Name != nil {
@@ -861,8 +887,8 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 				spreadPath = append(spreadPath, spreadNode)
 				if visited, ok := visitedFrags[spreadName]; !ok || !visited {
 					spreadFragment := context.Fragment(spreadName)
-					if spreadFragment != nil {
-						detectCycleRecursive(spreadFragment)
+					if spreadFragment != nil && enter(spreadFragment) {
+						continue
 					}
 				}
 				spreadPath = spreadPath[:len(spreadPath)-1]
@@ -890,10 +916,7 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 					nodes,
 				)
 			}
-
 		}
-		delete(spreadPathIndexByName, fragmentName)
-
 	}
 
 	visitorOpts := &visitor.VisitorOptions{
@@ -911,7 +934,7 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 							nodeName = node.Name.Value
 						}
 						if _, ok := visitedFrags[nodeName]; !ok {
-							detectCycleRecursive(node)
+							detectCycles(node)
 						}
 					}
 					return visitor.ActionSkip, nil
@@ -1243,8 +1266,9 @@ func PossibleFragmentSpreadsRule(context *ValidationContext) *ValidationRuleInst
 
 // ProvidedNonNullArgumentsRule Provided required arguments
 //
-// A field or directive is only valid if all required (non-null) field arguments
-// have been provided.
+// A field or directive is only valid if all required arguments have been
+// provided. An argument is required when its type is non-null and it has no
+// default value.
 func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleInstance {
 
 	visitorOpts := &visitor.VisitorOptions{
@@ -1270,7 +1294,7 @@ func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleIns
 						}
 						for _, argDef := range fieldDef.Args {
 							argAST, _ := argASTMap[argDef.Name()]
-							if argAST == nil {
+							if argAST == nil && argDef.DefaultValue == nil {
 								if argDefType, ok := argDef.Type.(*NonNull); ok {
 									fieldName := ""
 									if fieldAST.Name != nil {
@@ -1311,7 +1335,7 @@ func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleIns
 
 						for _, argDef := range directiveDef.Args {
 							argAST, _ := argASTMap[argDef.Name()]
-							if argAST == nil {
+							if argAST == nil && argDef.DefaultValue == nil {
 								if argDefType, ok := argDef.Type.(*NonNull); ok {
 									directiveName := ""
 									if directiveAST.Name != nil {
@@ -1659,6 +1683,18 @@ func effectiveType(varType Type, varDef *ast.VariableDefinition) Type {
 	return NewNonNull(varType)
 }
 
+// isVariableUsageAllowed reports whether a variable of varType may be used at
+// usage. A nullable variable may be used in a non-null position that has a
+// default value, which applies when the variable is not sent.
+func isVariableUsageAllowed(schema *Schema, varType Type, usage *VariableUsage) bool {
+	if locationType, ok := usage.Type.(*NonNull); ok && usage.hasLocationDefault {
+		if _, ok := varType.(*NonNull); !ok {
+			return isTypeSubTypeOf(schema, varType, locationType.OfType)
+		}
+	}
+	return isTypeSubTypeOf(schema, varType, usage.Type)
+}
+
 // VariablesInAllowedPositionRule Variables passed to field arguments conform to type
 func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleInstance {
 
@@ -1686,13 +1722,26 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 								if err != nil {
 									varType = nil
 								}
-								if varType != nil && !isTypeSubTypeOf(context.Schema(), effectiveType(varType, varDef), usage.Type) {
+								if varType != nil && !isVariableUsageAllowed(context.Schema(), effectiveType(varType, varDef), usage) {
 									reportError(
 										context,
 										fmt.Sprintf(`Variable "$%v" of type "%v" used in position `+
 											`expecting type "%v".`, varName, varType, usage.Type),
 										[]ast.Node{varDef, usage.Node},
 									)
+								}
+								// The specification asks for a non-null variable in a field
+								// of a OneOf Input Object, also one in a non-null position,
+								// which graphql-js does not check.
+								if parent := usage.parentObject; parent != nil && parent.IsOneOf() {
+									if _, nonNull := varType.(*NonNull); varType != nil && !nonNull {
+										reportError(
+											context,
+											fmt.Sprintf(`Variable "$%v" is of type "%v" but must be non-nullable `+
+												`to be used for OneOf Input Object "%v".`, varName, varType, parent),
+											[]ast.Node{varDef, usage.Node},
+										)
+									}
 								}
 							}
 						}
@@ -1765,10 +1814,10 @@ func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
 		itemType, _ := ttype.OfType.(Input)
 		if valueAST, ok := valueAST.(*ast.ListValue); ok {
 			messagesReduce := []string{}
-			for _, value := range valueAST.Values {
+			for index, value := range valueAST.Values {
 				_, messages := isValidLiteralValue(itemType, value)
-				for idx, message := range messages {
-					messagesReduce = append(messagesReduce, fmt.Sprintf(`In element #%v: %v`, idx+1, message))
+				for _, message := range messages {
+					messagesReduce = append(messagesReduce, fmt.Sprintf(`In element #%v: %v`, index, message))
 				}
 			}
 			return (len(messagesReduce) == 0), messagesReduce
@@ -1798,10 +1847,23 @@ func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
 			var fieldASTValue ast.Value
 			if fieldAST := fieldASTMap[fieldName]; fieldAST != nil {
 				fieldASTValue = fieldAST.Value
+			} else if field.DefaultValue != nil {
+				continue
 			}
 			if isValid, messages := isValidLiteralValue(field.Type, fieldASTValue); !isValid {
 				for _, message := range messages {
 					messagesReduce = append(messagesReduce, fmt.Sprintf("In field \"%v\": %v", fieldName, message))
+				}
+			}
+		}
+		if ttype.IsOneOf() {
+			if len(fieldASTMap) != 1 {
+				messagesReduce = append(messagesReduce, fmt.Sprintf(`OneOf Input Object "%v" must specify exactly one key.`, ttype.Name()))
+			} else {
+				for fieldName, fieldAST := range fieldASTMap {
+					if _, isNull := fieldAST.Value.(*ast.NullValue); isNull || fieldAST.Value == nil {
+						messagesReduce = append(messagesReduce, fmt.Sprintf(`Field "%v.%v" must be non-null.`, ttype.Name(), fieldName))
+					}
 				}
 			}
 		}
@@ -1834,9 +1896,62 @@ func (s suggestionListResult) Len() int {
 }
 func (s suggestionListResult) Swap(i, j int) {
 	s.Options[i], s.Options[j] = s.Options[j], s.Options[i]
+	s.Distances[i], s.Distances[j] = s.Distances[j], s.Distances[i]
 }
 func (s suggestionListResult) Less(i, j int) bool {
-	return s.Distances[i] < s.Distances[j]
+	if s.Distances[i] != s.Distances[j] {
+		return s.Distances[i] < s.Distances[j]
+	}
+	// The options come from maps, in random order: names at the same
+	// distance are ordered by name, as graphql-js does, so that the
+	// suggestions are the same on every run.
+	return naturalCompare(s.Options[i], s.Options[j]) < 0
+}
+
+// naturalCompare compares a and b as graphql-js does, with runs of digits
+// compared by their value, so that "a2" comes before "a10", and a zero that
+// starts a run taken alone. It returns a negative number when a comes first,
+// a positive one when b does, and zero only when a and b are equal.
+func naturalCompare(a, b string) int {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if isDigit(a[i]) && isDigit(b[j]) {
+			ea, eb := digitRunEnd(a, i), digitRunEnd(b, j)
+			// Runs have no leading zeros, so the longer one is larger; the
+			// values are compared exactly, where graphql-js rounds them past
+			// 2^53.
+			if c := (ea - i) - (eb - j); c != 0 {
+				return c
+			}
+			if c := strings.Compare(a[i:ea], b[j:eb]); c != 0 {
+				return c
+			}
+			i, j = ea, eb
+			continue
+		}
+		if a[i] != b[j] {
+			return int(a[i]) - int(b[j])
+		}
+		i++
+		j++
+	}
+	return len(a) - len(b)
+}
+
+// digitRunEnd returns the end of the run of digits of s that starts at i: a
+// zero alone, or every digit up to the next non-digit.
+func digitRunEnd(s string, i int) int {
+	if s[i] == '0' {
+		return i + 1
+	}
+	for i < len(s) && isDigit(s[i]) {
+		i++
+	}
+	return i
+}
+
+func isDigit(c byte) bool {
+	return c >= '0' && c <= '9'
 }
 
 // suggestionList Given an invalid input string and a list of valid options, returns a filtered
@@ -1844,15 +1959,15 @@ func (s suggestionListResult) Less(i, j int) bool {
 func suggestionList(input string, options []string) []string {
 	dists := []float64{}
 	filteredOpts := []string{}
-	inputThreshold := float64(len(input) / 2)
+	// As graphql-js: an option is suggested when at most about 40% of the
+	// input has to change to reach it.
+	threshold := len(input)*2/5 + 1
+	inputLower := strings.ToLower(input)
 
 	for _, opt := range options {
-		dist := lexicalDistance(input, opt)
-		threshold := math.Max(inputThreshold, float64(len(opt)/2))
-		threshold = math.Max(threshold, 1)
-		if dist <= threshold {
+		if dist, ok := lexicalDistance(input, inputLower, opt, threshold); ok {
 			filteredOpts = append(filteredOpts, opt)
-			dists = append(dists, dist)
+			dists = append(dists, float64(dist))
 		}
 	}
 	//sort results
@@ -1861,46 +1976,56 @@ func suggestionList(input string, options []string) []string {
 	return suggested.Options
 }
 
-// lexicalDistance Computes the lexical distance between strings A and B.
-// The "distance" between two strings is given by counting the minimum number
-// of edits needed to transform string A into string B. An edit can be an
-// insertion, deletion, or substitution of a single character, or a swap of two
-// adjacent characters.
-// This distance can be useful for detecting typos in input or sorting
-func lexicalDistance(a, b string) float64 {
-	d := [][]float64{}
-	aLen := len(a)
-	bLen := len(b)
-	for i := 0; i <= aLen; i++ {
-		d = append(d, []float64{float64(i)})
+// lexicalDistance returns the number of edits that turn input into option,
+// as graphql-js measures it, and whether it is at most threshold. An edit
+// inserts, deletes or substitutes a character or swaps two adjacent ones;
+// letters are compared without case, and names that differ only in case are
+// one edit apart. inputLower is input in lower case.
+func lexicalDistance(input, inputLower, option string, threshold int) (int, bool) {
+	if input == option {
+		return 0, true
 	}
-	for k := 1; k <= bLen; k++ {
-		d[0] = append(d[0], float64(k))
+	optionLower := strings.ToLower(option)
+	if inputLower == optionLower {
+		return 1, threshold >= 1
 	}
-
-	for i := 1; i <= aLen; i++ {
-		for k := 1; k <= bLen; k++ {
-			cost := 1.0
-			if a[i-1] == b[k-1] {
-				cost = 0.0
+	a, b := optionLower, inputLower
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	if len(a)-len(b) > threshold {
+		return 0, false
+	}
+	// Three rows of the edit matrix: the current one and the two before it,
+	// which a swap of adjacent characters reads.
+	var rows [3][]int
+	for i := range rows {
+		rows[i] = make([]int, len(b)+1)
+	}
+	for j := range rows[0] {
+		rows[0][j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		up, current := rows[(i-1)%3], rows[i%3]
+		current[0] = i
+		smallest := i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
 			}
-			minCostFloat := math.Min(
-				d[i-1][k]+1.0,
-				d[i][k-1]+1.0,
-			)
-			minCostFloat = math.Min(
-				minCostFloat,
-				d[i-1][k-1]+cost,
-			)
-			d[i] = append(d[i], minCostFloat)
-
-			if i > 1 && k < 1 &&
-				a[i-1] == b[k-2] &&
-				a[i-2] == b[k-1] {
-				d[i][k] = math.Min(d[i][k], d[i-2][k-2]+cost)
+			cell := min(up[j]+1, current[j-1]+1, up[j-1]+cost)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				cell = min(cell, rows[(i-2)%3][j-2]+1)
 			}
+			smallest = min(smallest, cell)
+			current[j] = cell
+		}
+		// No cell of a later row is smaller than the smallest of this one.
+		if smallest > threshold {
+			return 0, false
 		}
 	}
-
-	return d[aLen][bLen]
+	distance := rows[len(a)%3][len(b)]
+	return distance, distance <= threshold
 }

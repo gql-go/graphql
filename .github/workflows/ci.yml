@@ -46,9 +46,11 @@ jobs:
         run: |
           # Coverage excludes examples, benchmark and test helpers, and
           # language/ast (interface stubs); all packages run under -race.
+          # The root package takes about 8 minutes here, close to go test's
+          # default limit of 10 per package.
           PKGS=$(go list ./... | grep -vE '/examples/|/benchutil$|/testutil$|/language/ast$')
           COVERPKG=$(echo "$PKGS" | paste -sd, -)
-          go test -race -coverpkg="$COVERPKG" -coverprofile=coverage.out ./...
+          go test -race -timeout 20m -coverpkg="$COVERPKG" -coverprofile=coverage.out ./...
           echo "Coverage: $(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: codecov/codecov-action@v7
         with:
@@ -65,15 +67,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The merge base with the base branch needs the history.
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+      - name: Test layout
+        # The helper sits in a dot directory, which ./... skips, so it is
+        # vetted here.
+        run: |
+          go vet ./.github/scripts/testlayout
+          .github/scripts/testlayout.sh
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
           # Inherited code has known issues; only lines changed by the pull
-          # request are checked.
-          only-new-issues: true
+          # request are checked. The changes are computed on the merge ref
+          # that is linted, so that commits that reached the base branch after
+          # the pull request started do not shift them.
+          args: --new-from-merge-base=origin/${{ github.base_ref }}
 
   api:
     name: API compatibility

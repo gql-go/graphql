@@ -1,0 +1,137 @@
+{
+  "rule": "DefaultValuesOfCorrectTypeRule",
+  "cases": [
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_VariablesWithNoDefaultValues",
+      "schema": "",
+      "query": [
+        "",
+        "      query NullableValues($a: Int, $b: String, $c: ComplexInput) {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_RequiredVariablesWithoutDefaultValues",
+      "schema": "",
+      "query": [
+        "",
+        "      query RequiredValues($a: Int!, $b: String!) {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_VariablesWithValidDefaultValues",
+      "schema": "",
+      "query": [
+        "",
+        "      query WithDefaultValues(",
+        "        $a: Int = 1,",
+        "        $b: String = \"ok\",",
+        "        $c: ComplexInput = { requiredField: true, intField: 3 }",
+        "      ) {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_NoRequiredVariablesWithDefaultValues",
+      "schema": "",
+      "query": [
+        "",
+        "      query UnreachableDefaultValues($a: Int! = 3, $b: String! = \"default\") {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" of type \"Int!\" is required and will not use the default value. Perhaps you meant to use type \"Int\".",
+          "locations": [{"line": 2, "column": 49}]
+        },
+        {
+          "message": "Variable \"$b\" of type \"String!\" is required and will not use the default value. Perhaps you meant to use type \"String\".",
+          "locations": [{"line": 2, "column": 66}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_VariablesWithInvalidDefaultValues",
+      "schema": "",
+      "query": [
+        "",
+        "      query InvalidDefaultValues(",
+        "        $a: Int = \"one\",",
+        "        $b: String = 4,",
+        "        $c: ComplexInput = \"notverycomplex\"",
+        "      ) {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" has invalid default value: \"one\".\nExpected type \"Int\", found \"one\".",
+          "locations": [{"line": 3, "column": 19}]
+        },
+        {
+          "message": "Variable \"$b\" has invalid default value: 4.\nExpected type \"String\", found 4.",
+          "locations": [{"line": 4, "column": 22}]
+        },
+        {
+          "message": "Variable \"$c\" has invalid default value: \"notverycomplex\".\nExpected \"ComplexInput\", found not an object.",
+          "locations": [{"line": 5, "column": 28}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_ComplexVariablesMissingRequiredField",
+      "schema": "",
+      "query": [
+        "",
+        "      query MissingRequiredField($a: ComplexInput = {intField: 3}) {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" has invalid default value: {intField: 3}.\nIn field \"requiredField\": Expected \"Boolean!\", found null.",
+          "locations": [{"line": 2, "column": 53}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_ListVariablesWithInvalidItem",
+      "schema": "",
+      "query": [
+        "",
+        "      query InvalidItem($a: [String] = [\"one\", 2]) {",
+        "        dog { name }",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" has invalid default value: [\"one\", 2].\nIn element #1: Expected type \"String\", found 2.",
+          "locations": [{"line": 2, "column": 40}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_VariableDefaultValuesOfCorrectType_InvalidNonNull",
+      "schema": "",
+      "query": [
+        "query($g:e!){a}"
+      ],
+      "errors": []
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 ---
 title: Subscriptions
+description: "Define GraphQL subscriptions in Go, run them with graphql.Subscribe and end the stream cleanly."
 weight: 6
 ---
 
@@ -177,16 +178,18 @@ for range results {
 | Error | Result |
 |-------|--------|
 | Syntax, validation or variable error | One result with the error; the stream ends. |
+| The operation does not select exactly one root field, after `@skip` and `@include` | `Subscription must select exactly one top level field.`, at the selection set; the stream ends. |
 | `Subscribe` returns an error, or `nil, nil` | One result with the error, without location or path ([#149](https://github.com/gql-go/graphql/issues/149)); the stream ends. |
-| `Subscribe` panics with an `error` | One result with the error; the stream ends. |
-| `Subscribe` panics with any other value | The stream ends without a result ([#148](https://github.com/gql-go/graphql/issues/148)). |
+| `Subscribe` panics | One result with the error; the stream ends. |
 | The field has no `Subscribe` function | `the subscription function "name" is not defined`. |
 | A field fails while executing an event | That event's result has the error, as in a query; the stream goes on. |
 
 The specification requires a subscription to select a single root field.
-Validation does not check it yet, so a document that selects two subscribes
-through one of them, chosen arbitrarily, and resolves both for every event
-([#150](https://github.com/gql-go/graphql/issues/150)). Select one.
+Validation does not report it yet
+([#150](https://github.com/gql-go/graphql/issues/150)); execution does, with the
+error in the table, before calling any `Subscribe` function. Selecting the same
+field twice under one response name, for example through a fragment, still
+counts as one field.
 
 ## Extensions
 

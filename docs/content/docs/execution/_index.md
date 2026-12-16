@@ -1,5 +1,6 @@
 ---
 title: Execution
+description: "How a GraphQL request is parsed, validated and executed in Go with graphql.Do and graphql.Execute, plus errors, serialization and extensions."
 weight: 5
 ---
 

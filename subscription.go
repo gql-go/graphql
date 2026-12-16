@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/source"
 )
@@ -34,32 +35,33 @@ func Subscribe(p Params) chan *Result {
 	// TODO run extensions hooks
 
 	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source})
+	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
 	if err != nil {
 
 		// merge the errors from extensions and the original error from parser
-		return sendOneResultAndClose(&Result{
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
 			Errors: gqlerrors.FormatErrors(err),
-		})
+		}))
 	}
 
 	// validate document
-	validationResult := ValidateDocument(&p.Schema, AST, nil)
+	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
-		return sendOneResultAndClose(&Result{
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
 			Errors: validationResult.Errors,
-		})
+		}))
 
 	}
 	return ExecuteSubscription(ExecuteParams{
-		Schema:        p.Schema,
-		Root:          p.RootObject,
-		AST:           AST,
-		OperationName: p.OperationName,
-		Args:          p.VariableValues,
-		Context:       p.Context,
+		Schema:         p.Schema,
+		ErrorPresenter: p.ErrorPresenter,
+		Root:           p.rootValue(),
+		AST:            AST,
+		OperationName:  p.OperationName,
+		Args:           p.VariableValues,
+		Context:        p.Context,
 	})
 }
 
@@ -78,8 +80,9 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		p.Context = context.Background()
 	}
 
+	// Every result goes through send, which presents its errors.
 	var mapSourceToResponse = func(payload interface{}) *Result {
-		return Execute(ExecuteParams{
+		return execute(ExecuteParams{
 			Schema:        p.Schema,
 			Root:          payload,
 			AST:           p.AST,
@@ -92,6 +95,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 	// send delivers a result unless the context is done: a caller that cancels
 	// and stops reading must not leave this goroutine blocked forever.
 	send := func(result *Result) bool {
+		result = presentErrors(p.Context, &p.Schema, p.ErrorPresenter, result)
 		select {
 		case resultChannel <- result:
 			return true
@@ -105,13 +109,12 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			if err := recover(); err != nil {
 				e, ok := err.(error)
 				if !ok {
-					return
+					e = fmt.Errorf("%v", err)
 				}
 				send(&Result{
 					Errors: gqlerrors.FormatErrors(e),
 				})
 			}
-			return
 		}()
 
 		exeContext, err := buildExecutionContext(buildExecutionCtxParams{
@@ -146,12 +149,21 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			SelectionSet: exeContext.Operation.GetSelectionSet(),
 		})
 
-		responseNames := []string{}
-		for name := range fields {
-			responseNames = append(responseNames, name)
+		if len(fields) != 1 {
+			err := gqlerrors.NewError(
+				"Subscription must select exactly one top level field.",
+				[]ast.Node{exeContext.Operation.GetSelectionSet()},
+				"", nil, nil, nil,
+			)
+			send(&Result{Errors: gqlerrors.FormatErrors(err)})
+			return
 		}
-		responseName := responseNames[0]
-		fieldNodes := fields[responseName]
+
+		var responseName string
+		var fieldNodes []*ast.Field
+		for responseName, fieldNodes = range fields {
+			break
+		}
 		fieldNode := fieldNodes[0]
 		fieldName := fieldNode.Name.Value
 		fieldDef := getFieldDef(p.Schema, operationType, fieldName)

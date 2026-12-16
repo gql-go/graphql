@@ -1,6 +1,9 @@
 package graphql
 
 import (
+	"database/sql"
+	"database/sql/driver"
+	"encoding"
 	"fmt"
 	"reflect"
 	"slices"
@@ -79,10 +82,13 @@ func isOptionalType(t reflect.Type) bool {
 }
 
 // ArgsAs decodes the arguments of p into a T, which must be a struct. A field
-// takes the argument named by its graphql tag, else by its json tag, else the
-// one that matches its name without regard to case. It returns an error when
+// takes the argument named by the name option of its gql tag, else by its
+// graphql tag, else by its json tag, else the one that matches its name
+// without regard to case. It returns an error when
 // T is not a struct, when its fields do not tell which argument each one
-// takes, or when a value does not fit its field.
+// takes, or when a value does not fit its field. A gql tag that is not in the
+// format of this package is ignored, unless the schema of p sets
+// DefaultResolverConfig.StrictTags.
 func ArgsAs[T any](p ResolveParams) (T, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
@@ -95,6 +101,94 @@ func ArgsAs[T any](p ResolveParams) (T, error) {
 		return zero, err
 	}
 	return target, nil
+}
+
+// ArgsAsGiven decodes the arguments of p into a T as ArgsAs does, and also
+// returns the fields of T that the arguments gave, so that a resolver of a
+// partial update writes only those. A field is given when the arguments hold
+// a value or an explicit null for it as they are decoded: a field whose
+// argument code removed from Args is not given, and one added to Args by
+// code is. A value that only comes from the default of its argument or input
+// field, because the operation omits it, is not given, nor is a value that
+// code put in place of such a default. The default coercion drops an
+// explicit null from Args, or replaces it with a default, so there a null is
+// not given, nor is any value in its place; CoercionSpec keeps it, and an
+// Optional field tells it in every mode. Without the executor, as on a
+// ResolveParams built by hand, the keys present in Args decide, and a nil
+// value is an explicit null.
+func ArgsAsGiven[T any](p ResolveParams) (T, Given, error) {
+	var target T
+	value := reflect.ValueOf(&target).Elem()
+	if value.Kind() != reflect.Struct {
+		return target, Given{}, fmt.Errorf("graphql: ArgsAsGiven needs a struct type, got %v", value.Type())
+	}
+	d := argDecoder{params: p, given: &[]givenField{}, owner: -1}
+	if err := d.decodeStruct(value, p.Args); err != nil {
+		var zero T
+		return zero, Given{}, err
+	}
+	return target, Given{fields: *d.given}, nil
+}
+
+// Given is the set of struct fields that ArgsAsGiven found in the arguments.
+// A field is named by its path: the Go names of the fields from the struct
+// decoded down to it, joined by dots, as in Address.City. A nested input
+// given field by field, as an input object in the operation, adds its own
+// path and those of its given fields. Any other value is given as a whole,
+// without paths into it: a scalar, a null, a list, a value decoded whole by
+// its Scan, and a value that the arguments hold as a Go value of the field's
+// type rather than as a map. The zero Given has no field.
+type Given struct {
+	fields []givenField
+}
+
+// givenField is a path of Given, and whether its value was given field by
+// field rather than as a whole.
+type givenField struct {
+	path    string
+	partial bool
+}
+
+// Has reports whether the field at path was given.
+func (g Given) Has(path string) bool {
+	return slices.ContainsFunc(g.fields, func(f givenField) bool { return f.path == path })
+}
+
+// Names returns the Go names of the fields of the decoded struct itself that
+// were given, in the order ArgsAs decodes them: its own fields, then those
+// promoted from the structs it embeds.
+func (g Given) Names() []string {
+	var names []string
+	for _, f := range g.fields {
+		if !strings.Contains(f.path, ".") {
+			names = append(names, f.path)
+		}
+	}
+	return names
+}
+
+// Paths returns the paths of every field given, each nested input followed
+// by the paths of its fields.
+func (g Given) Paths() []string {
+	var paths []string
+	for _, f := range g.fields {
+		paths = append(paths, f.path)
+	}
+	return paths
+}
+
+// Leaves returns the paths of the values given as a whole, those a partial
+// update writes: every path but those of nested inputs given field by
+// field, whose given fields are there instead. A nested input given with no
+// field, as {}, adds nothing.
+func (g Given) Leaves() []string {
+	var leaves []string
+	for _, f := range g.fields {
+		if !f.partial {
+			leaves = append(leaves, f.path)
+		}
+	}
+	return leaves
 }
 
 // SourceAs returns the source of p as a T. A source that is a pointer to T is
@@ -150,62 +244,23 @@ func argStructOf(t reflect.Type) *argStruct {
 		return cached.(*argStruct)
 	}
 	info := &argStruct{}
-	info.collect(t, nil, map[reflect.Type]bool{})
-	if info.err == nil {
-		info.err = info.duplicate(t)
+	// The fields are those an input object derived from t has, selected by
+	// the same rules; a gql tag in another format is ignored.
+	fields, _ := promotedFields(t, true, true)
+	for _, f := range fields {
+		if hasOwnName(f.field, f.options) {
+			info.fields = append(info.fields, argField{name: f.name, index: f.index})
+		} else {
+			info.fields = append(info.fields, argField{name: f.field.Name, fold: true, index: f.index})
+		}
 	}
+	info.err = info.duplicate(t)
 	cached, _ := argStructs.LoadOrStore(t, info)
 	return cached.(*argStruct)
 }
 
-func (s *argStruct) collect(t reflect.Type, index []int, embedded map[reflect.Type]bool) {
-	if embedded[t] {
-		return
-	}
-	embedded[t] = true
-	defer delete(embedded, t)
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		name, tagged, skip := argFieldName(field)
-		if skip {
-			continue
-		}
-		fieldIndex := append(append([]int(nil), index...), i)
-		if field.Anonymous && !tagged {
-			inner := field.Type
-			if inner.Kind() == reflect.Pointer {
-				inner = inner.Elem()
-			}
-			if inner.Kind() == reflect.Struct && !isOptionalType(inner) {
-				// A pointer to an unexported embedded struct cannot be allocated.
-				if field.IsExported() || field.Type.Kind() != reflect.Pointer {
-					s.collect(inner, fieldIndex, embedded)
-				}
-				continue
-			}
-		}
-		if !field.IsExported() {
-			continue
-		}
-		s.fields = append(s.fields, argField{name: name, fold: !tagged, index: fieldIndex})
-	}
-}
-
-// argFieldName returns the argument name a struct field asks for, and whether
-// it comes from a tag.
-func argFieldName(field reflect.StructField) (name string, tagged bool, skip bool) {
-	for _, key := range []string{"graphql", "json"} {
-		tag, _, _ := strings.Cut(field.Tag.Get(key), ",")
-		if tag == "-" {
-			return "", false, true
-		}
-		if tag != "" {
-			return tag, true, false
-		}
-	}
-	return field.Name, false, false
-}
-
+// duplicate reports two fields for one argument, which derivation reports as
+// two fields with one GraphQL name.
 func (s *argStruct) duplicate(t reflect.Type) error {
 	for i, field := range s.fields {
 		for _, other := range s.fields[:i] {
@@ -226,6 +281,15 @@ func (s *argStruct) duplicate(t reflect.Type) error {
 type argDecoder struct {
 	params ResolveParams
 	path   []interface{}
+	// given collects the fields given, for ArgsAsGiven; goPath is the Go
+	// path of the value being decoded, owner the index in given of the field
+	// it is the value of, or -1, and givenOff counts the values entered that
+	// do not give their fields: a field that is not given, a list, or the
+	// value of a scalar.
+	given    *[]givenField
+	goPath   []string
+	owner    int
+	givenOff int
 	// wrappers holds the pointer and Optional types entered since the decoder
 	// last moved to another value, to stop at a type that wraps itself.
 	wrappers []reflect.Type
@@ -245,10 +309,42 @@ func (d *argDecoder) enter(t reflect.Type) bool {
 }
 
 func (d *argDecoder) doesNotFit(value interface{}, t reflect.Type) error {
-	return fmt.Errorf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)
+	return notFitError{fmt.Sprintf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)}
+}
+
+// notFitError is a value whose shape does not fit its field, as opposed to
+// one that a Scan or UnmarshalText method rejected.
+type notFitError struct{ message string }
+
+func (e notFitError) Error() string { return e.message }
+
+// decodeWhole gives a value that did not fit a slice or struct type item by
+// item or field by field to the type's own Scan or UnmarshalText, on a new
+// value so that it sees no partial result. A rejection by a method of an item
+// or field stands.
+func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error) error {
+	// Only the decoder's own error, not one a method wrapped: a method that
+	// rejects a value rejects it whatever it says.
+	if _, notFit := err.(notFitError); !notFit {
+		return err
+	}
+	fresh := reflect.New(dst.Type()).Elem()
+	decoded, methodErr := d.decodeWithMethod(fresh, value)
+	if !decoded {
+		return err
+	}
+	if methodErr == nil {
+		dst.Set(fresh)
+	}
+	return methodErr
 }
 
 func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface{}) error {
+	if d.params.Info.Schema.strictTags() {
+		if err := inputTagError(dst.Type()); err != nil {
+			return err
+		}
+	}
 	info := argStructOf(dst.Type())
 	if info.err != nil {
 		return info.err
@@ -260,23 +356,139 @@ func (d *argDecoder) decodeStruct(dst reflect.Value, values map[string]interface
 		}
 		value, present := values[key]
 		target, isOptional := fieldTarget(dst, field.index, present)
-		if !present && !isOptional {
+		if !present && !isOptional && d.given == nil {
 			continue
 		}
 		if err := d.push(name); err != nil {
 			return err
 		}
-		if isOptional {
-			err = d.decodeOptional(target, value, present)
-		} else {
-			err = d.decode(target, value)
-		}
+		err = d.decodeField(dst.Type().FieldByIndex(field.index).Name, target, value, present, isOptional)
 		d.path = d.path[:len(d.path)-1]
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// decodeField decodes the value of a struct field named goName, at the
+// position of the decoder, and records whether it is given.
+func (d *argDecoder) decodeField(goName string, target reflect.Value, value interface{}, present, isOptional bool) error {
+	if d.given != nil {
+		given := d.givenOff == 0 && d.isGiven(present, value)
+		d.goPath = append(d.goPath, goName)
+		owner := d.owner
+		if given {
+			d.owner = len(*d.given)
+			*d.given = append(*d.given, givenField{path: strings.Join(d.goPath, ".")})
+		} else {
+			d.owner = -1
+			d.givenOff++
+		}
+		defer func() {
+			d.goPath = d.goPath[:len(d.goPath)-1]
+			d.owner = owner
+			if !given {
+				d.givenOff--
+			}
+		}()
+	}
+	switch {
+	case isOptional:
+		return d.decodeOptional(target, value, present)
+	case present:
+		return d.decode(target, value)
+	}
+	return nil
+}
+
+// isGiven reports whether value, at the position of the decoder, is given;
+// present tells whether the arguments hold it.
+func (d *argDecoder) isGiven(present bool, value interface{}) bool {
+	if !present || !d.inExecution() {
+		return present
+	}
+	switch d.params.ArgumentState(d.path...) {
+	case ArgumentOmitted:
+		// A value the operation omits is a default when there is one, but
+		// only inside an object the operation gives: in one that code added,
+		// or put in place of a null, coercion applied no default, so code set
+		// every key.
+		if len(d.path) > 1 && d.params.ArgumentState(d.path[:len(d.path)-1]...) != ArgumentSet {
+			return true
+		}
+		return !d.declaredDefault()
+	case ArgumentNull:
+		// The default coercion may replace an explicit null with a default,
+		// of the schema or of a variable, so a value in its place is given
+		// only with CoercionSpec, where code put it there.
+		if isNilValue(value) {
+			return true
+		}
+		config := d.params.exec.Schema.coercionConfig()
+		return config != nil && config.Mode == CoercionSpec
+	}
+	return true
+}
+
+// declaredDefault reports whether the argument or input field at the position
+// of the decoder has a default value in the schema.
+func (d *argDecoder) declaredDefault() bool {
+	def := d.params.Info.FieldDefinition()
+	if def == nil {
+		return false
+	}
+	if len(d.path) == 1 {
+		for _, arg := range def.Args {
+			if arg.PrivateName == d.path[0] {
+				return arg.DefaultValue != nil
+			}
+		}
+		return false
+	}
+	path := d.path
+	d.path = path[:len(path)-1]
+	parent, _ := d.declaredType()
+	d.path = path
+	// A middleware may change Info, so the parent may not be an input object.
+	var fields InputObjectFieldMap
+	if object, ok := nullableOf(parent).(*InputObject); ok {
+		fields = object.Fields()
+	}
+	name, _ := path[len(path)-1].(string)
+	field := fields[name]
+	return field != nil && field.DefaultValue != nil
+}
+
+// givenMark returns the number of paths given so far, which givenReset goes
+// back to.
+func (d *argDecoder) givenMark() int {
+	if d.given == nil {
+		return 0
+	}
+	return len(*d.given)
+}
+
+func (d *argDecoder) givenReset(mark int) {
+	if d.given != nil {
+		*d.given = (*d.given)[:mark]
+	}
+}
+
+// enterWhole records that the decoder goes into a value given as a whole, a
+// list or the value of a scalar, whose parts are not given fields, and
+// returns the function that leaves it.
+func (d *argDecoder) enterWhole() func() {
+	if d.given == nil {
+		return func() {}
+	}
+	owner := d.owner
+	d.owner = -1
+	d.givenOff++
+	return func() {
+		d.owner = owner
+		d.givenOff--
+	}
 }
 
 // maxArgDepth bounds the nesting of the values decoded, so that a value that
@@ -336,7 +548,7 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 		if len(d.path) > 0 {
 			at = strconv.Quote(argPathString(d.path))
 		}
-		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; give it a graphql tag", field.name, at)
+		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; name it in a gql tag", field.name, at)
 	case givenExact:
 		key = field.name
 	case givenMatches == 1:
@@ -501,6 +713,17 @@ func (d *argDecoder) optionalState(value interface{}, present bool) ArgumentStat
 	return ArgumentSet
 }
 
+// inScalar reports whether the value being decoded is the value of a scalar
+// in the schema, or inside one, rather than an input object.
+func (d *argDecoder) inScalar() bool {
+	if !d.inExecution() || len(d.path) == 0 {
+		return false
+	}
+	declared, leaf := d.declaredType()
+	_, isInput := nullableOf(declared).(*InputObject)
+	return leaf > 0 || declared != nil && !isInput
+}
+
 // inExecution reports whether the params come from the executor, which has
 // the operation and a schema that is already initialized. Params built by
 // hand are decoded from Args alone, without touching the types they name.
@@ -559,10 +782,24 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	case reflect.Struct:
 		// A custom scalar may return a named map type.
 		if src.Kind() == reflect.Map && src.Type().ConvertibleTo(objectMapType) {
-			return d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{}))
+			if d.inScalar() {
+				defer d.enterWhole()()
+			}
+			mark, owner := d.givenMark(), d.owner
+			if err := d.decodeStruct(dst, src.Convert(objectMapType).Interface().(map[string]interface{})); err != nil {
+				// A value decoded whole has no given fields of its own.
+				d.givenReset(mark)
+				return d.decodeWhole(dst, value, err)
+			}
+			if d.given != nil && owner >= 0 {
+				// The field's value was given field by field.
+				(*d.given)[owner].partial = true
+			}
+			return nil
 		}
 	case reflect.Slice:
 		if src.Kind() == reflect.Slice {
+			defer d.enterWhole()()
 			items := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
 			for i := 0; i < src.Len(); i++ {
 				if err := d.push(i); err != nil {
@@ -571,7 +808,9 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 				err := d.decode(items.Index(i), src.Index(i).Interface())
 				d.path = d.path[:len(d.path)-1]
 				if err != nil {
-					return err
+					// A slice type with its own Scan, such as a database
+					// array, may take the value whole.
+					return d.decodeWhole(dst, value, err)
 				}
 			}
 			dst.Set(items)
@@ -582,7 +821,83 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			return nil
 		}
 	}
+	if decoded, err := d.decodeWithMethod(dst, value); decoded {
+		return err
+	}
 	return d.doesNotFit(value, dst.Type())
+}
+
+var (
+	scannerType         = reflect.TypeFor[sql.Scanner]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// decodeWithMethod decodes a value that fits neither by assignment nor by a
+// conversion of the same kind, through a method of the destination: Scan, as
+// for database wrapper types, or, for a string, UnmarshalText. decoded is
+// false when the destination has neither method for the value.
+func (d *argDecoder) decodeWithMethod(dst reflect.Value, value interface{}) (decoded bool, err error) {
+	// The decoder only writes to addressable values: fields of the target,
+	// slice items and new pointers.
+	target := dst.Addr()
+	var call func() error
+	switch {
+	case target.Type().Implements(scannerType):
+		call = func() error {
+			converted, ok := driverValue(value)
+			if !ok {
+				return scanInto(dst, value)
+			}
+			err := scanInto(dst, converted)
+			if err != nil && scanInto(dst, value) == nil {
+				// A scanner written for the value as the scalar parsed it.
+				return nil
+			}
+			return err
+		}
+	case target.Type().Implements(textUnmarshalerType) && reflect.ValueOf(value).Kind() == reflect.String:
+		text := reflect.ValueOf(value).String()
+		call = func() error { return target.Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)) }
+	default:
+		return false, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			cause, isError := r.(error)
+			if !isError {
+				cause = fmt.Errorf("%v", r)
+			}
+			decoded, err = true, d.methodFailed(value, dst.Type(), cause)
+		}
+	}()
+	if err := call(); err != nil {
+		return true, d.methodFailed(value, dst.Type(), err)
+	}
+	return true, nil
+}
+
+// scanInto scans value into a new value of the type of dst, and sets dst only
+// when Scan succeeds, so a rejected value leaves nothing behind.
+func scanInto(dst reflect.Value, value interface{}) error {
+	fresh := reflect.New(dst.Type())
+	if err := fresh.Interface().(sql.Scanner).Scan(value); err != nil {
+		return err
+	}
+	dst.Set(fresh.Elem())
+	return nil
+}
+
+// driverValue returns value as Scan expects it, a database value, converted
+// as database/sql converts query arguments: a named type to its basic type,
+// an int to an int64, a driver.Valuer through Value. ok is false when value
+// cannot be converted.
+func driverValue(value interface{}) (converted interface{}, ok bool) {
+	converted, err := driver.DefaultParameterConverter.ConvertValue(value)
+	return converted, err == nil
+}
+
+func (d *argDecoder) methodFailed(value interface{}, t reflect.Type, err error) error {
+	return fmt.Errorf("graphql: cannot decode argument %q: %v into %v: %w", argPathString(d.path), describeArg(reflect.ValueOf(value)), t, err)
 }
 
 // convertScalar sets dst from a src of the same kind of scalar and reports

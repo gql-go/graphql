@@ -1,5 +1,6 @@
 ---
 title: Extensions
+description: "Write a GraphQL extension in Go for tracing, metrics and logging across parsing, validation, execution and resolvers."
 weight: 4
 ---
 
@@ -119,9 +120,9 @@ func (Tracing) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveIn
 ```
 
 The trace is guarded by a mutex: when a request is cancelled, `graphql.Do`
-returns, and `GetResult` runs, while resolvers that already started keep
-calling the field hooks
-([#135](https://github.com/gql-go/graphql/issues/135)).
+returns, and `GetResult` runs, while resolvers that already started can still
+finish and call their finish functions. No new field starts after the
+cancellation.
 
 The finish function sees what the resolver returned, before the value is
 completed. For a [concurrent resolver]({{< relref "../resolvers/concurrent-resolvers" >}}),
@@ -132,6 +133,17 @@ since the default resolver runs for them.
 When a resolver panics, the executor recovers the panic outside the call, and
 the finish function is not called: the field is missing from the trace. Do not
 rely on the finish function to release what `ResolveFieldDidStart` acquired.
+
+## Per-field context
+
+The context returned by `ResolveFieldDidStart` applies to its field: the
+field's resolver, the `ResolveType` or `IsTypeOf` of its value and its
+sub-fields, including those of a concurrent resolver, receive it, and the next
+field starts from its parent's context. That makes it the place for a per-field
+span or deadline, with each field's span the child of its parent field's
+(`v0.15.0`; before, every field resolved after it started from that context,
+siblings included; see
+[Upgrading]({{< relref "../upgrading/v0.15#the-context-returned-by-resolvefielddidstart-applies-to-its-field" >}})).
 
 ## Hook failures
 
@@ -145,18 +157,8 @@ have no location or path.
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
 | `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
 
-Two cases still escape this handling:
-
-- **Panics with a value that is not an `error`**, such as `panic("...")` or a
-  runtime error of the form `cannot create context from nil parent`, panic again
-  while they are reported. In the hooks that `graphql.Do` calls before
-  execution, the panic leaves `graphql.Do` and stops the program
-  ([#143](https://github.com/gql-go/graphql/issues/143)). Panic with `error`
-  values, or better, do not panic in hooks.
-- **No context.** When `Params.Context` is not set, the hooks receive a nil
-  context, so `context.WithValue(ctx, ...)` panics, with the effect above
-  ([#144](https://github.com/gql-go/graphql/issues/144)). Always pass a context,
-  as the example does.
+When `Params.Context` or `ExecuteParams.Context` is not set, the hooks receive
+`context.Background()`, as resolvers do.
 
 ## Cost
 
@@ -174,11 +176,6 @@ so keep the field hooks cheap, or leave them out of schemas that serve large
 responses.
 
 ## Limits
-
-The context returned by `ResolveFieldDidStart` is not scoped to its field: the
-fields resolved after it start from that context, siblings included
-([#145](https://github.com/gql-go/graphql/issues/145)). Do not put per-field
-values, such as a span or a deadline, in it.
 
 Extensions observe a request; they do not change it. A hook cannot replace a
 field's value, skip its resolver or retry it. Field middleware, which wraps

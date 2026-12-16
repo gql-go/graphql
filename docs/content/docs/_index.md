@@ -1,5 +1,6 @@
 ---
 title: Documentation
+description: "Guides for gql-go/graphql, a code-first GraphQL library for Go: schema, resolvers, execution, subscriptions, validation and serving over HTTP."
 weight: 1
 ---
 
@@ -18,7 +19,7 @@ new behaviour is enabled through configuration.
 
 {{< cards >}}
   {{< card link="getting-started" title="Getting started" icon="play" subtitle="Install the library, define a first schema and run a query against it." >}}
-  {{< card link="migrating" title="Migrating from graphql-go" icon="switch-horizontal" subtitle="Move from graphql-go/graphql: what changes, what stays the same and what is new." >}}
+  {{< card link="migrating" title="Migrating from graphql-go" icon="switch-horizontal" subtitle="Move from graphql-go/graphql: the steps, what stays the same and the few changes that may need action." >}}
   {{< card link="why-code-first" title="Why code-first" icon="light-bulb" subtitle="The schema as Go code: composed with functions, built at runtime, tested without a server, and no generate step." >}}
 {{< /cards >}}
 
@@ -32,6 +33,8 @@ new behaviour is enabled through configuration.
   {{< card link="schema/custom-scalars" title="Custom scalars" icon="hashtag" subtitle="Leaf types with your own conversion to and from Go." >}}
   {{< card link="schema/directives" title="Directives" icon="at-symbol" subtitle="Built-in and custom directives in queries." >}}
   {{< card link="schema/metadata" title="Metadata" icon="tag" subtitle="Values of your own attached to schema elements." >}}
+  {{< card link="schema/objects-from-structs" title="Objects from structs" icon="duplicate" subtitle="Object types derived from Go structs and their tags." >}}
+  {{< card link="schema/inputs-from-structs" title="Inputs from structs" icon="document-duplicate" subtitle="Input objects and arguments derived from Go structs." >}}
 {{< /cards >}}
 
 ## Resolvers
@@ -57,7 +60,7 @@ new behaviour is enabled through configuration.
 {{< cards >}}
   {{< card link="subscriptions" title="Subscriptions" icon="rss" subtitle="Subscription fields, running them with Subscribe, producing events, and ending them cleanly." >}}
   {{< card link="validation" title="Validation" icon="shield-check" subtitle="The specified rules, validating documents yourself, and writing and adding rules such as a depth limit." >}}
-  {{< card link="query-plans" title="Query plans and caching" icon="chip" subtitle="Skipping parsing and validation for repeated queries with PlanCache, normalization, and plans you keep." >}}
+  {{< card link="query-plans" title="Query plans and caching" icon="chip" subtitle="Skipping validation and planning for repeated queries with PlanCache, normalization, and plans you keep." >}}
   {{< card link="language-tools" title="Language tools" icon="code" subtitle="Parsing documents, the syntax tree, printing, and walking and rewriting it with the visitor." >}}
 {{< /cards >}}
 

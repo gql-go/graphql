@@ -1,5 +1,6 @@
 ---
 title: Do and Execute
+description: "Run GraphQL requests in Go with graphql.Do, or parse and validate a document once and run it many times with graphql.Execute."
 weight: 1
 ---
 
@@ -28,6 +29,9 @@ result := graphql.Do(graphql.Params{
 | `Root` | An optional root value of any Go type; takes precedence over `RootObject` when non-nil (unreleased). |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
+| `ValidationRules` | Rules validated with the specified ones (`v0.17.0`); see [Adding rules]({{< relref "../validation#adding-rules" >}}). |
+| `ParseOptions`   | Options for parsing `RequestString`; see [Parser limits](#parser-limits). |
+| `ValidationOptions` | Limits of validating `RequestString` (`v0.17.0`); see [Validation limits]({{< relref "../validation#validation-limits" >}}). |
 
 `Do` parses the document, validates it with the
 [specified rules](https://pkg.go.dev/github.com/gql-go/graphql#SpecifiedRules),
@@ -37,6 +41,84 @@ variables stops the request before any resolver runs: `data` is `null` and
 the rest of `data` is returned with it; when the field is non-null, the `null`
 moves up to the nearest nullable parent, which is `data` itself for a root
 field.
+
+## Parser limits
+
+`Do` parses documents of any size, nested up to 1000 levels. `ParseOptions`
+(`v0.17.0`) sets both limits before validation or execution start:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:        schema,
+	RequestString: document,
+	ParseOptions: parser.ParseOptions{
+		MaxTokens: 10000,
+		MaxDepth:  64,
+	},
+})
+```
+
+`MaxTokens` counts the document's tokens, such as names, punctuation and
+values, but not comments. `MaxDepth` counts the nesting of selection sets,
+list and object values, and list types, together. `{ books { title } }`
+has a depth of 2 and 6 tokens. A document over either limit stops at the token
+that crosses it, with a syntax error and no `data`:
+
+```text
+Syntax Error GraphQL request (1:16) Document contains more than 64 levels of nesting. Parsing aborted.
+```
+
+A `MaxTokens` of zero has no limit. A `MaxDepth` of zero allows
+[`parser.DefaultMaxDepth`](https://pkg.go.dev/github.com/gql-go/graphql/language/parser#DefaultMaxDepth),
+1000 levels, and a negative one removes the limit. Parsing comes before
+validation, so these limits stop an oversized document before any rule walks
+it, and the depth limit also bounds the parser's recursion. `Subscribe` takes
+the same field, and
+[`PlanCacheOptions`]({{< relref "../query-plans#plan-cache" >}}) has its own.
+
+Each limit error matches a sentinel with `errors.Is` (`v0.18.0`), so that a
+server can tell a document that is too large or too costly from one that is
+malformed or invalid without comparing messages: `parser.ErrMaxTokens`,
+`parser.ErrMaxDepth`, and, for the [validation limits]({{< relref "../validation#validation-limits" >}}),
+`graphql.ErrMaxMergedFields` and `graphql.ErrMaxErrors`. All four match
+`gqlerrors.ErrLimit`. They match the error `parser.Parse` returns and each
+`FormattedError` in `Result.Errors` or `PlanResult.Errors`, a cached result
+included:
+
+```go
+result := graphql.Do(params)
+for _, err := range result.Errors {
+	if len(err.Path) == 0 && errors.Is(err, gqlerrors.ErrLimit) {
+		// The document went past a limit: answer it without logging it.
+	}
+}
+```
+
+The errors keep their message, location and cause, so an
+[error presenter]({{< relref "errors#presenting-errors" >}}) classifies them as
+it did before; the parser limits and `MaxMergedFields` are errors of the
+client's document, without an original error. A field error also matches when its resolver
+returned such an error, for example from its own call to `parser.Parse`. The
+check on `Path` above leaves it out only when the resolver wraps the error,
+as in `fmt.Errorf("parsing the filter: %w", err)`: a `*gqlerrors.Error`
+returned as it is reaches `Result.Errors` unchanged, without the field's
+`Path`, so wrap the errors of `parser.Parse` in a resolver.
+`errors.Is` matches only errors that wrap `gqlerrors.ErrLimit`, such as these
+sentinels, through the `gqlerrors` types; any
+other error a `FormattedError` was built from is reached with `Cause` or
+`Result.ErrorsJoined`, as before.
+
+Fragments can nest an operation deeper than its text: a fragment adds the
+levels of its selections where it is spread. An operation nested deeper than
+1000 levels once its fragments are expanded, counting each level of fields
+and each fragment spread or inline fragment nested within a level, fails
+before execution, in validation or planning, with `Operation is nested deeper
+than 1000 levels, counting fragment spreads.` and no `data`, whatever
+`ParseOptions` says. Below a field
+of an interface or union type, which is planned for each type the request
+meets, the error is a field error of that field. A lower limit on the depth
+of the selections a query reaches is a validation rule; see
+[Adding rules]({{< relref "../validation#adding-rules" >}}).
 
 ## Operations
 

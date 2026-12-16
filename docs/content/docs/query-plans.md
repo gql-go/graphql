@@ -1,5 +1,6 @@
 ---
 title: Query plans and caching
+description: "Cache validated GraphQL query plans in Go so that repeated queries skip validation and planning."
 weight: 8
 ---
 
@@ -7,7 +8,8 @@ Most of the time `graphql.Do` spends on a small request goes to parsing and
 validating the document, which is the same every time a client sends the same
 query. A **plan** is a document that is already validated and analysed for one
 operation, and a **plan cache** keeps plans for the queries a server receives,
-so repeated queries skip that work. This page shows both; the
+so repeated queries skip validation and planning, and parsing too without
+normalization. This page shows both; the
 [complete program](#complete-program) serves requests through a cache.
 
 ## What each call does
@@ -15,6 +17,7 @@ so repeated queries skip that work. This page shows both; the
 | Call | Parses | Validates | Plans | Executes |
 |------|--------|-----------|-------|----------|
 | `graphql.Do` | every call | every call | every call | yes |
+| `graphql.Do` with `Params.PlanCache` | first time a query is seen; every call with `Normalize` | first time | first time | yes |
 | `graphql.Execute` | no, takes a parsed document | no | every call | yes |
 | `PlanCache.Get` + `graphql.ExecutePlan` | first time a query is seen; every call with `Normalize` | first time | first time | yes |
 | `graphql.ExecutePlan` with a plan you keep | no | no | no, except as below | yes |
@@ -64,33 +67,71 @@ func (s *Server) Execute(ctx context.Context, req Request) *graphql.Result {
 | `MaxEntries` | 1024 | Number of queries kept; the least recently used ones are dropped. |
 | `MaxQueryBytes` | 64 KiB | Longer queries are not cached, and are parsed, validated and planned on every call. |
 | `Normalize` | off | Queries that differ only in literal arguments share a plan; see [Normalization](#normalization). |
+| `ParseOptions` | depth limit of 1000 | Options for parsing queries, such as `MaxTokens` and `MaxDepth` (`v0.17.0`); see [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}). |
 
 Things to know:
 
-- **The schema is recognized by its address.** An entry is reused only for the
-  same `*graphql.Schema` pointer. Build the schema once and keep a pointer to
-  it, as the program does; passing the address of a copy, such as `s := schema;
-  cache.Get(&s, ...)`, makes every lookup miss. After rebuilding the schema, the
-  old entries are dropped as they are looked up, or all at once with `Reset`.
+- **Entries belong to a schema.** An entry is reused for the schema it was
+  planned against and for copies of it with the same extensions (`v0.17.0`;
+  before, only for the same `*graphql.Schema` pointer). A schema built again
+  with `NewSchema` does not match the old entries, and neither does one that
+  `AppendType` has changed since (`v0.17.0`), so a query is validated again
+  against the new types. The old entries are dropped as they are looked up,
+  or all at once with `Reset`.
 - **Errors are cached too.** A query that fails validation returns the same
-  errors from the cache the next time, without validating again. That includes
+  errors from the cache the next time, without validating again. With
+  `Normalize`, the errors are reused for the same query text only
+  (`v0.17.0`): a query that differs from it only in layout is validated
+  again, since the errors carry its locations. That includes
   a literal a custom scalar's `ParseLiteral` rejected by returning `nil` or
   panicking, so its result should depend only on the value.
-- **Only the specified rules are applied**: `Get` validates with
-  `graphql.SpecifiedRules`. To add [rules of your own]({{< relref "validation#adding-rules" >}}),
-  validate and plan yourself, and keep the plans as described in
-  [Plans you keep](#plans-you-keep).
-- **Pass the schema in `ExecuteParams`.** `ExecutePlan` executes against the
-  schema of the plan, but takes the extensions' `ExecutionDidStart` and
-  `GetResult` from `ExecuteParams.Schema`; without it, those hooks do not run
-  ([#157](https://github.com/gql-go/graphql/issues/157)).
+- **Only the specified rules are applied by `Get`**, which validates with
+  `graphql.SpecifiedRules`. `graphql.Do` with `Params.PlanCache` also applies
+  `Params.ValidationRules`, reuses an entry only for the same slice of rules,
+  and does not normalize requests that come with rules; see
+  [Adding rules]({{< relref "validation#adding-rules" >}}). To use
+  rules of your own with `Get`, validate and plan yourself, and keep the plans
+  as described in [Plans you keep](#plans-you-keep).
 - **Extensions.** As with `graphql.Execute`, the `Init`, parse and validation
-  hooks of [extensions]({{< relref "execution/extensions" >}}) do not run.
+  hooks of [extensions]({{< relref "execution/extensions" >}}) do not run with
+  `Get`; they do with [`graphql.Do`](#in-graphqldo).
 - **A nil cache works**: `Get` on a nil `*PlanCache` parses, validates and plans
-  every time, which turns caching off without changing the code.
+  every time, which turns caching off without changing the code. A nil cache
+  has no options, so it parses with the default `ParseOptions`; to keep other
+  limits with little caching, use a cache with a small `MaxEntries` instead.
 
 `HitsMisses` returns the number of lookups that found a plan and that did not,
 for metrics.
+
+## In graphql.Do
+
+`Params.PlanCache` (`v0.17.0`) gives `graphql.Do` a plan cache, without
+changing how the server calls it:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:         schema,
+	RequestString:  req.Query,
+	OperationName:  req.OperationName,
+	VariableValues: req.Variables,
+	Context:        ctx,
+	PlanCache:      cache,
+})
+```
+
+A request seen before skips validation and planning, and parsing too unless
+the cache normalizes, and its result is the one `graphql.Do` gives without a
+cache. Unlike `Get`, it runs the
+`Init`, parse and validation hooks of
+[extensions]({{< relref "execution/extensions" >}}): a cached request still
+calls the parse and validation hooks, whose finish functions receive the
+result the cache keeps, so tracing and metrics see the same events. It
+parses with `Params.ParseOptions`, not the cache's, and reuses an entry only
+if it was parsed with the same options, so a hit never runs a document that
+those limits would reject. With `Normalize`, it merges the synthetic
+arguments into the variables itself. One
+cache can serve `graphql.Do` and `Get` together; schemas that share a cache
+replace each other's entries, so give each its own.
 
 ## Normalization
 
@@ -123,7 +164,9 @@ resolver as missing, without an error, and a non-null one fails the request with
 `Variable "$__pcv0" of required type "ID!" was not provided.`
 
 Normalizing also costs a parse on every call, hits included, since the query
-has to be parsed to be normalized.
+has to be parsed to be normalized. And since queries that share a plan may
+differ in layout, an error a field reports while executing carries the
+location of that field in the query the plan was made from.
 
 Only literal arguments are shared. Queries that differ in anything else, such
 as their directives (`@skip(if: true)` and `@skip(if: false)`), a variable's
@@ -167,7 +210,10 @@ result := graphql.ExecutePlan(plan, graphql.ExecuteParams{
 ```
 
 A plan belongs to the schema it was built with, and executes against that
-schema whatever `ExecuteParams.Schema` holds. `PlanQuery` returns an error for
+schema, with its extensions, whatever `ExecuteParams.Schema` holds (`v0.15.0`;
+before, the extensions' `ExecutionDidStart`, `ExecutionFinishFunc` and
+`GetResult` came from `ExecuteParams.Schema`, so they did not run without
+it). `PlanQuery` returns an error for
 problems with the document as a whole, such as an unknown operation name; a
 document that was not validated can still produce a plan, which then executes
 what it can.

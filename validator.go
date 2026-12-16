@@ -6,6 +6,7 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/visitor"
 )
 
@@ -28,15 +29,22 @@ type ValidationResult struct {
  * GraphQLErrors, or Arrays of GraphQLErrors when invalid.
  */
 
+// withSpecifiedRules returns SpecifiedRules followed by rules, or nil, which
+// stands for SpecifiedRules, when there are none.
+func withSpecifiedRules(rules []ValidationRuleFn) []ValidationRuleFn {
+	if len(rules) == 0 {
+		return nil
+	}
+	return append(append(make([]ValidationRuleFn, 0, len(SpecifiedRules)+len(rules)), SpecifiedRules...), rules...)
+}
+
 func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn) (vr ValidationResult) {
-	// The library's rules read the ancestors only during their visit
-	// functions, so they can share the visitor's stack instead of a copy per
-	// node. Rules from the caller, including any an application put in
-	// SpecifiedRules, keep their own copies.
-	shareAncestors := false
+	return validateDocument(schema, astDoc, rules, ValidationOptions{})
+}
+
+func validateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) (vr ValidationResult) {
 	if len(rules) == 0 {
 		rules = SpecifiedRules
-		shareAncestors = onlyLibraryRules(rules)
 	}
 
 	if schema == nil {
@@ -51,7 +59,7 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
 		Schema: schema,
 	})
-	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, shareAncestors)
+	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, options)
 	if len(vr.Errors) == 0 {
 		vr.IsValid = true
 	}
@@ -65,13 +73,15 @@ func ValidateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 // Had to expose it to unit test experimental customizable validation feature,
 // but not meant for public consumption
 func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn) []gqlerrors.FormattedError {
-	return visitUsingRules(schema, typeInfo, astDoc, rules, false)
+	return visitUsingRules(schema, typeInfo, astDoc, rules, ValidationOptions{})
 }
 
 // libraryRules holds the code pointers of the rules SpecifiedRules starts
-// with, so that onlyLibraryRules can tell them from rules an application
-// added to or replaced in the exported slice.
-var libraryRules = rulePointers(SpecifiedRules)
+// with and of the limit rules, so that onlyLibraryRules can tell them from
+// rules an application added to or replaced in the exported slice. The limit
+// rules are closures, which share the code pointer of their function literal.
+var libraryRules = rulePointers(append(append([]ValidationRuleFn{}, SpecifiedRules...),
+	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule))
 
 func rulePointers(rules []ValidationRuleFn) map[uintptr]bool {
 	pointers := make(map[uintptr]bool, len(rules))
@@ -91,18 +101,57 @@ func onlyLibraryRules(rules []ValidationRuleFn) bool {
 	return true
 }
 
-func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, shareAncestors bool) []gqlerrors.FormattedError {
-	context := NewValidationContext(schema, astDoc, typeInfo)
+// ruleVisitors returns the options of an instance of each rule, as the visit
+// of the document uses them.
+func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestors *ancestorsCopy) []*visitor.VisitorOptions {
 	visitors := []*visitor.VisitorOptions{}
-
 	for _, rule := range rules {
 		instance := rule(context)
-		visitors = append(visitors, instance.VisitorOpts)
+		opts := instance.VisitorOpts
+		// The library's rules read the ancestors only during their visit
+		// functions, and so do rules that set ShareAncestors; any other rule,
+		// including one an application put in SpecifiedRules, gets its own
+		// copy, at the nodes it visits only.
+		library := onlyLibraryRules([]ValidationRuleFn{rule})
+		if opts != nil && !opts.ShareAncestors && !library {
+			opts = copyingAncestors(opts, ancestors)
+		}
+		// The library's rules do not change their options during the visit.
+		if opts != nil && library {
+			opts.FixedVisitFuncs = true
+		}
+		visitors = append(visitors, opts)
 	}
+	return visitors
+}
 
-	// Visit the whole document with each instance of all provided rules.
+func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) []gqlerrors.FormattedError {
+	context := NewValidationContext(schema, astDoc, typeInfo)
+	context.options = options
+	ancestors := &ancestorsCopy{}
+	visitors := ruleVisitors(rules, context, ancestors)
+
+	// Visit the whole document with each instance of all provided rules. The
+	// visitor's stack of ancestors is shared, so that a copy of it, which
+	// costs the depth of the node, is made only for the rules above.
 	opts := visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...))
-	opts.ShareAncestors = shareAncestors
+	opts.ShareAncestors = true
+	// Past ValidationOptions.MaxErrors the visit stops.
+	enter, leave := opts.Enter, opts.Leave
+	opts.Enter = func(p visitor.VisitFuncParams) (string, interface{}) {
+		if context.aborted {
+			return visitor.ActionBreak, nil
+		}
+		ancestors.reset()
+		return enter(p)
+	}
+	opts.Leave = func(p visitor.VisitFuncParams) (string, interface{}) {
+		if context.aborted {
+			return visitor.ActionBreak, nil
+		}
+		ancestors.reset()
+		return leave(p)
+	}
 	visitor.Visit(astDoc, opts, nil)
 	return context.Errors()
 }
@@ -119,6 +168,14 @@ var _ HasSelectionSet = (*ast.FragmentDefinition)(nil)
 type VariableUsage struct {
 	Node *ast.Variable
 	Type Input
+
+	// hasLocationDefault is whether the argument or input field where the
+	// variable is used has a default value.
+	hasLocationDefault bool
+
+	// parentObject is the input object whose field the variable is the
+	// value of, or nil.
+	parentObject *InputObject
 }
 
 type ValidationContext struct {
@@ -131,6 +188,17 @@ type ValidationContext struct {
 	recursiveVariableUsages        map[*ast.OperationDefinition][]*VariableUsage
 	recursivelyReferencedFragments map[*ast.OperationDefinition][]*ast.FragmentDefinition
 	fragmentSpreads                map[*ast.SelectionSet][]*ast.FragmentSpread
+	options                        ValidationOptions
+	aborted                        bool
+
+	// valueIDs and printedIDs number the argument values that the rule on
+	// overlapping fields compares, each printed once.
+	valueIDs   map[ast.Value]int
+	printedIDs map[interface{}]int
+
+	// argumentsCompared counts the argument names sameArguments examines,
+	// for the test that its cost grows linearly.
+	argumentsCompared int
 }
 
 func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeInfo) *ValidationContext {
@@ -147,6 +215,14 @@ func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeIn
 }
 
 func (ctx *ValidationContext) ReportError(err error) {
+	if ctx.aborted {
+		return
+	}
+	if limit := ctx.options.maxErrors(); limit >= 0 && len(ctx.errors) >= limit {
+		ctx.aborted = true
+		ctx.errors = append(ctx.errors, gqlerrors.FormatError(tooManyErrorsError{}))
+		return
+	}
 	formattedErr := gqlerrors.FormatError(err)
 	ctx.errors = append(ctx.errors, formattedErr)
 }
@@ -259,9 +335,20 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 	if usages, ok := ctx.variableUsages[node]; ok && usages != nil {
 		return usages
 	}
+	usages, ok := collectVariableUsages(ctx.schema, node)
+	if !ok {
+		usages = visitVariableUsages(ctx.schema, node)
+	}
+	ctx.variableUsages[node] = usages
+	return usages
+}
+
+// visitVariableUsages returns the variables used in node, each with the type
+// and the default of the place where it is used, by visiting node.
+func visitVariableUsages(schema *Schema, node HasSelectionSet) []*VariableUsage {
 	usages := []*VariableUsage{}
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
-		Schema: ctx.schema,
+		Schema: schema,
 	})
 
 	opts := visitor.VisitWithTypeInfo(typeInfo, &visitor.VisitorOptions{
@@ -275,8 +362,10 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 					if node, ok := p.Node.(*ast.Variable); ok && node != nil {
 						usages = append(usages, &VariableUsage{
-							Node: node,
-							Type: typeInfo.InputType(),
+							Node:               node,
+							Type:               typeInfo.InputType(),
+							hasLocationDefault: typeInfo.hasDefaultValue(),
+							parentObject:       typeInfo.parentInputObject(),
 						})
 					}
 					return visitor.ActionNoChange, nil
@@ -287,9 +376,274 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 	// These visit functions do not read the ancestors.
 	opts.ShareAncestors = true
 	visitor.Visit(node, opts, nil)
-
-	ctx.variableUsages[node] = usages
 	return usages
+}
+
+// variableUsageCollector walks an operation or a fragment as the visitor
+// does, without its generality: it enters and leaves in a TypeInfo the nodes
+// that change it and records the variables it meets. unknown is set when it
+// meets a node it cannot walk the way the visitor would, or a tree nested
+// deeper than parser.DefaultMaxDepth, which its recursion does not follow so
+// that it cannot exhaust the stack.
+type variableUsageCollector struct {
+	typeInfo *TypeInfo
+	usages   []*VariableUsage
+	unknown  bool
+	depth    int
+}
+
+// enter counts one more level of nesting and reports whether the collector
+// may go on. Every call is paired with a decrement of depth.
+func (c *variableUsageCollector) enter() bool {
+	c.depth++
+	if c.depth > parser.DefaultMaxDepth {
+		c.unknown = true
+	}
+	return !c.unknown
+}
+
+// collectVariableUsages returns what visitVariableUsages returns, found with
+// a variableUsageCollector. ok is false when node, or a node inside it, is
+// not one of the nodes of package ast with the kind of its type, for which
+// only the visitor gives the answer.
+func collectVariableUsages(schema *Schema, node HasSelectionSet) (usages []*VariableUsage, ok bool) {
+	c := &variableUsageCollector{
+		typeInfo: NewTypeInfo(&TypeInfoConfig{Schema: schema}),
+		usages:   []*VariableUsage{},
+	}
+	switch node := node.(type) {
+	case *ast.OperationDefinition:
+		if node == nil || node.Kind != kinds.OperationDefinition {
+			return nil, false
+		}
+		c.typeInfo.Enter(node)
+		c.name(node.Name)
+		c.variableDefinitions(node.VariableDefinitions)
+		c.directives(node.Directives)
+		c.selectionSet(node.SelectionSet)
+	case *ast.FragmentDefinition:
+		if node == nil || node.Kind != kinds.FragmentDefinition {
+			return nil, false
+		}
+		c.typeInfo.Enter(node)
+		c.name(node.Name)
+		c.typeCondition(node.TypeCondition)
+		c.directives(node.Directives)
+		c.selectionSet(node.SelectionSet)
+	default:
+		return nil, false
+	}
+	return c.usages, !c.unknown
+}
+
+// name sets unknown for a name whose kind would make the visit treat it as
+// another node, which TypeInfo would then leave.
+func (c *variableUsageCollector) name(name *ast.Name) {
+	if name != nil && name.Kind != kinds.Name && name.Kind != "" {
+		c.unknown = true
+	}
+}
+
+// typeCondition does for a type condition what name does for a name.
+func (c *variableUsageCollector) typeCondition(named *ast.Named) {
+	if named == nil || named.Kind == "" {
+		return
+	}
+	if named.Kind != kinds.Named {
+		c.unknown = true
+		return
+	}
+	c.name(named.Name)
+}
+
+// variableDefinitions enters each definition and does not leave it, as the
+// visit does, which skips the definitions.
+func (c *variableUsageCollector) variableDefinitions(definitions []*ast.VariableDefinition) {
+	for _, definition := range definitions {
+		if definition == nil {
+			continue
+		}
+		if definition.Kind != kinds.VariableDefinition {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(definition)
+	}
+}
+
+func (c *variableUsageCollector) directives(directives []*ast.Directive) {
+	for _, directive := range directives {
+		if directive == nil {
+			continue
+		}
+		if directive.Kind != kinds.Directive {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(directive)
+		c.name(directive.Name)
+		c.arguments(directive.Arguments)
+		c.typeInfo.Leave(directive)
+	}
+}
+
+func (c *variableUsageCollector) arguments(arguments []*ast.Argument) {
+	for _, argument := range arguments {
+		if argument == nil {
+			continue
+		}
+		if argument.Kind != kinds.Argument {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(argument)
+		c.name(argument.Name)
+		c.value(argument.Value)
+		c.typeInfo.Leave(argument)
+	}
+}
+
+func (c *variableUsageCollector) value(value ast.Value) {
+	switch value := value.(type) {
+	case nil:
+	case *ast.Variable:
+		if value == nil {
+			return
+		}
+		if value.Kind != kinds.Variable {
+			c.unknown = true
+			return
+		}
+		c.name(value.Name)
+		c.usages = append(c.usages, &VariableUsage{
+			Node:               value,
+			Type:               c.typeInfo.InputType(),
+			hasLocationDefault: c.typeInfo.hasDefaultValue(),
+			parentObject:       c.typeInfo.parentInputObject(),
+		})
+	case *ast.ListValue:
+		if value == nil {
+			return
+		}
+		if value.Kind != kinds.ListValue {
+			c.unknown = true
+			return
+		}
+		if c.enter() {
+			c.typeInfo.Enter(value)
+			for _, item := range value.Values {
+				c.value(item)
+			}
+			c.typeInfo.Leave(value)
+		}
+		c.depth--
+	case *ast.ObjectValue:
+		if value == nil {
+			return
+		}
+		if value.Kind != kinds.ObjectValue {
+			c.unknown = true
+			return
+		}
+		if c.enter() {
+			c.objectFields(value.Fields)
+		}
+		c.depth--
+	// A value without children: only a kind that is not its own could make
+	// the visit treat it as another node.
+	case *ast.IntValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.IntValue)
+	case *ast.FloatValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.FloatValue)
+	case *ast.StringValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.StringValue)
+	case *ast.BooleanValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.BooleanValue)
+	case *ast.EnumValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.EnumValue)
+	case *ast.NullValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.NullValue)
+	default:
+		c.unknown = true
+	}
+}
+
+func (c *variableUsageCollector) objectFields(fields []*ast.ObjectField) {
+	for _, field := range fields {
+		if field == nil {
+			continue
+		}
+		if field.Kind != kinds.ObjectField {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(field)
+		c.name(field.Name)
+		c.value(field.Value)
+		c.typeInfo.Leave(field)
+	}
+}
+
+func (c *variableUsageCollector) selectionSet(set *ast.SelectionSet) {
+	if set == nil {
+		return
+	}
+	if set.Kind != kinds.SelectionSet {
+		c.unknown = true
+		return
+	}
+	defer func() { c.depth-- }()
+	if !c.enter() {
+		return
+	}
+	c.typeInfo.Enter(set)
+	for _, selection := range set.Selections {
+		switch selection := selection.(type) {
+		case nil:
+		case *ast.Field:
+			if selection == nil {
+				continue
+			}
+			if selection.Kind != kinds.Field {
+				c.unknown = true
+				return
+			}
+			c.typeInfo.Enter(selection)
+			c.name(selection.Alias)
+			c.name(selection.Name)
+			c.arguments(selection.Arguments)
+			c.directives(selection.Directives)
+			c.selectionSet(selection.SelectionSet)
+			c.typeInfo.Leave(selection)
+		case *ast.FragmentSpread:
+			if selection == nil {
+				continue
+			}
+			if selection.Kind != kinds.FragmentSpread {
+				c.unknown = true
+				return
+			}
+			c.name(selection.Name)
+			c.directives(selection.Directives)
+		case *ast.InlineFragment:
+			if selection == nil {
+				continue
+			}
+			if selection.Kind != kinds.InlineFragment {
+				c.unknown = true
+				return
+			}
+			c.typeInfo.Enter(selection)
+			c.typeCondition(selection.TypeCondition)
+			c.directives(selection.Directives)
+			c.selectionSet(selection.SelectionSet)
+			c.typeInfo.Leave(selection)
+		default:
+			c.unknown = true
+			return
+		}
+	}
+	c.typeInfo.Leave(set)
 }
 func (ctx *ValidationContext) RecursiveVariableUsages(operation *ast.OperationDefinition) []*VariableUsage {
 	if usages, ok := ctx.recursiveVariableUsages[operation]; ok && usages != nil {
@@ -323,4 +677,48 @@ func (ctx *ValidationContext) Directive() *Directive {
 }
 func (ctx *ValidationContext) Argument() *Argument {
 	return ctx.typeInfo.Argument()
+}
+
+// ancestorsCopy holds one copy of the ancestors of the node being visited,
+// made when a rule that copies them first needs it and shared by the others,
+// as the visitor shares one copy among the rules it runs in parallel.
+type ancestorsCopy struct {
+	nodes []ast.Node
+	made  bool
+}
+
+func (a *ancestorsCopy) reset() {
+	a.nodes, a.made = nil, false
+}
+
+func (a *ancestorsCopy) of(stack []ast.Node) []ast.Node {
+	if !a.made {
+		a.nodes, a.made = append([]ast.Node{}, stack...), true
+	}
+	return a.nodes
+}
+
+// copyingAncestors returns visitor options that call the visit functions of
+// opts, looked up at each node as the visitor does, so that a rule may change
+// its options during the walk, with a copy of VisitFuncParams.Ancestors
+// instead of the visitor's stack.
+func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *visitor.VisitorOptions {
+	visit := func(isLeaving bool) visitor.VisitFunc {
+		return func(p visitor.VisitFuncParams) (string, interface{}) {
+			var kind string
+			switch node := p.Node.(type) {
+			case map[string]interface{}:
+				kind, _ = node["Kind"].(string)
+			case ast.Node:
+				kind = node.GetKind()
+			}
+			fn := visitor.GetVisitFn(opts, kind, isLeaving)
+			if fn == nil {
+				return visitor.ActionNoChange, nil
+			}
+			p.Ancestors = ancestors.of(p.Ancestors)
+			return fn(p)
+		}
+	}
+	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
 }

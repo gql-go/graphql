@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gql-go/graphql/internal/errlimit"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/printer"
 	"github.com/gql-go/graphql/language/visitor"
 )
@@ -48,45 +50,139 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 	// A memoization for when two fragments are compared "between" each other for
 	// conflicts. Two fragments may be compared many times, so memoizing this can
 	// dramatically improve the performance of this validator.
-	comparedSet := newPairSet()
+	var comparedSet *pairSet
 
 	// Memoizes (fields, fragment, areMutuallyExclusive) triples that have
 	// been compared by collectConflictsBetweenFieldsAndFragment in this
 	// validation pass. Subsequent calls on the same triple return without
 	// re-walking the fragment.
-	comparedFieldsAndFragmentSet := newFieldsAndFragmentSet()
+	var comparedFieldsAndFragmentSet *fieldsAndFragmentSet
 
 	// A cache for the "field map" and list of fragment names found in any given
 	// selection set. Selection sets may be asked for this information multiple
 	// times, so this improves the performance of this validator.
-	cacheMap := map[*ast.SelectionSet]*fieldsAndFragmentNames{}
+	var cacheMap map[*ast.SelectionSet]*fieldsAndFragmentNames
+
+	// The comparison of a selection set stops past parser.DefaultMaxDepth
+	// levels of its recursion, and the operation is reported as too deep
+	// once, as planning would reject it.
+	reportedTooDeep := false
+
+	// fast decides, without comparing pairs of fields, whether the selection
+	// set of each operation and fragment definition can be merged, within
+	// ValidationOptions.MaxMergedFields. The comparison of every pair, which
+	// costs the square of the fields sharing a response name, runs only for a
+	// definition with a conflict, to report it as graphql-js does, and stops
+	// after overlapCompareBudget comparisons in the document.
+	fast := newOverlapCheck(context)
+	mergeable := false
+	fastGaveUp := false
+	// tooMany tells that the document was rejected as too costly, because
+	// the fast check went past ValidationOptions.MaxMergedFields or the
+	// comparisons ran out where the fast check decided nothing; it is reported
+	// once, and the rest of the document is not checked.
+	tooMany := false
+	compared := 0
+	// pending is the conflict the fast check found in the definition being
+	// visited, reported when it is left if the comparisons ran out before
+	// reporting any.
+	var pending *conflict
+	reportedInDefinition := false
+	reportConflict := func(c conflict) {
+		reportError(context, fieldsConflictMessage(c.Reason.Name, c.Reason), append(c.FieldsLeft, c.FieldsRight...))
+	}
 
 	visitorOpts := &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.SelectionSet: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 					if selectionSet, ok := p.Node.(*ast.SelectionSet); ok && selectionSet != nil {
+						if tooMany {
+							return visitor.ActionNoChange, nil
+						}
 						parentType, _ := context.ParentType().(Named)
+
+						switch definition := p.Parent.(type) {
+						case *ast.OperationDefinition, *ast.FragmentDefinition:
+							pending, reportedInDefinition = nil, false
+							if !overlapFastCheck || fastGaveUp {
+								mergeable = false
+								break
+							}
+							// The selection sets of a definition are visited after it.
+							fast.first = nil
+							result := fast.selectionSet(parentType, selectionSet)
+							mergeable = result == overlapMergeable
+							switch result {
+							case overlapConflict:
+								pending = fast.first
+							case overlapUnknown:
+								// Past the depth limit the result is not kept, so a long
+								// chain of fragments would be walked again from each of its
+								// definitions; the comparison, bounded by its budget, reports
+								// the document as too deep instead.
+								fastGaveUp = true
+							case overlapTooMany:
+								tooMany = true
+								err := newValidationError(mergedFieldsMessage(context.options.maxMergedFields()), []ast.Node{definition})
+								errlimit.Tag(err, ErrMaxMergedFields)
+								context.ReportError(err)
+								return visitor.ActionNoChange, nil
+							}
+						}
+						if mergeable {
+							return visitor.ActionNoChange, nil
+						}
+						if cacheMap == nil {
+							// Made on the first comparison, which documents whose
+							// fields can be merged never need.
+							comparedSet = newPairSet()
+							comparedFieldsAndFragmentSet = newFieldsAndFragmentSet()
+							cacheMap = map[*ast.SelectionSet]*fieldsAndFragmentNames{}
+						}
 
 						rule := &overlappingFieldsCanBeMergedRule{
 							context:                      context,
 							comparedSet:                  comparedSet,
 							comparedFieldsAndFragmentSet: comparedFieldsAndFragmentSet,
 							cacheMap:                     cacheMap,
+							compared:                     &compared,
 						}
 						conflicts := rule.findConflictsWithinSelectionSet(parentType, selectionSet)
+						if rule.tooDeep && !reportedTooDeep {
+							reportedTooDeep = true
+							var nodes []ast.Node
+							if rule.tooDeepAt != nil {
+								nodes = []ast.Node{rule.tooDeepAt}
+							}
+							reportError(context, errPlanTooDeep{}.Error(), nodes)
+						}
 						if len(conflicts) > 0 {
+							reportedInDefinition = true
 							for _, c := range conflicts {
-								responseName := c.Reason.Name
-								reason := c.Reason
-								reportError(
-									context,
-									fieldsConflictMessage(responseName, reason),
-									append(c.FieldsLeft, c.FieldsRight...),
-								)
+								reportConflict(c)
 							}
 							return visitor.ActionNoChange, nil
 						}
+					}
+					return visitor.ActionNoChange, nil
+				},
+				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					switch definition := p.Parent.(type) {
+					case *ast.OperationDefinition, *ast.FragmentDefinition:
+						if !mergeable && !tooMany && !reportedInDefinition && compared > overlapCompareBudget {
+							// The comparisons ran out before reaching a conflict: the
+							// one the fast check found is reported, and without one,
+							// the definition cannot be decided and is rejected,
+							// unless the document already is, as too deep.
+							if pending != nil {
+								reportConflict(*pending)
+							} else if !reportedTooDeep {
+								tooMany = true
+								reportError(context, comparedFieldsMessage(), []ast.Node{definition})
+							}
+						}
+						pending = nil
 					}
 					return visitor.ActionNoChange, nil
 				},
@@ -167,6 +263,16 @@ type overlappingFieldsCanBeMergedRule struct {
 	// re-walking the fragment.
 	comparedFieldsAndFragmentSet *fieldsAndFragmentSet
 
+	// compared counts the pairs of fields compared in the document, which
+	// stop at overlapCompareBudget.
+	compared *int
+
+	// depth counts the levels of recursion of the comparison, and tooDeep
+	// tells that it went past parser.DefaultMaxDepth at tooDeepAt.
+	depth     int
+	tooDeep   bool
+	tooDeepAt ast.Node
+
 	// A cache for the "field map" and list of fragment names found in any given
 	// selection set. Selection sets may be asked for this information multiple
 	// times, so this improves the performance of this validator.
@@ -187,7 +293,7 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflictsWithinSelectionSet(pa
 
 	// (B) Then collect conflicts between these fields and those represented by
 	// each spread fragment name found.
-	for i := 0; i < len(fieldsInfo.fragmentNames); i++ {
+	for i := 0; i < len(fieldsInfo.fragmentNames) && !rule.exhausted(); i++ {
 
 		conflicts = rule.collectConflictsBetweenFieldsAndFragment(conflicts, false, fieldsInfo, fieldsInfo.fragmentNames[i])
 
@@ -195,16 +301,81 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflictsWithinSelectionSet(pa
 		// selection set to collect conflicts between fragments spread together.
 		// This compares each item in the list of fragment names to every other item
 		// in that same list (except for itself).
-		for k := i + 1; k < len(fieldsInfo.fragmentNames); k++ {
+		for k := i + 1; k < len(fieldsInfo.fragmentNames) && !rule.exhausted(); k++ {
 			conflicts = rule.collectConflictsBetweenFragments(conflicts, false, fieldsInfo.fragmentNames[i], fieldsInfo.fragmentNames[k])
 		}
 	}
 	return conflicts
 }
 
+// enter counts one more level of the comparison's recursion and reports
+// whether it may go on; past parser.DefaultMaxDepth it records node and the
+// caller returns, so that a long chain of fragments cannot exhaust the
+// stack. Every call is paired with a deferred leave.
+func (rule *overlappingFieldsCanBeMergedRule) enter(node ast.Node) bool {
+	rule.depth++
+	if rule.depth <= parser.DefaultMaxDepth {
+		return true
+	}
+	if !rule.tooDeep {
+		rule.tooDeep, rule.tooDeepAt = true, node
+	}
+	return false
+}
+
+// overlapFastCheck is turned off by tests that compare the rule with and
+// without the fast check.
+var overlapFastCheck = true
+
+// overlapCompareBudget bounds the pairs of fields the rule compares in a
+// document; past it, a definition with a conflict reports the one the fast
+// check found.
+var overlapCompareBudget = 100000
+
+// spent counts one more comparison and reports whether the budget is used up.
+func (rule *overlappingFieldsCanBeMergedRule) spent() bool {
+	return rule.charge(1)
+}
+
+// charge counts n more comparisons, the response names walked included, and
+// reports whether the budget is used up.
+func (rule *overlappingFieldsCanBeMergedRule) charge(n int) bool {
+	if rule.compared == nil {
+		return false
+	}
+	*rule.compared += n
+	return *rule.compared > overlapCompareBudget
+}
+
+// exhausted reports whether the budget is used up, without counting.
+func (rule *overlappingFieldsCanBeMergedRule) exhausted() bool {
+	return rule.compared != nil && *rule.compared > overlapCompareBudget
+}
+
+func (rule *overlappingFieldsCanBeMergedRule) leave() {
+	rule.depth--
+}
+
+// fragmentNode returns the definition of a fragment as a node to report, or
+// nil when there is none.
+func (rule *overlappingFieldsCanBeMergedRule) fragmentNode(name string) ast.Node {
+	if fragment := rule.context.Fragment(name); fragment != nil {
+		return fragment
+	}
+	return nil
+}
+
 // Collect all conflicts found between a set of fields and a fragment reference
 // including via spreading in any nested fragments.
 func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFieldsAndFragment(conflicts []conflict, areMutuallyExclusive bool, fieldsInfo *fieldsAndFragmentNames, fragmentName string) []conflict {
+	ok := rule.enter(rule.fragmentNode(fragmentName))
+	defer rule.leave()
+	if !ok {
+		return conflicts
+	}
+	if rule.spent() {
+		return conflicts
+	}
 	// Skip if this fields/fragment pair has already been compared.
 	if rule.comparedFieldsAndFragmentSet.Has(fieldsInfo, fragmentName, areMutuallyExclusive) {
 		return conflicts
@@ -230,7 +401,7 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFieldsAndFr
 	// (E) Then collect any conflicts between the provided collection of fields
 	// and any fragment names found in the given fragment.
 	for _, fragmentName2 := range fieldsInfo2.fragmentNames {
-		conflicts = rule.collectConflictsBetweenFieldsAndFragment(conflicts, areMutuallyExclusive, fieldsInfo2, fragmentName2)
+		conflicts = rule.collectConflictsBetweenFieldsAndFragment(conflicts, areMutuallyExclusive, fieldsInfo, fragmentName2)
 	}
 
 	return conflicts
@@ -240,6 +411,14 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFieldsAndFr
 // Collect all conflicts found between two fragments, including via spreading in
 // any nested fragments.
 func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFragments(conflicts []conflict, areMutuallyExclusive bool, fragmentName1 string, fragmentName2 string) []conflict {
+	ok := rule.enter(rule.fragmentNode(fragmentName2))
+	defer rule.leave()
+	if !ok {
+		return conflicts
+	}
+	if rule.spent() {
+		return conflicts
+	}
 	fragment1 := rule.context.Fragment(fragmentName1)
 	fragment2 := rule.context.Fragment(fragmentName2)
 
@@ -268,12 +447,18 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFragments(c
 	// (G) Then collect conflicts between the first fragment and any nested
 	// fragments spread in the second fragment.
 	for _, innerFragmentName2 := range fieldsInfo2.fragmentNames {
+		if rule.exhausted() {
+			return conflicts
+		}
 		conflicts = rule.collectConflictsBetweenFragments(conflicts, areMutuallyExclusive, fragmentName1, innerFragmentName2)
 	}
 
 	// (G) Then collect conflicts between the second fragment and any nested
 	// fragments spread in the first fragment.
 	for _, innerFragmentName1 := range fieldsInfo1.fragmentNames {
+		if rule.exhausted() {
+			return conflicts
+		}
 		conflicts = rule.collectConflictsBetweenFragments(conflicts, areMutuallyExclusive, innerFragmentName1, fragmentName2)
 	}
 
@@ -285,6 +470,11 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetweenFragments(c
 // between the sub-fields of two overlapping fields.
 func (rule *overlappingFieldsCanBeMergedRule) findConflictsBetweenSubSelectionSets(areMutuallyExclusive bool, parentType1 Named, selectionSet1 *ast.SelectionSet, parentType2 Named, selectionSet2 *ast.SelectionSet) []conflict {
 	conflicts := []conflict{}
+	ok := rule.enter(selectionSet2)
+	defer rule.leave()
+	if !ok {
+		return conflicts
+	}
 
 	fieldsInfo1 := rule.getFieldsAndFragmentNames(parentType1, selectionSet1)
 	fieldsInfo2 := rule.getFieldsAndFragmentNames(parentType2, selectionSet2)
@@ -295,12 +485,18 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflictsBetweenSubSelectionSe
 	// (I) Then collect conflicts between the first collection of fields and
 	// those referenced by each fragment name associated with the second.
 	for _, fragmentName2 := range fieldsInfo2.fragmentNames {
+		if rule.exhausted() {
+			return conflicts
+		}
 		conflicts = rule.collectConflictsBetweenFieldsAndFragment(conflicts, areMutuallyExclusive, fieldsInfo1, fragmentName2)
 	}
 
 	// (I) Then collect conflicts between the second collection of fields and
 	// those referenced by each fragment name associated with the first.
 	for _, fragmentName1 := range fieldsInfo1.fragmentNames {
+		if rule.exhausted() {
+			return conflicts
+		}
 		conflicts = rule.collectConflictsBetweenFieldsAndFragment(conflicts, areMutuallyExclusive, fieldsInfo2, fragmentName1)
 	}
 
@@ -309,6 +505,9 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflictsBetweenSubSelectionSe
 	// names to each item in the second set of names.
 	for _, fragmentName1 := range fieldsInfo1.fragmentNames {
 		for _, fragmentName2 := range fieldsInfo2.fragmentNames {
+			if rule.exhausted() {
+				return conflicts
+			}
 			conflicts = rule.collectConflictsBetweenFragments(conflicts, areMutuallyExclusive, fragmentName1, fragmentName2)
 		}
 	}
@@ -336,6 +535,9 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsWithin(conflicts [
 			for k := i + 1; k < len(fields); k++ {
 				// within one collection is never mutually exclusive
 				isMutuallyExclusive := false
+				if rule.spent() {
+					return conflicts
+				}
 				conflict := rule.findConflict(isMutuallyExclusive, responseName, fields[i], fields[k])
 				if conflict != nil {
 					conflicts = append(conflicts, *conflict)
@@ -359,6 +561,9 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetween(conflicts 
 	// response name. For any response name which appears in both provided field
 	// maps, each field from the first field map must be compared to every field
 	// in the second field map to find potential conflicts.
+	if rule.charge(len(fieldsInfo1.fieldsOrder)) {
+		return conflicts
+	}
 	for _, responseName := range fieldsInfo1.fieldsOrder {
 		fields1, ok1 := fieldsInfo1.fieldMap[responseName]
 		fields2, ok2 := fieldsInfo2.fieldMap[responseName]
@@ -367,6 +572,9 @@ func (rule *overlappingFieldsCanBeMergedRule) collectConflictsBetween(conflicts 
 		}
 		for i := 0; i < len(fields1); i++ {
 			for k := 0; k < len(fields2); k++ {
+				if rule.spent() {
+					return conflicts
+				}
 				conflict := rule.findConflict(parentFieldsAreMutuallyExclusive, responseName, fields1[i], fields2[k])
 				if conflict != nil {
 					conflicts = append(conflicts, *conflict)
@@ -433,7 +641,7 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflict(parentFieldsAreMutual
 		}
 
 		// Two field calls must have the same arguments.
-		if !sameArguments(ast1.Arguments, ast2.Arguments) {
+		if !sameArguments(rule.context, ast1.Arguments, ast2.Arguments) {
 			return &conflict{
 				Reason: conflictReason{
 					Name:    responseName,
@@ -671,32 +879,44 @@ func pairSetAdd(data map[string]map[string]bool, a, b string, areMutuallyExclusi
 	return data
 }
 
-func sameArguments(args1 []*ast.Argument, args2 []*ast.Argument) bool {
+func sameArguments(context *ValidationContext, args1 []*ast.Argument, args2 []*ast.Argument) bool {
 	if len(args1) != len(args2) {
 		return false
 	}
 
-	for _, arg1 := range args1 {
-		arg1Name := ""
-		if arg1.Name != nil {
-			arg1Name = arg1.Name.Value
+	// Each argument of args1 is compared with the first of args2 with its
+	// name; past a few arguments they are found by name rather than by a
+	// search of args2 for each one, which would cost the square of their
+	// number.
+	var byName map[string]*ast.Argument
+	if len(args2) > 8 {
+		byName = make(map[string]*ast.Argument, len(args2))
+		context.argumentsCompared += len(args2) + len(args1)
+		for _, arg2 := range args2 {
+			if _, ok := byName[argumentName(arg2)]; !ok {
+				byName[argumentName(arg2)] = arg2
+			}
 		}
+	}
+	for _, arg1 := range args1 {
+		arg1Name := argumentName(arg1)
 
 		var foundArgs2 *ast.Argument
-		for _, arg2 := range args2 {
-			arg2Name := ""
-			if arg2.Name != nil {
-				arg2Name = arg2.Name.Value
-			}
-			if arg1Name == arg2Name {
-				foundArgs2 = arg2
-				break
+		if byName != nil {
+			foundArgs2 = byName[arg1Name]
+		} else {
+			for _, arg2 := range args2 {
+				context.argumentsCompared++
+				if argumentName(arg2) == arg1Name {
+					foundArgs2 = arg2
+					break
+				}
 			}
 		}
 		if foundArgs2 == nil {
 			return false
 		}
-		if sameValue(arg1.Value, foundArgs2.Value) == false {
+		if !sameValue(context, arg1.Value, foundArgs2.Value) {
 			return false
 		}
 	}
@@ -704,14 +924,39 @@ func sameArguments(args1 []*ast.Argument, args2 []*ast.Argument) bool {
 	return true
 }
 
-func sameValue(value1 ast.Value, value2 ast.Value) bool {
+func argumentName(arg *ast.Argument) string {
+	if arg.Name == nil {
+		return ""
+	}
+	return arg.Name.Value
+}
+
+func sameValue(context *ValidationContext, value1 ast.Value, value2 ast.Value) bool {
 	if value1 == nil && value2 == nil {
 		return true
 	}
-	val1 := printer.Print(value1)
-	val2 := printer.Print(value2)
+	return context.valueID(value1) == context.valueID(value2)
+}
 
-	return val1 == val2
+// valueID returns the same number for values that print the same, printing
+// each value once, so that comparing two values costs the same whatever
+// their size.
+func (ctx *ValidationContext) valueID(value ast.Value) int {
+	if id, ok := ctx.valueIDs[value]; ok {
+		return id
+	}
+	if ctx.valueIDs == nil {
+		ctx.valueIDs = map[ast.Value]int{}
+		ctx.printedIDs = map[interface{}]int{}
+	}
+	printed := printer.Print(value)
+	id, ok := ctx.printedIDs[printed]
+	if !ok {
+		id = len(ctx.printedIDs)
+		ctx.printedIDs[printed] = id
+	}
+	ctx.valueIDs[value] = id
+	return id
 }
 
 // Two types conflict if both types could not apply to a value simultaneously.

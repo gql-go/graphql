@@ -1,5 +1,6 @@
 ---
 title: Objects and fields
+description: "Define GraphQL object types in Go with graphql.NewObject: fields, resolvers, arguments, lists, non-null types and types that refer to each other."
 weight: 1
 ---
 
@@ -58,7 +59,7 @@ given to `graphql.Do`, or an empty `map[string]interface{}` when none is given.
 
 A field without `Resolve` uses the default resolver, which reads the field from
 the source: a map key with the field's name, or the first struct field whose name
-matches it ignoring case, or whose `json` or `graphql` tag matches it exactly. In
+matches it ignoring case, or whose `json` tag or `gql` name matches it exactly. In
 the example, `id`, `title` and `tags` come from the `Book` struct this way.
 
 A resolver that returns an error, or panics, produces a field error: the field
@@ -126,8 +127,24 @@ it the Go type from this table: `DefaultValue: 10` on a `Float` argument arrives
 as `int` when the query omits the argument, and `p.Args["rate"].(float64)`
 panics. Write `10.0` instead.
 
+Introspection shows the default as GraphQL syntax for the argument's type, as
+`graphql-js` does: an enum's `Value` as the enum value's name, a list as a list,
+a `map[string]interface{}` as an input object, and a custom scalar through its
+`Serialize` (`v0.15.0`; before, only `int`, `float64`, `bool` and `string`
+defaults were shown correctly). An `ID` default is shown as given: `7` for an
+`int`, `"7"` for a `string`.
+
 An argument that the query omits and that has no `DefaultValue` is absent from
 `p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`.
+
+A non-null argument is required only when it has no `DefaultValue`, as in the
+specification (`v0.16.0`). With `"limit": &graphql.ArgumentConfig{Type:
+graphql.NewNonNull(graphql.Int), DefaultValue: 10}`, `books` is valid and the
+resolver gets `10`, a nullable variable such as `$l: Int` may be passed to
+`limit`, and the default of `limit` applies when the variable is not sent and
+declares no default of its own. `books(limit: null)` is still a validation
+error; a variable sent as `null` gets a default by default, and is a field
+error in spec mode. Validation treats directive arguments the same way.
 
 ### Null and omitted arguments
 
@@ -165,11 +182,11 @@ in fields of type `graphql.Optional[T]`, which hold the state next to the value:
 
 ```go
 type UpdateBookArgs struct {
-	ID    string `graphql:"id"`
+	ID    string `gql:"name:id"`
 	Input struct {
-		Title       graphql.Optional[string] `graphql:"title"`
-		Description graphql.Optional[string] `graphql:"description"`
-	} `graphql:"input"`
+		Title       graphql.Optional[string] `gql:"name:title"`
+		Description graphql.Optional[string] `gql:"name:description"`
+	} `gql:"name:input"`
 }
 
 args, err := graphql.ArgsAs[UpdateBookArgs](p)
@@ -236,7 +253,11 @@ this way when the client sends `null`, also for an argument with a
 If your resolvers use that pattern widely, stay in the default mode and call
 `p.ArgumentState` in the resolvers that need to tell `null` from omitted. To
 switch to spec mode instead, run report mode first, fix the resolvers it points
-to, and only then switch. A resolver that works in both modes reads the value
+to, and only then switch. Report mode can log a lot: every explicit `null`
+sent where there is a `DefaultValue` is reported, as `null defaulted`, or as
+`null dropped` for an input object field written as `null` in the query. In a
+schema that gives most arguments a default, that can be nearly every request,
+so filter by `Kind` or field, or sample, in `OnDifference`. A resolver that works in both modes reads the value
 with the two-value form:
 
 ```go
@@ -374,6 +395,17 @@ Empty fields must be an object with field names as keys or a function which retu
 ```
 
 Build the schema once, at startup, and reuse it for every request.
+
+`SchemaConfig.Description` describes the schema itself (`v0.18.0`).
+Introspection reports it in `__schema { description }`, which is `null` for a
+schema without one, and `Schema.Description` returns it.
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:       queryType,
+	Description: "The catalogue API.",
+})
+```
 
 ## Complete program
 

@@ -141,7 +141,7 @@ func (c *typedArgCheck) checkStruct(t reflect.Type, declared map[string]Input, k
 		case matches == 0:
 			return fmt.Errorf("%v: field %v of %v has no %v %q%v", c.field, structField.Name, t, kind, field.name, in)
 		case matches > 1:
-			return fmt.Errorf("%v: field %v of %v matches more than one %v%v; give it a graphql tag", c.field, structField.Name, t, kind, in)
+			return fmt.Errorf("%v: field %v of %v matches more than one %v%v; name it in a gql tag", c.field, structField.Name, t, kind, in)
 		}
 		fits, err := c.fits(structField.Type, declared[name])
 		if err != nil {
@@ -182,6 +182,16 @@ func (c *typedArgCheck) fitsValue(t reflect.Type, declared Input) (bool, error) 
 	// An interface with methods is checked like any other type: the value of
 	// a built-in scalar, a list or an input object does not implement it.
 	if t.Kind() == reflect.Interface && t.NumMethod() == 0 {
+		return true, nil
+	}
+	// What a Scan or UnmarshalText method accepts is only known when it runs;
+	// UnmarshalText is only called for strings.
+	if pt := reflect.PointerTo(t); pt.Implements(scannerType) {
+		switch nullableOf(declared).(type) {
+		case *Scalar, *Enum:
+			return true, nil
+		}
+	} else if pt.Implements(textUnmarshalerType) && givesStrings(declared) {
 		return true, nil
 	}
 	switch declared := nullableOf(declared).(type) {
@@ -230,6 +240,28 @@ func (c *typedArgCheck) fitsValue(t reflect.Type, declared Input) (bool, error) 
 		}
 	}
 	return true, nil
+}
+
+// givesStrings reports whether the values of a scalar or enum type can be
+// strings: those of String and ID, of an enum whose values are all strings,
+// and possibly those of a custom scalar.
+func givesStrings(declared Input) bool {
+	switch declared := nullableOf(declared).(type) {
+	case *Scalar:
+		switch declared {
+		case Int, Float, Boolean, DateTime:
+			return false
+		}
+		return true
+	case *Enum:
+		for _, value := range declared.Values() {
+			if reflect.ValueOf(value.Value).Kind() != reflect.String {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // scalarTypeFits reports whether some value of type src can be decoded into

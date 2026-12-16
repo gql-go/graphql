@@ -130,6 +130,10 @@ type VariableDefinition struct {
 	Variable     *Variable
 	Type         Type
 	DefaultValue Value
+	// Directives are the directives after the variable's type and default
+	// value, or nil when it has none. A pointer keeps VariableDefinition
+	// comparable.
+	Directives *[]*Directive
 }
 
 func NewVariableDefinition(vd *VariableDefinition) *VariableDefinition {
@@ -194,6 +198,8 @@ type DirectiveDefinition struct {
 	Description *StringValue
 	Arguments   []*InputValueDefinition
 	Locations   []*Name
+	// Repeatable is set when the definition says repeatable.
+	Repeatable bool
 }
 
 func NewDirectiveDefinition(def *DirectiveDefinition) *DirectiveDefinition {
@@ -207,6 +213,7 @@ func NewDirectiveDefinition(def *DirectiveDefinition) *DirectiveDefinition {
 		Description: def.Description,
 		Arguments:   def.Arguments,
 		Locations:   def.Locations,
+		Repeatable:  def.Repeatable,
 	}
 }
 

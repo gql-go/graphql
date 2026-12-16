@@ -2,8 +2,12 @@ package graphql
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/printer"
@@ -136,6 +140,10 @@ func init() {
 				Value:       DirectiveLocationInlineFragment,
 				Description: "Location adjacent to an inline fragment.",
 			},
+			"VARIABLE_DEFINITION": &EnumValueConfig{
+				Value:       DirectiveLocationVariableDefinition,
+				Description: "Location adjacent to a variable definition.",
+			},
 			"SCHEMA": &EnumValueConfig{
 				Value:       DirectiveLocationSchema,
 				Description: "Location adjacent to a schema definition.",
@@ -262,14 +270,14 @@ func init() {
 						if isNullish(inputVal.DefaultValue) {
 							return nil, nil
 						}
-						astVal := astFromValue(inputVal.DefaultValue, inputVal)
+						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
 						return printer.Print(astVal), nil
 					}
 					if inputVal, ok := p.Source.(*InputObjectField); ok {
 						if inputVal.DefaultValue == nil {
 							return nil, nil
 						}
-						astVal := astFromValue(inputVal.DefaultValue, inputVal)
+						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
 						return printer.Print(astVal), nil
 					}
 					return nil, nil
@@ -349,6 +357,9 @@ func init() {
 					NewNonNull(InputValueType),
 				)),
 			},
+			"isRepeatable": &Field{
+				Type: NewNonNull(Boolean),
+			},
 			// NOTE: the following three fields are deprecated and are no longer part
 			// of the GraphQL specification.
 			"onOperation": &Field{
@@ -426,6 +437,7 @@ func init() {
 						for _, ttype := range schema.TypeMap() {
 							results = append(results, ttype)
 						}
+						slices.SortFunc(results, func(a, b Type) int { return strings.Compare(a.Name(), b.Name()) })
 						return results, nil
 					}
 					return []Type{}, nil
@@ -463,6 +475,15 @@ func init() {
 						if schema.SubscriptionType() != nil {
 							return schema.SubscriptionType(), nil
 						}
+					}
+					return nil, nil
+				},
+			},
+			"description": &Field{
+				Type: String,
+				Resolve: func(p ResolveParams) (interface{}, error) {
+					if schema, ok := p.Source.(Schema); ok && schema.Description() != "" {
+						return schema.Description(), nil
 					}
 					return nil, nil
 				},
@@ -558,6 +579,7 @@ func init() {
 					}
 					fields = append(fields, field)
 				}
+				slices.SortFunc(fields, func(a, b *FieldDefinition) int { return strings.Compare(a.Name, b.Name) })
 				return fields, nil
 			}
 			return nil, nil
@@ -566,7 +588,10 @@ func init() {
 	TypeType.AddFieldConfig("interfaces", &Field{
 		Type: NewList(NewNonNull(TypeType)),
 		Resolve: func(p ResolveParams) (interface{}, error) {
-			if ttype, ok := p.Source.(*Object); ok {
+			switch ttype := p.Source.(type) {
+			case *Object:
+				return ttype.Interfaces(), nil
+			case *Interface:
 				return ttype.Interfaces(), nil
 			}
 			return nil, nil
@@ -618,6 +643,7 @@ func init() {
 				for _, field := range ttype.Fields() {
 					fields = append(fields, field)
 				}
+				slices.SortFunc(fields, func(a, b *InputObjectField) int { return strings.Compare(a.PrivateName, b.PrivateName) })
 				return fields, nil
 			}
 			return nil, nil
@@ -625,6 +651,24 @@ func init() {
 	})
 	TypeType.AddFieldConfig("ofType", &Field{
 		Type: TypeType,
+	})
+	TypeType.AddFieldConfig("specifiedByURL", &Field{
+		Type: String,
+		Resolve: func(p ResolveParams) (interface{}, error) {
+			if scalar, ok := p.Source.(*Scalar); ok && scalar.SpecifiedByURL() != "" {
+				return scalar.SpecifiedByURL(), nil
+			}
+			return nil, nil
+		},
+	})
+	TypeType.AddFieldConfig("isOneOf", &Field{
+		Type: Boolean,
+		Resolve: func(p ResolveParams) (interface{}, error) {
+			if object, ok := p.Source.(*InputObject); ok {
+				return object.IsOneOf(), nil
+			}
+			return nil, nil
+		},
 	})
 
 	SchemaType.ensureCache()
@@ -714,9 +758,11 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
 				itemAST := astFromValue(item, itemType)
-				if itemAST != nil {
-					values = append(values, itemAST)
+				if itemAST == nil {
+					// Keeps the position of a nil item.
+					itemAST = ast.NewNullValue(&ast.NullValue{})
 				}
+				values = append(values, itemAST)
 			}
 			return ast.NewListValue(&ast.ListValue{
 				Values: values,
@@ -729,8 +775,39 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 		return val
 	}
 
-	if valueVal.Type().Kind() == reflect.Map {
-		// TODO: implement astFromValue from Map to Value
+	if ttype, ok := ttype.(*InputObject); ok && valueVal.Kind() == reflect.Map && valueVal.Type().Key().Kind() == reflect.String {
+		fields := ttype.Fields()
+		var objectFields []*ast.ObjectField
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			fieldValue := valueVal.MapIndex(reflect.ValueOf(name).Convert(valueVal.Type().Key()))
+			if !fieldValue.IsValid() {
+				continue
+			}
+			fieldAST := astFromValue(fieldValue.Interface(), fields[name].Type)
+			if fieldAST == nil {
+				// A key present with a nil value is an explicit null, unlike
+				// a missing key.
+				fieldAST = ast.NewNullValue(&ast.NullValue{})
+			}
+			objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
+				Name:  ast.NewName(&ast.Name{Value: name}),
+				Value: fieldAST,
+			}))
+		}
+		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
+	}
+
+	// ID is printed as given: its Serialize turns an int into a string, and
+	// both 123 and "123" are valid ID literals that were printed as such.
+	if ttype, ok := ttype.(Leaf); ok && ttype != ID {
+		if serialized := serializeDefault(ttype, value); serialized != nil {
+			if _, isEnum := ttype.(*Enum); isEnum {
+				if name, ok := serialized.(string); ok {
+					return ast.NewEnumValue(&ast.EnumValue{Value: name})
+				}
+			}
+			value = serialized
+		}
 	}
 
 	if value, ok := value.(bool); ok {
@@ -738,15 +815,13 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			Value: value,
 		})
 	}
-	if value, ok := value.(int); ok {
-		if ttype == Float {
-			return ast.NewIntValue(&ast.IntValue{
-				Value: fmt.Sprintf("%v.0", value),
-			})
-		}
-		return ast.NewIntValue(&ast.IntValue{
-			Value: fmt.Sprintf("%v", value),
-		})
+	// Through reflect, so that a named integer type with a String method
+	// still prints as a number.
+	switch rv := reflect.ValueOf(value); rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return ast.NewIntValue(&ast.IntValue{Value: strconv.FormatInt(rv.Int(), 10)})
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return ast.NewIntValue(&ast.IntValue{Value: strconv.FormatUint(rv.Uint(), 10)})
 	}
 	if value, ok := value.(float32); ok {
 		return ast.NewFloatValue(&ast.FloatValue{
@@ -760,7 +835,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 	}
 
 	if value, ok := value.(string); ok {
-		if _, ok := ttype.(*Enum); ok {
+		if enum, ok := ttype.(*Enum); ok && enum.getNameLookup()[value] != nil {
 			return ast.NewEnumValue(&ast.EnumValue{
 				Value: fmt.Sprintf("%v", value),
 			})
@@ -774,4 +849,14 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 	return ast.NewStringValue(&ast.StringValue{
 		Value: fmt.Sprintf("%v", value),
 	})
+}
+
+// serializeDefault serializes a default value with its type, as graphql-js
+// does before printing it. It returns nil when the type cannot serialize the
+// value, so that the caller keeps the value as given instead of dropping it.
+func serializeDefault(t Leaf, value interface{}) (serialized interface{}) {
+	if catchPanic(func() { serialized = t.Serialize(value) }) != nil {
+		return nil
+	}
+	return serialized
 }

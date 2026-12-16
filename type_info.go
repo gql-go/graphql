@@ -22,6 +22,14 @@ type TypeInfo struct {
 	directive       *Directive
 	argument        *Argument
 	getFieldDef     fieldDefFn
+
+	// defaultStack runs parallel to inputTypeStack and tells whether the
+	// argument or input field at each position has a default value.
+	defaultStack []bool
+
+	// objectStack runs parallel to inputTypeStack and holds, for an input
+	// field position, the input object of the field, and nil elsewhere.
+	objectStack []*InputObject
 }
 
 type TypeInfoConfig struct {
@@ -64,6 +72,25 @@ func (ti *TypeInfo) InputType() Input {
 	}
 	return nil
 }
+
+// parentInputObject returns the input object whose field is the current
+// input position, or nil when the position is not an input field.
+func (ti *TypeInfo) parentInputObject() *InputObject {
+	if len(ti.objectStack) > 0 {
+		return ti.objectStack[len(ti.objectStack)-1]
+	}
+	return nil
+}
+
+// hasDefaultValue reports whether the argument or input field at the current
+// input position has a default value.
+func (ti *TypeInfo) hasDefaultValue() bool {
+	if len(ti.defaultStack) > 0 {
+		return ti.defaultStack[len(ti.defaultStack)-1]
+	}
+	return false
+}
+
 func (ti *TypeInfo) FieldDef() *FieldDefinition {
 	if len(ti.fieldDefStack) > 0 {
 		return ti.fieldDefStack[len(ti.fieldDefStack)-1]
@@ -137,6 +164,8 @@ func (ti *TypeInfo) Enter(node ast.Node) {
 	case *ast.VariableDefinition:
 		ttype, _ = typeFromAST(*schema, node.Type)
 		ti.inputTypeStack = append(ti.inputTypeStack, ttype)
+		ti.defaultStack = append(ti.defaultStack, false)
+		ti.objectStack = append(ti.objectStack, nil)
 	case *ast.Argument:
 		nameVal := ""
 		if node.Name != nil {
@@ -164,6 +193,8 @@ func (ti *TypeInfo) Enter(node ast.Node) {
 		}
 		ti.argument = argDef
 		ti.inputTypeStack = append(ti.inputTypeStack, argType)
+		ti.defaultStack = append(ti.defaultStack, argDef != nil && argDef.DefaultValue != nil)
+		ti.objectStack = append(ti.objectStack, nil)
 	case *ast.ListValue:
 		listType := GetNullable(ti.InputType())
 		if list, ok := listType.(*List); ok {
@@ -171,20 +202,27 @@ func (ti *TypeInfo) Enter(node ast.Node) {
 		} else {
 			ti.inputTypeStack = append(ti.inputTypeStack, nil)
 		}
+		ti.defaultStack = append(ti.defaultStack, false)
+		ti.objectStack = append(ti.objectStack, nil)
 	case *ast.ObjectField:
 		var fieldType Input
+		hasDefault := false
 		objectType := GetNamed(ti.InputType())
 
-		if objectType, ok := objectType.(*InputObject); ok {
+		object, ok := objectType.(*InputObject)
+		ti.objectStack = append(ti.objectStack, object)
+		if ok {
 			nameVal := ""
 			if node.Name != nil {
 				nameVal = node.Name.Value
 			}
-			if inputField, ok := objectType.Fields()[nameVal]; ok {
+			if inputField, ok := object.Fields()[nameVal]; ok {
 				fieldType = inputField.Type
+				hasDefault = inputField.DefaultValue != nil
 			}
 		}
 		ti.inputTypeStack = append(ti.inputTypeStack, fieldType)
+		ti.defaultStack = append(ti.defaultStack, hasDefault)
 	}
 }
 func (ti *TypeInfo) Leave(node ast.Node) {
@@ -216,16 +254,34 @@ func (ti *TypeInfo) Leave(node ast.Node) {
 		if len(ti.inputTypeStack) > 0 {
 			_, ti.inputTypeStack = ti.inputTypeStack[len(ti.inputTypeStack)-1], ti.inputTypeStack[:len(ti.inputTypeStack)-1]
 		}
+		if len(ti.defaultStack) > 0 {
+			ti.defaultStack = ti.defaultStack[:len(ti.defaultStack)-1]
+		}
+		if len(ti.objectStack) > 0 {
+			ti.objectStack = ti.objectStack[:len(ti.objectStack)-1]
+		}
 	case kinds.Argument:
 		ti.argument = nil
 		// pop ti.inputTypeStack
 		if len(ti.inputTypeStack) > 0 {
 			_, ti.inputTypeStack = ti.inputTypeStack[len(ti.inputTypeStack)-1], ti.inputTypeStack[:len(ti.inputTypeStack)-1]
 		}
+		if len(ti.defaultStack) > 0 {
+			ti.defaultStack = ti.defaultStack[:len(ti.defaultStack)-1]
+		}
+		if len(ti.objectStack) > 0 {
+			ti.objectStack = ti.objectStack[:len(ti.objectStack)-1]
+		}
 	case kinds.ListValue, kinds.ObjectField:
 		// pop ti.inputTypeStack
 		if len(ti.inputTypeStack) > 0 {
 			_, ti.inputTypeStack = ti.inputTypeStack[len(ti.inputTypeStack)-1], ti.inputTypeStack[:len(ti.inputTypeStack)-1]
+		}
+		if len(ti.defaultStack) > 0 {
+			ti.defaultStack = ti.defaultStack[:len(ti.defaultStack)-1]
+		}
+		if len(ti.objectStack) > 0 {
+			ti.objectStack = ti.objectStack[:len(ti.objectStack)-1]
 		}
 	}
 }

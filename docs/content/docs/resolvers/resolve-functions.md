@@ -1,5 +1,6 @@
 ---
 title: Resolve functions
+description: "Write GraphQL resolve functions in Go: what a resolver receives about the field and what it returns."
 weight: 1
 ---
 
@@ -46,7 +47,7 @@ assertions on `p.Args` and `p.Source` with a struct and an error:
 
 ```go
 type BookArgs struct {
-	ID string `graphql:"id"`
+	ID string `gql:"name:id"`
 }
 
 func resolveBook(p graphql.ResolveParams) (interface{}, error) {
@@ -72,24 +73,62 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 
 `ArgsAs` fills a struct from `p.Args`:
 
-- A field takes the argument named by its `graphql` tag, else by its `json`
-  tag, else the one that matches its name without regard to case, which are the
-  names the default resolver reads, so one struct can serve as input and as
-  output. A tag of `-` skips the field, and the fields of embedded structs
-  count as fields of the struct. A field without a tag whose name matches more
-  than one argument, such as `id` and `ID`, is an error; give it a tag.
+- A field takes the argument named by the `name:` option of its `gql` tag
+  (`v0.15.0`), else by its deprecated `graphql` tag, else by its `json` tag, else the one
+  that matches its name without regard to case, which are the names the
+  default resolver reads, so one struct can serve as input and as output.
+  `gql:"-"` and the `gql` option `noinput` skip the field. `json:"-"` skips
+  it too, unless its `graphql` tag gives it a name, or its `gql` tag does
+  (`v0.16.0`), and so does `graphql:"-"`, unless its `gql` tag gives it a
+  name (`v0.16.0`); the `gql` option `nooutput` keeps a field tagged with
+  either, as for
+  [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
+  A `gql` tag in another format is ignored, unless the schema sets
+  [strict tags]({{< relref "default-resolver#strict-tags" >}}) (`v0.16.0`),
+  where it is an error. The fields of embedded structs
+  count as fields of the struct, selected as for derived input objects
+  (`v0.15.0`): a field hides those with its Go name deeper down, even when
+  its tags leave it out, and two with one Go name at the same depth hide each
+  other. Two fields for one argument, such as `A` tagged `gql:"name:x"` and `B`
+  tagged `json:"x"`, or a field without a tag whose name matches more than one
+  argument, such as `id` and `ID`, are an error; give them distinct names.
+- Unlike `ArgsAs`, the default resolver takes the first struct field, in
+  declaration order,
+  that matches by its Go name or its tags, so the two can differ when the Go
+  name of one field is the tag name of another: with `Secret string`
+  declared before `` Token string `gql:"name:secret"` ``, `ArgsAs` fills
+  `Token` from the argument `secret`, while the default resolver reads
+  `Secret` for the field `secret`. Give such fields distinct names, or the
+  output field its own `Resolve`.
 - An input object decodes into a nested struct, and a list into a slice.
 - A value is converted to the field's type when it fits: an `Int` argument
   fills an `int64` or a `uint8`, a `String` or an enum value fills a named
   string type. A number that overflows, or a value of another kind, is an
   error that names the value, such as `graphql: cannot decode argument
   "input.items[1].quantity": string does not fit int`.
+- A value that fits neither way is decoded through a method of the field's
+  type (`v0.15.0`): `Scan` of a `sql.Scanner`, as for `sql.NullString` or a
+  soft-delete timestamp, and then, for a string, `UnmarshalText` of an
+  `encoding.TextUnmarshaler`, as for a UUID or a `time.Time`. `Scan` receives
+  a database value, converted as `database/sql` converts query arguments: an
+  enum value of a named string type as a `string`, an `int` as an `int64`, a
+  `driver.Valuer` through `Value`. When `Scan` rejects that value, it gets
+  the value as the scalar parsed it, such as the enum's Go value, and a value
+  that cannot be converted is passed as it is. An error or a
+  panic of the method is a decode error that names the argument, such as
+  `graphql: cannot decode argument "count": string into sql.NullInt64: ...`.
+  `json.Unmarshaler` is not used. For a custom scalar, the value is what its
+  `ParseValue` returns for a variable and its `ParseLiteral` returns for a
+  literal, so both must fit the field by one of these rules.
 - An argument without a field is ignored. An argument that `p.Args` does not
   hold, or holds as `nil`, leaves its field at the zero value: an omitted
   argument with a `DefaultValue` fills the field with the default. Use a
   pointer when `nil` should mean "no value", or `graphql.Optional[T]` to tell
   `null` from omitted, as in
   [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
+  For a partial update, `graphql.ArgsAsGiven` (`v0.15.0`) also returns the
+  fields the arguments gave, as described in
+  [Fields a patch gave]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
 
 `SourceAs` returns `p.Source` as the type asked for, and an error instead of a
 panic when it is something else, `nil` or a nil pointer. It accepts a `*Book`
@@ -150,7 +189,9 @@ Query.book: field ID of main.BookArgs has type int, which cannot hold argument "
 ```
 
 An argument without a field in the struct is fine, and the value of a custom
-scalar is not checked, since the schema does not know its Go type. The type
+scalar is not checked, since the schema does not know its Go type. Neither is
+a field whose type has a `Scan` or `UnmarshalText` method, for a scalar or
+enum argument, since what the method accepts is only known when it runs. The type
 the resolver returns is checked by the compiler against the function only, not
 against the field's `Type`.
 
@@ -228,7 +269,9 @@ not take down the request:
 | anything else | `An unknown error occurred.` |
 
 A runtime error, such as an assignment to a nil map, is an `error` value, so its
-message reaches the client. Options to report panics to your code and to keep
+message reaches the client, unless an
+[error presenter]({{< relref "../execution/errors#presenting-errors" >}})
+(`v0.16.0`) masks it. Options to report panics to your code and to keep
 their details out of responses are on the roadmap
 ([#67](https://github.com/gql-go/graphql/issues/67),
 [#73](https://github.com/gql-go/graphql/issues/73)).

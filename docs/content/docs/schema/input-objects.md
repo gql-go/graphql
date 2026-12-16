@@ -1,12 +1,15 @@
 ---
 title: Input objects
+description: "Define GraphQL input objects in Go and use them as arguments, with a mutation that adds a book as the example."
 weight: 4
 ---
 
 An input object groups several values into one argument, such as the data of a
 new book passed to a mutation. Its fields can be scalars, enums, lists and other
 input objects, but not object types. This page adds an `addBook` mutation to the
-catalogue; the [complete program](#complete-program) is at the end.
+catalogue; the [complete program](#complete-program) is at the end. An input
+object can also be derived from a Go struct; see
+[Inputs and arguments from structs]({{< relref "inputs-from-structs" >}}).
 
 ## Defining an input object
 
@@ -43,12 +46,21 @@ It is used as the type of an argument, usually non-null:
 
 Input objects that refer to each other take their fields as a
 `graphql.InputObjectConfigFieldMapThunk`, as objects do with `FieldsThunk`.
+A nullable field or a list must break the chain: an input object that
+references itself through non-null fields only, as `next: NodeInput!` in
+`NodeInput`, could never be filled, and `NewSchema` rejects it (`v0.15.0`).
+`next: NodeInput` and `next: [NodeInput!]!` are valid.
 
 Use input types only where the specification allows them: scalars, enums and
 input objects (and lists and non-null of those) for arguments and input fields,
-and object types for the fields of objects. `NewSchema` does not check this yet
-([#101](https://github.com/gql-go/graphql/issues/101)), so a mistake shows up
-only when a query reaches the field.
+and output types for the fields of objects and interfaces. `NewSchema` and
+`AppendType` reject a type in the wrong position (`v0.18.0`), as
+`graphql-js` does:
+
+```text
+The type of Query.book(filter:) must be Input Type but got: Book.
+The type of Query.search must be Output Type but got: BookInput.
+```
 
 ## Reading the value
 
@@ -68,9 +80,13 @@ A field that the client omits is absent from the map, unless it has a
 coercion: give it the Go value (`Paperback`, not `"PAPERBACK"`), and the right Go
 type (`10.0` for a `Float` field).
 
-Give defaults to nullable fields. A non-null field is currently required even
-when it has a default, in literals and in variables
-([#59](https://github.com/gql-go/graphql/issues/59)).
+A non-null field with a `DefaultValue` is optional, as the specification
+requires: the client may omit it, in a literal or in a variable, and the field
+gets its default (`v0.16.0`). A `null` literal for it is still an error, and
+so is `{"a": null}` inside the value of a variable. A nullable variable used as
+the value of the field, such as `{a: $v}` with `$v` sent as `null`, gets the
+variable's default when it declares one other than `null`, and the field's
+otherwise; in spec mode it is an error.
 
 By default, an explicit `null` for a field is not kept either: a variable
 holding `{"format": null}` gets the field's default, and `format: null` or
@@ -152,6 +168,54 @@ Variables are coerced more leniently than literals in some cases: a variable
 `pages: 3.5` fails validation. Aligning variable coercion with the
 specification is tracked in [#10](https://github.com/gql-go/graphql/issues/10).
 
+## OneOf input objects
+
+A OneOf input object (`v0.19.0`) takes exactly one of its fields, as `@oneOf`
+marks it in SDL. It fits an argument that can be given in several ways, such
+as a book found by its id or by its ISBN:
+
+```go
+bookByType := graphql.NewInputObject(graphql.InputObjectConfig{
+	Name:    "BookBy",
+	IsOneOf: true,
+	Fields: graphql.InputObjectConfigFieldMap{
+		"id":   &graphql.InputObjectFieldConfig{Type: graphql.ID},
+		"isbn": &graphql.InputObjectFieldConfig{Type: graphql.String},
+	},
+})
+```
+
+A value gives one field, not `null`, so the map in `p.Args` has exactly one
+key. The fields themselves are nullable and have no default value; `NewSchema`
+and `AppendType` reject the type otherwise, with `graphql-js`'s messages:
+
+```text
+OneOf input field BookBy.id must be nullable.
+OneOf input field BookBy.isbn cannot have a default value.
+```
+
+Validation reports a literal with no field, several fields or a `null` field,
+and a variable used as a field that is not declared non-null, since it could
+be sent as `null`. A variable of the whole input object is checked when the
+request runs:
+
+```text
+Argument "by" has invalid value {id: "1", isbn: "0-06-093"}.
+OneOf Input Object "BookBy" must specify exactly one key.
+
+Argument "by" has invalid value {id: null}.
+Field "BookBy.id" must be non-null.
+
+Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "BookBy".
+
+Variable "$by" got invalid value {}.
+Exactly one key must be specified for OneOf type "BookBy".
+```
+
+Introspection reports such a type with `isOneOf: true`, and `false` for other
+input objects. `graphql.SpecifiedDirectives` includes `@oneOf`, so that
+introspection lists it.
+
 ## Mutations
 
 The example uses an input object in a mutation, the usual place for one. A
@@ -168,10 +232,9 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 Mutation resolvers are where side effects belong. When a document has several
 mutation fields, their resolvers are called one after another, in document
 order, as the specification requires. A resolver that returns a function, to
-run concurrently, breaks that order: the functions run after all the resolvers,
-in an order that can change between executions
-([#102](https://github.com/gql-go/graphql/issues/102)). Return the value
-directly from a mutation resolver whose order matters.
+run concurrently, keeps that order: the function is called, and the field
+completed, before the next mutation field is resolved (`v0.19.0`; see
+[Concurrent resolvers]({{< relref "/docs/resolvers/concurrent-resolvers#mutations" >}})).
 
 ## Complete program
 
@@ -363,3 +426,7 @@ prints:
   }
 }
 ```
+
+When a list argument or variable has invalid items, validation errors report
+their zero-based positions. For example, `In element #0` points to the first
+item, not the first error.

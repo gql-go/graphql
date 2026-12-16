@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errlimit"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/lexer"
 	"github.com/gql-go/graphql/language/source"
@@ -35,10 +36,43 @@ func init() {
 	}
 }
 
+// ParseOptions configure Parse and ParseValue. The syntax error of each
+// limit matches its sentinel, ErrMaxTokens or ErrMaxDepth, and
+// gqlerrors.ErrLimit with errors.Is.
 type ParseOptions struct {
 	NoLocation bool
 	NoSource   bool
+
+	// MaxTokens, when positive, is the largest number of tokens a document
+	// may have; comments and the end of the document are not counted. A
+	// document with more is a syntax error, reported without parsing the
+	// rest of it, that errors.Is matches with ErrMaxTokens.
+	MaxTokens int
+
+	// MaxDepth is the deepest nesting of selection sets, list and object
+	// values and list types a document may have, counted together. Zero
+	// means DefaultMaxDepth and a negative value means no limit. A document
+	// nested deeper is a syntax error, reported before the parser recurses
+	// further, that errors.Is matches with ErrMaxDepth.
+	MaxDepth int
 }
+
+// ErrMaxTokens is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the syntax error for a document with more tokens
+// than ParseOptions.MaxTokens and on the gqlerrors.FormattedError made from
+// it.
+var ErrMaxTokens = fmt.Errorf("%w: more tokens than ParseOptions.MaxTokens", gqlerrors.ErrLimit)
+
+// ErrMaxDepth is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the syntax error for a document nested deeper than
+// ParseOptions.MaxDepth allows and on the gqlerrors.FormattedError made from
+// it.
+var ErrMaxDepth = fmt.Errorf("%w: deeper than ParseOptions.MaxDepth", gqlerrors.ErrLimit)
+
+// DefaultMaxDepth is the nesting depth ParseOptions.MaxDepth allows when it
+// is zero. It is far beyond what real documents use, and keeps the parser
+// and later stages from exhausting the stack on deeply nested input.
+const DefaultMaxDepth = 1000
 
 type ParseParams struct {
 	Source  interface{}
@@ -51,6 +85,9 @@ type Parser struct {
 	Options  ParseOptions
 	PrevEnd  int
 	Token    lexer.Token
+
+	tokens int
+	depth  int
 }
 
 func Parse(p ParseParams) (*ast.Document, error) {
@@ -113,13 +150,16 @@ func makeParser(s *source.Source, opts ParseOptions) (*Parser, error) {
 	if err != nil {
 		return &Parser{}, err
 	}
-	return &Parser{
+	parser := &Parser{
 		LexToken: lexToken,
 		Source:   s,
 		Options:  opts,
 		PrevEnd:  0,
-		Token:    token,
-	}, nil
+	}
+	if err := setToken(parser, token); err != nil {
+		return &Parser{}, err
+	}
+	return parser, nil
 }
 
 /* Implements the parsing rules in the Document section. */
@@ -282,10 +322,19 @@ func parseVariableDefinition(parser *Parser) (interface{}, error) {
 			return nil, err
 		}
 	}
+	directives, err := parseConstDirectives(parser)
+	if err != nil {
+		return nil, err
+	}
+	var directivesp *[]*ast.Directive
+	if len(directives) > 0 {
+		directivesp = &directives
+	}
 	return ast.NewVariableDefinition(&ast.VariableDefinition{
 		Variable:     variable,
 		Type:         ttype,
 		DefaultValue: defaultValue,
+		Directives:   directivesp,
 		Loc:          loc(parser, start),
 	}), nil
 }
@@ -315,6 +364,10 @@ func parseVariable(parser *Parser) (*ast.Variable, error) {
  * SelectionSet : { Selection+ }
  */
 func parseSelectionSet(parser *Parser) (*ast.SelectionSet, error) {
+	if err := nest(parser); err != nil {
+		return nil, err
+	}
+	defer func() { parser.depth-- }()
 	start := parser.Token.Start
 	selections := []ast.Selection{}
 	if iSelections, err := reverse(parser,
@@ -398,10 +451,16 @@ func parseField(parser *Parser) (*ast.Field, error) {
  * Arguments : ( Argument+ )
  */
 func parseArguments(parser *Parser) ([]*ast.Argument, error) {
+	return parseArgumentList(parser, false)
+}
+
+// parseArgumentList parses Arguments, with constant values only when
+// isConst is set.
+func parseArgumentList(parser *Parser, isConst bool) ([]*ast.Argument, error) {
 	arguments := []*ast.Argument{}
 	if peek(parser, lexer.PAREN_L) {
 		if iArguments, err := reverse(parser,
-			lexer.PAREN_L, parseArgument, lexer.PAREN_R,
+			lexer.PAREN_L, func(parser *Parser) (interface{}, error) { return parseArgumentWith(parser, isConst) }, lexer.PAREN_R,
 			true,
 		); err != nil {
 			return arguments, err
@@ -418,6 +477,10 @@ func parseArguments(parser *Parser) ([]*ast.Argument, error) {
  * Argument : Name : Value
  */
 func parseArgument(parser *Parser) (interface{}, error) {
+	return parseArgumentWith(parser, false)
+}
+
+func parseArgumentWith(parser *Parser, isConst bool) (interface{}, error) {
 	var (
 		err   error
 		name  *ast.Name
@@ -430,7 +493,7 @@ func parseArgument(parser *Parser) (interface{}, error) {
 	if _, err = expect(parser, lexer.COLON); err != nil {
 		return nil, err
 	}
-	if value, err = parseValueLiteral(parser, false); err != nil {
+	if value, err = parseValueLiteral(parser, isConst); err != nil {
 		return nil, err
 	}
 	return ast.NewArgument(&ast.Argument{
@@ -649,6 +712,10 @@ func parseValueValue(parser *Parser) (interface{}, error) {
  *   - [ Value[?Const]+ ]
  */
 func parseList(parser *Parser, isConst bool) (*ast.ListValue, error) {
+	if err := nest(parser); err != nil {
+		return nil, err
+	}
+	defer func() { parser.depth-- }()
 	start := parser.Token.Start
 	var item parseFn = parseValueValue
 	if isConst {
@@ -677,6 +744,10 @@ func parseList(parser *Parser, isConst bool) (*ast.ListValue, error) {
  *   - { ObjectField[?Const]+ }
  */
 func parseObject(parser *Parser, isConst bool) (*ast.ObjectValue, error) {
+	if err := nest(parser); err != nil {
+		return nil, err
+	}
+	defer func() { parser.depth-- }()
 	start := parser.Token.Start
 	if _, err := expect(parser, lexer.BRACE_L); err != nil {
 		return nil, err
@@ -732,9 +803,19 @@ func parseObjectField(parser *Parser, isConst bool) (*ast.ObjectField, error) {
  * Directives : Directive+
  */
 func parseDirectives(parser *Parser) ([]*ast.Directive, error) {
+	return parseDirectiveList(parser, false)
+}
+
+// parseConstDirectives parses Directives[Const], whose arguments take no
+// variables, as on a variable definition.
+func parseConstDirectives(parser *Parser) ([]*ast.Directive, error) {
+	return parseDirectiveList(parser, true)
+}
+
+func parseDirectiveList(parser *Parser, isConst bool) ([]*ast.Directive, error) {
 	directives := []*ast.Directive{}
 	for peek(parser, lexer.AT) {
-		if directive, err := parseDirective(parser); err != nil {
+		if directive, err := parseDirectiveWith(parser, isConst); err != nil {
 			return directives, err
 		} else {
 			directives = append(directives, directive)
@@ -747,6 +828,10 @@ func parseDirectives(parser *Parser) ([]*ast.Directive, error) {
  * Directive : @ Name Arguments?
  */
 func parseDirective(parser *Parser) (*ast.Directive, error) {
+	return parseDirectiveWith(parser, false)
+}
+
+func parseDirectiveWith(parser *Parser, isConst bool) (*ast.Directive, error) {
 	var (
 		err  error
 		name *ast.Name
@@ -759,7 +844,7 @@ func parseDirective(parser *Parser) (*ast.Directive, error) {
 	if name, err = parseName(parser); err != nil {
 		return nil, err
 	}
-	if args, err = parseArguments(parser); err != nil {
+	if args, err = parseArgumentList(parser, isConst); err != nil {
 		return nil, err
 	}
 	return ast.NewDirective(&ast.Directive{
@@ -780,27 +865,28 @@ func parseDirective(parser *Parser) (*ast.Directive, error) {
 func parseType(parser *Parser) (ttype ast.Type, err error) {
 	token := parser.Token
 	// [ String! ]!
-	switch token.Kind {
-	case lexer.BRACKET_L:
+	// As in graphql-js, a type is a list type or a named type: anything else
+	// is a syntax error, so that no type node is left without a type.
+	if token.Kind == lexer.BRACKET_L {
+		if err = nest(parser); err != nil {
+			return nil, err
+		}
+		defer func() { parser.depth-- }()
 		if err = advance(parser); err != nil {
 			return nil, err
 		}
 		if ttype, err = parseType(parser); err != nil {
 			return nil, err
 		}
-		fallthrough
-	case lexer.BRACKET_R:
-		if err = advance(parser); err != nil {
+		if _, err = expect(parser, lexer.BRACKET_R); err != nil {
 			return nil, err
 		}
 		ttype = ast.NewList(&ast.List{
 			Type: ttype,
 			Loc:  loc(parser, token.Start),
 		})
-	case lexer.NAME:
-		if ttype, err = parseNamed(parser); err != nil {
-			return nil, err
-		}
+	} else if ttype, err = parseNamed(parser); err != nil {
+		return nil, err
 	}
 
 	// BANG must be executed
@@ -871,13 +957,17 @@ func parseTypeSystemDefinition(parser *Parser) (ast.Node, error) {
 }
 
 /**
- * SchemaDefinition : schema Directives? { OperationTypeDefinition+ }
+ * SchemaDefinition : Description? schema Directives? { OperationTypeDefinition+ }
  *
  * OperationTypeDefinition : OperationType : NamedType
  */
 func parseSchemaDefinition(parser *Parser) (ast.Node, error) {
 	start := parser.Token.Start
-	_, err := expectKeyWord(parser, "schema")
+	description, err := parseDescription(parser)
+	if err != nil {
+		return nil, err
+	}
+	_, err = expectKeyWord(parser, "schema")
 	if err != nil {
 		return nil, err
 	}
@@ -902,6 +992,7 @@ func parseSchemaDefinition(parser *Parser) (ast.Node, error) {
 	return ast.NewSchemaDefinition(&ast.SchemaDefinition{
 		OperationTypes: operationTypes,
 		Directives:     directives,
+		Description:    description,
 		Loc:            loc(parser, start),
 	}), nil
 }
@@ -1167,6 +1258,14 @@ func parseInterfaceTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	interfaces, err := parseImplementsInterfaces(parser)
+	if err != nil {
+		return nil, err
+	}
+	if len(interfaces) == 0 {
+		// Nil, as in a tree built without the field.
+		interfaces = nil
+	}
 	directives, err := parseDirectives(parser)
 	if err != nil {
 		return nil, err
@@ -1190,6 +1289,7 @@ func parseInterfaceTypeDefinition(parser *Parser) (ast.Node, error) {
 		Directives:  directives,
 		Loc:         loc(parser, start),
 		Fields:      fields,
+		Interfaces:  interfaces,
 	}), nil
 }
 
@@ -1416,6 +1516,12 @@ func parseDirectiveDefinition(parser *Parser) (ast.Node, error) {
 	if args, err = parseArgumentDefs(parser); err != nil {
 		return nil, err
 	}
+	repeatable := parser.Token.Kind == lexer.NAME && parser.Token.Value == "repeatable"
+	if repeatable {
+		if err = advance(parser); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = expectKeyWord(parser, "on"); err != nil {
 		return nil, err
 	}
@@ -1429,6 +1535,7 @@ func parseDirectiveDefinition(parser *Parser) (ast.Node, error) {
 		Description: description,
 		Arguments:   args,
 		Locations:   locations,
+		Repeatable:  repeatable,
 	}), nil
 }
 
@@ -1504,7 +1611,41 @@ func advance(parser *Parser) error {
 	if err != nil {
 		return err
 	}
+	return setToken(parser, token)
+}
+
+// setToken makes token the current one, enforcing MaxTokens.
+func setToken(parser *Parser, token lexer.Token) error {
 	parser.Token = token
+	if token.Kind == lexer.EOF {
+		return nil
+	}
+	parser.tokens++
+	if max := parser.Options.MaxTokens; max > 0 && parser.tokens > max {
+		err := gqlerrors.NewSyntaxError(parser.Source, token.Start,
+			fmt.Sprintf("Document contains more than %d tokens. Parsing aborted.", max))
+		errlimit.Tag(err, ErrMaxTokens)
+		return err
+	}
+	return nil
+}
+
+// nest enters one more level of nesting at the current token, enforcing
+// MaxDepth. It is called where the parser recurses, so that the limit bounds
+// the recursion whatever the tokens are; the caller decrements parser.depth
+// when it returns.
+func nest(parser *Parser) error {
+	parser.depth++
+	max := parser.Options.MaxDepth
+	if max == 0 {
+		max = DefaultMaxDepth
+	}
+	if max > 0 && parser.depth > max {
+		err := gqlerrors.NewSyntaxError(parser.Source, parser.Token.Start,
+			fmt.Sprintf("Document contains more than %d levels of nesting. Parsing aborted.", max))
+		errlimit.Tag(err, ErrMaxDepth)
+		return err
+	}
 	return nil
 }
 
