@@ -6,6 +6,7 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/visitor"
 )
 
@@ -330,9 +331,20 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 	if usages, ok := ctx.variableUsages[node]; ok && usages != nil {
 		return usages
 	}
+	usages, ok := collectVariableUsages(ctx.schema, node)
+	if !ok {
+		usages = visitVariableUsages(ctx.schema, node)
+	}
+	ctx.variableUsages[node] = usages
+	return usages
+}
+
+// visitVariableUsages returns the variables used in node, each with the type
+// and the default of the place where it is used, by visiting node.
+func visitVariableUsages(schema *Schema, node HasSelectionSet) []*VariableUsage {
 	usages := []*VariableUsage{}
 	typeInfo := NewTypeInfo(&TypeInfoConfig{
-		Schema: ctx.schema,
+		Schema: schema,
 	})
 
 	opts := visitor.VisitWithTypeInfo(typeInfo, &visitor.VisitorOptions{
@@ -359,9 +371,273 @@ func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUs
 	// These visit functions do not read the ancestors.
 	opts.ShareAncestors = true
 	visitor.Visit(node, opts, nil)
-
-	ctx.variableUsages[node] = usages
 	return usages
+}
+
+// variableUsageCollector walks an operation or a fragment as the visitor
+// does, without its generality: it enters and leaves in a TypeInfo the nodes
+// that change it and records the variables it meets. unknown is set when it
+// meets a node it cannot walk the way the visitor would, or a tree nested
+// deeper than parser.DefaultMaxDepth, which its recursion does not follow so
+// that it cannot exhaust the stack.
+type variableUsageCollector struct {
+	typeInfo *TypeInfo
+	usages   []*VariableUsage
+	unknown  bool
+	depth    int
+}
+
+// enter counts one more level of nesting and reports whether the collector
+// may go on. Every call is paired with a decrement of depth.
+func (c *variableUsageCollector) enter() bool {
+	c.depth++
+	if c.depth > parser.DefaultMaxDepth {
+		c.unknown = true
+	}
+	return !c.unknown
+}
+
+// collectVariableUsages returns what visitVariableUsages returns, found with
+// a variableUsageCollector. ok is false when node, or a node inside it, is
+// not one of the nodes of package ast with the kind of its type, for which
+// only the visitor gives the answer.
+func collectVariableUsages(schema *Schema, node HasSelectionSet) (usages []*VariableUsage, ok bool) {
+	c := &variableUsageCollector{
+		typeInfo: NewTypeInfo(&TypeInfoConfig{Schema: schema}),
+		usages:   []*VariableUsage{},
+	}
+	switch node := node.(type) {
+	case *ast.OperationDefinition:
+		if node == nil || node.Kind != kinds.OperationDefinition {
+			return nil, false
+		}
+		c.typeInfo.Enter(node)
+		c.name(node.Name)
+		c.variableDefinitions(node.VariableDefinitions)
+		c.directives(node.Directives)
+		c.selectionSet(node.SelectionSet)
+	case *ast.FragmentDefinition:
+		if node == nil || node.Kind != kinds.FragmentDefinition {
+			return nil, false
+		}
+		c.typeInfo.Enter(node)
+		c.name(node.Name)
+		c.typeCondition(node.TypeCondition)
+		c.directives(node.Directives)
+		c.selectionSet(node.SelectionSet)
+	default:
+		return nil, false
+	}
+	return c.usages, !c.unknown
+}
+
+// name sets unknown for a name whose kind would make the visit treat it as
+// another node, which TypeInfo would then leave.
+func (c *variableUsageCollector) name(name *ast.Name) {
+	if name != nil && name.Kind != kinds.Name && name.Kind != "" {
+		c.unknown = true
+	}
+}
+
+// typeCondition does for a type condition what name does for a name.
+func (c *variableUsageCollector) typeCondition(named *ast.Named) {
+	if named == nil || named.Kind == "" {
+		return
+	}
+	if named.Kind != kinds.Named {
+		c.unknown = true
+		return
+	}
+	c.name(named.Name)
+}
+
+// variableDefinitions enters each definition and does not leave it, as the
+// visit does, which skips the definitions.
+func (c *variableUsageCollector) variableDefinitions(definitions []*ast.VariableDefinition) {
+	for _, definition := range definitions {
+		if definition == nil {
+			continue
+		}
+		if definition.Kind != kinds.VariableDefinition {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(definition)
+	}
+}
+
+func (c *variableUsageCollector) directives(directives []*ast.Directive) {
+	for _, directive := range directives {
+		if directive == nil {
+			continue
+		}
+		if directive.Kind != kinds.Directive {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(directive)
+		c.name(directive.Name)
+		c.arguments(directive.Arguments)
+		c.typeInfo.Leave(directive)
+	}
+}
+
+func (c *variableUsageCollector) arguments(arguments []*ast.Argument) {
+	for _, argument := range arguments {
+		if argument == nil {
+			continue
+		}
+		if argument.Kind != kinds.Argument {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(argument)
+		c.name(argument.Name)
+		c.value(argument.Value)
+		c.typeInfo.Leave(argument)
+	}
+}
+
+func (c *variableUsageCollector) value(value ast.Value) {
+	switch value := value.(type) {
+	case nil:
+	case *ast.Variable:
+		if value == nil {
+			return
+		}
+		if value.Kind != kinds.Variable {
+			c.unknown = true
+			return
+		}
+		c.name(value.Name)
+		c.usages = append(c.usages, &VariableUsage{
+			Node:               value,
+			Type:               c.typeInfo.InputType(),
+			hasLocationDefault: c.typeInfo.hasDefaultValue(),
+		})
+	case *ast.ListValue:
+		if value == nil {
+			return
+		}
+		if value.Kind != kinds.ListValue {
+			c.unknown = true
+			return
+		}
+		if c.enter() {
+			c.typeInfo.Enter(value)
+			for _, item := range value.Values {
+				c.value(item)
+			}
+			c.typeInfo.Leave(value)
+		}
+		c.depth--
+	case *ast.ObjectValue:
+		if value == nil {
+			return
+		}
+		if value.Kind != kinds.ObjectValue {
+			c.unknown = true
+			return
+		}
+		if c.enter() {
+			c.objectFields(value.Fields)
+		}
+		c.depth--
+	// A value without children: only a kind that is not its own could make
+	// the visit treat it as another node.
+	case *ast.IntValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.IntValue)
+	case *ast.FloatValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.FloatValue)
+	case *ast.StringValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.StringValue)
+	case *ast.BooleanValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.BooleanValue)
+	case *ast.EnumValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.EnumValue)
+	case *ast.NullValue:
+		c.unknown = c.unknown || (value != nil && value.Kind != kinds.NullValue)
+	default:
+		c.unknown = true
+	}
+}
+
+func (c *variableUsageCollector) objectFields(fields []*ast.ObjectField) {
+	for _, field := range fields {
+		if field == nil {
+			continue
+		}
+		if field.Kind != kinds.ObjectField {
+			c.unknown = true
+			return
+		}
+		c.typeInfo.Enter(field)
+		c.name(field.Name)
+		c.value(field.Value)
+		c.typeInfo.Leave(field)
+	}
+}
+
+func (c *variableUsageCollector) selectionSet(set *ast.SelectionSet) {
+	if set == nil {
+		return
+	}
+	if set.Kind != kinds.SelectionSet {
+		c.unknown = true
+		return
+	}
+	defer func() { c.depth-- }()
+	if !c.enter() {
+		return
+	}
+	c.typeInfo.Enter(set)
+	for _, selection := range set.Selections {
+		switch selection := selection.(type) {
+		case nil:
+		case *ast.Field:
+			if selection == nil {
+				continue
+			}
+			if selection.Kind != kinds.Field {
+				c.unknown = true
+				return
+			}
+			c.typeInfo.Enter(selection)
+			c.name(selection.Alias)
+			c.name(selection.Name)
+			c.arguments(selection.Arguments)
+			c.directives(selection.Directives)
+			c.selectionSet(selection.SelectionSet)
+			c.typeInfo.Leave(selection)
+		case *ast.FragmentSpread:
+			if selection == nil {
+				continue
+			}
+			if selection.Kind != kinds.FragmentSpread {
+				c.unknown = true
+				return
+			}
+			c.name(selection.Name)
+			c.directives(selection.Directives)
+		case *ast.InlineFragment:
+			if selection == nil {
+				continue
+			}
+			if selection.Kind != kinds.InlineFragment {
+				c.unknown = true
+				return
+			}
+			c.typeInfo.Enter(selection)
+			c.typeCondition(selection.TypeCondition)
+			c.directives(selection.Directives)
+			c.selectionSet(selection.SelectionSet)
+			c.typeInfo.Leave(selection)
+		default:
+			c.unknown = true
+			return
+		}
+	}
+	c.typeInfo.Leave(set)
 }
 func (ctx *ValidationContext) RecursiveVariableUsages(operation *ast.OperationDefinition) []*VariableUsage {
 	if usages, ok := ctx.recursiveVariableUsages[operation]; ok && usages != nil {
