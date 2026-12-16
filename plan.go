@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -813,11 +814,9 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 		}
 		// A mutation completes each root field, the functions in its result
 		// included, before it resolves the next one. A query resolves every
-		// field and then calls the functions breadth-first.
+		// field and then calls the functions, one level after the other.
 		data := executePlannedFields(eCtx, root, p.Root, plan.rootType, nil, plan.isMutation)
-		if eCtx.thunks && !plan.isMutation {
-			dethunkMapWithBreadthFirstTraversal(data)
-		}
+		eCtx.callPending()
 		out.Data = data
 		out.Errors = append(out.Errors, eCtx.Errors...)
 	}()
@@ -863,36 +862,171 @@ func executePlannedFields(eCtx *executionContext, sp *selectionPlan, source inte
 		if !ok {
 			continue
 		}
-		if serial && eCtx.thunks {
-			resolved = callFieldFunctions(eCtx, fp, fieldPath, resolved)
-		}
 		finalResults[fp.responseKey] = resolved
+		if eCtx.thunks {
+			if call, raw, ok := resultFunction(resolved); ok {
+				eCtx.note(pathDepth(fieldPath), eCtx.nextPosition(), pendingFunc{call: call, raw: raw, fields: finalResults, key: fp.responseKey})
+			}
+			if serial {
+				callFieldFunctions(eCtx, fp, fieldPath, finalResults)
+			}
+		}
 	}
 	return finalResults
 }
 
-// callFieldFunctions calls the function that value is, then the functions
-// inside the map or list that it is or returned, and returns the result. A
-// failure that nothing below caught fails the field, as a failure of its
-// resolver does: a nullable field is null with the error, and the failure of
-// a non-null field goes on to the caller.
-func callFieldFunctions(eCtx *executionContext, fp *fieldPlan, path *ResponsePath, value interface{}) (result interface{}) {
+// resultFunc is the function plannedThunk leaves in the result for a field
+// whose resolver returned a function: it completes the value of the field. A
+// function of the plain type func() interface{} in the result is one a scalar
+// serialized to.
+type resultFunc func() interface{}
+
+// resultFunction returns value as a function for the executor to call, and
+// whether it is raw, one a scalar serialized to, whose value is taken as it
+// comes.
+func resultFunction(value interface{}) (call func() interface{}, raw, ok bool) {
+	switch f := value.(type) {
+	case resultFunc:
+		return f, false, true
+	case func() interface{}:
+		return f, true, true
+	}
+	return nil, false, false
+}
+
+// pendingFunc is a function left in the result for the executor to call once
+// the fields that could be resolved without it have been: where its value
+// goes, in fields under key or in items at index, or, for what a scalar
+// serialized to, the map or list that holds functions of its own. seq is its
+// number among the functions noted. position places it in the result: the
+// position of the function whose value brought it, if any, then a number
+// that grows in the order of the fields in the document and of the items in
+// a list.
+type pendingFunc struct {
+	call     func() interface{}
+	raw      bool
+	fields   map[string]interface{}
+	key      string
+	items    []interface{}
+	index    int
+	holder   interface{}
+	seq      int
+	position []int
+}
+
+// pathDepth returns how deep in the result the value at path is: 1 for a
+// root field.
+func pathDepth(path *ResponsePath) int {
+	depth := 0
+	for ; path != nil; path = path.Prev {
+		depth++
+	}
+	return depth
+}
+
+// nextPosition returns a number greater than those returned before, for the
+// position of a function that is noted now or, as an item of a list still
+// being completed, later.
+func (eCtx *executionContext) nextPosition() int {
+	eCtx.noted++
+	return eCtx.noted - 1
+}
+
+// note adds a function found at depth to the functions to call, at position
+// among those the function being called brings.
+func (eCtx *executionContext) note(depth, position int, p pendingFunc) {
+	for len(eCtx.pending) <= depth {
+		eCtx.pending = append(eCtx.pending, nil)
+	}
+	p.seq = eCtx.nextPosition()
+	p.position = append(eCtx.bringing[:len(eCtx.bringing):len(eCtx.bringing)], position)
+	eCtx.pending[depth] = append(eCtx.pending[depth], p)
+}
+
+// inResultOrder compares two pending functions by their place in the result.
+func inResultOrder(a, b pendingFunc) int {
+	return slices.Compare(a.position, b.position)
+}
+
+// forgetNotedSince drops the functions noted since noted was mark, which are
+// those of a value that failed and is not in the result.
+func (eCtx *executionContext) forgetNotedSince(mark int) {
+	if eCtx.noted == mark {
+		return
+	}
+	for depth, noted := range eCtx.pending {
+		for len(noted) > 0 && noted[len(noted)-1].seq >= mark {
+			noted[len(noted)-1] = pendingFunc{}
+			noted = noted[:len(noted)-1]
+		}
+		eCtx.pending[depth] = noted
+	}
+}
+
+// callPending calls the functions noted, the shallowest in the result first
+// and, at one depth, in the order of their place in the result, which is
+// that of the fields in the document and of the items in a list. It puts
+// each value where its function was. A value brings functions only deeper
+// than its own, so that every function of a level is called before those of
+// the next, as graphql-js awaits the promises of a level together.
+func (eCtx *executionContext) callPending() {
+	eCtx.bringing = nil
+	for depth := 0; depth < len(eCtx.pending); depth++ {
+		// The functions of this depth were noted in two orders: those found
+		// while the fields were resolved, then those the functions of the
+		// depths above brought.
+		if !slices.IsSortedFunc(eCtx.pending[depth], inResultOrder) {
+			slices.SortStableFunc(eCtx.pending[depth], inResultOrder)
+		}
+		for i := 0; i < len(eCtx.pending[depth]); i++ {
+			p := eCtx.pending[depth][i]
+			// The function is let go of, and seq kept for forgetNotedSince.
+			eCtx.pending[depth][i] = pendingFunc{seq: p.seq}
+			eCtx.bringing = p.position
+			switch holder := p.holder.(type) {
+			case map[string]interface{}:
+				dethunkMapDepthFirst(holder)
+				continue
+			case []interface{}:
+				dethunkListDepthFirst(holder)
+				continue
+			}
+			value := p.call()
+			// A leaf may serialize to a function, and the function of a
+			// field may end in one: it is called until a value comes back,
+			// which may in turn hold functions.
+			if _, more := value.(func() interface{}); more || p.raw {
+				for f, ok := value.(func() interface{}); ok; f, ok = value.(func() interface{}) {
+					value = f()
+				}
+				eCtx.noteHolder(depth, value)
+			}
+			if p.fields != nil {
+				p.fields[p.key] = value
+			} else {
+				p.items[p.index] = value
+			}
+		}
+		eCtx.pending[depth] = eCtx.pending[depth][:0]
+	}
+	eCtx.bringing = nil
+}
+
+// callFieldFunctions calls the functions pending in the result of the root
+// field fp, which is in fields. A failure that nothing below caught fails the
+// field, as a failure of its resolver does: a nullable field is null with the
+// error, and the failure of a non-null field goes on to the caller. The
+// functions still pending are not called.
+func callFieldFunctions(eCtx *executionContext, fp *fieldPlan, path *ResponsePath, fields map[string]interface{}) {
 	defer func() {
 		if r := recover(); r != nil {
-			result = nil
+			eCtx.forgetNotedSince(0)
+			eCtx.bringing = nil
+			fields[fp.responseKey] = nil
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, fp.returnType, eCtx)
 		}
 	}()
-	if f, ok := value.(func() interface{}); ok {
-		value = f()
-	}
-	switch val := value.(type) {
-	case map[string]interface{}:
-		dethunkMapDepthFirst(val)
-	case []interface{}:
-		dethunkListDepthFirst(val)
-	}
-	return value
+	eCtx.callPending()
 }
 
 // pathBlockSize is the most paths a pathBlock allocates at once, which a
@@ -937,8 +1071,10 @@ func (eCtx *executionContext) stopIfCallerDone() {
 // coercion.
 func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath) (result interface{}, ok bool) {
 	var returnType Output
+	noted := eCtx.noted
 	defer func() {
 		if r := recover(); r != nil {
+			eCtx.forgetNotedSince(noted)
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
@@ -1040,8 +1176,10 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 }
 
 func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
+	noted := eCtx.noted
 	defer func() {
 		if r := recover(); r != nil {
+			eCtx.forgetNotedSince(noted)
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 		}
 	}()
@@ -1075,10 +1213,10 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 		return completePlannedListValue(eCtx, rt, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*Scalar); ok {
-		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
+		return eCtx.noteFuncs(path, completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Enum); ok {
-		return eCtx.noteFuncs(completePlannedLeafValue(eCtx, rt, fp, info, path, result))
+		return eCtx.noteFuncs(path, completePlannedLeafValue(eCtx, rt, fp, info, path, result))
 	}
 	if rt, ok := returnType.(*Union); ok {
 		return completePlannedAbstractValue(eCtx, rt, fp, info, path, result)
@@ -1096,14 +1234,33 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	return nil
 }
 
-// noteFuncs returns the value of a leaf, and sets thunks when the value
-// holds a function for the dethunk pass to call, as a scalar that serializes
-// maps and lists of its own may return.
-func (eCtx *executionContext) noteFuncs(value interface{}) interface{} {
-	if !eCtx.thunks && holdsFunc(value) {
+// noteFuncs returns the value of the leaf at path. When the value is a
+// function, as a scalar may serialize to, it sets thunks, so that the
+// function is noted where the value is stored; when it is a map or list that
+// holds functions, it notes the map or list itself.
+func (eCtx *executionContext) noteFuncs(path *ResponsePath, value interface{}) interface{} {
+	switch value.(type) {
+	case func() interface{}:
 		eCtx.thunks = true
+	case map[string]interface{}, []interface{}:
+		if holdsFunc(value) {
+			eCtx.thunks = true
+			eCtx.note(pathDepth(path), eCtx.nextPosition(), pendingFunc{holder: value})
+		}
 	}
 	return value
+}
+
+// noteHolder notes value, found at depth, when it is a map or list that
+// holds functions, as a scalar may serialize to.
+func (eCtx *executionContext) noteHolder(depth int, value interface{}) {
+	switch value.(type) {
+	case map[string]interface{}, []interface{}:
+		if holdsFunc(value) {
+			eCtx.thunks = true
+			eCtx.note(depth, eCtx.nextPosition(), pendingFunc{holder: value})
+		}
+	}
 }
 
 // holdsFunc reports whether value is a function the dethunk pass calls, or
@@ -1167,7 +1324,7 @@ func holdsFunc(value interface{}) bool {
 // move those of its caller on every call.
 //
 //go:noinline
-func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) func() interface{} {
+func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) resultFunc {
 	eCtx.thunks = true
 	// The thunk is completed after its field returns, so it carries the
 	// field's context, which extensions may have set, for its sub-fields.
@@ -1187,8 +1344,10 @@ func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info R
 }
 
 func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
+	noted := eCtx.noted
 	defer func() {
 		if r := recover(); r != nil {
+			eCtx.forgetNotedSince(noted)
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 		}
 	}()
@@ -1232,6 +1391,7 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 	itemType := returnType.OfType
 	completedResults := make([]interface{}, 0, resultVal.Len())
 	var paths pathBlock
+	var positions []int
 	for i := 0; i < resultVal.Len(); i++ {
 		val := resultVal.Index(i).Interface()
 		// The length is read again: an item may grow a list it reaches
@@ -1239,6 +1399,24 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 		fieldPath := paths.next(resultVal.Len()-i, path, i)
 		completedItem := completePlannedValueCatchingError(eCtx, itemType, fp, info, fieldPath, val)
 		completedResults = append(completedResults, completedItem)
+		if eCtx.thunks {
+			if _, _, ok := resultFunction(completedItem); ok {
+				// Its place among what the items before and after it
+				// note; the function itself is noted below.
+				positions = append(positions, eCtx.nextPosition())
+			}
+		}
+	}
+	// Noted once the list has its final length, since growing it may move
+	// its items.
+	if len(positions) > 0 {
+		depth := pathDepth(path) + 1
+		for i, item := range completedResults {
+			if call, raw, ok := resultFunction(item); ok {
+				eCtx.note(depth, positions[0], pendingFunc{call: call, raw: raw, items: completedResults, index: i})
+				positions = positions[1:]
+			}
+		}
 	}
 	return completedResults
 }
