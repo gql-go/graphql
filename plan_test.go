@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2223,5 +2224,323 @@ func TestCompletePlannedAbstractValue_FallbackEmptyMap(t *testing.T) {
 	want := map[string]interface{}{"hero": map[string]interface{}{}}
 	if !reflect.DeepEqual(result.Data, want) {
 		t.Fatalf("unexpected data: %#v", result.Data)
+	}
+}
+
+// cancelSchema has fields that count their calls, a field a that ends the
+// request's context from its resolver, and a field nested whose concurrent
+// function ends it before returning another function, on both the query and
+// the mutation root. Ending the context from a resolver makes the order of
+// events independent of timing.
+func cancelSchema(t *testing.T, calls *int32, cancel context.CancelFunc) graphql.Schema {
+	t.Helper()
+	count := func(graphql.ResolveParams) (interface{}, error) {
+		atomic.AddInt32(calls, 1)
+		return "ran", nil
+	}
+	fields := func() graphql.Fields {
+		return graphql.Fields{
+			"a": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				cancel()
+				return "a", nil
+			}},
+			"b": &graphql.Field{Type: graphql.String, Resolve: count},
+			"c": &graphql.Field{Type: graphql.String, Resolve: count},
+			"nested": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) {
+					cancel()
+					return func() (interface{}, error) { return count(graphql.ResolveParams{}) }, nil
+				}, nil
+			}},
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// checkCancelledResult accepts the two results ExecutePlan can return once the
+// context is done: the context's error alone, or, when the execution result
+// wins the race, the fields that ran and the context's error on each field it
+// skipped.
+func checkCancelledResult(t *testing.T, query string, result *graphql.Result, skipped ...string) {
+	t.Helper()
+	if result.Data == nil {
+		if len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() {
+			t.Errorf("%s: errors = %v, want the context's error", query, result.Errors)
+		}
+		return
+	}
+	want := map[string]interface{}{"a": "a"}
+	for _, name := range skipped {
+		want[name] = nil
+	}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("%s: data = %v, want %v", query, result.Data, want)
+	}
+	if len(result.Errors) != len(skipped) {
+		t.Errorf("%s: errors = %v, want one per skipped field %v", query, result.Errors, skipped)
+		return
+	}
+	for i, e := range result.Errors {
+		if e.Message != context.Canceled.Error() || len(e.Path) != 1 || e.Path[0] != skipped[i] {
+			t.Errorf("%s: error %d = %+v, want the context's error at %s", query, i, e, skipped[i])
+		}
+	}
+}
+
+func TestExecution_ContextDoneBeforeTheCallRunsNoResolver(t *testing.T) {
+	var calls int32
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	schema := cancelSchema(t, &calls, cancel)
+	for i := 0; i < 20; i++ {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ b c }`, Context: ctx})
+		if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() {
+			t.Fatalf("result = %+v, want no data and the context's error", result)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Errorf("resolvers ran %d times, want 0", n)
+	}
+}
+
+func TestExecution_StopsCallingResolversOnceTheContextIsDone(t *testing.T) {
+	for _, query := range []string{`{ a b c }`, `mutation { a b c }`} {
+		var calls int32
+		ctx, cancel := context.WithCancel(context.Background())
+		schema := cancelSchema(t, &calls, cancel)
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: ctx})
+		checkCancelledResult(t, query, result, "b", "c")
+		// Fields are skipped right after a returns; give a field that would
+		// still run the time to do it.
+		time.Sleep(50 * time.Millisecond)
+		if n := atomic.LoadInt32(&calls); n != 0 {
+			t.Errorf("%s: %d resolvers ran after the context was done, want 0", query, n)
+		}
+	}
+}
+
+func TestExecution_RunsEveryResolverWhileTheContextIsLive(t *testing.T) {
+	var calls int32
+	schema := cancelSchema(t, &calls, func() {})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a b c nested }`, Context: context.Background()})
+	if len(result.Errors) != 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	if n := atomic.LoadInt32(&calls); n != 3 {
+		t.Errorf("counted resolvers ran %d times, want 3", n)
+	}
+}
+
+// A function a concurrent resolver returned continues work its resolver
+// started, such as receiving from its goroutine, so it runs even after the
+// context is done; only new resolvers are skipped.
+func TestExecution_CallsReturnedFunctionsAfterTheContextIsDone(t *testing.T) {
+	var calls int32
+	ctx, cancel := context.WithCancel(context.Background())
+	schema := cancelSchema(t, &calls, cancel)
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ nested }`, Context: ctx})
+	deadline := time.Now().Add(5 * time.Second)
+	for atomic.LoadInt32(&calls) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Errorf("the inner function ran %d times, want 1", n)
+	}
+}
+
+type cancellingExtension struct {
+	cancel context.CancelFunc
+}
+
+func (e *cancellingExtension) Init(ctx context.Context, _ *graphql.Params) context.Context {
+	return ctx
+}
+func (e *cancellingExtension) Name() string { return "cancelling" }
+func (e *cancellingExtension) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+func (e *cancellingExtension) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) {}
+}
+func (e *cancellingExtension) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	return ctx, func(*graphql.Result) {}
+}
+func (e *cancellingExtension) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	e.cancel()
+	return ctx, func(interface{}, error) {}
+}
+func (e *cancellingExtension) HasResult() bool                       { return false }
+func (e *cancellingExtension) GetResult(context.Context) interface{} { return nil }
+
+// A context that ends while ResolveFieldDidStart runs stops the resolver it
+// precedes.
+func TestExecution_ContextEndingInResolveFieldDidStartSkipsTheResolver(t *testing.T) {
+	var calls int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Extensions: []graphql.Extension{&cancellingExtension{cancel: cancel}},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"b": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				atomic.AddInt32(&calls, 1)
+				return "ran", nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ b }`, Context: ctx})
+	time.Sleep(50 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Errorf("the resolver ran %d times after the hook ended the context, want 0", n)
+	}
+}
+
+// infoExtension changes the ResolveInfo of the field "renamed": its
+// ResolveFieldDidStart sets RootValue, which the resolver reads, and its
+// finish function sets FieldName, which completing the field reads.
+type infoExtension struct{}
+
+func (infoExtension) Init(ctx context.Context, _ *graphql.Params) context.Context { return ctx }
+func (infoExtension) Name() string                                                { return "info" }
+func (infoExtension) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+func (infoExtension) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) {}
+}
+func (infoExtension) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	return ctx, func(*graphql.Result) {}
+}
+func (infoExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	if info.FieldName != "renamed" {
+		return ctx, func(interface{}, error) {}
+	}
+	info.RootValue = "set by the hook"
+	return ctx, func(interface{}, error) { info.FieldName = "changedByFinish" }
+}
+func (infoExtension) HasResult() bool                       { return false }
+func (infoExtension) GetResult(context.Context) interface{} { return nil }
+
+// The changes extensions make to the ResolveInfo they receive reach the
+// resolver, from ResolveFieldDidStart, and the completion of the field, from
+// the finish function.
+func TestExtensions_ChangeResolveInfo(t *testing.T) {
+	var seen interface{}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"renamed": {
+				Type: graphql.NewNonNull(graphql.String),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					seen = p.Info.RootValue
+					return nil, nil
+				},
+			},
+		}}),
+		Extensions: []graphql.Extension{infoExtension{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ renamed }`})
+	if seen != "set by the hook" {
+		t.Errorf("resolver saw RootValue %v", seen)
+	}
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "Query.changedByFinish") {
+		t.Errorf("errors %v", result.Errors)
+	}
+}
+
+func depthSchema(t *testing.T, resolved *int) graphql.Schema {
+	t.Helper()
+	node := map[string]interface{}{"n": 1}
+	node["a"] = node
+	node["node"] = node
+	nodeInterface := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Node",
+		Fields: graphql.Fields{"n": &graphql.Field{Type: graphql.Int}},
+	})
+	var a *graphql.Object
+	a = graphql.NewObject(graphql.ObjectConfig{
+		Name:       "A",
+		Interfaces: []*graphql.Interface{nodeInterface},
+		IsTypeOf:   func(graphql.IsTypeOfParams) bool { return true },
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{
+				"n": &graphql.Field{Type: graphql.Int},
+				"a": &graphql.Field{Type: a, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					*resolved++
+					return node, nil
+				}},
+				"node": &graphql.Field{Type: nodeInterface},
+			}
+		}),
+	})
+	root := func(graphql.ResolveParams) (interface{}, error) { return node, nil }
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": &graphql.Field{Type: a, Resolve: root}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"a": &graphql.Field{
+				Type:    a,
+				Resolve: root,
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					c := make(chan interface{}, 1)
+					c <- node
+					close(c)
+					return c, nil
+				},
+			}},
+		}),
+		Types: []graphql.Type{a},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func TestOperationDepthMeasuresEachFragmentOnce(t *testing.T) {
+	resolved := 0
+	schema := depthSchema(t, &resolved)
+	// Every fragment spreads the next one twice, so the operation expands
+	// to 2^40 selections; planning merges them level by level.
+	var b strings.Builder
+	b.WriteString("{ a { ...F1 } }\n")
+	for i := 1; i < 40; i++ {
+		fmt.Fprintf(&b, "fragment F%d on A { ...F%d a { ...F%d } }\n", i, i+1, i+1)
+	}
+	b.WriteString("fragment F40 on A { n }\n")
+	doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Planning takes milliseconds and expanding the selections would never
+	// end, so the limit only guards against a hang; the expansion is work
+	// that allocations do not show.
+	done := make(chan error, 1)
+	go func() {
+		_, err := graphql.PlanQuery(&schema, doc, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("PlanQuery: %v", err)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatal("planning did not finish within 2 minutes: fragments are expanded instead of merged")
 	}
 }
