@@ -68,6 +68,20 @@ type overlapCheck struct {
 	limited bool
 
 	first *conflict
+
+	// grouping counts the groups made, to mark the pairs met in each.
+	grouping int
+	// groupsN holds the groups of several sets of selections by their ids
+	// in order, repetitions included, as overlapSelections holds those of
+	// one: gather counts and orders the fields by them.
+	groupsN map[string]overlapGroups
+}
+
+// overlapGroups are the fields that sets of selections reach, grouped by
+// response name, and the fields examined to gather them.
+type overlapGroups struct {
+	groups [][]*fieldDefPair
+	spent  int
 }
 
 // overlapMemo is a result kept for a set of selections, with the conflict
@@ -86,6 +100,12 @@ type overlapSelections struct {
 	// alone is the slice of this set of selections alone, to check it
 	// without allocating one.
 	alone []*overlapSelections
+	// groups are the fields this set of selections reaches, through the
+	// fragments it spreads, grouped by response name, and spent the fields
+	// examined to gather them, kept because both properties of the check
+	// need them.
+	groups [][]*fieldDefPair
+	spent  int
 }
 
 func newOverlapCheck(context *ValidationContext) *overlapCheck {
@@ -277,8 +297,11 @@ func (c *overlapCheck) gather(roots []*overlapSelections) ([]*fieldDefPair, over
 		}
 		return roots[0].fields, overlapMergeable
 	}
-	var fields []*fieldDefPair
+	// The sets of selections reached are listed first, so that their
+	// fields are copied once into a slice of the right size.
+	var reached []*overlapSelections
 	var visited map[string]bool
+	n := 0
 	level := roots
 	for depth := 0; len(level) > 0; depth++ {
 		if depth > parser.DefaultMaxDepth {
@@ -289,7 +312,8 @@ func (c *overlapCheck) gather(roots []*overlapSelections) ([]*fieldDefPair, over
 			if !c.spend(len(own.fields) + len(own.spreads)) {
 				return nil, overlapTooMany
 			}
-			fields = append(fields, own.fields...)
+			reached = append(reached, own)
+			n += len(own.fields)
 			for _, name := range own.spreads {
 				if visited[name] {
 					continue
@@ -308,6 +332,10 @@ func (c *overlapCheck) gather(roots []*overlapSelections) ([]*fieldDefPair, over
 			}
 		}
 		level = next
+	}
+	fields := make([]*fieldDefPair, 0, n)
+	for _, own := range reached {
+		fields = append(fields, own.fields...)
 	}
 	return fields, overlapMergeable
 }
@@ -331,6 +359,17 @@ func key(roots []*overlapSelections) string {
 	return b.String()
 }
 
+// orderedKey identifies several sets of selections in their order,
+// repetitions included.
+func orderedKey(roots []*overlapSelections) string {
+	b := make([]byte, 0, 4*len(roots))
+	for _, r := range roots {
+		b = strconv.AppendInt(b, int64(r.id), 10)
+		b = append(b, ',')
+	}
+	return string(b)
+}
+
 // recall returns the result kept for roots in one, when it is a single set of
 // selections, or in many under k, and whether there is one.
 func (c *overlapCheck) recall(roots []*overlapSelections, k string, one map[*overlapSelections]overlapMemo, many map[string]overlapMemo) (overlapResult, bool) {
@@ -347,9 +386,64 @@ func (c *overlapCheck) recall(roots []*overlapSelections, k string, one map[*ove
 	return m.result, found
 }
 
+// overlapReuseGroups is turned off by tests that compare the check with and
+// without the groups it keeps.
+var overlapReuseGroups = true
+
+// grouped returns the fields that roots reach grouped by response name. They
+// are kept and reused, and the fields that gathering them examined are
+// counted again, so that the limit of ValidationOptions.MaxMergedFields sees
+// the same work as without them.
+func (c *overlapCheck) grouped(roots []*overlapSelections) ([][]*fieldDefPair, overlapResult) {
+	if !overlapReuseGroups {
+		fields, r := c.gather(roots)
+		if r != overlapMergeable {
+			return nil, r
+		}
+		return c.groupByResponseName(fields, gathersCopy(roots)), overlapMergeable
+	}
+	kept, found := overlapGroups{}, false
+	var k string
+	if len(roots) == 1 {
+		kept, found = overlapGroups{roots[0].groups, roots[0].spent}, roots[0].groups != nil
+	} else {
+		k = orderedKey(roots)
+		kept, found = c.groupsN[k]
+	}
+	if found {
+		if !c.spend(kept.spent) {
+			return nil, overlapTooMany
+		}
+		return kept.groups, overlapMergeable
+	}
+	left := c.left
+	fields, r := c.gather(roots)
+	if r != overlapMergeable {
+		return nil, r
+	}
+	groups := c.groupByResponseName(fields, gathersCopy(roots))
+	if len(roots) == 1 {
+		roots[0].groups, roots[0].spent = groups, left-c.left
+	} else {
+		if c.groupsN == nil {
+			c.groupsN = map[string]overlapGroups{}
+		}
+		c.groupsN[k] = overlapGroups{groups, left - c.left}
+	}
+	return groups, overlapMergeable
+}
+
+// gathersCopy reports whether gather returns a slice of its own for roots,
+// which may be reordered; for a single set of selections without spreads it
+// returns the fields of that set.
+func gathersCopy(roots []*overlapSelections) bool {
+	return len(roots) != 1 || len(roots[0].spreads) != 0
+}
+
 // groupByResponseName groups fields by response name, leaving out
-// repetitions of a node; the groups share one sorted copy of fields.
-func groupByResponseName(fields []*fieldDefPair) [][]*fieldDefPair {
+// repetitions of a node; the groups share one sorted slice, fields itself
+// when it may be reordered and a copy otherwise.
+func (c *overlapCheck) groupByResponseName(fields []*fieldDefPair, reorder bool) [][]*fieldDefPair {
 	if distinctResponseNames(fields) {
 		groups := make([][]*fieldDefPair, len(fields))
 		for i := range fields {
@@ -357,7 +451,10 @@ func groupByResponseName(fields []*fieldDefPair) [][]*fieldDefPair {
 		}
 		return groups
 	}
-	sorted := slices.Clone(fields)
+	sorted := fields
+	if !reorder {
+		sorted = slices.Clone(fields)
+	}
 	slices.SortStableFunc(sorted, func(a, b *fieldDefPair) int {
 		return strings.Compare(responseName(a), responseName(b))
 	})
@@ -370,7 +467,8 @@ func groupByResponseName(fields []*fieldDefPair) [][]*fieldDefPair {
 		}
 		group := sorted[i:j:j]
 		if len(group) > 1 {
-			group = withoutRepeatedNodes(group)
+			c.grouping++
+			group = withoutRepeatedNodes(group, c.grouping)
 		}
 		groups = append(groups, group)
 		i = j
@@ -396,13 +494,12 @@ func distinctResponseNames(fields []*fieldDefPair) bool {
 }
 
 // withoutRepeatedNodes leaves out the repetitions of a node in group, in
-// place.
-func withoutRepeatedNodes(group []*fieldDefPair) []*fieldDefPair {
-	seen := make(map[*ast.Field]bool, len(group))
+// place, marking the pairs met with mark, which no earlier group used.
+func withoutRepeatedNodes(group []*fieldDefPair, mark int) []*fieldDefPair {
 	out := group[:0]
 	for _, f := range group {
-		if !seen[f.Field] {
-			seen[f.Field] = true
+		if f.seen != mark {
+			f.seen = mark
 			out = append(out, f)
 		}
 	}
@@ -502,11 +599,11 @@ func (c *overlapCheck) sameResponseShape(roots []*overlapSelections) (result ove
 			c.shapesN[k] = overlapMemo{result, c.first}
 		}
 	}()
-	fields, r := c.gather(roots)
+	groups, r := c.grouped(roots)
 	if r != overlapMergeable {
 		return r
 	}
-	for _, group := range groupByResponseName(fields) {
+	for _, group := range groups {
 		var known *fieldDefPair
 		for _, f := range group {
 			if f.FieldDef == nil {
@@ -535,6 +632,19 @@ func (c *overlapCheck) sameResponseShape(roots []*overlapSelections) (result ove
 // the fields of each object type, and those of an interface, a union or an
 // unknown type, whose parent may be any object type.
 func splitByParents(group []*fieldDefPair) (concrete [][]*fieldDefPair, abstract []*fieldDefPair) {
+	// Most groups have one parent, an object type, and need no index.
+	if object, ok := group[0].ParentType.(*Object); ok && object != nil {
+		same := true
+		for _, f := range group[1:] {
+			if f.ParentType != group[0].ParentType {
+				same = false
+				break
+			}
+		}
+		if same {
+			return [][]*fieldDefPair{group}, nil
+		}
+	}
 	index := map[*Object]int{}
 	for _, f := range group {
 		object, ok := f.ParentType.(*Object)
@@ -599,11 +709,11 @@ func (c *overlapCheck) sameForCommonParents(roots []*overlapSelections) (result 
 			c.parentsN[k] = overlapMemo{result, c.first}
 		}
 	}()
-	fields, r := c.gather(roots)
+	groups, r := c.grouped(roots)
 	if r != overlapMergeable {
 		return r
 	}
-	for _, group := range groupByResponseName(fields) {
+	for _, group := range groups {
 		if len(group) == 1 {
 			if r := c.commonChildren(group); r != overlapMergeable {
 				return r

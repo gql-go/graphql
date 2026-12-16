@@ -24,7 +24,9 @@ func repeatParts(n int, part func(i int) string) string {
 // controls at two sizes, with the specified rules and without the limits of
 // ValidationOptions, so that what is measured is the rules and not where a
 // limit stops them, and requires the cost to grow linearly with the size.
-// Chains of fragments are left out until #366.
+// Chains of fragments are left out: each fragment definition is checked
+// against the chain below it, which grows with the square of the chain, as
+// in graphql-js, and ValidationOptions.MaxMergedFields bounds it (#366).
 func TestValidationCostIsLinear(t *testing.T) {
 	tests := []struct {
 		name    string
