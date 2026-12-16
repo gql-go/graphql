@@ -93,3 +93,131 @@ func isRequiredInput(t Input, def interface{}) bool {
 	_, nonNull := t.(*NonNull)
 	return nonNull && def == nil
 }
+
+// finiteValueTarget returns the input object that a field of input must be
+// given a value of when it is used: for a OneOf Input Object, the type of
+// any field that is an input object, and otherwise the type of a non-null
+// field that is one. It returns nil when the field can be left out or given
+// a value of another type, such as an empty list.
+func finiteValueTarget(input *InputObject, fieldType Type) *InputObject {
+	if !input.IsOneOf() {
+		nonNull, ok := fieldType.(*NonNull)
+		if !ok {
+			return nil
+		}
+		fieldType = nonNull.OfType
+	}
+	target, _ := fieldType.(*InputObject)
+	return target
+}
+
+// infiniteInputCycle implements the specification's
+// InputObjectHasUnbreakableCycle for the input objects reachable from starts,
+// in time linear in their fields: it marks the input objects that have a
+// finite value, propagating from those that need no other, and returns a
+// cycle among the rest, as the input object it starts from and its fields,
+// such as "A.b" and "B.a". It returns nil when every one has a finite value.
+func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
+	type state struct {
+		fields     []string
+		targets    []*InputObject
+		dependents []*InputObject
+		unresolved int
+		finite     bool
+	}
+	states := map[*InputObject]*state{}
+	var order []*InputObject
+	var collect func(input *InputObject)
+	collect = func(input *InputObject) {
+		if states[input] != nil {
+			return
+		}
+		st := &state{}
+		states[input] = st
+		order = append(order, input)
+		fields := input.Fields()
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			if target := finiteValueTarget(input, fields[name].Type); target != nil {
+				st.fields = append(st.fields, name)
+				st.targets = append(st.targets, target)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			if named, ok := GetNamed(fields[name].Type).(*InputObject); ok {
+				collect(named)
+			}
+		}
+	}
+	for _, start := range starts {
+		collect(start)
+	}
+
+	var finite []*InputObject
+	markFinite := func(input *InputObject) {
+		if st := states[input]; !st.finite {
+			st.finite = true
+			finite = append(finite, input)
+		}
+	}
+	for _, input := range order {
+		st := states[input]
+		for _, target := range st.targets {
+			states[target].dependents = append(states[target].dependents, input)
+		}
+		if input.IsOneOf() {
+			// One field that needs no input object is enough.
+			if len(st.targets) < len(input.Fields()) {
+				markFinite(input)
+			}
+		} else {
+			st.unresolved = len(st.targets)
+			if st.unresolved == 0 {
+				markFinite(input)
+			}
+		}
+	}
+	for len(finite) > 0 {
+		input := finite[len(finite)-1]
+		finite = finite[:len(finite)-1]
+		for _, dependent := range states[input].dependents {
+			st := states[dependent]
+			if st.finite {
+				continue
+			}
+			if dependent.IsOneOf() {
+				markFinite(dependent)
+				continue
+			}
+			st.unresolved--
+			if st.unresolved == 0 {
+				markFinite(dependent)
+			}
+		}
+	}
+
+	// Each input object without a finite value has a field whose target has
+	// none either, so following those fields from one reaches a cycle.
+	for _, input := range order {
+		if states[input].finite {
+			continue
+		}
+		at := map[*InputObject]int{}
+		var path []string
+		for {
+			if start, ok := at[input]; ok {
+				cycle := path[start:]
+				return input, cycle
+			}
+			at[input] = len(path)
+			st := states[input]
+			for i, target := range st.targets {
+				if !states[target].finite {
+					path = append(path, input.Name()+"."+st.fields[i])
+					input = target
+					break
+				}
+			}
+		}
+	}
+	return nil, nil
+}

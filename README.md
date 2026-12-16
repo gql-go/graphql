@@ -294,7 +294,7 @@ September 2026 edition:
 - Directives on directive definitions, including `@deprecated`, and directive
   extensions. ([#328](https://github.com/gql-go/graphql/issues/328))
 - Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
-- Reject recursive `@oneOf` input objects that have no finite value. ([#330](https://github.com/gql-go/graphql/issues/330))
+- Reject recursive `@oneOf` input objects that have no finite value. In the next release. ([#330](https://github.com/gql-go/graphql/issues/330))
 
 Introspection for these features includes `isOneOf`, `includeDeprecated` on
 arguments, input fields and directives, and `isDeprecated` and
