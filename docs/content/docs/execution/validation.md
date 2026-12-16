@@ -167,7 +167,7 @@ variable declaration. `RecursiveVariableUsages` includes uses in reachable
 fragments. Each use records the expected input type at that position,
 which can be `nil` while validating an invalid document.
 
-`FragmentSpreads(op.SelectionSet)` finds spread nodes even under fields
+`ctx.FragmentSpreads(op.SelectionSet)` finds spread nodes even under fields
 and inline fragments. It stops at a named spread. Resolve its name with
 `ctx.Fragment(name)`, which returns `nil` for a missing definition, or use
 `RecursivelyReferencedFragments` to follow the whole chain once per
