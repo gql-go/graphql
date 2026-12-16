@@ -98,8 +98,9 @@ var costShapes = []struct {
 	name string
 	n    int
 	// errors is how many field errors a request of size n reports, and
-	// leaves how many scalar values, nulls included, its data holds, so
-	// that a request that stopped doing its work is noticed.
+	// leaves how many scalar values other than null its data holds, so
+	// that a request that stopped doing its work, or returned null partway,
+	// is noticed.
 	errors, leaves func(n int) int
 	// planned tells that PlanQuery does more work as the size grows: the
 	// size is in the selections of the operation it plans, and not in
@@ -130,10 +131,10 @@ var costShapes = []struct {
 	{"nesting", 200, none, one, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + strings.Repeat("child { ", n) + "id" + strings.Repeat(" }", n) + " } }"}
 	}},
-	{"failing fields", 2000, same, same, true, func(n int) costRequest {
+	{"failing fields", 2000, same, none, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + repeatParts(n, func(i int) string { return fmt.Sprintf("f%d: fail", i) }) + "} }"}
 	}},
-	{"failing deep field", 200, one, one, true, func(n int) costRequest {
+	{"failing deep field", 200, one, none, true, func(n int) costRequest {
 		return costRequest{document: "{ item { " + strings.Repeat("child { ", n) + "fail" + strings.Repeat(" }", n) + " } }"}
 	}},
 	{"list literal", 10000, none, one, true, func(n int) costRequest {
@@ -154,7 +155,7 @@ var costShapes = []struct {
 	{"abstract list items", 20000, none, times(2), false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ nodes(n: %d) { id ... on Item { name } } }", n)}
 	}},
-	{"failing list items", 5000, same, same, false, func(n int) costRequest {
+	{"failing list items", 5000, same, none, false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ items(n: %d) { fail } }", n)}
 	}},
 	{"list variable", 20000, none, one, false, func(n int) costRequest {
@@ -177,7 +178,8 @@ func same(n int) int { return n }
 
 func times(k int) func(n int) int { return func(n int) int { return k * n } }
 
-// countLeaves counts the scalar values and nulls in the data of a result.
+// countLeaves counts the scalar values other than null in the data of a
+// result.
 func countLeaves(value interface{}) int {
 	switch value := value.(type) {
 	case map[string]interface{}:
@@ -192,6 +194,8 @@ func countLeaves(value interface{}) int {
 			count += countLeaves(v)
 		}
 		return count
+	case nil:
+		return 0
 	}
 	return 1
 }
