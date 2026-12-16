@@ -1,7 +1,7 @@
 package graphql
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
@@ -50,8 +50,9 @@ func ResolveSchemaCoordinate(schema *Schema, coordinate string) (*SchemaElement,
 }
 
 // ResolveASTSchemaCoordinate returns the element of schema that a parsed
-// schema coordinate names, as ResolveSchemaCoordinate does. A nil coordinate,
-// or a nil node in it, gives an error; schema must not be nil.
+// schema coordinate names, as ResolveSchemaCoordinate does. A nil
+// coordinate, including a nil *ast.TypeCoordinate or other nil node pointer,
+// gives an error; schema must not be nil.
 func ResolveASTSchemaCoordinate(schema *Schema, coordinate ast.SchemaCoordinate) (*SchemaElement, error) {
 	switch c := coordinate.(type) {
 	case *ast.TypeCoordinate:
@@ -81,9 +82,8 @@ func ResolveASTSchemaCoordinate(schema *Schema, coordinate ast.SchemaCoordinate)
 			return resolveDirectiveArgumentCoordinate(schema, coordinateName(c.Name), coordinateName(c.ArgumentName))
 		}
 	}
-	// SchemaCoordinate is implemented by the five nodes only, so what is
-	// left is a nil interface or a nil node.
-	return nil, errors.New("graphql: nil schema coordinate")
+	// What is left is a nil coordinate, or a type that embeds a node.
+	return nil, fmt.Errorf("graphql: nil or unknown schema coordinate %T", coordinate)
 }
 
 func resolveDirectiveArgumentCoordinate(schema *Schema, directiveName, argumentName string) (*SchemaElement, error) {
