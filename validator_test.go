@@ -415,12 +415,11 @@ func addDocumentSeeds(f *testing.F) {
 func FuzzValidateDocument(f *testing.F) {
 	addDocumentSeeds(f)
 	f.Fuzz(func(t *testing.T, document string) {
-		doc, err := parser.Parse(parser.ParseParams{Source: document})
-		if err != nil {
-			return
-		}
 		testutil.ExpectWithinBudget(t, len(document), func() {
-			graphql.ValidateDocument(testutil.TestSchema, doc, graphql.SpecifiedRules)
+			doc, err := parser.Parse(parser.ParseParams{Source: document})
+			if err == nil {
+				graphql.ValidateDocument(testutil.TestSchema, doc, graphql.SpecifiedRules)
+			}
 		})
 	})
 }

@@ -33,24 +33,21 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         run: |
           # An input the fuzzer finds may be an exploitable bug, and this
-          # repository is public: the output of a run that finds one, which
-          # holds the input and its stack, is never printed or uploaded. The
-          # maintainer reproduces it locally and reports it privately, as the
-          # security policy says.
-          corpus="$PACKAGE/testdata/fuzz/$TARGET"
-          saved() { find "$corpus" -type f 2>/dev/null | wc -l; }
-          before=$(saved)
+          # repository is public: the output of a run that fails a test,
+          # which may hold the input and its stack, is never printed or
+          # uploaded. The maintainer reproduces it locally and reports it
+          # privately, as the security policy says.
           status=0
           go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime=10m "$PACKAGE" >fuzz.log 2>&1 || status=$?
           if [ "$status" -eq 0 ]; then
             tail -n 1 fuzz.log
             exit 0
           fi
-          if [ "$(saved)" -gt "$before" ]; then
-            echo "::error::$TARGET found a failing input. Run it locally with: go test -run='^\$' -fuzz='^$TARGET\$' -fuzztime=10m $PACKAGE"
-            exit 1
+          # A package that does not build or set up runs no input, so its
+          # output is safe to show.
+          if grep -qE '^FAIL.*\[(build|setup) failed\]' fuzz.log; then
+            cat fuzz.log
+            exit "$status"
           fi
-          # No input was saved, so the failure is not a finding, such as a
-          # build error: its output is safe to show.
-          cat fuzz.log
-          exit "$status"
+          echo "::error::$TARGET failed. Run it locally with: go test -run='^\$' -fuzz='^$TARGET\$' -fuzztime=10m $PACKAGE"
+          exit 1
