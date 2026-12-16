@@ -232,10 +232,9 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 Mutation resolvers are where side effects belong. When a document has several
 mutation fields, their resolvers are called one after another, in document
 order, as the specification requires. A resolver that returns a function, to
-run concurrently, breaks that order: the functions run after all the resolvers,
-in an order that can change between executions
-([#102](https://github.com/gql-go/graphql/issues/102)). Return the value
-directly from a mutation resolver whose order matters.
+run concurrently, keeps that order: the function is called, and the field
+completed, before the next mutation field is resolved (`v0.19.0`; see
+[Concurrent resolvers]({{< relref "/docs/resolvers/concurrent-resolvers#mutations" >}})).
 
 ## Complete program
 

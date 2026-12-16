@@ -266,6 +266,21 @@ func dethunkMapDepthFirst(m map[string]interface{}) {
 	}
 }
 
+// dethunkValueDepthFirst calls value when it is a thunk, then the thunks
+// inside the map or list that it is or returned, and returns the result.
+func dethunkValueDepthFirst(value interface{}) interface{} {
+	if f, ok := value.(func() interface{}); ok {
+		value = f()
+	}
+	switch val := value.(type) {
+	case map[string]interface{}:
+		dethunkMapDepthFirst(val)
+	case []interface{}:
+		dethunkListDepthFirst(val)
+	}
+	return value
+}
+
 func dethunkListDepthFirst(list []interface{}) {
 	for i, v := range list {
 		if f, ok := v.(func() interface{}); ok {
