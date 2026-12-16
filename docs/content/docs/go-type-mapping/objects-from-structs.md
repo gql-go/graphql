@@ -314,8 +314,10 @@ graphql: field Data of main.User: no GraphQL type for map[string]string; leave i
 `BindFields` builds a `graphql.Fields` map from a struct value. For a
 simple field, the part of its `json` tag before the comma supplies the
 GraphQL name. The generated resolver reads the same tag from the source
-struct. `BindArg` takes the names you want to expose as arguments. Passing
-no names produces an empty argument map.
+struct. `BindArg` selects fields by the exact names in their `json` tags,
+up to the first comma. In this example, pass `"year"`. Passing `"Year"`
+(the Go field name) or no names produces an empty argument map. Unmatched
+names are silently ignored.
 
 ```go
 type Book struct {
