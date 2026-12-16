@@ -514,7 +514,8 @@ func TestNormalizedPlanCacheCostIsLinear(t *testing.T) {
 	t.Logf("%d variables allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 }
 
-// With Normalize, the operation a resolver sees keeps its description.
+// With Normalize, the operation a resolver sees keeps its description, and
+// documents that differ only in a description do not share an entry.
 func TestPlanCache_NormalizeKeepsOperationDescription(t *testing.T) {
 	var got string
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -531,8 +532,22 @@ func TestPlanCache_NormalizeKeepsOperationDescription(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `"Reads f." query { f(a: 1) }`, PlanCache: cache})
-	if len(result.Errors) > 0 || got != "Reads f." {
-		t.Errorf("errors %v, description %q", result.Errors, got)
+	for _, tc := range []struct{ request, want string }{
+		{`"A" query { f(a: 1) }`, "A"},
+		{`"B" query { f(a: 2) }`, "B"},
+		{`"C" query { f }`, "C"},
+		{`"D" query { f }`, "D"},
+		{`"E" query { ...F } fragment F on Query { f }`, "E"},
+		{`"E" query { ...F } "G" fragment F on Query { f }`, "E"},
+		{`"E" query ("V" $a: Int) { f(a: $a) }`, "E"},
+	} {
+		got = ""
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.request, PlanCache: cache})
+		if len(result.Errors) > 0 || got != tc.want {
+			t.Errorf("%s: errors %v, description %q", tc.request, result.Errors, got)
+		}
+	}
+	if hits, _ := cache.HitsMisses(); hits != 0 {
+		t.Errorf("%d hits, want none", hits)
 	}
 }
