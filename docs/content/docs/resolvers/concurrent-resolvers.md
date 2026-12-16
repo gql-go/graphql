@@ -129,8 +129,9 @@ document. Each one is completed before the next is resolved: the function its
 resolver returned is called, and so are the functions of the fields below it
 (`v0.19.0`; before, the functions were called after every mutation resolver
 had run, in an order that changed between executions). Work that a mutation
-resolver starts before it returns a function is therefore over when the next
-field begins, and nothing overlaps between two top-level fields.
+resolver starts and that the function it returns waits for is therefore over
+when the next field begins. Work the function does not wait for, such as a
+goroutine left running, still overlaps with the fields after it.
 
 ## Without a resolver
 

@@ -47,9 +47,13 @@ top-level resolver was called first and the functions afterwards, in an order
 that followed the iteration of a map and so changed between executions: for
 `mutation { c a b }` the functions ran as `c`, `a`, `b` most of the time and
 in another order now and then. The errors of the top-level fields follow the
-same order. When the function of a non-null field fails, or the context ends
-while a function runs, the top-level fields after it are not resolved; before,
-their resolvers had already been called. Mutations in which no resolver
+same order. When the failure of a function reaches a non-null top-level
+field, or the context ends while a function runs, the top-level fields after
+it are not resolved; before, their resolvers had already been called. When a function
+below a nullable top-level field fails in a way that used to make the whole
+`data` null, such as the function of a non-null field
+([#411](https://github.com/gql-go/graphql/issues/411)), that top-level field
+is null and the ones after it are resolved. Mutations in which no resolver
 returns a function, and queries, are not affected.
 
 **How to adjust:** nothing, unless a mutation resolver started work that the

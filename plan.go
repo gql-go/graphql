@@ -864,11 +864,35 @@ func executePlannedFields(eCtx *executionContext, sp *selectionPlan, source inte
 			continue
 		}
 		if serial && eCtx.thunks {
-			resolved = dethunkValueDepthFirst(resolved)
+			resolved = callFieldFunctions(eCtx, fp, fieldPath, resolved)
 		}
 		finalResults[fp.responseKey] = resolved
 	}
 	return finalResults
+}
+
+// callFieldFunctions calls the function that value is, then the functions
+// inside the map or list that it is or returned, and returns the result. A
+// failure that nothing below caught fails the field, as a failure of its
+// resolver does: a nullable field is null with the error, and the failure of
+// a non-null field goes on to the caller.
+func callFieldFunctions(eCtx *executionContext, fp *fieldPlan, path *ResponsePath, value interface{}) (result interface{}) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil
+			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, fp.returnType, eCtx)
+		}
+	}()
+	if f, ok := value.(func() interface{}); ok {
+		value = f()
+	}
+	switch val := value.(type) {
+	case map[string]interface{}:
+		dethunkMapDepthFirst(val)
+	case []interface{}:
+		dethunkListDepthFirst(val)
+	}
+	return value
 }
 
 // pathBlockSize is the most paths a pathBlock allocates at once, which a

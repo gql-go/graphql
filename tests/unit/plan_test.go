@@ -2605,8 +2605,8 @@ func TestMutation_CompletesEachRootFieldBeforeTheNext(t *testing.T) {
 		"resolve a", "run a", "below a", "run below a",
 		"resolve b", "run b", "below b", "run below b",
 	}
-	// The order used to follow the iteration of a map, so one run proves
-	// little.
+	// Repeated, since an order that follows the iteration of a map is the
+	// expected one in most single runs.
 	for run := 0; run < 50; run++ {
 		var events []string
 		schema := serialOrderSchema(t, &events)
@@ -2808,5 +2808,74 @@ func TestMutation_StopsAfterANonNullRootFieldFunctionFails(t *testing.T) {
 	}
 	if len(result.Errors) != 1 || result.Errors[0].Message != "required failed" {
 		t.Errorf("errors %v, want the failure of the non-null field", result.Errors)
+	}
+}
+
+// A failure among the functions of a nullable root field that nothing below
+// it catches makes that field null, with the error, and the root fields
+// after it are resolved.
+func TestMutation_GoesOnAfterAFunctionBelowANullableRootFieldFails(t *testing.T) {
+	var events []string
+	// lazy serializes to a map that holds a function that panics.
+	lazy := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "Lazy",
+		Serialize: func(value interface{}) interface{} {
+			return map[string]interface{}{"inner": func() interface{} { panic("serialized function panicked") }}
+		},
+	})
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
+		"required": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.String),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) { return nil, errors.New("required failed") }, nil
+			},
+		},
+	}})
+	end := &graphql.Field{
+		Type: graphql.String,
+		Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			events = append(events, "resolve end")
+			return "end", nil
+		},
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"end": end}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"object": &graphql.Field{
+				Type:    inner,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+			},
+			"serialized": &graphql.Field{
+				Type:    lazy,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+			},
+			"end": end,
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		document  string
+		field     string
+		wantError string
+		wantPath  []interface{}
+	}{
+		{`mutation { object { required } end }`, "object", "required failed", []interface{}{"object", "required"}},
+		{`mutation { serialized end }`, "serialized", "serialized function panicked", []interface{}{"serialized"}},
+	}
+	for _, c := range cases {
+		events = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.document})
+		if want := []string{"resolve end"}; !reflect.DeepEqual(events, want) {
+			t.Errorf("%s: events %v, want %v", c.field, events, want)
+		}
+		wantData := map[string]interface{}{c.field: nil, "end": "end"}
+		if !reflect.DeepEqual(result.Data, wantData) {
+			t.Errorf("%s: data %v, want %v", c.field, result.Data, wantData)
+		}
+		if len(result.Errors) != 1 || result.Errors[0].Message != c.wantError || !reflect.DeepEqual(result.Errors[0].Path, c.wantPath) {
+			t.Errorf("%s: errors %v, want %q at %v", c.field, result.Errors, c.wantError, c.wantPath)
+		}
 	}
 }
