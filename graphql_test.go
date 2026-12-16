@@ -385,3 +385,14 @@ func nFieldsyItemsQueryBenchmark(x int, y int) func(b *testing.B) {
 		}
 	}
 }
+
+// FuzzDo runs documents through graphql.Do against the Star Wars schema: no
+// document may make Do panic, or take more time or memory than its budget.
+func FuzzDo(f *testing.F) {
+	addDocumentSeeds(f)
+	f.Fuzz(func(t *testing.T, document string) {
+		testutil.ExpectWithinBudget(t, len(document), func() {
+			graphql.Do(graphql.Params{Schema: testutil.StarWarsSchema, RequestString: document})
+		})
+	})
+}
