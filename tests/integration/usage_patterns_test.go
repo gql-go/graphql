@@ -361,11 +361,13 @@ func TestUsagePattern_DefaultResolveFnJSONTags(t *testing.T) {
 	}
 	got := result.Data.(map[string]interface{})["record"]
 	if !reflect.DeepEqual(got, want) {
+		gotMap, _ := got.(map[string]interface{})
 		for name, value := range want {
-			if g := got.(map[string]interface{})[name]; g != value {
+			if g := gotMap[name]; g != value {
 				t.Errorf("%s = %#v, want %#v", name, g, value)
 			}
 		}
+		t.Fatalf("got %d fields, want %d", len(gotMap), len(want))
 	}
 }
 
