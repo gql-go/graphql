@@ -76,6 +76,16 @@ type executionContext struct {
 	noted    int
 	bringing []int
 
+	// What a function that fails needs to put null in the nearest nullable
+	// value above it: data is the result of the root fields, nonNull holds
+	// the paths of the non-null values that functions were noted in, which
+	// move to nonNullSet when a function fails, and nulled those of the
+	// values the failure of a function replaced by null.
+	data       map[string]interface{}
+	nonNull    []*ResponsePath
+	nonNullSet map[*ResponsePath]struct{}
+	nulled     map[*ResponsePath]struct{}
+
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
