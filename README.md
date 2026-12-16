@@ -155,17 +155,24 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   [subscriptions](https://gql-go.github.io/graphql/docs/subscriptions/) (`Subscribe`).
 - [Type system](https://gql-go.github.io/graphql/docs/schema/):
   objects, interfaces, unions, enums, input objects, lists and non-null,
-  defined in Go code.
+  defined in Go code. See how to
+  [build schemas from configuration](https://gql-go.github.io/graphql/docs/schema/dynamic-schemas/)
+  and [inspect schemas in Go](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/).
+  The Go type mapping section covers
+  [existing struct bindings](https://gql-go.github.io/graphql/docs/schema/objects-from-structs/#existing-code-using-bindfields-and-bindarg).
 - [Scalars](https://gql-go.github.io/graphql/docs/schema/custom-scalars/):
   `Int`, `Float`, `String`, `Boolean`, `ID` and `DateTime`, plus custom scalars.
 - [Directives](https://gql-go.github.io/graphql/docs/schema/directives/):
   `@include`, `@skip` and `@deprecated`, plus custom directives declared in the schema.
-- [Introspection](https://graphql.org/learn/introspection/) and
+- [Introspection](https://gql-go.github.io/graphql/docs/schema/introspection/) and
   [validation](https://gql-go.github.io/graphql/docs/validation/), with custom
-  rules through `ValidateDocument`.
+  rules through `ValidateDocument` that can
+  [follow fragments and variable uses](https://gql-go.github.io/graphql/docs/validation/#follow-fragments-and-variable-uses).
 - [Language tools](https://gql-go.github.io/graphql/docs/language-tools/):
-  lexer, parser, printer and visitor for queries and schema definition
-  language (`language/`).
+  [lexer](https://gql-go.github.io/graphql/docs/language-tools/#tokens-and-locations),
+  parser, printer and
+  [visitor](https://gql-go.github.io/graphql/docs/language-tools/#visiting)
+  for queries and schema definition language (`language/`).
 - [Resolvers](https://gql-go.github.io/graphql/docs/resolvers/):
   `context.Context` propagation, a default resolver for structs
   and maps, lazily defined fields for circular types, and resolvers that return
