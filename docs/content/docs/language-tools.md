@@ -70,6 +70,13 @@ one has no limit. The error matches `parser.ErrMaxTokens` or
 documents that come from clients; `graphql.Do` takes them in
 [`Params.ParseOptions`]({{< relref "execution/do-and-execute#parser-limits" >}}).
 
+Strings and block strings take any Unicode character, including those
+outside the Basic Multilingual Plane, such as emoji. A string escapes a
+character as `\u` and four hex digits, as `\u{...}` with one to eight
+(`v0.19.0`), as in `"\u{1F600}"`, or as a surrogate pair, `"\uD83D\uDE00"`,
+as JSON does (`v0.19.0`); an escaped surrogate that is not part of a pair is a
+syntax error.
+
 `parser.ParseValue` parses a single value, such as `{a: [1, "two", $v]}`, into an
 `ast.Value`.
 
