@@ -94,8 +94,12 @@ error and no new resolver starts; those that are running should watch
 are in the order the values are completed: one level of the result after the
 other. One difference: when a non-null field fails and its nearest nullable
 parent becomes `null`, the fields inside that parent whose results were not
-collected yet are not waited for, so their errors are not reported. Every
-`null` in `data` still has an error at or below it.
+collected yet are not waited for, so their errors are not reported, and when
+two failures would each make the same value `null`, the one reported may be
+the other. Every `null` in `data` still has an error at or below it. The
+resolvers of those fields had already started, where without concurrency the
+ones after the failure are not called: a resolver with an effect of its own
+should not count on a sibling failing first.
 
 ## How returned functions work
 

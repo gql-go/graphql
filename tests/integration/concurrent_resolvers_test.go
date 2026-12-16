@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -481,12 +482,14 @@ func TestConcurrency_ResolverPanicsOrExits(t *testing.T) {
 // from Execute and from each event of a subscription, and a field added to a
 // type after it was created keeps its setting.
 func TestConcurrency_OnEveryPath(t *testing.T) {
+	// The schema allows one resolver at a time and each request three,
+	// which the three fields wait for.
 	m := newMeeting()
 	event := graphql.NewObject(graphql.ObjectConfig{Name: "Event", Fields: graphql.Fields{
-		"a": together(m, 2), "b": together(m, 2), "c": together(m, 2),
+		"a": together(m, 3), "b": together(m, 3), "c": together(m, 3),
 	}})
 	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-		"a": together(m, 2), "b": together(m, 2), "c": together(m, 2),
+		"a": together(m, 3), "b": together(m, 3), "c": together(m, 3),
 	}})
 	late := newMeeting()
 	query.AddFieldConfig("late", &graphql.Field{
@@ -507,22 +510,22 @@ func TestConcurrency_OnEveryPath(t *testing.T) {
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
 			},
 		}}),
-		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
+		Concurrency: graphql.ConcurrencyConfig{Resolvers: true, MaxPerRequest: 1},
 	})
 	check := func(path string, result *graphql.Result) {
 		t.Helper()
 		if result == nil || len(result.Errors) > 0 {
 			t.Fatalf("%s: %v", path, result)
 		}
-		if got := m.mostAtOnce(); got != 2 {
-			t.Errorf("%s: %d resolvers ran at once, want the 2 of MaxConcurrency", path, got)
+		if got := m.mostAtOnce(); got != 3 {
+			t.Errorf("%s: %d resolvers ran at once, want the 3 of MaxConcurrency", path, got)
 		}
 		m.forget()
 	}
 	const document = `{ a b c late }`
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
 	for run := 0; run < 2; run++ {
-		check("Do with a plan cache", graphql.Do(graphql.Params{Schema: schema, RequestString: document, PlanCache: cache, MaxConcurrency: 2}))
+		check("Do with a plan cache", graphql.Do(graphql.Params{Schema: schema, RequestString: document, PlanCache: cache, MaxConcurrency: 3}))
 	}
 	if got := late.mostAtOnce(); got != 1 {
 		t.Errorf("the field added later ran %d at once, want 1", got)
@@ -531,8 +534,8 @@ func TestConcurrency_OnEveryPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("Execute", graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, MaxConcurrency: 2}))
-	results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { events { a b c } }`, MaxConcurrency: 2})
+	check("Execute", graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, MaxConcurrency: 3}))
+	results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { events { a b c } }`, MaxConcurrency: 3})
 	check("Subscribe", <-results)
 }
 
@@ -683,7 +686,8 @@ func (e *hookExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.
 	e.mu.Lock()
 	e.where[goroutine()] = true
 	e.mu.Unlock()
-	return context.WithValue(ctx, hookKey{}, field), func(value interface{}, err error) {
+	above, _ := ctx.Value(hookKey{}).(string)
+	return context.WithValue(ctx, hookKey{}, above+"/"+field), func(value interface{}, err error) {
 		e.mu.Lock()
 		e.where[goroutine()] = true
 		e.mu.Unlock()
@@ -703,8 +707,15 @@ func (e *hookExtension) record(event string) {
 	e.events = append(e.events, event)
 }
 
+func (e *hookExtension) recorded(event string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Contains(e.events, event)
+}
+
 // The hooks of a concurrent field run on the goroutine of the execution:
-// the start before the resolver, which receives the context it returns, and
+// the start before the resolver, which receives the context it returns, as
+// the fields below it do, and
 // the finish when the result of the resolver is collected, with its value
 // and error. A field whose value was discarded before that is finished with
 // ErrFieldDiscarded before the execution is, and a failure of that call is
@@ -725,13 +736,19 @@ func TestConcurrency_ExtensionHooks(t *testing.T) {
 			},
 		},
 	}})
+	seen := &graphql.Field{
+		Type: graphql.String,
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return p.Context.Value(hookKey{}), nil
+		},
+	}
+	outer := graphql.NewObject(graphql.ObjectConfig{Name: "Outer", Fields: graphql.Fields{"seen": seen}})
 	schema := mustSchema(t, graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"seen": &graphql.Field{
-				Type: graphql.String,
-				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					return p.Context.Value(hookKey{}), nil
-				},
+			"seen": seen,
+			"outer": &graphql.Field{
+				Type:    outer,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
 			},
 			"fails": &graphql.Field{
 				Type:    graphql.String,
@@ -749,18 +766,23 @@ func TestConcurrency_ExtensionHooks(t *testing.T) {
 		Extensions:  []graphql.Extension{ext},
 		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
 	})
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ seen fails panics inner { required slow } }`})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ seen fails panics inner { required slow } outer { seen } }`})
 	close(release)
 
-	wantData := map[string]interface{}{"seen": "seen", "fails": nil, "panics": nil, "inner": nil}
+	wantData := map[string]interface{}{
+		"seen": "/seen", "fails": nil, "panics": nil, "inner": nil,
+		"outer": map[string]interface{}{"seen": "/outer/seen"},
+	}
 	if !reflect.DeepEqual(result.Data, wantData) {
 		t.Errorf("data %v, want %v", result.Data, wantData)
 	}
 	wantEvents := []string{
-		"seen finished with seen, <nil>",
+		"seen finished with /seen, <nil>",
 		"fails finished with <nil>, fails failed",
 		"inner finished with 1, <nil>",
+		"outer finished with 1, <nil>",
 		"required finished with <nil>, required failed",
+		"seen finished with /outer/seen, <nil>",
 		"slow finished with <nil>, graphql: the field is not in the result, and its resolver was not waited for",
 		"execution finished",
 	}
@@ -780,6 +802,72 @@ func TestConcurrency_ExtensionHooks(t *testing.T) {
 	}
 	if len(ext.where) != 1 {
 		t.Errorf("the hooks ran on %d goroutines, want one", len(ext.where))
+	}
+}
+
+// When the context ends, the field that waits for its turn and the field
+// whose resolver has not returned are finished with the error of the
+// context.
+func TestConcurrency_ExtensionHooksWhenTheContextEnds(t *testing.T) {
+	ext := &hookExtension{where: map[string]bool{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"running": &graphql.Field{
+				Type: graphql.String,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					<-release
+					return "late", nil
+				},
+			},
+			"waiting": &graphql.Field{
+				Type:    graphql.String,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "never", nil },
+			},
+		}}),
+		Extensions:  []graphql.Extension{ext},
+		Concurrency: graphql.ConcurrencyConfig{Resolvers: true, MaxPerRequest: 1},
+	})
+	finished := make(chan *graphql.Result, 1)
+	go func() {
+		finished <- graphql.Do(graphql.Params{Schema: schema, RequestString: `{ running waiting }`, Context: ctx})
+	}()
+	// The context ends once the second field waits for its turn: a
+	// goroutine blocked in acquire, which the first field only passes.
+	deadline := time.Now().Add(5 * time.Second)
+	stacks := make([]byte, 1<<20)
+	blocked := func() bool {
+		for _, g := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+			if strings.Contains(g, "executionContext).acquire") && strings.Contains(strings.SplitN(g, "\n", 2)[0], "[select") {
+				return true
+			}
+		}
+		return false
+	}
+	for !blocked() {
+		if time.Now().After(deadline) {
+			t.Fatal("the second field never waited for its turn")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if result := <-finished; len(result.Errors) == 0 {
+		t.Error("no errors, want the context's")
+	}
+	// The execution goes on after Do has returned with the context's error.
+	for _, want := range []string{
+		"waiting finished with <nil>, context canceled",
+		"running finished with <nil>, context canceled",
+	} {
+		for !ext.recorded(want) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no event %q", want)
+			}
+			time.Sleep(time.Millisecond)
+		}
 	}
 }
 

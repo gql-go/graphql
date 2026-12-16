@@ -148,8 +148,10 @@ the wait until the executor collects the result. When the value a field is
 part of was replaced by `null` before that, by the failure of a non-null
 field, the finish function is called at the end of the execution with a nil
 value and `graphql.ErrFieldDiscarded`, while the resolver may still be
-running. A resolver that panics leaves its field without a finish call, as
-without concurrency.
+running. When the context of the request ends while the field waits for its
+turn or for its resolver, the finish function is called with a nil value and
+the error of the context. A resolver that panics leaves its field without a
+finish call, as without concurrency.
 
 ## Per-field context
 
