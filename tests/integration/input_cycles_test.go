@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql"
 )
@@ -258,19 +257,7 @@ func TestAppendType_OneOfFiniteValues(t *testing.T) {
 // reported as a cycle, as graphql-js does not report one without fields.
 func TestNewSchema_OneOfWithoutFields(t *testing.T) {
 	empty := graphql.NewInputObject(graphql.InputObjectConfig{Name: "OEmpty", IsOneOf: true, Fields: graphql.InputObjectConfigFieldMap{"a": nil}})
-	done := make(chan error, 1)
-	go func() {
-		_, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"arg": {Type: empty}}},
-		}})})
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("got %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("NewSchema did not return")
+	if err := cycleSchema(empty); err != nil {
+		t.Errorf("got %v", err)
 	}
 }
