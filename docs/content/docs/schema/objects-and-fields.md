@@ -218,6 +218,22 @@ if args.Input.Description.State() == graphql.ArgumentNull {
 `ArgumentState`, and `Value` returns what `p.Args` holds, which is the
 `DefaultValue` when the request gave none.
 
+To test code that consumes the decoded input, construct all three states
+directly (`v0.14.0`). The zero value represents an omitted field. An empty
+string still counts as a supplied value.
+
+```go
+var patch UpdateBookArgs
+fmt.Println(patch.Input.Title.State() == graphql.ArgumentOmitted)
+patch.Input.Title = graphql.OptionalNull[string]()
+fmt.Println(patch.Input.Title.State() == graphql.ArgumentNull)
+patch.Input.Title = graphql.OptionalOf("")
+value, set := patch.Input.Title.Get()
+fmt.Println(value == "", set)
+```
+
+The first two lines print `true` and the last prints `true true`.
+
 Inside the value of a custom scalar, the state does not come from the request,
 which gives the scalar as one value: it comes from what the scalar's
 `ParseValue` or `ParseLiteral` returned. A key with a value is set, a key with
@@ -245,13 +261,13 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
   though `limit` has a `DefaultValue`, and an input object keeps a field sent
   as `null` as a key with a `nil` value. A `DefaultValue` applies only when the
   value is omitted.
-- `CoercionReport` keeps the default `p.Args` and calls `OnDifference` wherever
+- `CoercionReport` keeps the `CoercionLegacy` result in `p.Args` and calls `OnDifference` wherever
   spec mode would behave differently, with a `Kind`:
-  - `null dropped`: the key is absent by default;
-  - `null defaulted`: the default replaces the `null`, in `LegacyValue`;
-  - `default applied`: an input field whose variable is not sent gets its
+  - `CoercionNullDropped` (`null dropped`): the key is absent by default;
+  - `CoercionNullDefaulted` (`null defaulted`): the default replaces the `null`, in `LegacyValue`;
+  - `CoercionDefaultApplied` (`default applied`): an input field whose variable is not sent gets its
     default in spec mode, in `SpecValue`, and is absent by default;
-  - `null rejected`: a variable with a default, such as `$v: String = "a"`,
+  - `CoercionNullRejected` (`null rejected`): a variable with a default, such as `$v: String = "a"`,
     is sent as `null` for a non-null argument or field. By default the
     default is used; spec mode returns a field error, such as `Argument "id"
     of non-null type "ID!" must not be null.`, and the resolver does not run.
