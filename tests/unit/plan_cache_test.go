@@ -251,3 +251,43 @@ func TestDoRootValueWithPlanCache(t *testing.T) {
 		}
 	}
 }
+
+// Two requests whose operation name and text differ are different entries,
+// whatever bytes they hold.
+func TestPlanCache_OperationNameAndTextAreKeptApart(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "a", nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := []graphql.Params{
+		{RequestString: "A\x00{ a }"},
+		{OperationName: "\x00A", RequestString: "{ a }"},
+	}
+	var want []string
+	for _, request := range requests {
+		request.Schema = schema
+		result := graphql.Do(request)
+		if len(result.Errors) != 1 {
+			t.Fatalf("%q: errors %v, want one", request.RequestString, result.Errors)
+		}
+		want = append(want, result.Errors[0].Message)
+	}
+	if want[0] == want[1] {
+		t.Fatalf("the two requests fail alike: %q", want[0])
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for run := 0; run < 2; run++ {
+		for i, request := range requests {
+			request.Schema = schema
+			request.PlanCache = cache
+			result := graphql.Do(request)
+			if len(result.Errors) != 1 || result.Errors[0].Message != want[i] {
+				t.Errorf("run %d, %q: errors %v, want %q", run, request.RequestString, result.Errors, want[i])
+			}
+		}
+	}
+}

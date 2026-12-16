@@ -86,10 +86,6 @@ func Do(p Params) *Result {
 func do(p Params) *Result {
 	// Init hooks may change p, but the request is the one Do was given.
 	request := p.RequestString
-	source := source.NewSource(&source.Source{
-		Body: []byte(p.RequestString),
-		Name: "GraphQL request",
-	})
 
 	// run init on the extensions
 	extErrs := handleExtensionsInits(&p)
@@ -100,8 +96,12 @@ func do(p Params) *Result {
 	}
 	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
 		p.RequestString = request
-		return doCached(p, p.PlanCache)
+		return doCached(&p, p.PlanCache)
 	}
+	source := source.NewSource(&source.Source{
+		Body: []byte(request),
+		Name: "GraphQL request",
+	})
 
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
 	if len(extErrs) != 0 {

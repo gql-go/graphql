@@ -720,3 +720,26 @@ func TestDo_PlanCacheInitRewrite(t *testing.T) {
 		t.Errorf("Init ran %d times", r.inits)
 	}
 }
+
+// BenchmarkDo_CachedField measures the cost that a request served by the
+// plan cache pays whatever its document: one field that returns a string.
+func BenchmarkDo_CachedField(b *testing.B) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"hello": {
+				Type:    graphql.String,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "world", nil },
+			},
+		}}),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	b.ReportAllocs()
+	for b.Loop() {
+		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ hello }`, PlanCache: cache}); len(result.Errors) > 0 {
+			b.Fatal(result.Errors)
+		}
+	}
+}
