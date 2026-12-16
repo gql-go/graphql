@@ -324,12 +324,19 @@ func TestSubscribeRepeatedRootField(t *testing.T) {
 			},
 		},
 	})
-	testutil.RunSubscribes(t, []*testutil.TestSubscription{{
-		Name:            "repeated selections with the same response name form one root field",
-		Schema:          schema,
-		Query:           `subscription { name ... on Subscription { name } }`,
-		ExpectedResults: []testutil.TestResponse{{Data: `{"name":"Ada"}`}},
-	}})
+	// Repeated selections with the same response name form one root field,
+	// so the stream carries exactly one result per event.
+	var results []*graphql.Result
+	for result := range graphql.Subscribe(graphql.Params{
+		Schema:        schema,
+		RequestString: `subscription { name ... on Subscription { name } }`,
+	}) {
+		results = append(results, result)
+	}
+	want := map[string]interface{}{"name": "Ada"}
+	if len(results) != 1 || len(results[0].Errors) != 0 || !reflect.DeepEqual(results[0].Data, want) {
+		t.Fatalf("results = %+v, want one result with data %v", results, want)
+	}
 }
 
 func makeSubscribeToStringFunction(elements []string) func(p graphql.ResolveParams) (interface{}, error) {
