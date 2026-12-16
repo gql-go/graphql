@@ -146,6 +146,18 @@ declares no default of its own. `books(limit: null)` is still a validation
 error; a variable sent as `null` gets a default by default, and is a field
 error in spec mode. Validation treats directive arguments the same way.
 
+An argument with a `DeprecationReason` is deprecated (`v0.19.0`), as
+`@deprecated` marks it in SDL. It keeps working; introspection leaves it out
+of `args` unless the client asks with `args(includeDeprecated: true)`, and
+then reports `isDeprecated` and `deprecationReason`. Only an optional argument
+can be deprecated, since a client cannot stop sending a required one:
+`NewSchema` rejects a non-null argument without a `DefaultValue` that has a
+`DeprecationReason`, as `graphql-js` does:
+
+```text
+Required argument Query.books(limit:) cannot be deprecated.
+```
+
 ### Null and omitted arguments
 
 The specification treats `books`, `books(limit: null)` and `books(limit: 5)` as

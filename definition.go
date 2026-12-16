@@ -713,6 +713,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				Metadata:           arg.Metadata,
 				Type:               arg.Type,
 				DefaultValue:       arg.DefaultValue,
+				DeprecationReason:  arg.DeprecationReason,
 			}
 			fieldDef.Args = append(fieldDef.Args, fieldArg)
 		}
@@ -868,6 +869,11 @@ type ArgumentConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// DeprecationReason marks the argument as deprecated, as @deprecated does
+	// in SDL; empty means it is not. A required argument, non-null without a
+	// default value, cannot be deprecated: NewSchema returns an error.
+	DeprecationReason string `json:"deprecationReason"`
 }
 
 type FieldDefinitionMap map[string]*FieldDefinition
@@ -899,6 +905,9 @@ type Argument struct {
 
 	// Metadata is the metadata of the argument's ArgumentConfig.
 	Metadata Metadata `json:"-"`
+
+	// DeprecationReason is the argument's ArgumentConfig.DeprecationReason.
+	DeprecationReason string `json:"deprecationReason"`
 }
 
 func (st *Argument) Name() string {
@@ -1457,6 +1466,11 @@ type InputObjectFieldConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// DeprecationReason marks the field as deprecated, as @deprecated does in
+	// SDL; empty means it is not. A required field, non-null without a
+	// default value, cannot be deprecated: NewSchema returns an error.
+	DeprecationReason string `json:"deprecationReason"`
 }
 type InputObjectField struct {
 	PrivateName        string      `json:"name"`
@@ -1466,6 +1480,9 @@ type InputObjectField struct {
 
 	// Metadata is the metadata of the field's InputObjectFieldConfig.
 	Metadata Metadata `json:"-"`
+
+	// DeprecationReason is the field's InputObjectFieldConfig.DeprecationReason.
+	DeprecationReason string `json:"deprecationReason"`
 }
 
 func (st *InputObjectField) Name() string {
@@ -1559,6 +1576,7 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 		field.Type = fieldConfig.Type
 		field.PrivateDescription = fieldConfig.Description
 		field.DefaultValue = fieldConfig.DefaultValue
+		field.DeprecationReason = fieldConfig.DeprecationReason
 		field.Metadata = fieldConfig.Metadata
 		resultFieldMap[fieldName] = field
 	}

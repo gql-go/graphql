@@ -75,6 +75,15 @@ title := input["title"].(string)
 pages, hasPages := input["pages"].(int)
 ```
 
+A field with a `DeprecationReason` is deprecated (`v0.19.0`), as for
+[arguments]({{< relref "objects-and-fields#arguments" >}}): it keeps working,
+introspection lists it in `inputFields` only with `includeDeprecated: true`,
+and `NewSchema` rejects it when it is required, non-null without a
+`DefaultValue` (`Required input field AddBookInput.title cannot be
+deprecated.`). The input objects that `InputOf` derives do not apply the
+`deprecated:` option of the `gql` tag; give the field in
+`InputOfConfig.Fields` instead.
+
 A field that the client omits is absent from the map, unless it has a
 `DefaultValue`. As with arguments, the default is passed as it is, without
 coercion: give it the Go value (`Paperback`, not `"PAPERBACK"`), and the right Go

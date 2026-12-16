@@ -130,3 +130,61 @@ func TestNewSchema_OneOfFields(t *testing.T) {
 		}
 	}
 }
+
+// A required argument or input field, non-null without a default value,
+// cannot be deprecated: NewSchema and AppendType reject it with
+// graphql-js's message. An optional one, or one with a default, can be.
+func TestNewSchema_DeprecatedRequiredInputs(t *testing.T) {
+	nonNull := graphql.NewNonNull(graphql.Int)
+	for _, tc := range []struct {
+		name string
+		arg  *graphql.ArgumentConfig
+		want string
+	}{
+		{"nullable", &graphql.ArgumentConfig{Type: graphql.Int, DeprecationReason: "r"}, ""},
+		{"non-null with default", &graphql.ArgumentConfig{Type: nonNull, DefaultValue: 1, DeprecationReason: "r"}, ""},
+		{"required, not deprecated", &graphql.ArgumentConfig{Type: nonNull}, ""},
+		{"required", &graphql.ArgumentConfig{Type: nonNull, DeprecationReason: "r"}, "%v"},
+	} {
+		field := &graphql.InputObjectFieldConfig{Type: tc.arg.Type, DefaultValue: tc.arg.DefaultValue, DeprecationReason: tc.arg.DeprecationReason}
+		input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"x": field}})
+		iface := graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{
+			"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"a": tc.arg}},
+		}})
+		directive := graphql.NewDirective(graphql.DirectiveConfig{Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: graphql.FieldConfigArgument{"a": tc.arg}})
+		query := func(fields graphql.Fields) *graphql.Object {
+			return graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields})
+		}
+		plain := graphql.Fields{"a": {Type: graphql.String}}
+		for _, schemaCase := range []struct {
+			config graphql.SchemaConfig
+			want   string
+		}{
+			{graphql.SchemaConfig{Query: query(graphql.Fields{"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"a": tc.arg}}})}, "Required argument Query.f(a:) cannot be deprecated."},
+			{graphql.SchemaConfig{Query: query(plain), Types: []graphql.Type{iface}}, "Required argument Node.f(a:) cannot be deprecated."},
+			{graphql.SchemaConfig{Query: query(plain), Types: []graphql.Type{input}}, "Required input field In.x cannot be deprecated."},
+			{graphql.SchemaConfig{Query: query(plain), Directives: []*graphql.Directive{directive}}, "Required argument @d(a:) cannot be deprecated."},
+		} {
+			want := ""
+			if tc.want != "" {
+				want = schemaCase.want
+			}
+			_, err := graphql.NewSchema(schemaCase.config)
+			if (want == "" && err != nil) || (want != "" && fmt.Sprint(err) != want) {
+				t.Errorf("%s: got %v, want %q", tc.name, err, want)
+			}
+		}
+
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query(plain)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if tc.want != "" {
+			want = "Required input field In.x cannot be deprecated."
+		}
+		if err := schema.AppendType(input); (want == "" && err != nil) || (want != "" && fmt.Sprint(err) != want) {
+			t.Errorf("%s: AppendType got %v, want %q", tc.name, err, want)
+		}
+	}
+}

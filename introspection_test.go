@@ -535,3 +535,15 @@ func TestIntrospection_SchemaSubscriptionType_WithSubscription(t *testing.T) {
 		t.Fatal("expected non-nil subscription type result")
 	}
 }
+
+// The introspection resolvers of argument deprecation treat a source that is
+// not an argument, an input field or a directive as having none.
+func TestIntrospection_DeprecationOfOtherSources(t *testing.T) {
+	if reason := inputValueDeprecationReason(&EnumValueDefinition{DeprecationReason: "r"}); reason != "" {
+		t.Errorf("reason %q", reason)
+	}
+	args, err := DirectiveType.Fields()["args"].Resolve(ResolveParams{Source: IncludeDirective.Name})
+	if list, ok := args.([]interface{}); err != nil || !ok || len(list) != 0 {
+		t.Errorf("args %v, %v", args, err)
+	}
+}

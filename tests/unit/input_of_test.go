@@ -1791,3 +1791,27 @@ func TestGQLTag_DefaultNestedArgsOfRetry(t *testing.T) {
 		t.Errorf("default %#v", got)
 	}
 }
+
+// InputOf does not apply the deprecated option of the gql tag; a field given
+// in InputOfConfig.Fields deprecates a derived field.
+func TestInputOf_Deprecated(t *testing.T) {
+	type Filter struct {
+		Name  *string `gql:"deprecated:Use title."`
+		Title *string
+	}
+	reg := graphql.NewTypeRegistry()
+	input := graphql.InputOf[Filter](reg, graphql.InputOfConfig{})
+	if reason := input.Fields()["name"].DeprecationReason; reason != "" {
+		t.Errorf("tag applied: %q", reason)
+	}
+	reg = graphql.NewTypeRegistry()
+	input = graphql.InputOf[Filter](reg, graphql.InputOfConfig{Fields: graphql.InputObjectConfigFieldMap{
+		"name": {Type: graphql.String, DeprecationReason: "Use title."},
+	}})
+	if err := input.Error(); err != nil {
+		t.Fatal(err)
+	}
+	if reason := input.Fields()["name"].DeprecationReason; reason != "Use title." {
+		t.Errorf("given field: %q", reason)
+	}
+}
