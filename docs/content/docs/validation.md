@@ -123,6 +123,13 @@ only during the call, and keeps none of them, sets `ShareAncestors: true` in
 its `VisitorOptions` and gets a view of the walk's stack instead, for free,
 as the library's rules do; validation honours it since `v0.16.3`.
 
+Validation asks each rule, at every node, for its function for that kind of
+node, so that a rule may add or replace its visit functions during the visit.
+A rule that never does sets `FixedVisitFuncs: true` in its `VisitorOptions`
+(`v0.18.0`), and its functions are found once for each kind instead, as those
+of the library's rules are. Validation honours it only for a rule that also
+sets `ShareAncestors: true`.
+
 ## Adding rules
 
 `graphql.Do` and `graphql.Subscribe` take rules of your own in

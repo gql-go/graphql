@@ -193,6 +193,21 @@ type VisitorOptions struct {
 	// edits. By default edits are applied to the given nodes, and Visit
 	// returns nil when there are none.
 	CopyOnEdit bool
+
+	// FixedVisitFuncs states that the visit functions of these options, and
+	// the maps that hold them, do not change once the options are given to
+	// VisitInParallel, which then looks them up once for each kind of node
+	// instead of at every node. By default they are looked up at every node,
+	// so that a visit function may change them during a visit.
+	FixedVisitFuncs bool
+}
+
+// parallelCall is a visitor that VisitInParallel calls for a kind of node:
+// its index, and its visit function, or nil when the function is looked up
+// at each call.
+type parallelCall struct {
+	index int
+	fn    VisitFunc
 }
 
 func Visit(root ast.Node, visitorOpts *VisitorOptions, keyMap KeyMap) interface{} {
@@ -954,19 +969,69 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 	// for most nodes, there are no frames to count.
 	away := 0
 
+	// With visitors that set FixedVisitFuncs, calls returns for a kind the
+	// visitors to call, those of them with no function for it left out,
+	// found once. Without any, it returns every visitor, each looked up at
+	// each call.
+	anyFixed := false
+	for _, visitorOpts := range visitorOptsSlice {
+		anyFixed = anyFixed || (visitorOpts != nil && visitorOpts.FixedVisitFuncs)
+	}
+	var every, found []parallelCall
+	if !anyFixed {
+		for i, visitorOpts := range visitorOptsSlice {
+			if visitorOpts != nil {
+				every = append(every, parallelCall{index: i})
+			}
+		}
+	}
+	fixed := map[string][2][]parallelCall{}
+	calls := func(kind string, isLeaving bool) []parallelCall {
+		if !anyFixed {
+			return every
+		}
+		lists, ok := fixed[kind]
+		if !ok {
+			for direction, leaving := range [2]bool{false, true} {
+				found = found[:0]
+				for i, visitorOpts := range visitorOptsSlice {
+					if visitorOpts == nil {
+						continue
+					}
+					call := parallelCall{index: i}
+					if visitorOpts.FixedVisitFuncs {
+						if call.fn = GetVisitFn(visitorOpts, kind, leaving); call.fn == nil {
+							continue
+						}
+					}
+					found = append(found, call)
+				}
+				lists[direction] = slices.Clone(found)
+			}
+			fixed[kind] = lists
+		}
+		if isLeaving {
+			return lists[1]
+		}
+		return lists[0]
+	}
+
 	return &VisitorOptions{
 		Enter: func(p VisitFuncParams) (string, interface{}) {
 			action, result := ActionNoChange, interface{}(nil)
 			var skipped []int
 			if node, ok := p.Node.(ast.Node); ok {
 				kind := node.GetKind()
-				for i, visitorOpts := range visitorOptsSlice {
+				for _, call := range calls(kind, false) {
+					i := call.index
 					if state[i] != visiting {
 						continue
 					}
-					fn := GetVisitFn(visitorOpts, kind, false)
+					fn := call.fn
 					if fn == nil {
-						continue
+						if fn = GetVisitFn(visitorOptsSlice[i], kind, false); fn == nil {
+							continue
+						}
 					}
 					switch a, r := fn(p); a {
 					case ActionSkip:
@@ -1020,13 +1085,16 @@ func VisitInParallel(visitorOptsSlice ...*VisitorOptions) *VisitorOptions {
 				return ActionNoChange, nil
 			}
 			kind := node.GetKind()
-			for i, visitorOpts := range visitorOptsSlice {
+			for _, call := range calls(kind, true) {
+				i := call.index
 				if state[i] != visiting || slices.Contains(resumed, i) {
 					continue
 				}
-				fn := GetVisitFn(visitorOpts, kind, true)
+				fn := call.fn
 				if fn == nil {
-					continue
+					if fn = GetVisitFn(visitorOptsSlice[i], kind, true); fn == nil {
+						continue
+					}
 				}
 				switch action, result := fn(p); action {
 				case ActionBreak:

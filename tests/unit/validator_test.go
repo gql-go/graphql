@@ -461,3 +461,39 @@ func FuzzValidateDocument(f *testing.F) {
 		})
 	})
 }
+
+// Validation looks the functions of the library's rules up once for each
+// kind, and those of any other rule only when the rule asks for it: its
+// options are left as it built them.
+func TestValidationLeavesFixedVisitFuncsToTheRule(t *testing.T) {
+	schema := ancestorsSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: "{ human { name } person { name } }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixed := range []bool{false, true} {
+		fields := 0
+		opts := &visitor.VisitorOptions{
+			FixedVisitFuncs: fixed,
+			ShareAncestors:  true,
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.Field: {Kind: func(visitor.VisitFuncParams) (string, interface{}) {
+					fields++
+					return visitor.ActionNoChange, nil
+				}},
+			},
+		}
+		rule := func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
+			return &graphql.ValidationRuleInstance{VisitorOpts: opts}
+		}
+		if r := graphql.ValidateDocument(&schema, doc, withSpecifiedRules(rule)); !r.IsValid {
+			t.Fatal(r.Errors)
+		}
+		if fields != 4 {
+			t.Errorf("FixedVisitFuncs %v: visited %d fields, want 4", fixed, fields)
+		}
+		if opts.FixedVisitFuncs != fixed {
+			t.Errorf("FixedVisitFuncs is %v after validation, want %v", opts.FixedVisitFuncs, fixed)
+		}
+	}
+}
