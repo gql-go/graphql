@@ -74,8 +74,17 @@ func handleExtensionsInits(p *Params) gqlerrors.FormattedErrors {
 	return errs
 }
 
+// The finish handlers of a schema without extensions, which have nothing to
+// call and report no errors.
+func noParseFinish(error) []gqlerrors.FormattedError                           { return nil }
+func noValidationFinish([]gqlerrors.FormattedError) []gqlerrors.FormattedError { return nil }
+func noExecutionFinish(*Result) []gqlerrors.FormattedError                     { return nil }
+
 // handleExtensionsParseDidStart runs the ParseDidStart functions for each extension
 func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parseFinishFuncHandler) {
+	if len(p.Schema.extensions) == 0 {
+		return nil, noParseFinish
+	}
 	fs := map[string]ParseFinishFunc{}
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range p.Schema.extensions {
@@ -115,6 +124,9 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 
 // handleExtensionsValidationDidStart notifies the extensions about the start of the validation process
 func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, validationFinishFuncHandler) {
+	if len(p.Schema.extensions) == 0 {
+		return nil, noValidationFinish
+	}
 	fs := map[string]ValidationFinishFunc{}
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range p.Schema.extensions {
@@ -154,6 +166,9 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 
 // handleExecutionDidStart handles the ExecutionDidStart functions
 func handleExtensionsExecutionDidStart(p *ExecuteParams) ([]gqlerrors.FormattedError, executionFinishFuncHandler) {
+	if len(p.Schema.extensions) == 0 {
+		return nil, noExecutionFinish
+	}
 	fs := map[string]ExecutionFinishFunc{}
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range p.Schema.extensions {
