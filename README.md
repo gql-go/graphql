@@ -319,7 +319,7 @@ Divergences from the specification:
 ### 5. Performance
 
 - Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
-- Opt-in parallel execution of sibling fields. ([#35](https://github.com/gql-go/graphql/issues/35))
+- Opt-in parallel execution of sibling fields. In the next release. ([#35](https://github.com/gql-go/graphql/issues/35))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 

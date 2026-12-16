@@ -134,6 +134,23 @@ When a resolver panics, the executor recovers the panic outside the call, and
 the finish function is not called: the field is missing from the trace. Do not
 rely on the finish function to release what `ResolveFieldDidStart` acquired.
 
+### Concurrent fields
+
+For a field that the executor runs concurrently, with
+[`SchemaConfig.Concurrency`]({{< relref "../resolvers/concurrent-resolvers#concurrency-in-the-schema" >}})
+(`v0.19.0`), `ResolveFieldDidStart` is called on the goroutine of the
+execution before the resolver starts in its own, and the resolver receives the
+context it returns. The finish function is called on the goroutine of the
+execution too, when the result of the resolver is collected, with the value
+and the error the resolver returned. An extension therefore needs no more
+locking than without concurrency, and the time between the two calls includes
+the wait until the executor collects the result. When the value a field is
+part of was replaced by `null` before that, by the failure of a non-null
+field, the finish function is called at the end of the execution with a nil
+value and `graphql.ErrFieldDiscarded`, while the resolver may still be
+running. A resolver that panics leaves its field without a finish call, as
+without concurrency.
+
 ## Per-field context
 
 The context returned by `ResolveFieldDidStart` applies to its field: the

@@ -1,16 +1,103 @@
 ---
 title: Concurrent resolvers
-description: "Run slow GraphQL resolvers concurrently in Go by returning a function that waits for work started in a goroutine."
+description: "Run slow GraphQL resolvers concurrently in Go: let the executor call them in goroutines, with limits, or return a function that waits for work you started."
 weight: 4
 ---
 
-Resolvers run one after another. When fields wait on slow work, such as calls
-to other services, a resolver can start that work in a goroutine and return a
-function that waits for it; the executor calls the function later, after the
-other fields of the same level have started their work. This page shows how it
-works and the helper the [complete program](#complete-program) uses.
+Resolvers run one after another unless you ask otherwise. When fields wait on
+slow work, such as a database or another service, there are two ways to make
+them wait together:
 
-## How it works
+- [let the executor call the resolvers in goroutines](#concurrency-in-the-schema)
+  (`v0.19.0`), with one setting on the schema or on a field;
+- [start the work yourself](#how-returned-functions-work) and return a
+  function that waits for it, which works in every version and is what the
+  setting does for you.
+
+## Concurrency in the schema
+
+`SchemaConfig.Concurrency` (`v0.19.0`) makes the executor call resolvers in a
+goroutine of their own:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:       query,
+	Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
+})
+```
+
+Ten fields that wait 1 ms each then take about 1.5 ms instead of 15 ms, and so
+do the fields of the items of a list: in `books { author }`, the `author` of
+every book is resolved at once.
+
+**Which fields.** With `Resolvers`, every field that has a `Resolve` function.
+Fields served by the [default resolver]({{< relref "default-resolver" >}}) and
+introspection fields are left out: a goroutine to read a struct field only
+costs. `Field.Concurrency` decides for one field, whatever the schema says:
+
+```go
+"total": &graphql.Field{
+	Type:        graphql.Int,
+	Concurrency: graphql.FieldConcurrencyOff, // cheap, or not safe to run with others
+	Resolve:     resolveTotal,
+},
+"report": &graphql.Field{
+	Type:        reportType,
+	Concurrency: graphql.FieldConcurrencyOn, // this one only, in a schema without Resolvers
+	Resolve:     resolveReport,
+},
+```
+
+**What runs concurrently.** The resolvers, and nothing else. Arguments are
+coerced before the resolver starts, and values are completed, errors recorded
+and [extension hooks]({{< relref "../execution/extensions#concurrent-fields" >}})
+called on the goroutine of the execution, so `data` is the same as without
+concurrency and the order of the errors is the same in every run. A resolver
+that only computes gains nothing.
+The executor waits for the resolvers of a level in the order of the document,
+then starts those of the next level, as described
+[below](#how-returned-functions-work).
+
+**What a resolver must respect.** Other resolvers of the same request run at
+the same time: guard what they share, such as a value in `p.Source` that two
+fields change, or a transaction that does not allow concurrent use. A panic
+in the resolver is recovered and becomes a field error, as without
+concurrency.
+
+**Limits.** `MaxPerRequest` is how many resolvers of one request run at once;
+zero means `graphql.DefaultMaxConcurrentResolvers`, 64, and a negative value
+no limit. `Params.MaxConcurrency` replaces it for one request. `MaxTotal` is
+how many run at once across every request of the schema, for what the
+resolvers reach that is limited, such as a connection pool; it has no limit by
+default. At a limit, the executor waits for a resolver to return before it
+starts the next one. A resolver that runs another request against the same
+schema holds its place while that request waits for one, until the context
+ends, or forever without a deadline: keep `MaxTotal` above what such nesting
+needs.
+
+```go
+Concurrency: graphql.ConcurrencyConfig{
+	Resolvers:     true,
+	MaxPerRequest: 16,
+	MaxTotal:      200,
+},
+```
+
+**Mutations.** The top-level fields of a mutation run one after the other, as
+the specification requires; the fields below each of them are concurrent.
+
+**The request context.** When the context ends, `graphql.Do` returns with its
+error and no new resolver starts; those that are running should watch
+`p.Context`, as in [Context]({{< relref "context#deadlines-and-cancellation" >}}).
+
+**Errors.** Each field fails as it does without concurrency, and the errors
+are in the order the values are completed: one level of the result after the
+other. One difference: when a non-null field fails and its nearest nullable
+parent becomes `null`, the fields inside that parent whose results were not
+collected yet are not waited for, so their errors are not reported. Every
+`null` in `data` still has an error at or below it.
+
+## How returned functions work
 
 A resolver that returns a value of type `func() (interface{}, error)` defers its
 field: the executor stores the function, resolves the remaining fields, and then
@@ -50,10 +137,13 @@ The same applies to every item of a list: three books with a field each take
 parent is known, so `books { author { name } }` with 100 ms on `author` and
 on `name` takes 200 ms.
 
+A resolver the executor runs concurrently can also return a function; it is
+called when the result of the resolver is collected.
+
 ## A helper
 
-A helper keeps the pattern in one place, and handles two things a plain
-goroutine does not:
+Without `SchemaConfig.Concurrency`, a helper keeps the pattern in one place,
+and handles two things a plain goroutine does not:
 
 ```go
 // async starts fetch in a goroutine and returns a function that waits for its

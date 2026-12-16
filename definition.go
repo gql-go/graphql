@@ -681,6 +681,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			Name:              fieldName,
 			Description:       field.Description,
 			Metadata:          field.Metadata,
+			Concurrency:       field.Concurrency,
 			Type:              field.Type,
 			Resolve:           field.Resolve,
 			Subscribe:         field.Subscribe,
@@ -854,6 +855,10 @@ type Field struct {
 	// introspection.
 	Metadata Metadata `json:"-"`
 
+	// Concurrency tells whether the resolver runs in a goroutine of its
+	// own. The zero value follows SchemaConfig.Concurrency.
+	Concurrency FieldConcurrency `json:"-"`
+
 	// check, set by TypedField, validates the Go types of the field against
 	// its arguments when the field is defined.
 	check func(parent Named, name string, args []*Argument) error
@@ -888,6 +893,9 @@ type FieldDefinition struct {
 
 	// Metadata is the metadata of the field's Field config.
 	Metadata Metadata `json:"-"`
+
+	// Concurrency is the Concurrency of the field's Field config.
+	Concurrency FieldConcurrency `json:"-"`
 }
 
 type FieldArgument struct {
