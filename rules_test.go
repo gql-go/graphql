@@ -1,6 +1,7 @@
 package graphql_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -82,6 +83,44 @@ func TestUnknownFieldSuggestionsAreTheSameOnEveryRun(t *testing.T) {
 		r := graphql.ValidateDocument(&schema, doc, []graphql.ValidationRuleFn{graphql.FieldsOnCorrectTypeRule})
 		if len(r.Errors) != 1 || r.Errors[0].Message != expected {
 			t.Fatalf("run %d: expected %q, got: %v", i, expected, r.Errors)
+		}
+	}
+}
+
+// KnownDirectivesRule checks the location of a directive on a variable
+// definition, VARIABLE_DEFINITION, and an operation with such directives
+// runs.
+func TestValidate_KnownDirectives_OnVariableDefinition(t *testing.T) {
+	onVariable := graphql.NewDirective(graphql.DirectiveConfig{
+		Name:      "v",
+		Locations: []string{graphql.DirectiveLocationVariableDefinition},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["a"], nil }},
+		}}),
+		Directives: append(append([]*graphql.Directive{}, graphql.SpecifiedDirectives...), onVariable),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for request, want := range map[string]string{
+		`query ($a: Int = 3 @v) { f(a: $a) }`:   ``,
+		`query ($a: Int @skip(if: true)) { f }`: `Directive "skip" may not be used on VARIABLE_DEFINITION.`,
+		`query ($a: Int @unknown) { f }`:        `Unknown directive "unknown".`,
+		`{ f @v }`:                              `Directive "v" may not be used on FIELD.`,
+	} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+		got := ""
+		if len(result.Errors) > 0 {
+			got = result.Errors[0].Message
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", request, got, want)
+		}
+		if want == "" && fmt.Sprint(result.Data) != "map[f:3]" {
+			t.Errorf("%s: data %v", request, result.Data)
 		}
 	}
 }

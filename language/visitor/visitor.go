@@ -30,6 +30,7 @@ var QueryDocumentKeys = KeyMap{
 		"Variable",
 		"Type",
 		"DefaultValue",
+		"Directives",
 	},
 	"Variable":     []string{"Name"},
 	"SelectionSet": []string{"Selections"},
@@ -527,6 +528,10 @@ func convertMap(src interface{}) (dest map[string]interface{}, err error) {
 		case reflect.Ptr:
 			if field.IsNil() {
 				outputMap[fieldName] = nil
+			} else if field.Elem().Kind() == reflect.Slice {
+				// A pointer to a slice, as VariableDefinition.Directives,
+				// is the slice in the map.
+				outputMap[fieldName] = field.Elem().Interface()
 			} else {
 				nestedMap, err := convertMap(field.Interface())
 				if err != nil {
@@ -580,6 +585,14 @@ func getFieldValue(obj interface{}, key interface{}) interface{} {
 	if !value.IsValid() {
 		return nil
 	}
+	// A pointer to a slice, as VariableDefinition.Directives, is visited as
+	// the slice.
+	if value.Kind() == reflect.Pointer && value.Type().Elem().Kind() == reflect.Slice {
+		if value.IsNil() {
+			return nil
+		}
+		value = value.Elem()
+	}
 	return value.Interface()
 }
 
@@ -597,6 +610,17 @@ func updateNodeField(src interface{}, targetName string, target interface{}) int
 		return src
 	}
 	srcFieldValue := srcVal.FieldByName(targetName)
+	if srcFieldValue.IsValid() && targetVal.Kind() == reflect.Slice &&
+		srcFieldValue.Kind() == reflect.Pointer && srcFieldValue.Type().Elem().Kind() == reflect.Slice {
+		// A pointer to a slice, as VariableDefinition.Directives, is set to
+		// point to a new slice with the edited items.
+		items := reflect.New(srcFieldValue.Type().Elem())
+		items.Elem().Set(reflect.MakeSlice(srcFieldValue.Type().Elem(), targetVal.Len(), targetVal.Len()))
+		for index := 0; index < targetVal.Len(); index++ {
+			items.Elem().Index(index).Set(reflect.ValueOf(targetVal.Index(index).Interface()))
+		}
+		targetVal = items
+	}
 	if !srcFieldValue.IsValid() || srcFieldValue.Kind() != targetVal.Kind() {
 		return src
 	}

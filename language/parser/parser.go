@@ -322,10 +322,19 @@ func parseVariableDefinition(parser *Parser) (interface{}, error) {
 			return nil, err
 		}
 	}
+	directives, err := parseDirectives(parser)
+	if err != nil {
+		return nil, err
+	}
+	var directivesp *[]*ast.Directive
+	if len(directives) > 0 {
+		directivesp = &directives
+	}
 	return ast.NewVariableDefinition(&ast.VariableDefinition{
 		Variable:     variable,
 		Type:         ttype,
 		DefaultValue: defaultValue,
+		Directives:   directivesp,
 		Loc:          loc(parser, start),
 	}), nil
 }

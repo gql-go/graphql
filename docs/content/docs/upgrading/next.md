@@ -7,6 +7,23 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Directives on variable definitions parse
+
+**Who is affected:** code that parses operations with a directive on a
+variable definition, such as `query ($a: Int @tag) { ... }`, and code that
+snapshots or compares introspection results.
+
+**What changed:** the parser accepts directives after a variable's type and
+default value, as the October 2021 edition of the specification allows, into
+`ast.VariableDefinition.Directives`; it was a syntax error. Validation checks
+them against the new `VARIABLE_DEFINITION` location, which
+`__DirectiveLocation` lists, and the printer prints them back
+([#343](https://github.com/gql-go/graphql/issues/343)).
+`VariableDefinition.Directives` is a pointer to a slice, nil when there are
+none, so that `VariableDefinition` stays comparable.
+
+**How to adjust:** update introspection snapshots once.
+
 ## The printer keeps empty descriptions
 
 **Who is affected:** code that prints SDL with `printer.Print` whose
