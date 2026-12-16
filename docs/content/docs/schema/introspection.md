@@ -54,7 +54,12 @@ query Describe($name: String!) {
 ```
 
 By default `fields` omits deprecated fields. Request them when checking
-what an older client still uses. For an argument, `defaultValue` is a string
+what an older client still uses. On servers from `v0.19.0`, the query above
+still omits deprecated arguments. To include them, replace the `args`
+selection with `args(includeDeprecated: true) { name defaultValue isDeprecated deprecationReason }`.
+Keep the original selection on `v0.18.0`.
+
+For an argument, `defaultValue` is a string
 containing a GraphQL literal, or `null` if there is no default.
 
 For a field of type `[Book]!`, read `kind` from the outside in. The first
@@ -97,6 +102,18 @@ and `Author`. See [Interfaces and unions]({{< relref "interfaces-and-unions" >}}
 for how to define those types in Go.
 
 ## Restrict schema discovery
+
+Introspection is enabled by default. To restrict it for a request, add the
+rule to `ValidationRules` alongside any other rules you use.
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:          schema,
+	RequestString:   "{ __schema { queryType { name } } }",
+	ValidationRules: []graphql.ValidationRuleFn{graphql.NoSchemaIntrospectionRule},
+})
+fmt.Println(result.HasErrors()) // true
+```
 
 The built-in [introspection rule]({{< relref "../execution/validation#limits-and-introspection" >}})
 (`v0.17.0`) rejects queries using `__schema` or `__type` while allowing
