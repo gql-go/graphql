@@ -17,12 +17,12 @@ trap 'rm -rf "$tmp"' EXIT
 helper=$tmp/testlayout.exe
 GOWORK=off go build -o "$helper" ./.github/scripts/testlayout
 
-# Files the layout names besides X_test.go: every Example function, and the
-# files that exist only for their build tags.
+# Files the layout names besides X_test.go, with their package: every Example
+# function, and the files that exist only for their build tags.
 permanent=(
-	example_test.go
-	race_off_test.go
-	race_on_test.go
+	example_test.go:graphql_test
+	race_off_test.go:graphql
+	race_on_test.go:graphql
 )
 
 # Files in tests/unit that are not named after a root source file.
@@ -50,10 +50,15 @@ package_of() {
 violation() {
 	local file=$1 stem name
 	reason=
-	for name in "${permanent[@]}"; do
-		[[ $file == "$name" ]] && return
-	done
 	package_of "$file"
+	for name in "${permanent[@]}"; do
+		[[ $file == "${name%%:*}" ]] || continue
+		[[ $pkg == "${name#*:}" ]] || reason="package $pkg, want ${name#*:}"
+		if [[ -z $reason && $file == example_test.go && $tests == *$'\n'"$file"$'\n'* ]]; then
+			reason="only Example functions belong here; tests of the exported API go in tests/unit"
+		fi
+		return
+	done
 	if [[ $file == example_*_test.go ]]; then
 		local rc=0
 		"$helper" wholefile "$file" || rc=$?
@@ -109,12 +114,18 @@ while IFS= read -r file; do
 	fi
 done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
-# Files that declare an Example function, from one helper run over all files.
-# The output is captured first so that a parse error stops the check.
+# Files that declare an Example function, and files that declare any other
+# test function, from one helper run over all files. The output is captured
+# first so that a parse error stops the check.
 out=$("$helper" names "${files[@]}" ${unit[@]+"${unit[@]}"})
 examples=$'\n'
+tests=$'\n'
 while IFS=$'\t' read -r file name; do
-	[[ $name == Example* && $examples != *$'\n'"$file"$'\n'* ]] && examples+=$file$'\n'
+	if [[ $name == Example* ]]; then
+		[[ $examples == *$'\n'"$file"$'\n'* ]] || examples+=$file$'\n'
+	elif [[ -n $name ]]; then
+		[[ $tests == *$'\n'"$file"$'\n'* ]] || tests+=$file$'\n'
+	fi
 done <<<"$out"
 
 for file in "${files[@]}"; do
