@@ -224,3 +224,30 @@ func TestPlanCacheReset(t *testing.T) {
 		t.Fatalf("expected new plan after Reset, got nil")
 	}
 }
+
+func TestDoRootValueWithPlanCache(t *testing.T) {
+	type root struct{ Name string }
+	var source interface{}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query", Fields: graphql.Fields{"value": &graphql.Field{Type: graphql.Boolean, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			source = p.Source
+			return true, nil
+		}}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	want := &root{"cached"}
+	// The first call builds the cached plan and the second reuses it.
+	for i := 0; i < 2; i++ {
+		source = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ value }", PlanCache: cache, Root: want})
+		if len(result.Errors) != 0 {
+			t.Fatalf("call %d: errors: %v", i, result.Errors)
+		}
+		if source != want {
+			t.Fatalf("call %d: Source = %#v, want %#v", i, source, want)
+		}
+	}
+}
