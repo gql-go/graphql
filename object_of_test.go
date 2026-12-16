@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -1485,4 +1486,30 @@ func TestOperationInputs_KeyField(t *testing.T) {
 	if got := argTypes(t, graphql.ArgsOf[OpModelOtherKey](graphql.NewTypeRegistry(), graphql.Update)); got["code"] != "String!" || got["id"] != "" {
 		t.Errorf("without the hook: %v", got)
 	}
+}
+
+// Null wrappers embed a database null type, as null libraries define them.
+type nwString struct{ sql.NullString }
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// argTypes returns the type of each argument, by name.
+func argTypes(t *testing.T, args graphql.FieldConfigArgument) map[string]string {
+	t.Helper()
+	if invalid := args["invalid"]; invalid != nil {
+		invalid.Type.(*graphql.InputObject).Fields()
+		t.Fatal(invalid.Type.Error())
+	}
+	types := map[string]string{}
+	for name, arg := range args {
+		types[name] = arg.Type.String()
+	}
+	return types
 }
