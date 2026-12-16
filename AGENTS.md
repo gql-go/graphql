@@ -177,7 +177,7 @@ The request path is guarded against inputs that make it slow or hungry for
 memory:
 
 - Cost tests measure each stage at two sizes of the shapes a client controls
-  and fail when the cost grows faster than linearly, with
+  and fail when the cost grows quadratically or faster, with
   `testutil.ExpectLinearCost`: parsing in `language/parser`, validation,
   planning and execution in `tests/integration`, error formatting in
   `gqlerrors`. They are skipped under the race detector.
@@ -186,8 +186,9 @@ memory:
   `Fuzz` workflow, which never prints what a failing run found. Run one
   locally with `go test -run='^$' -fuzz='^FuzzDo$' -fuzztime=10m .`. An
   input the fuzzer finds may be exploitable: report it privately, as the
-  security policy requires, and commit it to `testdata/fuzz` only with its
-  fix, once the advisory is published.
+  security policy requires, and commit it, in the `testdata/fuzz` directory
+  of its package where `go test -fuzz` wrote it, only with its fix, once the
+  advisory is published.
 
 ## Code conventions
 
@@ -367,14 +368,15 @@ fix; a suspicion with no such scenario is reported as unverified.
    output that is not valid GraphQL for its type, an order or result that
    changes between runs.
 2. **Cost.** A change to code that runs for each request (parsing,
-   validation, planning, execution, error formatting) states in the pull
-   request how the work of each loop it adds or changes grows with the
-   document, the variables and the result. A loop whose work grows faster
-   than linearly in something a client controls, such as comparing each field
-   with every other or searching a list once for each of its items, is a
-   finding unless a limit of `ParseOptions` or `ValidationOptions` bounds it;
-   its fix comes with a cost test, `testutil.ExpectLinearCost`, of the shape
-   that triggers it. Such a loop found in released code is a vulnerability:
+   validation, planning, execution, error formatting) states, in its commit
+   message or the pull request description, how the work of each loop it adds
+   or changes grows with the document, the variables and the result. A loop
+   whose work grows with the square of something a client controls, or
+   faster, such as comparing each field with every other or searching a list
+   once for each of its items, is a finding unless a limit that applies by
+   default (`ParseOptions.MaxDepth`, `ValidationOptions.MaxMergedFields` or
+   `MaxErrors`) keeps it small; its fix comes with a cost test,
+   `testutil.ExpectLinearCost`, of the shape that triggers it. Such a loop found in released code is a vulnerability:
    report it privately, as the security policy requires, not in a pull
    request or an issue.
 3. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API: an
