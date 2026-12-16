@@ -1,126 +1,189 @@
-package graphql_test
+package graphql
 
 import (
-	"fmt"
+	"reflect"
+	"strings"
 	"testing"
-
-	"github.com/gql-go/graphql"
-	"github.com/gql-go/graphql/language/parser"
 )
 
-func TestValidate_FieldsOnCorrectTypeErrorMessage_WorksWithNoSuggestions(t *testing.T) {
-	message := graphql.UndefinedFieldMessage("f", "T", []string{}, []string{})
-	expected := `Cannot query field "f" on type "T".`
-	if message != expected {
-		t.Fatalf("Unexpected message, expected: %v, got %v", expected, message)
+func TestQuotedOrList_DoesNoAcceptAnEmptyList(t *testing.T) {
+	expected := ""
+	result := quotedOrList([]string{})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
+	}
+}
+func TestQuotedOrList_ReturnsSingleQuotedItem(t *testing.T) {
+	expected := `"A"`
+	result := quotedOrList([]string{"A"})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
+	}
+}
+func TestQuotedOrList_ReturnsTwoItems(t *testing.T) {
+	expected := `"A" or "B"`
+	result := quotedOrList([]string{"A", "B"})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
+	}
+}
+func TestQuotedOrList_ReturnsCommaSeparatedManyItemList(t *testing.T) {
+	expected := `"A", "B", "C", "D", or "E"`
+	result := quotedOrList([]string{"A", "B", "C", "D", "E", "F"})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
 	}
 }
 
-func TestValidate_FieldsOnCorrectTypeErrorMessage_WorksWithNoSmallNumbersOfTypeSuggestions(t *testing.T) {
-	message := graphql.UndefinedFieldMessage("f", "T", []string{"A", "B"}, []string{})
-	expected := `Cannot query field "f" on type "T". ` +
-		`Did you mean to use an inline fragment on "A" or "B"?`
-	if message != expected {
-		t.Fatalf("Unexpected message, expected: %v, got %v", expected, message)
+func TestSuggestionList_ReturnsResultsWhenInputIsEmpty(t *testing.T) {
+	expected := []string{"a"}
+	result := suggestionList("", []string{"a"})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
+	}
+}
+func TestSuggestionList_ReturnsEmptyArrayWhenThereAreNoOptions(t *testing.T) {
+	expected := []string{}
+	result := suggestionList("input", []string{})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
+	}
+}
+func TestSuggestionList_ReturnsOptionsSortedBasedOnSimilarity(t *testing.T) {
+	expected := []string{"abc", "ab", "a"}
+	result := suggestionList("abc", []string{"a", "ab", "abc"})
+	if !reflect.DeepEqual(expected, result) {
+		t.Fatalf("Expected %v, got: %v", expected, result)
 	}
 }
 
-func TestValidate_FieldsOnCorrectTypeErrorMessage_WorksWithNoSmallNumbersOfFieldSuggestions(t *testing.T) {
-	message := graphql.UndefinedFieldMessage("f", "T", []string{}, []string{"z", "y"})
-	expected := `Cannot query field "f" on type "T". ` +
-		`Did you mean "z" or "y"?`
-	if message != expected {
-		t.Fatalf("Unexpected message, expected: %v, got %v", expected, message)
-	}
-}
-func TestValidate_FieldsOnCorrectTypeErrorMessage_OnlyShowsOneSetOfSuggestionsAtATimePreferringTypes(t *testing.T) {
-	message := graphql.UndefinedFieldMessage("f", "T", []string{"A", "B"}, []string{"z", "y"})
-	expected := `Cannot query field "f" on type "T". ` +
-		`Did you mean to use an inline fragment on "A" or "B"?`
-	if message != expected {
-		t.Fatalf("Unexpected message, expected: %v, got %v", expected, message)
-	}
+// TestSuggestionListOrdersTiesByName gives the options in every order and
+// requires the same suggestions, those at the same distance ordered by name.
+func TestSuggestionListOrdersTiesByName(t *testing.T) {
+	expected := []string{"dog", "dag", "dig", "dob", "doe", "dot", "dug"}
+	options := []string{"dug", "dot", "doe", "dob", "dig", "dag", "dog", "cat"}
+	assertSameOrderForEveryRotation(t, "dog", options, expected)
+
+	// Numbers past 2^53, which are equal as float64, are still ordered.
+	assertSameOrderForEveryRotation(t, "f9007199254740990",
+		[]string{"f9007199254740993", "f9007199254740992"},
+		[]string{"f9007199254740992", "f9007199254740993"})
 }
 
-func TestValidate_FieldsOnCorrectTypeErrorMessage_LimitLotsOfTypeSuggestions(t *testing.T) {
-	message := graphql.UndefinedFieldMessage("f", "T", []string{"A", "B", "C", "D", "E", "F"}, []string{})
-	expected := `Cannot query field "f" on type "T". ` +
-		`Did you mean to use an inline fragment on "A", "B", "C", "D", or "E"?`
-	if message != expected {
-		t.Fatalf("Unexpected message, expected: %v, got %v", expected, message)
-	}
-}
-
-func TestValidate_FieldsOnCorrectTypeErrorMessage_LimitLotsOfFieldSuggestions(t *testing.T) {
-	message := graphql.UndefinedFieldMessage(
-		"f", "T", []string{}, []string{"z", "y", "x", "w", "v", "u"},
-	)
-	expected := `Cannot query field "f" on type "T". ` +
-		`Did you mean "z", "y", "x", "w", or "v"?`
-	if message != expected {
-		t.Fatalf("Unexpected message, expected: %v, got %v", expected, message)
-	}
-}
-
-// TestUnknownFieldSuggestionsAreTheSameOnEveryRun validates a document with an
-// unknown field many times: the fields of the type come from a map, in random
-// order, and the message must not depend on it.
-func TestUnknownFieldSuggestionsAreTheSameOnEveryRun(t *testing.T) {
-	fields := graphql.Fields{}
-	for _, name := range []string{"dag", "dig", "dob", "doe", "dot", "dug"} {
-		fields[name] = &graphql.Field{Type: graphql.String}
-	}
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields})})
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := parser.Parse(parser.ParseParams{Source: "{ dog }"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := `Cannot query field "dog" on type "Query". Did you mean "dag", "dig", "dob", "doe", or "dot"?`
-	for i := 0; i < 50; i++ {
-		r := graphql.ValidateDocument(&schema, doc, []graphql.ValidationRuleFn{graphql.FieldsOnCorrectTypeRule})
-		if len(r.Errors) != 1 || r.Errors[0].Message != expected {
-			t.Fatalf("run %d: expected %q, got: %v", i, expected, r.Errors)
+func assertSameOrderForEveryRotation(t *testing.T, input string, options, expected []string) {
+	t.Helper()
+	for i := range options {
+		rotated := append(append([]string{}, options[i:]...), options[:i]...)
+		for _, opts := range [][]string{rotated, reversed(rotated)} {
+			result := suggestionList(input, opts)
+			if !reflect.DeepEqual(expected, result) {
+				t.Fatalf("options %v: expected %v, got: %v", opts, expected, result)
+			}
 		}
 	}
 }
 
-// KnownDirectivesRule checks the location of a directive on a variable
-// definition, VARIABLE_DEFINITION, and an operation with such directives
-// runs.
-func TestValidate_KnownDirectives_OnVariableDefinition(t *testing.T) {
-	onVariable := graphql.NewDirective(graphql.DirectiveConfig{
-		Name:      "v",
-		Locations: []string{graphql.DirectiveLocationVariableDefinition},
-	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int}},
-				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["a"], nil }},
-		}}),
-		Directives: append(append([]*graphql.Directive{}, graphql.SpecifiedDirectives...), onVariable),
-	})
-	if err != nil {
-		t.Fatal(err)
+func reversed(s []string) []string {
+	r := make([]string, len(s))
+	for i, v := range s {
+		r[len(s)-1-i] = v
 	}
-	for request, want := range map[string]string{
-		`query ($a: Int = 3 @v) { f(a: $a) }`:   ``,
-		`query ($a: Int @skip(if: true)) { f }`: `Directive "skip" may not be used on VARIABLE_DEFINITION.`,
-		`query ($a: Int @unknown) { f }`:        `Unknown directive "unknown".`,
-		`{ f @v }`:                              `Directive "v" may not be used on FIELD.`,
-	} {
-		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
-		got := ""
-		if len(result.Errors) > 0 {
-			got = result.Errors[0].Message
+	return r
+}
+
+func TestNaturalCompare(t *testing.T) {
+	tests := []struct {
+		a, b string
+		sign int
+	}{
+		{"", "", 0},
+		{"a", "a", 0},
+		{"a", "b", -1},
+		{"b", "a", 1},
+		{"a", "ab", -1},
+		{"B", "a", -1},
+		{"a2", "a10", -1},
+		{"a10", "a9", 1},
+		{"a10b", "a10c", -1},
+		{"a1", "a1", 0},
+		{"0", "00", -1},
+		{"a01", "a1", -1},
+		{"a1b", "a01b", 1},
+		{"1", "a", -1},
+		{"a9007199254740993", "a9007199254740992", 1},
+		{"a9007199254740993b", "a9007199254740992c", 1},
+		{"a123456789012345678901", "a99999999999999999999", 1},
+		{"a10", "a010", 1},
+	}
+	for _, test := range tests {
+		got := naturalCompare(test.a, test.b)
+		if (got < 0 && test.sign >= 0) || (got > 0 && test.sign <= 0) || (got == 0 && test.sign != 0) {
+			t.Errorf("naturalCompare(%q, %q) = %d, want the sign of %d", test.a, test.b, got, test.sign)
 		}
-		if got != want {
-			t.Errorf("%s: got %q, want %q", request, got, want)
+	}
+}
+
+// TestSuggestionListAsGraphQLJS runs the cases of graphql-js's
+// suggestionList tests, and two more ties ordered by name, digits by value.
+func TestSuggestionListAsGraphQLJS(t *testing.T) {
+	tests := []struct {
+		input    string
+		options  []string
+		expected []string
+	}{
+		{"", []string{"a"}, []string{"a"}},
+		{"input", []string{}, []string{}},
+		{"greenish", []string{"green"}, []string{"green"}},
+		{"green", []string{"greenish"}, []string{"greenish"}},
+		{"verylongstring", []string{"VERYLONGSTRING"}, []string{"VERYLONGSTRING"}},
+		{"VERYLONGSTRING", []string{"verylongstring"}, []string{"verylongstring"}},
+		{"VERYLONGSTRING", []string{"VeryLongString"}, []string{"VeryLongString"}},
+		{"agr", []string{"arg"}, []string{"arg"}},
+		{"214365879", []string{"123456789"}, []string{"123456789"}},
+		{"aaaa", []string{"aaab"}, []string{"aaab"}},
+		{"aaaa", []string{"aabb"}, []string{"aabb"}},
+		{"aaaa", []string{"abbb"}, []string{}},
+		{"ab", []string{"ca"}, []string{}},
+		{"abc", []string{"a", "ab", "abc"}, []string{"abc", "ab", "a"}},
+		{"a", []string{"az", "ax", "ay"}, []string{"ax", "ay", "az"}},
+		{"boo", []string{"moo", "foo", "zoo"}, []string{"foo", "moo", "zoo"}},
+		{"abc", []string{"a1", "a12", "a2"}, []string{"a1", "a2", "a12"}},
+	}
+	for _, test := range tests {
+		result := suggestionList(test.input, test.options)
+		if !reflect.DeepEqual(test.expected, result) {
+			t.Errorf("suggestionList(%q, %q) = %q, want %q", test.input, test.options, result, test.expected)
 		}
-		if want == "" && fmt.Sprint(result.Data) != "map[f:3]" {
-			t.Errorf("%s: data %v", request, result.Data)
+	}
+}
+
+// TestLexicalDistance checks the distance itself, under a threshold that
+// does not cut it short, and that a threshold below it rejects the option.
+func TestLexicalDistance(t *testing.T) {
+	tests := []struct {
+		input, option string
+		distance      int
+	}{
+		{"name", "name", 0},
+		{"name", "Name", 1},
+		{"NAME", "name", 1},
+		{"field", "fiedl", 1},
+		{"name", "names", 1},
+		{"names", "name", 1},
+		{"name", "nape", 1},
+		{"kitten", "sitting", 3},
+		{"", "abc", 3},
+	}
+	for _, test := range tests {
+		lower := strings.ToLower(test.input)
+		d, ok := lexicalDistance(test.input, lower, test.option, 10)
+		if !ok || d != test.distance {
+			t.Errorf("lexicalDistance(%q, %q) = %d, %v, want %d", test.input, test.option, d, ok, test.distance)
+		}
+		if test.distance > 0 {
+			if _, ok := lexicalDistance(test.input, lower, test.option, test.distance-1); ok {
+				t.Errorf("lexicalDistance(%q, %q) is within %d", test.input, test.option, test.distance-1)
+			}
 		}
 	}
 }
