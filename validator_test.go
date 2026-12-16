@@ -381,3 +381,41 @@ func TestValidationRulesShareOneCopy(t *testing.T) {
 		t.Errorf("the rules got different copies of the ancestors")
 	}
 }
+
+// typicalDocuments are the kind of document most requests carry: one
+// operation, a few levels of fields, some arguments, variables and fragments.
+var typicalDocuments = []struct{ name, document string }{
+	{"SingleField", `{ dog { name } }`},
+	{"FieldsAndArguments", `
+		{
+			human(id: "4") { name(surname: true) iq pets { name } }
+			dog { name nickname barkVolume isHousetrained(atOtherHomes: true) }
+			complicatedArgs { intArgField(intArg: 2) stringArgField(stringArg: "a") enumArgField(enumArg: TAN) }
+		}`},
+	{"VariablesAndFragments", `
+		query Pets($id: ID, $command: DogCommand = SIT, $surname: Boolean = false) {
+			human(id: $id) { name(surname: $surname) pets { ...PetFields } }
+			dog { ...DogFields doesKnowCommand(dogCommand: $command) }
+			catOrDog { ... on Cat { nickname meowVolume } ... on Dog { nickname barkVolume } }
+		}
+		fragment PetFields on Pet { name ... on Dog { barkVolume } ... on Cat { meowVolume } }
+		fragment DogFields on Dog { name nickname barks isHousetrained(atOtherHomes: true) }`},
+}
+
+func BenchmarkValidateDocument(b *testing.B) {
+	for _, d := range typicalDocuments {
+		doc, err := parser.Parse(parser.ParseParams{Source: d.document})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if r := graphql.ValidateDocument(testutil.TestSchema, doc, nil); !r.IsValid {
+			b.Fatal(r.Errors)
+		}
+		b.Run(d.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				graphql.ValidateDocument(testutil.TestSchema, doc, nil)
+			}
+		})
+	}
+}
