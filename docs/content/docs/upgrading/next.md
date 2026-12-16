@@ -187,3 +187,20 @@ of the field, and the error had neither.
 
 **How to adjust:** nothing for code that checks `errors`. Code that took a
 `null` `data` as the sign of such a failure reads `errors` instead.
+
+## `Int` literals outside the signed 32-bit range fail validation
+
+**Who is affected:** clients that write an `Int` literal past
+`-2147483648..2147483647` in a document, such as `{ x(a: 2147483648) }`,
+and code that calls `graphql.Int.ParseLiteral` with one.
+
+**What changed:** `Int.ParseLiteral` returns `nil` for such a literal, so
+validation reports `Argument "a" has invalid value 2147483648.`, as the
+specification requires and as `graphql-js` does
+([#288](https://github.com/gql-go/graphql/issues/288)). Before, on a 64-bit
+platform, the resolver got the value, while a variable with the same value
+was already rejected by `ParseValue`.
+
+**How to adjust:** send a value that fits, or declare the argument with a
+scalar of your own for larger integers, such as one backed by `int64` or a
+string.

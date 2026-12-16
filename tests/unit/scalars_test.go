@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -533,5 +534,54 @@ func TestJSONNumberPointers(t *testing.T) {
 		if test.got != test.want {
 			t.Errorf("%s = %v, want %v", test.name, test.got, test.want)
 		}
+	}
+}
+
+// TestIntParseLiteralRange parses Int literals at and past the bounds of a
+// signed 32-bit integer: past them there is no Int, on any platform.
+func TestIntParseLiteralRange(t *testing.T) {
+	tests := []struct {
+		literal string
+		want    interface{}
+	}{
+		{"2147483647", 2147483647},
+		{"-2147483648", -2147483648},
+		{"2147483648", nil},
+		{"-2147483649", nil},
+		{"9223372036854775808", nil},
+		{"0", 0},
+	}
+	for _, test := range tests {
+		if got := graphql.Int.ParseLiteral(&ast.IntValue{Value: test.literal}); got != test.want {
+			t.Errorf("Int.ParseLiteral(%s) = %#v, want %#v", test.literal, got, test.want)
+		}
+	}
+}
+
+// TestIntLiteralOutOfRangeFailsValidation checks that an argument with an Int
+// literal past the 32-bit range fails validation, as a variable with the same
+// value fails coercion.
+func TestIntLiteralOutOfRangeFailsValidation(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": &graphql.Field{
+				Type: graphql.Int,
+				Args: graphql.FieldConfigArgument{"a": &graphql.ArgumentConfig{Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return p.Args["a"], nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x(a: 2147483647) }"}); len(result.Errors) > 0 ||
+		result.Data.(map[string]interface{})["x"] != 2147483647 {
+		t.Errorf("the largest Int: %v, %v", result.Data, result.Errors)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x(a: 2147483648) }"})
+	if result.Data != nil || len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Argument "a" has invalid value 2147483648.`) {
+		t.Errorf("past the largest Int: %v, %v", result.Data, result.Errors)
 	}
 }
