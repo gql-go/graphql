@@ -210,7 +210,15 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   and [ready-made rules](https://gql-go.github.io/graphql/docs/validation/#limits-and-introspection)
   for maximum depth, maximum aliases and disabling introspection.
 - [Validation limits](https://gql-go.github.io/graphql/docs/validation/#validation-limits)
-  on the work of validating a document and on the errors it reports.
+  on the work of validating a document and on the errors it reports, and
+  [limit errors](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#parser-limits)
+  that `errors.Is` matches, to tell a rejected document from a failed one.
+- The [October 2021](https://spec.graphql.org/October2021/) edition of the
+  specification: [interfaces that implement interfaces](https://gql-go.github.io/graphql/docs/schema/interfaces-and-unions/#interfaces-that-implement-interfaces),
+  [repeatable directives](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive),
+  [`@specifiedBy`](https://gql-go.github.io/graphql/docs/schema/custom-scalars/#defining-a-scalar),
+  a [description on the schema](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#the-schema)
+  and [directives on variable definitions](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive).
 
 ## Roadmap
 
@@ -266,14 +274,6 @@ any other item leaves the list.
 
 ### 4. Specification catch-up
 
-October 2021 edition:
-
-- Interfaces implementing interfaces. In the next release. ([#23](https://github.com/gql-go/graphql/issues/23))
-- Repeatable directives. In the next release. ([#24](https://github.com/gql-go/graphql/issues/24))
-- `@specifiedBy` on custom scalars. In the next release. ([#25](https://github.com/gql-go/graphql/issues/25))
-- Description on the schema definition. In the next release. ([#26](https://github.com/gql-go/graphql/issues/26))
-- Directives on variable definitions. In the next release. ([#343](https://github.com/gql-go/graphql/issues/343))
-
 September 2025 edition:
 
 - `@oneOf` input objects. ([#27](https://github.com/gql-go/graphql/issues/27))
@@ -289,25 +289,20 @@ September 2026 edition:
 - Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
 - Reject recursive `@oneOf` input objects that have no finite value. ([#330](https://github.com/gql-go/graphql/issues/330))
 
-Introspection for these features includes `isRepeatable`, `specifiedByURL`,
-`isOneOf`, `includeDeprecated` on arguments, input fields and directives, and
-`isDeprecated` and `deprecationReason` on directives.
+Introspection for these features includes `isOneOf`, `includeDeprecated` on
+arguments, input fields and directives, and `isDeprecated` and
+`deprecationReason` on directives.
 
 Divergences from the specification:
 
 - Union definitions without members, and type definitions without a field
   list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
-- `NewSchema` checks that arguments and input fields use input types and
-  that fields use output types. In the next release. ([#101](https://github.com/gql-go/graphql/issues/101))
 - Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 - Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
 - `Int` literals outside the signed 32-bit range are rejected. ([#288](https://github.com/gql-go/graphql/issues/288))
-- The overlapping fields rule finds conflicts through nested fragments. In the next release. ([#312](https://github.com/gql-go/graphql/issues/312))
-- Validation suggestions ("Did you mean") use the distance and threshold of
-  `graphql-js`. In the next release. ([#326](https://github.com/gql-go/graphql/issues/326))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
