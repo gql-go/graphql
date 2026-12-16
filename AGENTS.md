@@ -186,9 +186,9 @@ memory:
   `Fuzz` workflow, which never prints what a failing run found. Run one
   locally with `go test -run='^$' -fuzz='^FuzzDo$' -fuzztime=10m .`. An
   input the fuzzer finds may be exploitable: report it privately, as the
-  security policy requires, and commit it, in the `testdata/fuzz` directory
-  of its package where `go test -fuzz` wrote it, only with its fix, once the
-  advisory is published.
+  security policy requires, and commit it only with its fix, once the
+  advisory is published, in the `testdata/fuzz` directory of its package,
+  where `go test -fuzz` wrote it.
 
 ## Code conventions
 
@@ -373,12 +373,14 @@ fix; a suspicion with no such scenario is reported as unverified.
    or changes grows with the document, the variables and the result. A loop
    whose work grows with the square of something a client controls, or
    faster, such as comparing each field with every other or searching a list
-   once for each of its items, is a finding unless a limit that applies by
-   default (`ParseOptions.MaxDepth`, `ValidationOptions.MaxMergedFields` or
-   `MaxErrors`) keeps it small; its fix comes with a cost test,
-   `testutil.ExpectLinearCost`, of the shape that triggers it. Such a loop found in released code is a vulnerability:
-   report it privately, as the security policy requires, not in a pull
-   request or an issue.
+   once for each of its items, is a finding unless what grows is itself
+   capped by a limit that applies by default: nesting depth by
+   `ParseOptions.MaxDepth`, the selections the overlapping fields check
+   examines by `ValidationOptions.MaxMergedFields`, the number of validation
+   errors by `ValidationOptions.MaxErrors`. Its fix comes with a cost test,
+   `testutil.ExpectLinearCost`, of the shape that triggers it. Such a loop
+   found in released code is a vulnerability: report it privately, as the
+   security policy requires, not in a pull request or an issue.
 3. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API: an
    exported symbol removed, renamed or with a changed signature; a field added
    to a comparable struct that makes it non-comparable (a slice, map or func
