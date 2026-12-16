@@ -85,6 +85,20 @@ object type for fields, and rename the enum value, for example:
 },
 ```
 
+## Subscriptions require exactly one root field
+
+**Who is affected:** callers of `Subscribe` or `ExecuteSubscription` whose
+subscription selects no root field or more than one distinct response name.
+
+**What changed:** both cases now return `Subscription must select exactly one
+top level field.` at the selection set. Previously, an empty selection returned
+a Go index error, and multiple fields could start a subscription on any one of
+them ([#369](https://github.com/gql-go/graphql/issues/369)).
+
+**How to adjust:** use a separate subscription for each root field. If a
+subscription is conditional, decide whether to send it before starting it.
+Repeated selections with the same response name still count as one field.
+
 ## Directive names are unique in a schema
 
 **Who is affected:** a schema whose `SchemaConfig.Directives` lists two

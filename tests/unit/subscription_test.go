@@ -281,6 +281,64 @@ func TestSchemaSubscribe(t *testing.T) {
 	})
 }
 
+func TestSubscribeInvalidRootFieldCount(t *testing.T) {
+	schema := makeSubscriptionSchema(t, graphql.ObjectConfig{
+		Name: "Subscription",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String},
+			"age":  &graphql.Field{Type: graphql.Int},
+		},
+	})
+
+	for _, query := range []string{
+		`subscription { name @skip(if: true) }`,
+		`subscription { name @include(if: false) }`,
+		`subscription { name age }`,
+		`subscription { first: name second: name }`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: query})
+			result := <-results
+			const want = "Subscription must select exactly one top level field."
+			if result == nil || len(result.Errors) != 1 || result.Errors[0].Message != want {
+				t.Fatalf("expected one error %q, got %+v", want, result)
+			}
+			loc := result.Errors[0].Locations
+			if len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != 14 {
+				t.Errorf("expected the selection set at 1:14, got %v", loc)
+			}
+			if _, ok := <-results; ok {
+				t.Error("expected the result channel to be closed")
+			}
+		})
+	}
+}
+
+func TestSubscribeRepeatedRootField(t *testing.T) {
+	schema := makeSubscriptionSchema(t, graphql.ObjectConfig{
+		Name: "Subscription",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{
+				Type:      graphql.String,
+				Subscribe: makeSubscribeToMapFunction([]map[string]interface{}{{"name": "Ada"}}),
+			},
+		},
+	})
+	// Repeated selections with the same response name form one root field,
+	// so the stream carries exactly one result per event.
+	var results []*graphql.Result
+	for result := range graphql.Subscribe(graphql.Params{
+		Schema:        schema,
+		RequestString: `subscription { name ... on Subscription { name } }`,
+	}) {
+		results = append(results, result)
+	}
+	want := map[string]interface{}{"name": "Ada"}
+	if len(results) != 1 || len(results[0].Errors) != 0 || !reflect.DeepEqual(results[0].Data, want) {
+		t.Fatalf("results = %+v, want one result with data %v", results, want)
+	}
+}
+
 func makeSubscribeToStringFunction(elements []string) func(p graphql.ResolveParams) (interface{}, error) {
 	return func(p graphql.ResolveParams) (interface{}, error) {
 		c := make(chan interface{})

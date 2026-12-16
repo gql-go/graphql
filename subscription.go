@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/language/source"
 )
@@ -148,12 +149,21 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			SelectionSet: exeContext.Operation.GetSelectionSet(),
 		})
 
-		responseNames := []string{}
-		for name := range fields {
-			responseNames = append(responseNames, name)
+		if len(fields) != 1 {
+			err := gqlerrors.NewError(
+				"Subscription must select exactly one top level field.",
+				[]ast.Node{exeContext.Operation.GetSelectionSet()},
+				"", nil, nil, nil,
+			)
+			send(&Result{Errors: gqlerrors.FormatErrors(err)})
+			return
 		}
-		responseName := responseNames[0]
-		fieldNodes := fields[responseName]
+
+		var responseName string
+		var fieldNodes []*ast.Field
+		for responseName, fieldNodes = range fields {
+			break
+		}
 		fieldNode := fieldNodes[0]
 		fieldName := fieldNode.Name.Value
 		fieldDef := getFieldDef(p.Schema, operationType, fieldName)
