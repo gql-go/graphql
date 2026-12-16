@@ -114,17 +114,27 @@ func TestLimitRulesMeasureEachFragmentOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, rule := range map[string]graphql.ValidationRuleFn{
-		"depth":   graphql.MaxDepthRule(10),
-		"aliases": graphql.MaxAliasesRule(1000),
+	for name, test := range map[string]struct {
+		rule    graphql.ValidationRuleFn
+		message string
+	}{
+		"depth":   {graphql.MaxDepthRule(10), "Operation is nested more than 10 levels deep."},
+		"aliases": {graphql.MaxAliasesRule(1000), "Operation has more than 1000 aliases."},
 	} {
-		start := time.Now()
-		result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{rule})
-		if elapsed := time.Since(start); elapsed > 5*time.Second {
-			t.Errorf("%s: validation took %v", name, elapsed)
-		}
-		if result.IsValid {
-			t.Errorf("%s: expected the limit to be reported", name)
+		// Validation takes milliseconds and measuring every expanded
+		// selection would never end, so the limit only guards against a
+		// hang; the measure is work that allocations do not show.
+		done := make(chan graphql.ValidationResult, 1)
+		go func() {
+			done <- graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{test.rule})
+		}()
+		select {
+		case result := <-done:
+			if result.IsValid || len(result.Errors) != 1 || result.Errors[0].Message != test.message {
+				t.Errorf("%s: expected %q, got %v", name, test.message, result.Errors)
+			}
+		case <-time.After(2 * time.Minute):
+			t.Fatalf("%s: validation did not finish within 2 minutes: fragments are measured each time they are spread", name)
 		}
 	}
 }

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/location"
@@ -240,10 +240,13 @@ func TestOverlapFastCheckAgreesWithPairwise(t *testing.T) {
 var overlapDifferentialDocuments = 2000
 
 // TestOverlapCostIsLinear validates documents that repeat a field, or a
-// field and its sub-selection, many times, and requires four times the
-// repetitions to cost less than eight times as much, where comparing every
-// pair costs sixteen times as much. It runs without the limits of
-// ValidationOptions, to measure the check alone.
+// field and its sub-selection, many times, at two sizes. Where the fields
+// can be merged, the fast check must decide alone, without comparing any
+// pair of fields, and examine at most 64 fields for each repetition, as
+// ValidationOptions.MaxMergedFields counts them, where comparing every pair
+// costs the square of the repetitions. Every document must also allocate
+// less than eight times as much at four times the repetitions, and one with
+// a conflict must report no more errors.
 func TestOverlapCostIsLinear(t *testing.T) {
 	schema := overlapTestSchema(t)
 	documents := []struct {
@@ -339,21 +342,28 @@ func TestOverlapCostIsLinear(t *testing.T) {
 			return "{ dog {" + strings.Repeat(" a: name", n) + " a: bark } }"
 		}},
 	}
-	measure := func(query string) (time.Duration, int) {
+	// measure validates a document of n repetitions and returns the bytes
+	// allocated and the errors. A valid document gets no comparisons, so that
+	// comparing a single pair reports it as too costly.
+	measure := func(query string, n int, valid bool) (uint64, []string) {
 		doc, err := parser.Parse(parser.ParseParams{Source: query})
 		if err != nil {
 			t.Fatal(err)
 		}
-		best, errors := time.Duration(0), 0
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			result := ValidateDocumentWithOptions(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}, NoValidationLimits())
-			if elapsed := time.Since(start); i == 0 || elapsed < best {
-				best = elapsed
-			}
-			errors = len(result.Errors)
+		if valid {
+			defer func(budget int) { overlapCompareBudget = budget }(overlapCompareBudget)
+			overlapCompareBudget = 0
 		}
-		return best, errors
+		options := ValidationOptions{MaxMergedFields: 64 * n, MaxErrors: -1}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		result := ValidateDocumentWithOptions(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule}, options)
+		runtime.ReadMemStats(&after)
+		var errors []string
+		for _, e := range result.Errors {
+			errors = append(errors, e.Message)
+		}
+		return after.TotalAlloc - before.TotalAlloc, errors
 	}
 	n := 5000
 	if raceEnabled {
@@ -361,15 +371,20 @@ func TestOverlapCostIsLinear(t *testing.T) {
 	}
 	for _, d := range documents {
 		t.Run(d.name, func(t *testing.T) {
-			small, smallErrors := measure(d.generate(n))
-			large, largeErrors := measure(d.generate(4 * n))
-			if (smallErrors > 0) != d.invalid || (largeErrors > 0) != d.invalid {
-				t.Fatalf("errors: %d and %d", smallErrors, largeErrors)
+			small, smallErrors := measure(d.generate(n), n, !d.invalid)
+			large, largeErrors := measure(d.generate(4*n), 4*n, !d.invalid)
+			if (len(smallErrors) > 0) != d.invalid || (len(largeErrors) > 0) != d.invalid {
+				t.Fatalf("errors: %q and %q", smallErrors, largeErrors)
 			}
-			if large > 8*small && large > 50*time.Millisecond {
-				t.Fatalf("%d fields took %v, %d took %v", n, small, 4*n, large)
+			// The comparisons stop after overlapCompareBudget whatever the size
+			// of the document, so the larger one reports no more conflicts.
+			if len(largeErrors) > len(smallErrors) {
+				t.Fatalf("%d fields gave %d errors, %d gave %d", n, len(smallErrors), 4*n, len(largeErrors))
 			}
-			t.Logf("%d fields took %v, %d took %v", n, small, 4*n, large)
+			if large > 8*small {
+				t.Fatalf("%d fields allocated %d bytes, %d allocated %d", n, small, 4*n, large)
+			}
+			t.Logf("%d fields allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 		})
 	}
 }
@@ -439,9 +454,9 @@ func TestOverlapConflictAfterTheFastCheckGaveUp(t *testing.T) {
 
 // TestSameArgumentsCostIsLinear compares two lists of many arguments, as the
 // rule on overlapping fields does for fields of the same name, and requires
-// four times the arguments to cost less than eight times as much, where
-// looking each argument up by a search of the other list costs sixteen times
-// as much.
+// four times the arguments to examine less than eight times as many argument
+// names, where looking each argument up by a search of the other list
+// examines sixteen times as many.
 func TestSameArgumentsCostIsLinear(t *testing.T) {
 	schema := overlapTestSchema(t)
 	arguments := func(n int) ([]*ast.Argument, []*ast.Argument) {
@@ -456,32 +471,22 @@ func TestSameArgumentsCostIsLinear(t *testing.T) {
 		selections := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections
 		return selections[0].(*ast.Field).Arguments, selections[1].(*ast.Field).Arguments
 	}
-	measure := func(n int) time.Duration {
+	// measure returns the argument names that comparing two lists of n
+	// arguments examines.
+	measure := func(n int) int {
 		args1, args2 := arguments(n)
 		context := NewValidationContext(schema, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
-		// The values are printed once; then each comparison reads them.
 		if !sameArguments(context, args1, args2) {
 			t.Fatal("the arguments differ")
 		}
-		best := time.Duration(0)
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			sameArguments(context, args1, args2)
-			if elapsed := time.Since(start); i == 0 || elapsed < best {
-				best = elapsed
-			}
-		}
-		return best
+		return context.argumentsCompared
 	}
-	n := 4000
-	if raceEnabled {
-		n = 1000
-	}
+	const n = 4000
 	small, large := measure(n), measure(4*n)
-	if large > 8*small && large > 20*time.Millisecond {
-		t.Fatalf("%d arguments took %v, %d took %v", n, small, 4*n, large)
+	if large > 8*small {
+		t.Fatalf("%d arguments examined %d names, %d examined %d", n, small, 4*n, large)
 	}
-	t.Logf("%d arguments took %v, %d took %v", n, small, 4*n, large)
+	t.Logf("%d arguments examined %d names, %d examined %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
 }
 
 // TestOverlapCountsAbstractFieldsForEachType merges fields of an unknown

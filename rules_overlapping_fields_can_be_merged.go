@@ -891,6 +891,7 @@ func sameArguments(context *ValidationContext, args1 []*ast.Argument, args2 []*a
 	var byName map[string]*ast.Argument
 	if len(args2) > 8 {
 		byName = make(map[string]*ast.Argument, len(args2))
+		context.argumentsCompared += len(args2) + len(args1)
 		for _, arg2 := range args2 {
 			if _, ok := byName[argumentName(arg2)]; !ok {
 				byName[argumentName(arg2)] = arg2
@@ -905,6 +906,7 @@ func sameArguments(context *ValidationContext, args1 []*ast.Argument, args2 []*a
 			foundArgs2 = byName[arg1Name]
 		} else {
 			for _, arg2 := range args2 {
+				context.argumentsCompared++
 				if argumentName(arg2) == arg1Name {
 					foundArgs2 = arg2
 					break
