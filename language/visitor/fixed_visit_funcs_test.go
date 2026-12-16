@@ -163,3 +163,29 @@ func TestVisitor_VisitInParallel_FixedVisitFuncsLeavesOtherVisitorsFree(t *testi
 		t.Errorf("the function added during the visit saw fields %v, want %v", fields, want)
 	}
 }
+
+// The functions of a visitor that sets FixedVisitFuncs are those it had when
+// each kind was first visited.
+func TestVisitor_VisitInParallel_FixedVisitFuncsLooksFunctionsUpOnce(t *testing.T) {
+	astDoc := parse(t, `{ a b c }`)
+
+	var first, added []string
+	fixed := &visitor.VisitorOptions{FixedVisitFuncs: true, KindFuncMap: map[string]visitor.NamedVisitFuncs{}}
+	fixed.KindFuncMap[kinds.Field] = visitor.NamedVisitFuncs{
+		Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+			first = append(first, p.Node.(*ast.Field).Name.Value)
+			fixed.KindFuncMap[kinds.Field] = visitor.NamedVisitFuncs{
+				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+					added = append(added, p.Node.(*ast.Field).Name.Value)
+					return visitor.ActionNoChange, nil
+				},
+			}
+			return visitor.ActionNoChange, nil
+		},
+	}
+	visitor.Visit(astDoc, visitor.VisitInParallel(fixed), nil)
+
+	if want := []string{"a", "b", "c"}; !reflect.DeepEqual(first, want) || added != nil {
+		t.Errorf("the first function saw %v and its replacement %v, want %v and none", first, added, want)
+	}
+}

@@ -100,12 +100,10 @@ func onlyLibraryRules(rules []ValidationRuleFn) bool {
 	return true
 }
 
-func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) []gqlerrors.FormattedError {
-	context := NewValidationContext(schema, astDoc, typeInfo)
-	context.options = options
+// ruleVisitors returns the options of an instance of each rule, as the visit
+// of the document uses them.
+func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestors *ancestorsCopy) []*visitor.VisitorOptions {
 	visitors := []*visitor.VisitorOptions{}
-	ancestors := &ancestorsCopy{}
-
 	for _, rule := range rules {
 		instance := rule(context)
 		opts := instance.VisitorOpts
@@ -123,6 +121,14 @@ func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 		}
 		visitors = append(visitors, opts)
 	}
+	return visitors
+}
+
+func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) []gqlerrors.FormattedError {
+	context := NewValidationContext(schema, astDoc, typeInfo)
+	context.options = options
+	ancestors := &ancestorsCopy{}
+	visitors := ruleVisitors(rules, context, ancestors)
 
 	// Visit the whole document with each instance of all provided rules. The
 	// visitor's stack of ancestors is shared, so that a copy of it, which
