@@ -144,4 +144,11 @@ for file in ${unit[@]+"${unit[@]}"}; do
 	fi
 done
 
+# A non-test Go file would make a directory under tests an importable package.
+while IFS= read -r file; do
+	[[ -f $file && $file != *_test.go ]] || continue
+	echo "::error file=$file::$file is not a _test.go file; the directories under tests hold only tests (AGENTS.md)."
+	failed=1
+done < <(git ls-files --cached --others --exclude-standard -- 'tests/*.go')
+
 exit "$failed"
