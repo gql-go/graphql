@@ -31,15 +31,15 @@ appending `graphql.SpecifiedDirectives`, as shown for `@specifiedBy` in
 [v0.18]({{< relref "v0.18#directive-names-are-unique-in-a-schema" >}}), or
 use `InputObjectConfig.IsOneOf`.
 
-## A field node shared between inline fragments is checked in each
+## A field node shared between two places is checked in each
 
 **Who is affected:** code that builds a document by hand, rather than with
-the parser, and puts the same `*ast.Field` in two inline fragments of
-different types, then validates it.
+the parser, and puts the same `*ast.Field` in two places of different types,
+such as two inline fragments or two fragments, then validates it.
 
 **What changed:** `OverlappingFieldsCanBeMergedRule` compares the field in
 each place it appears, so a field that returns different types in the two
-fragments, such as `size` of type `Int` on `Dog` and `String` on `Cat`, is
+places, such as `size` of type `Int` on `Dog` and `String` on `Cat`, is
 reported as a conflict, as comparing every pair of fields, and `v0.8.1`,
 always did. Before, the rule's faster check met the node once, kept the
 first, and accepted the document. Documents from the parser never share a
