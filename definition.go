@@ -1492,6 +1492,11 @@ type InputObjectConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// IsOneOf makes the type a OneOf Input Object, as @oneOf does in SDL: a
+	// value gives exactly one of its fields, not null. Its fields must be
+	// nullable and have no default value, or NewSchema returns an error.
+	IsOneOf bool `json:"isOneOf"`
 }
 
 func NewInputObject(config InputObjectConfig) *InputObject {
@@ -1600,6 +1605,12 @@ func (gt *InputObject) Description() string {
 // Metadata returns the metadata given in the InputObject's config.
 func (gt *InputObject) Metadata() Metadata {
 	return gt.typeConfig.Metadata
+}
+
+// IsOneOf reports whether the type is a OneOf Input Object, as set by
+// InputObjectConfig.IsOneOf.
+func (gt *InputObject) IsOneOf() bool {
+	return gt.typeConfig.IsOneOf
 }
 func (gt *InputObject) String() string {
 	return gt.PrivateName

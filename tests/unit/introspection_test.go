@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -1836,4 +1837,22 @@ func TestIntrospection_VariableDefinitionLocation(t *testing.T) {
 		}
 	}
 	t.Error("VARIABLE_DEFINITION missing")
+}
+
+// __Type.isOneOf is true for a OneOf Input Object, false for another input
+// object and null for other types.
+func TestIntrospection_IsOneOf(t *testing.T) {
+	plain := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Plain", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}})
+	schema := oneOfSchema(t, graphql.CoercionLegacy)
+	if err := schema.AppendType(plain); err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		by: __type(name: "By") { isOneOf }
+		plain: __type(name: "Plain") { isOneOf }
+		query: __type(name: "Query") { isOneOf }
+	}`})
+	if got, want := fmt.Sprint(result.Data), "map[by:map[isOneOf:true] plain:map[isOneOf:false] query:map[isOneOf:<nil>]]"; got != want || len(result.Errors) > 0 {
+		t.Errorf("got %s (errors %v), want %s", got, result.Errors, want)
+	}
 }

@@ -178,6 +178,29 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 	return nil
 }
 
+// oneOfInputMessages returns the errors of a variable value of a OneOf Input
+// Object, with graphql-js's messages: it must give exactly one of the
+// object's fields, and that field must not be null. Unknown fields are
+// reported apart and not counted.
+func oneOfInputMessages(ttype *InputObject, valueMap map[string]interface{}) []string {
+	fields := ttype.Fields()
+	given := ""
+	count := 0
+	for fieldName := range valueMap {
+		if _, ok := fields[fieldName]; ok {
+			given = fieldName
+			count++
+		}
+	}
+	if count != 1 {
+		return []string{fmt.Sprintf(`Exactly one key must be specified for OneOf type "%v".`, ttype.Name())}
+	}
+	if isNullish(valueMap[given]) {
+		return []string{fmt.Sprintf(`Field "%v" must be non-null.`, given)}
+	}
+	return nil
+}
+
 // graphql-js/src/utilities.js`
 // TODO: figure out where to organize utils
 // TODO: change to *Schema
@@ -284,6 +307,9 @@ func isValidInputValue(value interface{}, ttype Input) (bool, []string) {
 					messagesReduce = append(messagesReduce, fmt.Sprintf(`In field "%v": %v`, fieldName, message))
 				}
 			}
+		}
+		if ttype.IsOneOf() {
+			messagesReduce = append(messagesReduce, oneOfInputMessages(ttype, valueMap)...)
 		}
 		return (len(messagesReduce) == 0), messagesReduce
 	case *Scalar:
@@ -430,6 +456,11 @@ func valueFromAST(valueAST ast.Value, ttype Input, variables map[string]interfac
 			if !isNullish(value) {
 				obj[name] = value
 			}
+		}
+		// A OneOf value that is not exactly one non-null field has no value,
+		// as in graphql-js; validation rejects it before execution.
+		if ttype.IsOneOf() && (len(fieldASTs) != 1 || len(obj) != 1) {
+			return nil
 		}
 		return obj
 	case *Scalar:

@@ -41,6 +41,7 @@ var SpecifiedDirectives = []*Directive{
 	SkipDirective,
 	DeprecatedDirective,
 	SpecifiedByDirective,
+	OneOfDirective,
 }
 
 // Directive structs are used by the GraphQL runtime as a way of modifying execution
@@ -171,6 +172,17 @@ var SpecifiedByDirective = NewDirective(DirectiveConfig{
 	},
 	Locations: []string{
 		DirectiveLocationScalar,
+	},
+})
+
+// OneOfDirective is @oneOf, which marks an input object in SDL as a OneOf
+// Input Object. An input object built in Go code sets
+// InputObjectConfig.IsOneOf instead.
+var OneOfDirective = NewDirective(DirectiveConfig{
+	Name:        "oneOf",
+	Description: "Indicates exactly one field must be supplied and this field must not be `null`.",
+	Locations: []string{
+		DirectiveLocationInputObject,
 	},
 })
 

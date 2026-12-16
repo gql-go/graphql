@@ -26,6 +26,10 @@ type TypeInfo struct {
 	// defaultStack runs parallel to inputTypeStack and tells whether the
 	// argument or input field at each position has a default value.
 	defaultStack []bool
+
+	// objectStack runs parallel to inputTypeStack and holds, for an input
+	// field position, the input object of the field, and nil elsewhere.
+	objectStack []*InputObject
 }
 
 type TypeInfoConfig struct {
@@ -65,6 +69,15 @@ func (ti *TypeInfo) ParentType() Composite {
 func (ti *TypeInfo) InputType() Input {
 	if len(ti.inputTypeStack) > 0 {
 		return ti.inputTypeStack[len(ti.inputTypeStack)-1]
+	}
+	return nil
+}
+
+// parentInputObject returns the input object whose field is the current
+// input position, or nil when the position is not an input field.
+func (ti *TypeInfo) parentInputObject() *InputObject {
+	if len(ti.objectStack) > 0 {
+		return ti.objectStack[len(ti.objectStack)-1]
 	}
 	return nil
 }
@@ -152,6 +165,7 @@ func (ti *TypeInfo) Enter(node ast.Node) {
 		ttype, _ = typeFromAST(*schema, node.Type)
 		ti.inputTypeStack = append(ti.inputTypeStack, ttype)
 		ti.defaultStack = append(ti.defaultStack, false)
+		ti.objectStack = append(ti.objectStack, nil)
 	case *ast.Argument:
 		nameVal := ""
 		if node.Name != nil {
@@ -180,6 +194,7 @@ func (ti *TypeInfo) Enter(node ast.Node) {
 		ti.argument = argDef
 		ti.inputTypeStack = append(ti.inputTypeStack, argType)
 		ti.defaultStack = append(ti.defaultStack, argDef != nil && argDef.DefaultValue != nil)
+		ti.objectStack = append(ti.objectStack, nil)
 	case *ast.ListValue:
 		listType := GetNullable(ti.InputType())
 		if list, ok := listType.(*List); ok {
@@ -188,17 +203,20 @@ func (ti *TypeInfo) Enter(node ast.Node) {
 			ti.inputTypeStack = append(ti.inputTypeStack, nil)
 		}
 		ti.defaultStack = append(ti.defaultStack, false)
+		ti.objectStack = append(ti.objectStack, nil)
 	case *ast.ObjectField:
 		var fieldType Input
 		hasDefault := false
 		objectType := GetNamed(ti.InputType())
 
-		if objectType, ok := objectType.(*InputObject); ok {
+		object, ok := objectType.(*InputObject)
+		ti.objectStack = append(ti.objectStack, object)
+		if ok {
 			nameVal := ""
 			if node.Name != nil {
 				nameVal = node.Name.Value
 			}
-			if inputField, ok := objectType.Fields()[nameVal]; ok {
+			if inputField, ok := object.Fields()[nameVal]; ok {
 				fieldType = inputField.Type
 				hasDefault = inputField.DefaultValue != nil
 			}
@@ -239,6 +257,9 @@ func (ti *TypeInfo) Leave(node ast.Node) {
 		if len(ti.defaultStack) > 0 {
 			ti.defaultStack = ti.defaultStack[:len(ti.defaultStack)-1]
 		}
+		if len(ti.objectStack) > 0 {
+			ti.objectStack = ti.objectStack[:len(ti.objectStack)-1]
+		}
 	case kinds.Argument:
 		ti.argument = nil
 		// pop ti.inputTypeStack
@@ -248,6 +269,9 @@ func (ti *TypeInfo) Leave(node ast.Node) {
 		if len(ti.defaultStack) > 0 {
 			ti.defaultStack = ti.defaultStack[:len(ti.defaultStack)-1]
 		}
+		if len(ti.objectStack) > 0 {
+			ti.objectStack = ti.objectStack[:len(ti.objectStack)-1]
+		}
 	case kinds.ListValue, kinds.ObjectField:
 		// pop ti.inputTypeStack
 		if len(ti.inputTypeStack) > 0 {
@@ -255,6 +279,9 @@ func (ti *TypeInfo) Leave(node ast.Node) {
 		}
 		if len(ti.defaultStack) > 0 {
 			ti.defaultStack = ti.defaultStack[:len(ti.defaultStack)-1]
+		}
+		if len(ti.objectStack) > 0 {
+			ti.objectStack = ti.objectStack[:len(ti.objectStack)-1]
 		}
 	}
 }
