@@ -40,7 +40,7 @@ func collectNodes(t *testing.T, document string) []ast.Node {
 }
 
 func TestChildren_MatchesReflection(t *testing.T) {
-	kitchenSink, err := os.ReadFile("../../kitchen-sink.graphql")
+	kitchenSink, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatal(err)
 	}
