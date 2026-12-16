@@ -2879,3 +2879,462 @@ func TestMutation_GoesOnAfterAFunctionBelowANullableRootFieldFails(t *testing.T)
 		}
 	}
 }
+
+// The functions resolvers return are called one level of the result after
+// the other and, in a level, in the order their fields come in the
+// document, in every execution.
+func TestQuery_CallsFunctionsInDocumentOrder(t *testing.T) {
+	want := []string{
+		"resolve c", "resolve a", "resolve b",
+		"run c", "below c", "run a", "below a", "run b", "below b",
+		"run below c", "run below a", "run below b",
+	}
+	// Repeated, since an order that follows the iteration of a map is the
+	// expected one in some runs.
+	for run := 0; run < 50; run++ {
+		var events []string
+		schema := serialOrderSchema(t, &events)
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ c { below } a { below } b { below } }`})
+		if len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		if !reflect.DeepEqual(events, want) {
+			t.Fatalf("run %d: events\n%v\nwant\n%v", run, events, want)
+		}
+	}
+}
+
+// The errors of functions that fail are in the result in the order of their
+// fields, in every execution.
+func TestQuery_ErrorsOfFunctionsAreInDocumentOrder(t *testing.T) {
+	for run := 0; run < 50; run++ {
+		var events []string
+		schema := serialOrderSchema(t, &events, "a", "b", "c")
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ c { below } a { below } b { below } }`})
+
+		var messages []string
+		for _, err := range result.Errors {
+			messages = append(messages, err.Message)
+		}
+		if want := []string{"c failed", "a failed", "b failed"}; !reflect.DeepEqual(messages, want) {
+			t.Fatalf("run %d: errors %v, want %v", run, messages, want)
+		}
+		wantData := map[string]interface{}{"c": nil, "a": nil, "b": nil}
+		if !reflect.DeepEqual(result.Data, wantData) {
+			t.Fatalf("run %d: data %v, want %v", run, result.Data, wantData)
+		}
+	}
+}
+
+// Functions in the items of a list are called in the order of the items,
+// before the functions their values bring.
+func TestQuery_CallsFunctionsOfListItemsInOrder(t *testing.T) {
+	var events []string
+	item := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Item",
+		Fields: graphql.Fields{
+			"name": &graphql.Field{
+				Type: graphql.String,
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					name := p.Source.(string)
+					return func() (interface{}, error) {
+						events = append(events, "name "+name)
+						return name, nil
+					}, nil
+				},
+			},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"items": &graphql.Field{
+				Type: graphql.NewList(item),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					var items []interface{}
+					for _, name := range []string{"x", "y", "z"} {
+						items = append(items, func() (interface{}, error) {
+							events = append(events, "item "+name)
+							return name, nil
+						})
+					}
+					return items, nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run := 0; run < 50; run++ {
+		events = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { name } }`})
+		if len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		if want := []string{"item x", "item y", "item z", "name x", "name y", "name z"}; !reflect.DeepEqual(events, want) {
+			t.Fatalf("run %d: events %v, want %v", run, events, want)
+		}
+		wantData := map[string]interface{}{"items": []interface{}{
+			map[string]interface{}{"name": "x"}, map[string]interface{}{"name": "y"}, map[string]interface{}{"name": "z"},
+		}}
+		if !reflect.DeepEqual(result.Data, wantData) {
+			t.Fatalf("run %d: data %v, want %v", run, result.Data, wantData)
+		}
+	}
+}
+
+// A function that the function of a field ends in, as a scalar that
+// serializes to one, is called too, so that no function is left in the
+// result.
+func TestQuery_CallsAFunctionThatAFunctionEndsIn(t *testing.T) {
+	lazy := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "Lazy",
+		Serialize: func(value interface{}) interface{} {
+			return func() interface{} { return func() interface{} { return value } }
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"direct": &graphql.Field{
+				Type:    lazy,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "direct", nil },
+			},
+			"deferred": &graphql.Field{
+				Type: lazy,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) { return "deferred", nil }, nil
+				},
+			},
+			"list": &graphql.Field{
+				Type:    graphql.NewList(lazy),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return []string{"x", "y"}, nil },
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ direct deferred list }`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	want := map[string]interface{}{"direct": "direct", "deferred": "deferred", "list": []interface{}{"x", "y"}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("data %v, want %v", result.Data, want)
+	}
+}
+
+// Below a root field of a mutation, the functions are called one level after
+// the other, in document order, as in a query.
+func TestMutation_CallsFunctionsBelowARootFieldInDocumentOrder(t *testing.T) {
+	var events []string
+	var node *graphql.Object
+	node = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Node",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			child := func(name string) *graphql.Field {
+				return &graphql.Field{
+					Type: node,
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+						path := p.Source.(string) + name
+						return func() (interface{}, error) {
+							events = append(events, path)
+							return path, nil
+						}, nil
+					},
+				}
+			}
+			return graphql.Fields{"x": child("x"), "y": child("y")}
+		}),
+	})
+	root := &graphql.Field{Type: node, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "", nil }}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"root": root}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{"root": root}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"y", "x", "yx", "yy", "xy", "xx"}
+	for run := 0; run < 50; run++ {
+		events = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation { root { y { x { __typename } y { __typename } } x { y { __typename } x { __typename } } } }`})
+		if len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		if !reflect.DeepEqual(events, want) {
+			t.Fatalf("run %d: functions called as %v, want %v", run, events, want)
+		}
+	}
+}
+
+// A function nearer the root is called before a deeper one, whatever the
+// order of their fields.
+func TestQuery_CallsShallowerFunctionsFirst(t *testing.T) {
+	var events []string
+	function := func(name string) *graphql.Field {
+		return &graphql.Field{
+			Type: graphql.String,
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) {
+					events = append(events, name)
+					return nil, errors.New(name + " failed")
+				}, nil
+			},
+		}
+	}
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{"deep": function("deep")}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"object": &graphql.Field{
+				Type:    inner,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+			},
+			"list": &graphql.Field{
+				Type:    graphql.NewList(inner),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return []int{1}, nil },
+			},
+			"shallow": function("shallow"),
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ list { deep } object { deep } shallow }`})
+
+	if want := []string{"shallow", "deep", "deep"}; !reflect.DeepEqual(events, want) {
+		t.Errorf("functions called as %v, want %v", events, want)
+	}
+	var paths [][]interface{}
+	for _, err := range result.Errors {
+		paths = append(paths, err.Path)
+	}
+	wantPaths := [][]interface{}{{"shallow"}, {"object", "deep"}, {"list", 0, "deep"}}
+	if !reflect.DeepEqual(paths, wantPaths) {
+		t.Errorf("errors at %v, want %v", paths, wantPaths)
+	}
+}
+
+// What a function that a scalar serialized to returns is looked into: the
+// functions in its maps and lists are called.
+func TestQuery_CallsFunctionsInWhatASerializedFunctionReturns(t *testing.T) {
+	lazy := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "Lazy",
+		Serialize: func(value interface{}) interface{} {
+			return func() interface{} {
+				return map[string]interface{}{
+					"value": func() interface{} { return value },
+					"list":  []interface{}{func() interface{} { return value }},
+				}
+			}
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"direct": &graphql.Field{
+				Type:    lazy,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "direct", nil },
+			},
+			"deferred": &graphql.Field{
+				Type: lazy,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) { return "deferred", nil }, nil
+				},
+			},
+			"list": &graphql.Field{
+				Type:    graphql.NewList(lazy),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return []string{"item"}, nil },
+			},
+		}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"direct": &graphql.Field{
+				Type:    lazy,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "direct", nil },
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := func(value string) map[string]interface{} {
+		return map[string]interface{}{"value": value, "list": []interface{}{value}}
+	}
+	cases := []struct {
+		document string
+		want     map[string]interface{}
+	}{
+		{`{ direct deferred list }`, map[string]interface{}{
+			"direct": holder("direct"), "deferred": holder("deferred"), "list": []interface{}{holder("item")},
+		}},
+		{`mutation { direct }`, map[string]interface{}{"direct": holder("direct")}},
+	}
+	for _, c := range cases {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.document})
+		if len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		if !reflect.DeepEqual(result.Data, c.want) {
+			t.Errorf("%s: data %v, want %v", c.document, result.Data, c.want)
+		}
+		if _, err := json.Marshal(result); err != nil {
+			t.Errorf("%s: the result does not encode: %v", c.document, err)
+		}
+	}
+}
+
+// The functions of a value that failed and is not in the result are not
+// called, and so add no error of their own.
+func TestFunctionsOfAValueThatFailedAreNotCalled(t *testing.T) {
+	var called []string
+	function := func(fieldType graphql.Output) *graphql.Field {
+		return &graphql.Field{
+			Type: fieldType,
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) {
+					called = append(called, p.Info.FieldName)
+					return nil, errors.New(p.Info.FieldName + " failed")
+				}, nil
+			},
+		}
+	}
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Object", Fields: graphql.Fields{
+		"required": function(graphql.NewNonNull(graphql.String)),
+		"optional": function(graphql.String),
+		"broken": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.String),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, errors.New("broken failed")
+			},
+		},
+	}})
+	fields := graphql.Fields{
+		"object": &graphql.Field{
+			Type:    object,
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+		},
+		"list": &graphql.Field{
+			Type:    graphql.NewList(object),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return []int{1, 2}, nil },
+		},
+		"other": &graphql.Field{
+			Type:    graphql.String,
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return "other", nil },
+		},
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		document   string
+		wantData   map[string]interface{}
+		wantErrors []string
+	}{
+		{`{ object { required broken } other }`,
+			map[string]interface{}{"object": nil, "other": "other"}, []string{"broken failed"}},
+		{`{ object { optional broken } other }`,
+			map[string]interface{}{"object": nil, "other": "other"}, []string{"broken failed"}},
+		{`{ list { required broken } other }`,
+			map[string]interface{}{"list": []interface{}{nil, nil}, "other": "other"}, []string{"broken failed", "broken failed"}},
+		{`mutation { list { required broken } other }`,
+			map[string]interface{}{"list": []interface{}{nil, nil}, "other": "other"}, []string{"broken failed", "broken failed"}},
+	}
+	for _, c := range cases {
+		called = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.document})
+		if len(called) > 0 {
+			t.Errorf("%s: called the functions of %v", c.document, called)
+		}
+		if !reflect.DeepEqual(result.Data, c.wantData) {
+			t.Errorf("%s: data %v, want %v", c.document, result.Data, c.wantData)
+		}
+		var messages []string
+		for _, err := range result.Errors {
+			messages = append(messages, err.Message)
+		}
+		if !reflect.DeepEqual(messages, c.wantErrors) {
+			t.Errorf("%s: errors %v, want %v", c.document, messages, c.wantErrors)
+		}
+	}
+}
+
+// A level holds functions found while the fields were resolved and functions
+// that the functions of the levels above brought. They are called in the
+// order of their place in the result, not in the order they were found.
+func TestQuery_CallsFunctionsOfALevelInResultOrder(t *testing.T) {
+	var events []string
+	named := func(event string, value interface{}) func() (interface{}, error) {
+		return func() (interface{}, error) {
+			events = append(events, event)
+			return value, nil
+		}
+	}
+	author := graphql.NewObject(graphql.ObjectConfig{Name: "Author", Fields: graphql.Fields{
+		"name": &graphql.Field{
+			Type: graphql.String,
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				id := p.Source.(string)
+				return func() (interface{}, error) {
+					events = append(events, "name "+id)
+					return nil, errors.New("name " + id + " failed")
+				}, nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			// The second author comes from a function, the others are there.
+			"authors": &graphql.Field{
+				Type: graphql.NewList(author),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return []interface{}{"a", named("load b", "b"), "c"}, nil
+				},
+			},
+			"later": &graphql.Field{
+				Type:    author,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return named("load later", "later"), nil },
+			},
+			"ready": &graphql.Field{
+				Type:    author,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "ready", nil },
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		document   string
+		wantEvents []string
+		wantErrors []string
+	}{
+		{`{ authors { name } }`,
+			[]string{"load b", "name a", "name b", "name c"},
+			[]string{"name a failed", "name b failed", "name c failed"}},
+		{`{ later { name } ready { name } }`,
+			[]string{"load later", "name later", "name ready"},
+			[]string{"name later failed", "name ready failed"}},
+		{`{ ready { name } later { name } }`,
+			[]string{"load later", "name ready", "name later"},
+			[]string{"name ready failed", "name later failed"}},
+	}
+	for _, c := range cases {
+		for run := 0; run < 20; run++ {
+			events = nil
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.document})
+			if !reflect.DeepEqual(events, c.wantEvents) {
+				t.Fatalf("%s: functions called as %v, want %v", c.document, events, c.wantEvents)
+			}
+			var messages []string
+			for _, err := range result.Errors {
+				messages = append(messages, err.Message)
+			}
+			if !reflect.DeepEqual(messages, c.wantErrors) {
+				t.Fatalf("%s: errors %v, want %v", c.document, messages, c.wantErrors)
+			}
+		}
+	}
+}

@@ -60,3 +60,25 @@ returns a function, and queries, are not affected.
 function of an earlier field waited for. That work does not start until the
 earlier field is complete; start it in the earlier field, or move the two
 into one field.
+
+## Functions returned by resolvers are called in document order
+
+**Who is affected:** code in which resolvers return a function
+(`func() (interface{}, error)`), when it depends on the order in which the
+functions of fields at the same depth are called, or compares the `errors` of
+a result in which more than one of them failed.
+
+**What changed:** the functions are still called one level of the result
+after the other, those nearer the root first. In a level, they are called in
+the order of their fields in the document and of their items in a list
+([#35](https://github.com/gql-go/graphql/issues/35)); before, that order
+followed the iteration of a map and so changed between executions, and the
+errors the functions returned were in `errors` in that same order. Below a
+top-level field of a mutation, the functions used to be called depth-first,
+each with everything below it before the next; they are called level by
+level, as in a query. A function that a scalar serializes to and that returns
+another function is called until a value comes back; the inner function used
+to be left in the result, which then failed to encode as JSON.
+
+**How to adjust:** nothing for code that did not rely on an order. Update
+snapshots of `errors` once: the order no longer varies.

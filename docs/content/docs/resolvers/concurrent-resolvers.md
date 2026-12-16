@@ -15,7 +15,10 @@ works and the helper the [complete program](#complete-program) uses.
 A resolver that returns a value of type `func() (interface{}, error)` defers its
 field: the executor stores the function, resolves the remaining fields, and then
 calls the stored functions one at a time, level by level. The function's result
-is the field's value.
+is the field's value. A level is a depth of the result: the functions of the
+fields nearest the root are called first. Within a level, they are called in
+the order of their fields in the document and of their items in a list
+(`v0.19.0`; before, that order changed between executions).
 
 The executor calls those functions in its own goroutine, so the work only runs
 in parallel if the resolver has already started it before returning:
