@@ -71,6 +71,25 @@ func getMapValueString(m map[string]interface{}, key string) string {
 	}
 	return ""
 }
+
+// describedBy gives getDescription the description of a node that is not an
+// ast.DescribableNode.
+type describedBy struct{ description *ast.StringValue }
+
+func (d describedBy) GetDescription() *ast.StringValue { return d.description }
+
+// variableDefinitions prints the variable definitions of an operation, one
+// per line when one of them, with its description, takes several, as
+// graphql-js prints them.
+func variableDefinitions(defs []string) string {
+	for _, def := range defs {
+		if strings.Contains(def, "\n") {
+			return wrap("(\n", join(defs, "\n"), "\n)")
+		}
+	}
+	return wrap("(", join(defs, ", "), ")")
+}
+
 func getDescription(raw interface{}) string {
 	var desc string
 	present := false
@@ -273,16 +292,17 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				name = node.Name.Value
 			}
 
-			varDefs := wrap("(", join(toSliceString(node.VariableDefinitions), ", "), ")")
+			varDefs := variableDefinitions(toSliceString(node.VariableDefinitions))
 			directives := join(toSliceString(node.Directives), " ")
 			selectionSet := fmt.Sprintf("%v", node.SelectionSet)
-			// Anonymous queries with no directives or variable definitions can use
-			// the query short form.
+			desc := getDescription(describedBy{node.Description})
+			// Anonymous queries with no description, directives or variable
+			// definitions can use the query short form.
 			str := ""
-			if name == "" && directives == "" && varDefs == "" && op == ast.OperationTypeQuery {
+			if desc == "" && name == "" && directives == "" && varDefs == "" && op == ast.OperationTypeQuery {
 				str = selectionSet
 			} else {
-				str = join([]string{
+				str = wrap("", desc, "\n") + join([]string{
 					op,
 					join([]string{name, varDefs}, ""),
 					directives,
@@ -295,14 +315,15 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			op := getMapValueString(node, "Operation")
 			name := getMapValueString(node, "Name")
 
-			varDefs := wrap("(", join(toSliceString(getMapValue(node, "VariableDefinitions")), ", "), ")")
+			varDefs := variableDefinitions(toSliceString(getMapValue(node, "VariableDefinitions")))
 			directives := join(toSliceString(getMapValue(node, "Directives")), " ")
 			selectionSet := getMapValueString(node, "SelectionSet")
+			desc := getDescription(node)
 			str := ""
-			if name == "" && directives == "" && varDefs == "" && op == ast.OperationTypeQuery {
+			if desc == "" && name == "" && directives == "" && varDefs == "" && op == ast.OperationTypeQuery {
 				str = selectionSet
 			} else {
-				str = join([]string{
+				str = wrap("", desc, "\n") + join([]string{
 					op,
 					join([]string{name, varDefs}, ""),
 					directives,
@@ -319,8 +340,9 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			variable := fmt.Sprintf("%v", node.Variable)
 			ttype := fmt.Sprintf("%v", node.Type)
 			defaultValue := fmt.Sprintf("%v", node.DefaultValue)
+			desc := getDescription(describedBy{node.Description})
 
-			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "")
+			return visitor.ActionUpdate, wrap("", desc, "\n") + variable + ": " + ttype + wrap(" = ", defaultValue, "")
 		case map[string]interface{}:
 
 			variable := getMapValueString(node, "Variable")
@@ -331,7 +353,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				directives = append(directives, fmt.Sprintf("%v", directive))
 			}
 
-			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "") + wrap(" ", join(directives, " "), "")
+			return visitor.ActionUpdate, wrap("", getDescription(node), "\n") + variable + ": " + ttype + wrap(" = ", defaultValue, "") + wrap(" ", join(directives, " "), "")
 
 		}
 		return visitor.ActionNoChange, nil
@@ -427,13 +449,14 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			typeCondition := fmt.Sprintf("%v", node.TypeCondition)
 			directives := toSliceString(node.Directives)
 			selectionSet := fmt.Sprintf("%v", node.SelectionSet)
-			return visitor.ActionUpdate, "fragment " + name + " on " + typeCondition + " " + wrap("", join(directives, " "), " ") + selectionSet
+			desc := getDescription(describedBy{node.Description})
+			return visitor.ActionUpdate, wrap("", desc, "\n") + "fragment " + name + " on " + typeCondition + " " + wrap("", join(directives, " "), " ") + selectionSet
 		case map[string]interface{}:
 			name := getMapValueString(node, "Name")
 			typeCondition := getMapValueString(node, "TypeCondition")
 			directives := toSliceString(getMapValue(node, "Directives"))
 			selectionSet := getMapValueString(node, "SelectionSet")
-			return visitor.ActionUpdate, "fragment " + name + " on " + typeCondition + " " + wrap("", join(directives, " "), " ") + selectionSet
+			return visitor.ActionUpdate, wrap("", getDescription(node), "\n") + "fragment " + name + " on " + typeCondition + " " + wrap("", join(directives, " "), " ") + selectionSet
 		}
 		return visitor.ActionNoChange, nil
 	},

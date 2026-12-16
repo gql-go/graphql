@@ -711,6 +711,7 @@ func cloneOperation(op *ast.OperationDefinition) *ast.OperationDefinition {
 		Directives:          op.Directives,
 		VariableDefinitions: append([]*ast.VariableDefinition(nil), op.VariableDefinitions...),
 		SelectionSet:        cloneSelectionSet(op.SelectionSet),
+		Description:         op.Description,
 	}
 	return out
 }

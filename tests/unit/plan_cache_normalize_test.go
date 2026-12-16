@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -511,4 +512,27 @@ func TestNormalizedPlanCacheCostIsLinear(t *testing.T) {
 		t.Fatalf("%d variables allocated %d bytes, %d allocated %d", n, small, 4*n, large)
 	}
 	t.Logf("%d variables allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
+}
+
+// With Normalize, the operation a resolver sees keeps its description.
+func TestPlanCache_NormalizeKeepsOperationDescription(t *testing.T) {
+	var got string
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int}}, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if op, ok := p.Info.Operation.(*ast.OperationDefinition); ok && op.Description != nil {
+					got = op.Description.Value
+				}
+				return p.Args["a"], nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `"Reads f." query { f(a: 1) }`, PlanCache: cache})
+	if len(result.Errors) > 0 || got != "Reads f." {
+		t.Errorf("errors %v, description %q", result.Errors, got)
+	}
 }
