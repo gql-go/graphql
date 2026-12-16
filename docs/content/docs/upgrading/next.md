@@ -66,12 +66,12 @@ that followed the iteration of a map and so changed between executions: for
 in another order now and then. The errors of the top-level fields follow the
 same order. When the failure of a function reaches a non-null top-level
 field, or the context ends while a function runs, the top-level fields after
-it are not resolved; before, their resolvers had already been called. When a function
-below a nullable top-level field fails in a way that used to make the whole
-`data` null, such as the function of a non-null field
-([#411](https://github.com/gql-go/graphql/issues/411)), that top-level field
-is null and the ones after it are resolved. Mutations in which no resolver
-returns a function, and queries, are not affected.
+it are not resolved; before, their resolvers had already been called. When the
+function of a non-null field fails below a nullable value, the top-level
+fields after it are resolved, as described in
+[the entry below](#a-non-null-field-whose-function-fails-nulls-its-nearest-nullable-parent).
+Mutations in which no resolver returns a function, and queries, are not
+affected.
 
 **How to adjust:** nothing, unless a mutation resolver started work that the
 function of an earlier field waited for. That work does not start until the
@@ -116,3 +116,36 @@ to be left in the result, which then failed to encode as JSON.
 
 **How to adjust:** nothing for code that did not rely on an order. Update
 snapshots of `errors` once: the order no longer varies.
+
+## A non-null field whose function fails nulls its nearest nullable parent
+
+**Who is affected:** code in which the resolver of a non-null field, or of a
+field with non-null fields between it and the nearest nullable one, returns a
+function (`func() (interface{}, error)`) that fails or returns `nil`, and
+code with a scalar whose `Serialize` returns a function that panics, or a map
+or list that holds one.
+
+**What changed:** the failure puts `null` in the nearest nullable value above
+the field, the rest of `data` is kept and `errors` has every error of the
+request, as when the resolver fails without returning a function, as the
+specification requires and as `graphql-js` does
+([#411](https://github.com/gql-go/graphql/issues/411)). Before, the whole
+`data` was `null`, and `errors` had only that error. For `{ book { title }
+shelf }`, where `book` is nullable and the function of `title`, a `String!`,
+fails:
+
+```json
+{"data": {"book": null, "shelf": "A"}, "errors": [{"message": "...", "path": ["book", "title"]}]}
+```
+
+where it was `{"data": null, "errors": [...]}`. The functions in a value
+replaced by `null` this way are not called; the other functions of the
+request are, where none was called after such a failure before. `data` is
+still `null` when every value from the field up to the root is non-null. A
+function that a scalar serialized to and that panics, alone or in a map or
+list, fails its field in the same way, and its error has the path and the
+location of the field; before, the panic made `data` `null` whatever the type
+of the field, and the error had neither.
+
+**How to adjust:** nothing for code that checks `errors`. Code that took a
+`null` `data` as the sign of such a failure reads `errors` instead.

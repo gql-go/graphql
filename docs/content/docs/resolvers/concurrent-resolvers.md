@@ -20,6 +20,11 @@ fields nearest the root are called first. Within a level, they are called in
 the order of their fields in the document and of their items in a list
 (`v0.19.0`; before, that order changed between executions).
 
+An error the function returns is the error of its field, as if the resolver
+had returned it: the field is `null`, or, when its type is non-null, the
+nearest nullable parent is (`v0.19.0`; before, the whole `data` was `null`
+for a non-null field).
+
 The executor calls those functions in its own goroutine, so the work only runs
 in parallel if the resolver has already started it before returning:
 

@@ -576,18 +576,11 @@ func TestLists_NullableListOfNonNullArrayOfFunc_ContainsNulls(t *testing.T) {
 		},
 	}
 	expected := &graphql.Result{
-		/*
-			// TODO: Because thunks are called after the result map has been assembled,
-			// we are not able to traverse up the tree until we find a nullable type,
-			// so in this case the entire data is nil. Will need some significant code
-			// restructure to restore this.
-			Data: map[string]interface{}{
-				"nest": map[string]interface{}{
-					"test": nil,
-				},
+		Data: map[string]interface{}{
+			"nest": map[string]interface{}{
+				"test": nil,
 			},
-		*/
-		Data: nil,
+		},
 		Errors: []gqlerrors.FormattedError{
 			{
 				Message: "Cannot return null for non-nullable field DataType.test.",
@@ -806,16 +799,9 @@ func TestLists_NonNullListOfNonNullArrayOfFunc_ContainsNulls(t *testing.T) {
 		},
 	}
 	expected := &graphql.Result{
-		/*
-			// TODO: Because thunks are called after the result map has been assembled,
-			// we are not able to traverse up the tree until we find a nullable type,
-			// so in this case the entire data is nil. Will need some significant code
-			// restructure to restore this.
-			Data: map[string]interface{}{
-				"nest": nil,
-			},
-		*/
-		Data: nil,
+		Data: map[string]interface{}{
+			"nest": nil,
+		},
 		Errors: []gqlerrors.FormattedError{
 			{
 				Message: "Cannot return null for non-nullable field DataType.test.",

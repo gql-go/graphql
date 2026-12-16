@@ -3338,3 +3338,210 @@ func TestQuery_CallsFunctionsOfALevelInResultOrder(t *testing.T) {
 		}
 	}
 }
+
+// failingFunctionSchema has fields whose functions fail, below nullable and
+// non-null values. called receives the name of each function called.
+func failingFunctionSchema(t *testing.T, called *[]string) graphql.Schema {
+	t.Helper()
+	function := func(fieldType graphql.Output, fail bool) *graphql.Field {
+		return &graphql.Field{
+			Type: fieldType,
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) {
+					*called = append(*called, p.Info.FieldName)
+					if fail {
+						return nil, errors.New(p.Info.FieldName + " failed")
+					}
+					return p.Info.FieldName, nil
+				}, nil
+			},
+		}
+	}
+	plain := func(fieldType graphql.Output, value interface{}) *graphql.Field {
+		return &graphql.Field{
+			Type:    fieldType,
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return value, nil },
+		}
+	}
+	// lazy serializes to a function, which fails for the value "fail", and
+	// held to a map that holds such a function.
+	lazy := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "Lazy",
+		Serialize: func(value interface{}) interface{} {
+			return func() interface{} {
+				*called = append(*called, "lazy")
+				if value == "fail" {
+					panic("lazy failed")
+				}
+				return value
+			}
+		},
+	})
+	held := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "Held",
+		Serialize: func(value interface{}) interface{} {
+			return map[string]interface{}{"value": func() interface{} { panic("held failed") }}
+		},
+	})
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
+		"required":   function(graphql.NewNonNull(graphql.String), true),
+		"optional":   function(graphql.String, false),
+		"lazy":       plain(lazy, "fail"),
+		"strictLazy": plain(graphql.NewNonNull(lazy), "fail"),
+		"strictHeld": plain(graphql.NewNonNull(held), 1),
+	}})
+	inner.AddFieldConfig("self", plain(inner, 1))
+	inner.AddFieldConfig("strictSelf", plain(graphql.NewNonNull(inner), 1))
+	inner.AddFieldConfig("lazySelf", &graphql.Field{
+		Type: graphql.NewNonNull(inner),
+		Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return func() (interface{}, error) { return 1, nil }, nil
+		},
+	})
+	fields := graphql.Fields{
+		"object":     plain(inner, 1),
+		"strict":     plain(graphql.NewNonNull(inner), 1),
+		"list":       plain(graphql.NewList(inner), []int{1, 2}),
+		"strictList": plain(graphql.NewList(graphql.NewNonNull(inner)), []int{1, 2}),
+		"lists":      plain(graphql.NewList(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(inner)))), [][]int{{1}, {2}}),
+		"lazyList": plain(graphql.NewList(inner), []interface{}{
+			func() (interface{}, error) { return 1, nil },
+			func() (interface{}, error) { return 2, nil },
+		}),
+		"lazyObject": &graphql.Field{
+			Type: inner,
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) { return 1, nil }, nil
+			},
+		},
+		"held":  plain(held, 1),
+		"lazy":  plain(lazy, "fail"),
+		"early": function(graphql.String, true),
+		"end":   plain(graphql.String, "end"),
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// The failure of the function of a non-null field puts null in the nearest
+// nullable value above it, as the failure of a resolver does, and the rest
+// of the result is kept.
+func TestFunctionOfANonNullFieldThatFailsNullsTheNearestNullableValue(t *testing.T) {
+	var called []string
+	schema := failingFunctionSchema(t, &called)
+	type object = map[string]interface{}
+	type list = []interface{}
+	cases := []struct {
+		document   string
+		wantData   interface{}
+		wantErrors []string
+		wantPaths  []list
+	}{
+		{`{ object { required } end }`,
+			object{"object": nil, "end": "end"},
+			[]string{"required failed"}, []list{{"object", "required"}}},
+		{`{ object { strictSelf { lazySelf { required } } } end }`,
+			object{"object": nil, "end": "end"},
+			[]string{"required failed"}, []list{{"object", "strictSelf", "lazySelf", "required"}}},
+		{`{ object { self { required } optional } end }`,
+			object{"object": object{"self": nil, "optional": "optional"}, "end": "end"},
+			[]string{"required failed"}, []list{{"object", "self", "required"}}},
+		{`{ lazyObject { required } end }`,
+			object{"lazyObject": nil, "end": "end"},
+			[]string{"required failed"}, []list{{"lazyObject", "required"}}},
+		{`{ list { required } end }`,
+			object{"list": list{nil, nil}, "end": "end"},
+			[]string{"required failed", "required failed"}, []list{{"list", 0, "required"}, {"list", 1, "required"}}},
+		{`{ lazyList { required } end }`,
+			object{"lazyList": list{nil, nil}, "end": "end"},
+			[]string{"required failed", "required failed"}, []list{{"lazyList", 0, "required"}, {"lazyList", 1, "required"}}},
+		{`{ strictList { required } end }`,
+			object{"strictList": nil, "end": "end"},
+			[]string{"required failed"}, []list{{"strictList", 0, "required"}}},
+		{`{ lists { required } end }`,
+			object{"lists": nil, "end": "end"},
+			[]string{"required failed"}, []list{{"lists", 0, 0, "required"}}},
+		{`{ strict { required } end }`,
+			nil,
+			[]string{"required failed"}, []list{{"strict", "required"}}},
+		{`{ early object { required } end }`,
+			object{"early": nil, "object": nil, "end": "end"},
+			[]string{"early failed", "required failed"}, []list{{"early"}, {"object", "required"}}},
+		{`mutation { list { required } end }`,
+			object{"list": list{nil, nil}, "end": "end"},
+			[]string{"required failed", "required failed"}, []list{{"list", 0, "required"}, {"list", 1, "required"}}},
+		{`mutation { object { strictSelf { required } } end }`,
+			object{"object": nil, "end": "end"},
+			[]string{"required failed"}, []list{{"object", "strictSelf", "required"}}},
+		// What a scalar serialized to fails as its field does.
+		{`{ lazy end }`,
+			object{"lazy": nil, "end": "end"},
+			[]string{"lazy failed"}, []list{{"lazy"}}},
+		{`{ object { self { strictLazy } lazy } end }`,
+			object{"object": object{"self": nil, "lazy": nil}, "end": "end"},
+			[]string{"lazy failed", "lazy failed"}, []list{{"object", "lazy"}, {"object", "self", "strictLazy"}}},
+		{`{ held object { strictHeld } end }`,
+			object{"held": nil, "object": nil, "end": "end"},
+			[]string{"held failed", "held failed"}, []list{{"held"}, {"object", "strictHeld"}}},
+		{`mutation { lazy object { strictHeld } end }`,
+			object{"lazy": nil, "object": nil, "end": "end"},
+			[]string{"lazy failed", "held failed"}, []list{{"lazy"}, {"object", "strictHeld"}}},
+	}
+	for _, c := range cases {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.document})
+		if !reflect.DeepEqual(result.Data, c.wantData) {
+			t.Errorf("%s: data %v, want %v", c.document, result.Data, c.wantData)
+		}
+		var messages []string
+		var paths []list
+		for _, err := range result.Errors {
+			messages = append(messages, err.Message)
+			paths = append(paths, err.Path)
+			if len(err.Locations) != 1 {
+				t.Errorf("%s: error %q at %v, want one location", c.document, err.Message, err.Locations)
+			}
+		}
+		if !reflect.DeepEqual(messages, c.wantErrors) {
+			t.Errorf("%s: errors %v, want %v", c.document, messages, c.wantErrors)
+		}
+		if !reflect.DeepEqual(paths, c.wantPaths) {
+			t.Errorf("%s: errors at %v, want %v", c.document, paths, c.wantPaths)
+		}
+		if _, err := json.Marshal(result); err != nil {
+			t.Errorf("%s: the result does not encode: %v", c.document, err)
+		}
+	}
+}
+
+// The functions in a value that the failure of another function replaced by
+// null are not called.
+func TestFunctionsInAValueAFunctionNulledAreNotCalled(t *testing.T) {
+	var called []string
+	schema := failingFunctionSchema(t, &called)
+	cases := []struct {
+		document   string
+		wantCalled []string
+	}{
+		// At the same depth, after the one that fails.
+		{`{ object { optional required } end }`, []string{"optional", "required"}},
+		{`{ object { required optional lazy } end }`, []string{"required"}},
+		// Deeper, and those a deeper function would bring.
+		{`{ object { self { optional lazySelf { optional } } required } }`, []string{"required"}},
+		// Outside the value, they are called.
+		{`{ strictList { required optional } list { optional } }`, []string{"required", "optional", "optional"}},
+		{`mutation { object { required optional } list { optional } }`, []string{"required", "optional", "optional"}},
+	}
+	for _, c := range cases {
+		called = nil
+		graphql.Do(graphql.Params{Schema: schema, RequestString: c.document})
+		if !reflect.DeepEqual(called, c.wantCalled) {
+			t.Errorf("%s: called %v, want %v", c.document, called, c.wantCalled)
+		}
+	}
+}
