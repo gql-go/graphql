@@ -26,3 +26,19 @@ func TestPrinter_SchemaCoordinates(t *testing.T) {
 		t.Errorf("built: printed %v", got)
 	}
 }
+
+// A coordinate without its names cannot be printed: Print returns nil, as
+// for other nodes it cannot print.
+func TestPrinter_SchemaCoordinatesWithoutNames(t *testing.T) {
+	for _, c := range []ast.SchemaCoordinate{
+		ast.NewTypeCoordinate(nil),
+		ast.NewMemberCoordinate(nil),
+		ast.NewArgumentCoordinate(nil),
+		ast.NewDirectiveCoordinate(nil),
+		ast.NewDirectiveArgumentCoordinate(nil),
+	} {
+		if got := printer.Print(c); got != nil {
+			t.Errorf("%s: printed %#v", c.GetKind(), got)
+		}
+	}
+}
