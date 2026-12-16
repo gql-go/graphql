@@ -34,16 +34,14 @@ unit_permanent=(
 
 failed=0
 
-# Sets pkg to the package name declared in the Go file.
+# Sets pkg to the package name of the Go file, as the helper parsed it.
 package_of() {
-	local word name rest
+	local rest
 	pkg=
-	while read -r word name rest; do
-		if [[ $word == package ]]; then
-			pkg=${name%$'\r'}
-			break
-		fi
-	done <"$1"
+	if [[ $packages == *$'\n'"$1"$'\t'* ]]; then
+		rest=${packages#*$'\n'"$1"$'\t'}
+		pkg=${rest%%$'\n'*}
+	fi
 }
 
 # Sets reason to why a root test file breaks the layout, or to nothing.
@@ -56,6 +54,8 @@ violation() {
 		[[ $pkg == "${name#*:}" ]] || reason="package $pkg, want ${name#*:}"
 		if [[ -z $reason && $file == example_test.go && $tests == *$'\n'"$file"$'\n'* ]]; then
 			reason="only Example functions belong here; tests of the exported API go in tests/unit"
+		elif [[ -z $reason && $file != example_test.go && $examples == *$'\n'"$file"$'\n'* ]]; then
+			reason="Example functions belong in example_test.go or a whole-file example"
 		fi
 		return
 	done
@@ -114,14 +114,18 @@ while IFS= read -r file; do
 	fi
 done < <(git ls-files --cached --others --exclude-standard -- '*_test.go')
 
-# Files that declare an Example function, and files that declare any other
-# test function, from one helper run over all files. The output is captured
-# first so that a parse error stops the check.
+# The package of each file, the files that declare an Example function, and
+# the files that declare any other test function, from one helper run over
+# all files. The output is captured first so that a parse error stops the
+# check.
 out=$("$helper" names "${files[@]}" ${unit[@]+"${unit[@]}"})
+packages=$'\n'
 examples=$'\n'
 tests=$'\n'
 while IFS=$'\t' read -r file name; do
-	if [[ $name == Example* ]]; then
+	if [[ $name == "package "* ]]; then
+		packages+=$file$'\t'${name#package }$'\n'
+	elif [[ $name == Example* ]]; then
 		[[ $examples == *$'\n'"$file"$'\n'* ]] || examples+=$file$'\n'
 	elif [[ -n $name ]]; then
 		[[ $tests == *$'\n'"$file"$'\n'* ]] || tests+=$file$'\n'

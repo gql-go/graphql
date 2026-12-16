@@ -3,8 +3,10 @@
 //
 // Usage:
 //
-//	testlayout names <file>...  prints "<file>\t<name>" for each test,
-//	                            benchmark, example and fuzz function
+//	testlayout names <file>...  prints "<file>\tpackage <name>" with the
+//	                            package clause of each file, then
+//	                            "<file>\t<name>" for each test, benchmark,
+//	                            example and fuzz function
 //	testlayout wholefile <file> exits 0 when pkg.go.dev shows the file as a
 //	                            whole-file example, and 1 otherwise
 package main
@@ -29,6 +31,7 @@ func main() {
 	case "names":
 		for _, name := range os.Args[2:] {
 			f := parse(name, 0)
+			fmt.Printf("%s\tpackage %s\n", name, f.Name.Name)
 			for _, decl := range f.Decls {
 				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && isTest(fn.Name.Name) {
 					fmt.Printf("%s\t%s\n", name, fn.Name.Name)
