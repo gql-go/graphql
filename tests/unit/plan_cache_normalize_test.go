@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -511,4 +512,45 @@ func TestNormalizedPlanCacheCostIsLinear(t *testing.T) {
 		t.Fatalf("%d variables allocated %d bytes, %d allocated %d", n, small, 4*n, large)
 	}
 	t.Logf("%d variables allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
+}
+
+// With Normalize, the operation a resolver sees keeps its description, and
+// documents that differ only in a description do not share an entry.
+func TestPlanCache_NormalizeKeepsOperationDescription(t *testing.T) {
+	var got string
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int}}, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if op, ok := p.Info.Operation.(*ast.OperationDefinition); ok && op.Description != nil {
+					got = op.Description.Value
+				}
+				return p.Args["a"], nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, tc := range []struct{ request, operation, want string }{
+		{`"A" query { f(a: 1) }`, "", "A"},
+		{`"B" query { f(a: 2) }`, "", "B"},
+		{`"C" query { f }`, "", "C"},
+		{`"D" query { f }`, "", "D"},
+		{`"E" query { ...F } fragment F on Query { f }`, "", "E"},
+		{`"E" query { ...F } "G" fragment F on Query { f }`, "", "E"},
+		{`"E" query ("V" $a: Int) { f(a: $a) }`, "", "E"},
+		{`"E" query ("W" $a: Int) { f(a: $a) }`, "", "E"},
+		{`"E" query Q { f } "X" query R { f }`, "Q", "E"},
+		{`"E" query Q { f } "Y" query R { f }`, "Q", "E"},
+	} {
+		got = ""
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.request, OperationName: tc.operation, PlanCache: cache})
+		if len(result.Errors) > 0 || got != tc.want {
+			t.Errorf("%s: errors %v, description %q", tc.request, result.Errors, got)
+		}
+	}
+	if hits, _ := cache.HitsMisses(); hits != 0 {
+		t.Errorf("%d hits, want none", hits)
+	}
 }

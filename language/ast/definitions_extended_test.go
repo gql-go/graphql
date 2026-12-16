@@ -211,3 +211,11 @@ func TestDefinitionInterfaceCompileTimeChecks(t *testing.T) {
 		t.Fatal("expected DirectiveDefinition as Node")
 	}
 }
+
+// NewFragmentDefinition keeps the description of the definition it is given.
+func TestFragmentDefinition_Description(t *testing.T) {
+	description := &ast.StringValue{Value: "d"}
+	if def := ast.NewFragmentDefinition(&ast.FragmentDefinition{Description: description}); def.Description != description {
+		t.Errorf("description %v", def.Description)
+	}
+}

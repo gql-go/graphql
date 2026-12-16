@@ -7,6 +7,25 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Operations, fragments and variable definitions take descriptions
+
+**Who is affected:** code that parses documents with a string before an
+operation, a fragment or a variable definition, such as
+`"Lists books." query { books { title } }`, and code that compares the
+syntax error of a description before a shorthand query.
+
+**What changed:** the parser accepts these descriptions, as the September 2025
+edition of the specification allows, into the new `Description` field of
+`ast.OperationDefinition`, `ast.FragmentDefinition` and
+`ast.VariableDefinition`, and the printer prints them back; they were syntax
+errors. Execution ignores them. A description before a shorthand query,
+`"d" { f }`, is still an error, now with `graphql-js`'s message
+`Unexpected description, descriptions are not supported on shorthand queries.`
+at the description instead of `Unexpected {` at the brace ([#30](https://github.com/gql-go/graphql/issues/30)).
+
+**How to adjust:** nothing, unless code relies on such documents failing to
+parse.
+
 ## `@deprecated` applies to arguments and input fields
 
 **Who is affected:** code that snapshots or compares introspection results,
