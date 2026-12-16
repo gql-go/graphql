@@ -24,6 +24,12 @@ const (
 // memory, before the watchdog stops the process.
 const fuzzHardLimit = 4
 
+// fuzzLiveHeapMax is the most memory the process may hold after collection
+// before the watchdog stops it, so that memory kept a little at a time
+// across inputs, which no input's budget sees, is reported before the
+// system kills the worker.
+const fuzzLiveHeapMax = 1 << 30
+
 // ExpectWithinBudget runs work, done for an input of size bytes, and fails t
 // when it takes longer than a second plus 20 microseconds per byte of input,
 // or allocates more than 64 MiB plus 16 KiB per byte, up to 256 MiB, so that
@@ -66,13 +72,18 @@ func ExpectWithinBudget(t testing.TB, size int, work func()) {
 // allocatedBytes returns the bytes the process has allocated so far, without
 // stopping the world as runtime.ReadMemStats does.
 func allocatedBytes() uint64 {
-	sample := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	return readMetric("/gc/heap/allocs:bytes")
+}
+
+func readMetric(name string) uint64 {
+	sample := []metrics.Sample{{Name: name}}
 	metrics.Read(sample)
 	return sample[0].Value.Uint64()
 }
 
 // fuzzWatchdog panics when the work it watches runs past timeLimit, or
-// allocates more than bytesLimit since start, before done is closed, and
+// allocates more than bytesLimit since start, or the process holds more than
+// fuzzLiveHeapMax after collection, before done is closed, and
 // closes stopped when it returns. The fuzzer gives an input no time limit
 // and saves nothing for a process the system kills for its memory; a panic
 // saves the input as a crash.
@@ -100,6 +111,10 @@ func fuzzWatchdog(done <-chan struct{}, stopped chan<- struct{}, size int, start
 		case <-tick.C:
 			if !raceEnabled && allocatedBytes()-start > bytesLimit {
 				over(fmt.Sprintf("allocated more than %d bytes", bytesLimit))
+				return
+			}
+			if live := readMetric("/gc/heap/live:bytes"); live > fuzzLiveHeapMax {
+				over(fmt.Sprintf("left the process holding %d bytes", live))
 				return
 			}
 		}
