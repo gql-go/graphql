@@ -33,6 +33,7 @@ Changes to valid behaviour are opt-in.
   {{< card link="schema/inspecting-a-schema" title="Inspecting a schema" icon="search" subtitle="Look up types, fields and arguments in Go and find the objects an interface or union can return." >}}
   {{< card link="schema/custom-scalars" title="Custom scalars" icon="hashtag" subtitle="Leaf types with your own conversion to and from Go." >}}
   {{< card link="schema/directives" title="Directives" icon="at-symbol" subtitle="Built-in and custom directives in queries." >}}
+  {{< card link="schema/introspection" title="Introspection" icon="eye" subtitle="Query the schema from a client and discover fields, arguments and concrete types." >}}
   {{< card link="schema/metadata" title="Metadata" icon="tag" subtitle="Values of your own attached to schema elements." >}}
 {{< /cards >}}
 
