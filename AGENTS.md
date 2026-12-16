@@ -369,16 +369,17 @@ fix; a suspicion with no such scenario is reported as unverified.
    changes between runs.
 2. **Cost.** A change to code that runs for each request (parsing,
    validation, planning, execution, error formatting) states, in its commit
-   message or the pull request description, how the work of each loop it adds
-   or changes grows with the document, the variables and the result. A loop
-   whose work grows with the square of something a client controls, or
-   faster, such as comparing each field with every other or searching a list
-   once for each of its items, is a finding unless what grows is itself
-   capped by a limit that applies by default: nesting depth by
-   `ParseOptions.MaxDepth`, the selections the overlapping fields check
+   message or the pull request description, how the work of each loop or
+   recursion it adds or changes grows with the document, the variables and
+   the result. A loop or recursion whose work grows with the square of
+   something a client controls, or faster, such as comparing each field with
+   every other, searching a list once for each of its items or walking a
+   fragment again from each place that spreads it, is a finding unless what
+   grows is itself capped by a limit that applies by default: nesting depth
+   by `ParseOptions.MaxDepth`, the selections the overlapping fields check
    examines by `ValidationOptions.MaxMergedFields`, the number of validation
    errors by `ValidationOptions.MaxErrors`. Its fix comes with a cost test,
-   `testutil.ExpectLinearCost`, of the shape that triggers it. Such a loop
+   `testutil.ExpectLinearCost`, of the shape that triggers it. Such work
    found in released code is a vulnerability: report it privately, as the
    security policy requires, not in a pull request or an issue.
 3. **Compatibility with `v0.8.1`** (rule 1), on any change to exported API: an
