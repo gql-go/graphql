@@ -31,6 +31,7 @@ Changes to valid behaviour are opt-in.
   {{< card link="schema/input-objects" title="Input objects" icon="pencil-alt" subtitle="Structured arguments for mutations, from literals and variables." >}}
   {{< card link="schema/custom-scalars" title="Custom scalars" icon="hashtag" subtitle="Leaf types with your own conversion to and from Go." >}}
   {{< card link="schema/directives" title="Directives" icon="at-symbol" subtitle="Built-in and custom directives in queries." >}}
+  {{< card link="schema/introspection" title="Introspection" icon="eye" subtitle="Query the schema from a client and discover fields, arguments and concrete types." >}}
   {{< card link="schema/metadata" title="Metadata" icon="tag" subtitle="Values of your own attached to schema elements." >}}
 {{< /cards >}}
 
