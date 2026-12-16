@@ -71,8 +71,9 @@ type overlapCheck struct {
 
 	// grouping counts the groups made, to mark the pairs met in each.
 	grouping int
-	// groupsN holds the groups of several sets of selections by their ids,
-	// as overlapSelections holds those of one.
+	// groupsN holds the groups of several sets of selections by their ids
+	// in order, repetitions included, as overlapSelections holds those of
+	// one: gather counts and orders the fields by them.
 	groupsN map[string]overlapGroups
 }
 
@@ -358,6 +359,17 @@ func key(roots []*overlapSelections) string {
 	return b.String()
 }
 
+// orderedKey identifies several sets of selections in their order,
+// repetitions included.
+func orderedKey(roots []*overlapSelections) string {
+	b := make([]byte, 0, 4*len(roots))
+	for _, r := range roots {
+		b = strconv.AppendInt(b, int64(r.id), 10)
+		b = append(b, ',')
+	}
+	return string(b)
+}
+
 // recall returns the result kept for roots in one, when it is a single set of
 // selections, or in many under k, and whether there is one.
 func (c *overlapCheck) recall(roots []*overlapSelections, k string, one map[*overlapSelections]overlapMemo, many map[string]overlapMemo) (overlapResult, bool) {
@@ -378,11 +390,11 @@ func (c *overlapCheck) recall(roots []*overlapSelections, k string, one map[*ove
 // without the groups it keeps.
 var overlapReuseGroups = true
 
-// grouped returns the fields that roots, identified by k when there are
-// several, reach grouped by response name. They are kept and reused, and the
-// fields that gathering them examined are counted again, so that the limit
-// of ValidationOptions.MaxMergedFields sees the same work as without them.
-func (c *overlapCheck) grouped(roots []*overlapSelections, k string) ([][]*fieldDefPair, overlapResult) {
+// grouped returns the fields that roots reach grouped by response name. They
+// are kept and reused, and the fields that gathering them examined are
+// counted again, so that the limit of ValidationOptions.MaxMergedFields sees
+// the same work as without them.
+func (c *overlapCheck) grouped(roots []*overlapSelections) ([][]*fieldDefPair, overlapResult) {
 	if !overlapReuseGroups {
 		fields, r := c.gather(roots)
 		if r != overlapMergeable {
@@ -391,9 +403,11 @@ func (c *overlapCheck) grouped(roots []*overlapSelections, k string) ([][]*field
 		return c.groupByResponseName(fields, gathersCopy(roots)), overlapMergeable
 	}
 	kept, found := overlapGroups{}, false
+	var k string
 	if len(roots) == 1 {
 		kept, found = overlapGroups{roots[0].groups, roots[0].spent}, roots[0].groups != nil
 	} else {
+		k = orderedKey(roots)
 		kept, found = c.groupsN[k]
 	}
 	if found {
@@ -585,7 +599,7 @@ func (c *overlapCheck) sameResponseShape(roots []*overlapSelections) (result ove
 			c.shapesN[k] = overlapMemo{result, c.first}
 		}
 	}()
-	groups, r := c.grouped(roots, k)
+	groups, r := c.grouped(roots)
 	if r != overlapMergeable {
 		return r
 	}
@@ -695,7 +709,7 @@ func (c *overlapCheck) sameForCommonParents(roots []*overlapSelections) (result 
 			c.parentsN[k] = overlapMemo{result, c.first}
 		}
 	}()
-	groups, r := c.grouped(roots, k)
+	groups, r := c.grouped(roots)
 	if r != overlapMergeable {
 		return r
 	}

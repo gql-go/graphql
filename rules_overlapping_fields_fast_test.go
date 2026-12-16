@@ -669,6 +669,10 @@ func overlapCount(t *testing.T, schema *Schema, query string) ([]overlapResult, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	return overlapCountDocument(schema, doc)
+}
+
+func overlapCountDocument(schema *Schema, doc *ast.Document) ([]overlapResult, int) {
 	context := NewValidationContext(schema, doc, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
 	check := newOverlapCheck(context)
 	start := check.left
@@ -716,6 +720,67 @@ func TestOverlapReusedGroupsCountTheSameWork(t *testing.T) {
 				t.Fatalf("rare %v, document %d: %q: reused: %v, %d fields; without: %v, %d fields",
 					rare, i, query, reused, reusedCount, fresh, freshCount)
 			}
+		}
+	}
+}
+
+// inlineFragmentFields returns the first selection of each inline fragment
+// of the first definition of doc, a fragment.
+func inlineFragmentFields(t *testing.T, doc *ast.Document) []*ast.Field {
+	t.Helper()
+	var fields []*ast.Field
+	for _, selection := range doc.Definitions[0].(*ast.FragmentDefinition).SelectionSet.Selections {
+		fields = append(fields, selection.(*ast.InlineFragment).SelectionSet.Selections[0].(*ast.Field))
+	}
+	return fields
+}
+
+// TestOverlapReusedGroupsCountRepeatedSelectionSets shares one selection set
+// among three fields of a document built by hand, so that the check merges
+// it three times for one property and twice for the other: the groups kept
+// for one must not be counted for the other.
+func TestOverlapReusedGroupsCountRepeatedSelectionSets(t *testing.T) {
+	schema := overlapTestSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: `fragment F on CatOrDog {
+		... on Dog { owner { name size } }
+		... on Cat { owner { name size } }
+		... on Dog { owner { name size } }
+	}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := inlineFragmentFields(t, doc)
+	for _, owner := range owners[1:] {
+		owner.SelectionSet = owners[0].SelectionSet
+	}
+	defer func() { overlapReuseGroups = true }()
+	overlapReuseGroups = true
+	reused, reusedCount := overlapCountDocument(schema, doc)
+	overlapReuseGroups = false
+	fresh, freshCount := overlapCountDocument(schema, doc)
+	if !reflect.DeepEqual(reused, fresh) || reusedCount != freshCount {
+		t.Fatalf("reused: %v, %d fields; without: %v, %d fields", reused, reusedCount, fresh, freshCount)
+	}
+}
+
+// TestOverlapReportsAConflictThroughASharedFieldNode puts one field node,
+// built by hand, in two inline fragments whose types give it different
+// types: the fast check must find the conflict that comparing every pair
+// finds.
+func TestOverlapReportsAConflictThroughASharedFieldNode(t *testing.T) {
+	schema := overlapTestSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: `fragment F on CatOrDog { ... on Dog { size } ... on Cat { size } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := doc.Definitions[0].(*ast.FragmentDefinition).SelectionSet.Selections[1].(*ast.InlineFragment)
+	cat.SelectionSet.Selections[0] = inlineFragmentFields(t, doc)[0]
+	for _, fast := range []bool{true, false} {
+		overlapFastCheck = fast
+		result := ValidateDocument(schema, doc, []ValidationRuleFn{OverlappingFieldsCanBeMergedRule})
+		overlapFastCheck = true
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "conflicting types Int and String") {
+			t.Fatalf("fast %v: %v", fast, result.Errors)
 		}
 	}
 }
