@@ -1,0 +1,91 @@
+package unit_test
+
+import (
+	"testing"
+
+	"github.com/gql-go/graphql"
+)
+
+// NewSchema rejects a type in a position the specification does not allow,
+// with graphql-js's message, and accepts input and output types where they
+// belong, wrapped in lists and non-null.
+func TestNewSchema_TypePositions(t *testing.T) {
+	obj := graphql.NewObject(graphql.ObjectConfig{Name: "Obj", Fields: graphql.Fields{"a": {Type: graphql.String}}})
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{
+		"a": {Type: graphql.String},
+	}})
+	query := func(fields graphql.Fields) *graphql.Object {
+		return graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields})
+	}
+	for _, tc := range []struct {
+		name   string
+		config graphql.SchemaConfig
+		want   string
+	}{
+		{"field of an input type", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.NewList(input)},
+		})}, `The type of Query.f must be Output Type but got: [In].`},
+		{"argument of an output type", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"o": {Type: graphql.NewNonNull(obj)}}},
+		})}, `The type of Query.f(o:) must be Input Type but got: Obj!.`},
+		{"input field of an output type", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"in": {Type: graphql.NewInputObject(graphql.InputObjectConfig{
+				Name: "Bad", Fields: graphql.InputObjectConfigFieldMap{"o": {Type: obj}},
+			})}}},
+		})}, `The type of Bad.o must be Input Type but got: Obj.`},
+		{"interface field of an input type", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{"in": {Type: input}}})},
+		})}, `The type of Node.in must be Output Type but got: In.`},
+		{"directive argument of an output type", graphql.SchemaConfig{Query: query(graphql.Fields{"f": {Type: graphql.String}}),
+			Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
+				Name: "d", Locations: []string{graphql.DirectiveLocationField},
+				Args: graphql.FieldConfigArgument{"o": {Type: obj}},
+			})},
+		}, `The type of @d(o:) must be Input Type but got: Obj.`},
+		{"directive argument without a type", graphql.SchemaConfig{Query: query(graphql.Fields{"f": {Type: graphql.String}}),
+			Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
+				Name: "d", Locations: []string{graphql.DirectiveLocationField},
+				Args: graphql.FieldConfigArgument{"o": {}},
+			})},
+		}, `The type of @d(o:) must be Input Type but got: <nil>.`},
+		{"enum value named true", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.NewEnum(graphql.EnumConfig{Name: "Truth", Values: graphql.EnumValueConfigMap{"true": {}, "maybe": {}}})},
+		})}, `Enum type Truth cannot include value: true.`},
+		{"enum value named null", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.NewEnum(graphql.EnumConfig{Name: "Nothing", Values: graphql.EnumValueConfigMap{"null": {}}})},
+		})}, `Enum type Nothing cannot include value: null.`},
+		{"every type where it belongs", graphql.SchemaConfig{Query: query(graphql.Fields{
+			"f": {Type: graphql.NewList(graphql.NewNonNull(obj)), Args: graphql.FieldConfigArgument{
+				"in": {Type: graphql.NewNonNull(graphql.NewList(input))},
+			}},
+		})}, ``},
+	} {
+		_, err := graphql.NewSchema(tc.config)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// AppendType rejects a type in a wrong position and leaves the schema as it
+// was.
+func TestAppendType_TypePositions(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"a": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}})
+	bad := graphql.NewObject(graphql.ObjectConfig{Name: "Bad", Fields: graphql.Fields{"in": {Type: input}}})
+	if err := schema.AppendType(bad); err == nil || err.Error() != `The type of Bad.in must be Output Type but got: In.` {
+		t.Fatalf("got %v", err)
+	}
+	if schema.Type("Bad") != nil || schema.Type("In") != nil {
+		t.Error("the rejected types stayed in the schema")
+	}
+}
