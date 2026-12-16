@@ -2,24 +2,15 @@
 # Checks the test layout of the root package described in AGENTS.md: the tests
 # of X.go live in X_test.go (package graphql_test) or X_internal_test.go
 # (package graphql), and Example functions live in example_test.go or in a
-# whole-file example, example_<name>_test.go. Files that do not follow it yet
-# are listed in .github/testlayout-allow.txt; the check also fails on a listed
-# file that follows the layout or no longer exists, so that the list only
-# shrinks.
-#
-# Given a base revision, it also fails when the list gains an entry or a
-# listed file gains a test function since the merge base, so that new tests
-# go where the layout puts them.
+# whole-file example, example_<name>_test.go.
 #
 # Go declarations are read by the helper in .github/scripts/testlayout, which
 # parses the files as the go tool does.
 #
-# Usage: .github/scripts/testlayout.sh [base]
+# Usage: .github/scripts/testlayout.sh
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
-allow=.github/testlayout-allow.txt
-base=${1:-}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -37,27 +28,6 @@ permanent=(
 )
 
 failed=0
-fail() {
-	echo "::error file=$1::$2"
-	failed=1
-}
-
-# Sets list to the entries read from stdin, newline-delimited with a newline
-# on both ends, since macOS ships bash 3.2, which has no associative arrays.
-read_list() {
-	local line
-	list=$'\n'
-	while IFS= read -r line || [[ -n $line ]]; do
-		line=${line%$'\r'}
-		[[ -z $line || $line == \#* ]] || list+=$line$'\n'
-	done
-}
-
-# Sets names to the test, benchmark, example and fuzz functions declared in
-# the Go file, newline-delimited with a newline on both ends.
-test_names() {
-	names=$'\n'$("$helper" names "$1" | cut -f2)$'\n'
-}
 
 # Sets reason to why a root test file breaks the layout, or to nothing.
 violation() {
@@ -96,9 +66,6 @@ violation() {
 	fi
 }
 
-read_list <"$allow"
-listed=$list
-
 # Untracked files count too, so that a local run sees a new test before it is
 # staged.
 files=()
@@ -116,51 +83,10 @@ done <<<"$out"
 
 for file in "${files[@]}"; do
 	violation "$file"
-	if [[ -n $reason && $listed != *$'\n'"$file"$'\n'* ]]; then
-		fail "$file" "$file does not follow the test layout in AGENTS.md ($reason)."
+	if [[ -n $reason ]]; then
+		echo "::error file=$file::$file does not follow the test layout in AGENTS.md ($reason)."
+		failed=1
 	fi
 done
-
-while IFS= read -r file; do
-	[[ -n $file ]] || continue
-	if [[ ! -f $file ]]; then
-		fail "$allow" "$allow lists $file, which does not exist; remove the line."
-		continue
-	fi
-	violation "$file"
-	if [[ -z $reason ]]; then
-		fail "$allow" "$allow lists $file, which follows the layout; remove the line."
-	fi
-done <<<"$listed"
-
-if [[ -n $base ]]; then
-	since=$(git merge-base "$base" HEAD)
-	if old=$(git show "$since:$allow" 2>/dev/null); then
-		read_list <<<"$old"
-		old=$list
-		while IFS= read -r file; do
-			[[ -z $file || $old == *$'\n'"$file"$'\n'* ]] && continue
-			fail "$allow" "$allow gains $file; put the test where the layout names instead."
-		done <<<"$listed"
-
-		# Compares names rather than diff lines, so that reordering or editing a
-		# test is not a new one, and against the working tree, so that a local
-		# run sees uncommitted work.
-		while IFS= read -r file; do
-			[[ $listed == *$'\n'"$file"$'\n'* && -f $file ]] || continue
-			if git show "$since:$file" >"$tmp/before.go" 2>/dev/null; then
-				test_names "$tmp/before.go"
-				before=$names
-			else
-				before=$'\n'
-			fi
-			test_names "$file"
-			while IFS= read -r name; do
-				[[ -z $name || $before == *$'\n'"$name"$'\n'* ]] && continue
-				fail "$file" "$file is listed in $allow and gains $name; put it where the layout names."
-			done <<<"$names"
-		done < <(git diff --name-only --no-color --no-ext-diff "$since" -- '*_test.go')
-	fi
-fi
 
 exit "$failed"

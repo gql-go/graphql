@@ -1,4 +1,0 @@
-# Root test files that do not follow the test layout in AGENTS.md yet.
-# #345 moves them; .github/scripts/testlayout.sh fails when a listed file
-# follows the layout or no longer exists. Never add a line.
-

@@ -74,13 +74,11 @@ jobs:
         with:
           go-version: stable
       - name: Test layout
-        env:
-          BASE: origin/${{ github.base_ref }}
         # The helper sits in a dot directory, which ./... skips, so it is
         # vetted here.
         run: |
           go vet ./.github/scripts/testlayout
-          .github/scripts/testlayout.sh "$BASE"
+          .github/scripts/testlayout.sh
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
