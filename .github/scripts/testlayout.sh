@@ -27,8 +27,8 @@ permanent=(
 	example_test.go
 	race_disabled_test.go
 	race_enabled_test.go
-	race_off_internal_test.go
-	race_on_internal_test.go
+	race_off_test.go
+	race_on_test.go
 )
 
 # Files in tests/unit that are not named after a root source file.

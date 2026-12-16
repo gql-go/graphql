@@ -211,7 +211,7 @@ Each test has one place, so that the tests of a file are found by its name.
   `example_test.go`, except a whole-file example: a file
   `example_<name>_test.go` with exactly one `Example`, no other test function
   and declarations of its own, which pkg.go.dev shows whole and runnable. The
-  files `race_{on,off}_internal_test.go` in the root and
+  files `race_{on,off}_test.go` in the root and
   `race_{enabled,disabled}_test.go` in `tests/unit` stay apart for their
   build tags.
 
