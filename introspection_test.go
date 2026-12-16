@@ -1788,3 +1788,52 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 type stringerInt int
 
 func (stringerInt) String() string { return "five" }
+
+// __Type.interfaces lists the interfaces an interface implements, and is
+// empty, not null, for an interface that implements none.
+func TestIntrospection_InterfacesOfInterfaces(t *testing.T) {
+	base := graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	child := graphql.NewInterface(graphql.InterfaceConfig{Name: "Child", Fields: graphql.Fields{"id": {Type: graphql.ID}}, Interfaces: []*graphql.Interface{base}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"child": {Type: child},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		child: __type(name: "Child") { interfaces { name } }
+		base: __type(name: "Base") { interfaces { name } }
+		query: __type(name: "Query") { interfaces { name } }
+		id: __type(name: "ID") { interfaces { name } }
+	}`})
+	want := map[string]interface{}{
+		"child": map[string]interface{}{"interfaces": []interface{}{map[string]interface{}{"name": "Base"}}},
+		"base":  map[string]interface{}{"interfaces": []interface{}{}},
+		"query": map[string]interface{}{"interfaces": []interface{}{}},
+		"id":    map[string]interface{}{"interfaces": nil},
+	}
+	if len(result.Errors) > 0 || !testutil.EqualResults(&graphql.Result{Data: want}, result) {
+		t.Errorf("got %v, %v", result.Data, result.Errors)
+	}
+}
+
+// __DirectiveLocation has VARIABLE_DEFINITION.
+func TestIntrospection_VariableDefinitionLocation(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"a": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ __type(name: "__DirectiveLocation") { enumValues { name description } } }`})
+	for _, value := range result.Data.(map[string]interface{})["__type"].(map[string]interface{})["enumValues"].([]interface{}) {
+		value := value.(map[string]interface{})
+		if value["name"] == "VARIABLE_DEFINITION" {
+			if value["description"] != "Location adjacent to a variable definition." {
+				t.Errorf("description %v", value["description"])
+			}
+			return
+		}
+	}
+	t.Error("VARIABLE_DEFINITION missing")
+}

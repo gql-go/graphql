@@ -1,0 +1,143 @@
+package integration_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/testutil"
+)
+
+// repeatParts joins part(i) for i from 0 to n-1 with spaces.
+func repeatParts(n int, part func(i int) string) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString(part(i))
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// TestValidationCostIsLinear validates documents of the shapes a client
+// controls at two sizes, with the specified rules and without the limits of
+// ValidationOptions, so that what is measured is the rules and not where a
+// limit stops them, and requires the cost to grow linearly with the size.
+// Chains of fragments are left out until #366.
+func TestValidationCostIsLinear(t *testing.T) {
+	tests := []struct {
+		name    string
+		n       int
+		invalid bool
+		// perItem tells that the document has an error for each of its n
+		// items, or for each but the first, so that a validation that stopped
+		// early is noticed.
+		perItem  bool
+		document func(n int) string
+	}{
+		{"repeated field", 2000, false, false, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(int) string { return "name" }) + "} }"
+		}},
+		{"aliases", 2000, false, false, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: name", i) }) + "} }"
+		}},
+		{"fragment spread many times", 4000, false, false, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(int) string { return "...F" }) + "} } fragment F on Dog { name }"
+		}},
+		{"fragments", 1000, false, false, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(i int) string { return fmt.Sprintf("...F%d", i) }) + "} } " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on Dog { a%d: name }", i, i) })
+		}},
+		{"inline fragments", 2000, false, false, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(int) string { return "... on Dog { name }" }) + "} }"
+		}},
+		{"abstract fields", 1000, false, false, func(n int) string {
+			return "{ catOrDog { " + repeatParts(n, func(i int) string {
+				return fmt.Sprintf("... on Dog { a%d: name } ... on Cat { a%d: name }", i, i)
+			}) + "} }"
+		}},
+		{"nesting", 200, false, false, func(n int) string {
+			return "{ human { " + strings.Repeat("relatives { ", n) + "name" + strings.Repeat(" }", n) + " } }"
+		}},
+		{"variables", 1000, false, false, func(n int) string {
+			return "query Q(" + repeatParts(n, func(i int) string { return fmt.Sprintf("$v%d: Int", i) }) + ") { complicatedArgs { " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: intArgField(intArg: $v%d)", i, i) }) + "} }"
+		}},
+		{"variables in a fragment", 1000, false, false, func(n int) string {
+			return "query Q(" + repeatParts(n, func(i int) string { return fmt.Sprintf("$v%d: Int", i) }) + ") { complicatedArgs { ...F } } " +
+				"fragment F on ComplicatedArgs { " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: intArgField(intArg: $v%d)", i, i) }) + "}"
+		}},
+		{"undefined variables", 1000, true, true, func(n int) string {
+			return "{ complicatedArgs { " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: intArgField(intArg: $v%d)", i, i) }) + "} }"
+		}},
+		{"unknown arguments", 2000, true, true, func(n int) string {
+			return "{ dog { name(" + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: 1", i) }) + ") } }"
+		}},
+		{"repeated arguments", 2000, true, true, func(n int) string {
+			return "{ complicatedArgs { intArgField(" + repeatParts(n, func(int) string { return "intArg: 1" }) + ") } }"
+		}},
+		{"directives", 2000, false, false, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: name @include(if: true)", i) }) + "} }"
+		}},
+		{"repeated directives", 2000, true, true, func(n int) string {
+			return "{ dog { name " + repeatParts(n, func(int) string { return "@include(if: true)" }) + "} }"
+		}},
+		{"list value", 20000, false, false, func(n int) string {
+			return "{ complicatedArgs { stringListArgField(stringListArg: [" + repeatParts(n, func(int) string { return `"a"` }) + "]) } }"
+		}},
+		{"nested list value", 200, true, false, func(n int) string {
+			return "{ complicatedArgs { stringListArgField(stringListArg: " + strings.Repeat("[", n) + `"a"` + strings.Repeat("]", n) + ") } }"
+		}},
+		{"object value", 2000, true, false, func(n int) string {
+			return "{ complicatedArgs { complexArgField(complexArg: { requiredField: true " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("f%d: 1", i) }) + "}) } }"
+		}},
+		{"repeated object fields", 2000, true, true, func(n int) string {
+			return "{ complicatedArgs { complexArgField(complexArg: { requiredField: true " +
+				repeatParts(n, func(int) string { return "intField: 1" }) + "}) } }"
+		}},
+		{"operations", 1000, false, false, func(n int) string {
+			return repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { dog { name } }", i) })
+		}},
+		{"repeated operation names", 1000, true, true, func(n int) string {
+			return repeatParts(n, func(int) string { return "query Q { dog { name } }" })
+		}},
+		{"operations sharing a fragment", 500, false, false, func(n int) string {
+			return repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { dog { ...F } }", i) }) +
+				"fragment F on Dog { name }"
+		}},
+		{"unknown fields", 2000, true, true, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(i int) string { return fmt.Sprintf("f%d", i) }) + "} }"
+		}},
+		{"unknown types", 1000, true, true, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(i int) string { return fmt.Sprintf("... on T%d { name }", i) }) + "} }"
+		}},
+		{"unused fragments", 1000, true, true, func(n int) string {
+			return "{ dog { name } } " + repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on Dog { name }", i) })
+		}},
+		{"unknown fragments", 2000, true, true, func(n int) string {
+			return "{ dog { " + repeatParts(n, func(i int) string { return fmt.Sprintf("...F%d", i) }) + "} }"
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, test.n, func(n int) func() {
+				document, err := parser.Parse(parser.ParseParams{Source: test.document(n)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The document is validated as intended, so that what is
+				// measured is the rules at work.
+				result := graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, graphql.SpecifiedRules, graphql.NoValidationLimits())
+				if result.IsValid == test.invalid || test.perItem && len(result.Errors) < n-1 {
+					t.Fatalf("size %d: valid %v, %d errors: %v", n, result.IsValid, len(result.Errors), result.Errors)
+				}
+				return func() {
+					graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, graphql.SpecifiedRules, graphql.NoValidationLimits())
+				}
+			})
+		})
+	}
+}

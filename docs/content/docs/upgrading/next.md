@@ -7,6 +7,55 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Directives on variable definitions parse
+
+**Who is affected:** code that parses operations with a directive on a
+variable definition, such as `query ($a: Int @tag) { ... }`, and code that
+snapshots or compares introspection results.
+
+**What changed:** the parser accepts directives after a variable's type and
+default value, as the October 2021 edition of the specification allows, into
+`ast.VariableDefinition.Directives`; it was a syntax error. Validation checks
+them against the new `VARIABLE_DEFINITION` location, which
+`__DirectiveLocation` lists, and the printer prints them back
+([#343](https://github.com/gql-go/graphql/issues/343)).
+`VariableDefinition.Directives` is a pointer to a slice, nil when there are
+none, so that `VariableDefinition` stays comparable.
+
+**How to adjust:** update introspection snapshots once.
+
+## The printer keeps empty descriptions
+
+**Who is affected:** code that prints SDL with `printer.Print` whose
+definitions, fields, arguments, enum values or input fields have an empty
+description, such as `"" scalar S`, and compares the output.
+
+**What changed:** an empty description prints as `""` before the node, as
+`graphql-js` prints it, so the printed document parses back with the same
+descriptions; it was left out. A field or directive whose arguments include
+one with an empty description prints its arguments on separate lines, as for
+any other description ([#336](https://github.com/gql-go/graphql/issues/336)).
+
+**How to adjust:** nothing, unless output is compared with a saved copy;
+update that copy once.
+
+## `__Type.interfaces` is a list for interfaces, and interfaces can implement others
+
+**Who is affected:** code that snapshots or compares introspection
+results, and code that parses SDL with `interface A implements B`.
+
+**What changed:** `__Type.interfaces` lists the interfaces an interface
+implements, and is `[]` for one that implements none, as in the October
+2021 edition of the specification and in `graphql-js`; it was `null` for
+every interface. It is still `null` for scalars, unions, enums and input
+objects. The parser accepts `implements` on an interface definition, into
+`ast.InterfaceDefinition.Interfaces`, and prints it back; it was a syntax
+error ([#23](https://github.com/gql-go/graphql/issues/23)).
+
+**How to adjust:** update introspection snapshots once. Code that reads
+`interfaces` of an interface and treats `null` specially can treat an empty
+list the same way.
+
 ## `NewSchema` checks where input and output types are used
 
 **Who is affected:** a schema with an argument, input object field or

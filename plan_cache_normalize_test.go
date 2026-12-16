@@ -451,3 +451,64 @@ func TestPlanCache_NormalizeTypeDefinitionKeyIsLinear(t *testing.T) {
 		t.Errorf("a cache hit allocated %d bytes at depth 4000 and %d at depth 1000, want linear growth", large, small)
 	}
 }
+
+// With Normalize, documents that differ only in the directives of a variable
+// definition do not share an entry, so each is validated.
+func TestPlanCache_NormalizeVariableDirectives(t *testing.T) {
+	onVariable := graphql.NewDirective(graphql.DirectiveConfig{Name: "v", Locations: []string{graphql.DirectiveLocationVariableDefinition}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int}}},
+		}}),
+		Directives: append(append([]*graphql.Directive{}, graphql.SpecifiedDirectives...), onVariable),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query ($a: Int @v) { f(a: $a) }`, PlanCache: cache}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	for _, request := range []string{
+		`query ($a: Int @unknown) { f(a: $a) }`,
+		`query ($a: Int @skip(if: true)) { f(a: $a) }`,
+	} {
+		want := graphql.Do(graphql.Params{Schema: schema, RequestString: request})
+		got := graphql.Do(graphql.Params{Schema: schema, RequestString: request, PlanCache: cache})
+		if len(want.Errors) == 0 || len(got.Errors) != len(want.Errors) || got.Errors[0].Message != want.Errors[0].Message {
+			t.Errorf("%s: got %v, want %v", request, got.Errors, want.Errors)
+		}
+	}
+}
+
+// TestNormalizedPlanCacheCostIsLinear plans, through a normalizing cache,
+// documents nested deep with many variables at the bottom, whose names the
+// normalization collects, and requires four times the document to allocate
+// less than eight times as much.
+func TestNormalizedPlanCacheCostIsLinear(t *testing.T) {
+	schema := ancestorsSchema(t)
+	document := func(n int) string {
+		depth := n / 40
+		return "query ($v: Int) { human {" + strings.Repeat(" friend {", depth) + " tag(x: [" + strings.Repeat("$v, ", n) + "])" + strings.Repeat(" }", depth) + " } }"
+	}
+	measure := func(query string) uint64 {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 22})
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		pr := cache.Get(&schema, query, "")
+		runtime.ReadMemStats(&after)
+		if len(pr.Errors) != 0 {
+			t.Fatal(pr.Errors)
+		}
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	n := 5000
+	if raceEnabled {
+		n = 2000
+	}
+	small, large := measure(document(n)), measure(document(4*n))
+	if large > 8*small {
+		t.Fatalf("%d variables allocated %d bytes, %d allocated %d", n, small, 4*n, large)
+	}
+	t.Logf("%d variables allocated %d bytes, %d allocated %d (%.2fx)", n, small, 4*n, large, float64(large)/float64(small))
+}

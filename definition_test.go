@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
@@ -2232,6 +2233,37 @@ func TestEnum_ZeroValueHasNoValues(t *testing.T) {
 	}
 }
 
+// Interfaces returns the interfaces of InterfaceConfig.Interfaces, given as a
+// list or a thunk, and reports a nil entry or a value of another type in
+// Error.
+func TestInterface_Interfaces(t *testing.T) {
+	base := graphql.NewInterface(graphql.InterfaceConfig{Name: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	for _, config := range []interface{}{
+		[]*graphql.Interface{base},
+		graphql.InterfacesThunk(func() []*graphql.Interface { return []*graphql.Interface{base} }),
+	} {
+		iface := graphql.NewInterface(graphql.InterfaceConfig{Name: "Child", Interfaces: config, Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+		if got := iface.Interfaces(); len(got) != 1 || got[0] != base || iface.Error() != nil {
+			t.Errorf("%T: %v, %v", config, got, iface.Error())
+		}
+	}
+	if got := base.Interfaces(); got == nil || len(got) != 0 {
+		t.Errorf("none: %#v", got)
+	}
+	withNil := graphql.NewInterface(graphql.InterfaceConfig{Name: "WithNil", Interfaces: []*graphql.Interface{nil}, Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	if withNil.Interfaces(); withNil.Error() == nil || withNil.Error().Error() != `WithNil may only implement Interface types, it cannot implement: <nil>.` {
+		t.Errorf("nil entry: %v", withNil.Error())
+	}
+	// Defining the fields afterwards keeps the error.
+	if withNil.Fields(); withNil.Error() == nil {
+		t.Error("the fields cleared the error of the interfaces")
+	}
+	wrong := graphql.NewInterface(graphql.InterfaceConfig{Name: "Wrong", Interfaces: "Base", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	if got := wrong.Interfaces(); got != nil || wrong.Error() == nil || wrong.Error().Error() != `unknown Interface.Interfaces type: string` {
+		t.Errorf("wrong type: %v, %v", got, wrong.Error())
+	}
+}
+
 var enumTypeTestColorType = graphql.NewEnum(graphql.EnumConfig{
 	Name: "Color",
 	Values: graphql.EnumValueConfigMap{
@@ -2783,3 +2815,285 @@ func TestInputObject_InvalidFieldNameRejectsAppendType(t *testing.T) {
 		t.Error("the rejected input object is in the schema")
 	}
 }
+
+// withinTime fails the test when f does not return in time, as when defining
+// fields waits for itself.
+func withinTime(t *testing.T, name string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s did not return", name)
+	}
+}
+
+// A thunk may call AddFieldConfig on its own type, which has no effect on a
+// type whose fields come from a thunk.
+func TestAddFieldConfig_FromOwnThunk(t *testing.T) {
+	var object *graphql.Object
+	object = graphql.NewObject(graphql.ObjectConfig{Name: "Thunked", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		object.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
+		return graphql.Fields{"a": {Type: graphql.String}}
+	})})
+	var iface *graphql.Interface
+	iface = graphql.NewInterface(graphql.InterfaceConfig{Name: "ThunkedNode", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		iface.AddFieldConfig("extra", &graphql.Field{Type: graphql.String})
+		return graphql.Fields{"a": {Type: graphql.String}}
+	})})
+	var input *graphql.InputObject
+	input = graphql.NewInputObject(graphql.InputObjectConfig{Name: "ThunkedInput", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		input.AddFieldConfig("extra", &graphql.InputObjectFieldConfig{Type: graphql.String})
+		return graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}
+	})})
+	withinTime(t, "Object.Fields", func() {
+		if got := len(object.Fields()); got != 1 {
+			t.Errorf("object fields %d", got)
+		}
+	})
+	withinTime(t, "Interface.Fields", func() {
+		if got := len(iface.Fields()); got != 1 {
+			t.Errorf("interface fields %d", got)
+		}
+	})
+	withinTime(t, "InputObject.Fields", func() {
+		if got := len(input.Fields()); got != 1 {
+			t.Errorf("input fields %d", got)
+		}
+	})
+}
+
+// AddFieldConfig on one input object may run from several goroutines.
+func TestInputObjectAddFieldConfig_Concurrent(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Concurrent",
+		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
+	})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
+		}()
+	}
+	wg.Wait()
+	if got := len(input.Fields()); got != 9 || input.Error() != nil {
+		t.Errorf("%d fields, error %v", got, input.Error())
+	}
+}
+
+// A thunk may read the fields of its own type, guarded so that it does not
+// recurse forever, as defining them does not hold a lock.
+func TestFields_ReadFromOwnThunk(t *testing.T) {
+	var object *graphql.Object
+	inside := false
+	object = graphql.NewObject(graphql.ObjectConfig{Name: "Reading", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		if !inside {
+			inside = true
+			object.Fields()
+			inside = false
+		}
+		return graphql.Fields{"a": {Type: graphql.String}}
+	})})
+	withinTime(t, "Object.Fields", func() {
+		if got := len(object.Fields()); got != 1 {
+			t.Errorf("fields %d", got)
+		}
+	})
+
+	// The outer definition completes last and is the one kept, even when the
+	// nested read defined other fields.
+	var partial *graphql.Object
+	nested := false
+	partial = graphql.NewObject(graphql.ObjectConfig{Name: "Partial", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		if nested {
+			return graphql.Fields{"a": {Type: graphql.String}}
+		}
+		nested = true
+		partial.Fields()
+		nested = false
+		return graphql.Fields{"a": {Type: graphql.String}, "b": {Type: graphql.String}}
+	})})
+	withinTime(t, "Object.Fields", func() {
+		if got := len(partial.Fields()); got != 2 {
+			t.Errorf("first read: %d fields", got)
+		}
+		if got := len(partial.Fields()); got != 2 {
+			t.Errorf("second read: %d fields", got)
+		}
+	})
+}
+
+// An invalid field added while requests define and read a type's fields
+// and error does not race, and the type reports it.
+func TestAddFieldConfig_InvalidWhileReading(t *testing.T) {
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Reported", Fields: graphql.Fields{"a": {Type: graphql.String}}})
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "ReportedInput", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if i == 0 {
+				object.AddFieldConfig("broken", &graphql.Field{})
+				input.AddFieldConfig("broken", &graphql.InputObjectFieldConfig{})
+			}
+			object.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.Field{Type: graphql.String})
+			input.AddFieldConfig(fmt.Sprintf("f%d", i), &graphql.InputObjectFieldConfig{Type: graphql.String})
+		}()
+		go func() {
+			defer wg.Done()
+			object.Fields()
+			_ = object.Error()
+			input.Fields()
+			_ = input.Error()
+		}()
+	}
+	wg.Wait()
+	object.Fields()
+	input.Fields()
+	if object.Error() == nil || input.Error() == nil {
+		t.Errorf("errors %v, %v", object.Error(), input.Error())
+	}
+}
+
+// An input object that has been defined keeps the fields of a later
+// definition that fails, as it always did, so that every read returns the
+// same map until its config changes again.
+func TestInputObjectAddFieldConfig_InvalidKeepsOneMap(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "Kept",
+		Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}},
+	})
+	input.Fields()
+	input.AddFieldConfig("broken", &graphql.InputObjectFieldConfig{})
+	if input.Error() == nil {
+		t.Fatal("no error for a field without a type")
+	}
+	first, second := input.Fields(), input.Fields()
+	if reflect.ValueOf(first).Pointer() != reflect.ValueOf(second).Pointer() {
+		t.Error("each read defined the fields again")
+	}
+}
+
+func TestEnum_SharedValueSerializesAsTheLastName(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		e := graphql.NewEnum(graphql.EnumConfig{Name: "E", Values: graphql.EnumValueConfigMap{
+			"C": {Value: 1}, "A": {Value: 1}, "B": {Value: 1}, "D": {Value: 2},
+		}})
+		if got := e.Serialize(1); got != "C" {
+			t.Fatalf("Serialize(1) = %v, want C", got)
+		}
+		for _, name := range []string{"A", "B", "C"} {
+			if got := e.ParseValue(name); got != 1 {
+				t.Fatalf("ParseValue(%s) = %v, want 1", name, got)
+			}
+		}
+	}
+}
+
+type testNamedType interface {
+}
+type testPet interface {
+}
+type testDog2 struct {
+	Name  string `json:"name"`
+	Barks bool   `json:"barks"`
+}
+
+type testCat2 struct {
+	Name  string `json:"name"`
+	Meows bool   `json:"meows"`
+}
+
+type testPerson struct {
+	Name    string          `json:"name"`
+	Pets    []testPet       `json:"pets"`
+	Friends []testNamedType `json:"friends"`
+}
+
+var namedType = graphql.NewInterface(graphql.InterfaceConfig{
+	Name: "Named",
+	Fields: graphql.Fields{
+		"name": &graphql.Field{
+			Type: graphql.String,
+		},
+	},
+})
+var dogType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "Dog",
+	Interfaces: []*graphql.Interface{
+		namedType,
+	},
+	Fields: graphql.Fields{
+		"name": &graphql.Field{
+			Type: graphql.String,
+		},
+		"barks": &graphql.Field{
+			Type: graphql.Boolean,
+		},
+	},
+	IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+		_, ok := p.Value.(*testDog2)
+		return ok
+	},
+})
+var catType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "Cat",
+	Interfaces: []*graphql.Interface{
+		namedType,
+	},
+	Fields: graphql.Fields{
+		"name": &graphql.Field{
+			Type: graphql.String,
+		},
+		"meows": &graphql.Field{
+			Type: graphql.Boolean,
+		},
+	},
+	IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+		_, ok := p.Value.(*testCat2)
+		return ok
+	},
+})
+var petType = graphql.NewUnion(graphql.UnionConfig{
+	Name: "Pet",
+	Types: []*graphql.Object{
+		dogType, catType,
+	},
+	ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+		if _, ok := p.Value.(*testCat2); ok {
+			return catType
+		}
+		if _, ok := p.Value.(*testDog2); ok {
+			return dogType
+		}
+		return nil
+	},
+})
+var personType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "Person",
+	Interfaces: []*graphql.Interface{
+		namedType,
+	},
+	Fields: graphql.Fields{
+		"name": &graphql.Field{
+			Type: graphql.String,
+		},
+		"pets": &graphql.Field{
+			Type: graphql.NewList(petType),
+		},
+		"friends": &graphql.Field{
+			Type: graphql.NewList(namedType),
+		},
+	},
+	IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+		_, ok := p.Value.(*testPerson)
+		return ok
+	},
+})

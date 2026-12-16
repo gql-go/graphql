@@ -14,6 +14,9 @@ const (
 	DirectiveLocationFragmentDefinition = "FRAGMENT_DEFINITION"
 	DirectiveLocationFragmentSpread     = "FRAGMENT_SPREAD"
 	DirectiveLocationInlineFragment     = "INLINE_FRAGMENT"
+	// DirectiveLocationVariableDefinition is the location of a directive on
+	// a variable definition of an operation.
+	DirectiveLocationVariableDefinition = "VARIABLE_DEFINITION"
 
 	// Schema Definitions
 	DirectiveLocationSchema               = "SCHEMA"

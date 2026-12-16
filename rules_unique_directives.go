@@ -136,6 +136,10 @@ func locationDirectives(node interface{}) (directives []*ast.Directive, typeName
 		return node.Directives, "", false
 	case *ast.EnumValueDefinition:
 		return node.Directives, "", false
+	case *ast.VariableDefinition:
+		if node.Directives != nil {
+			return *node.Directives, "", false
+		}
 	}
 	return nil, "", false
 }

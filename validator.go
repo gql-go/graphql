@@ -179,6 +179,10 @@ type ValidationContext struct {
 	// overlapping fields compares, each printed once.
 	valueIDs   map[ast.Value]int
 	printedIDs map[interface{}]int
+
+	// argumentsCompared counts the argument names sameArguments examines,
+	// for the test that its cost grows linearly.
+	argumentsCompared int
 }
 
 func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeInfo) *ValidationContext {

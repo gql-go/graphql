@@ -106,6 +106,11 @@ field uses them, so a variable can pass the argument:
 `query ($n: Int!) { title @truncate(length: $n) }` (`v0.15.0`; before, such a
 type had to be listed in `SchemaConfig.Types`).
 
+A directive declared on `DirectiveLocationVariableDefinition` goes on a
+variable of an operation, after its type and default value:
+`query ($n: Int = 10 @tag(name: "limit")) { ... }` (`v0.18.0`). The executor
+leaves it in the document, in the variable definition's `Directives`.
+
 The `DirectiveLocation` constants also include schema locations, such as
 `DirectiveLocationFieldDefinition`. A schema built in Go code has no syntax to
 attach a directive to a type or field, so these locations only declare the

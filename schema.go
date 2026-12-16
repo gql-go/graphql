@@ -216,15 +216,8 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	schema.implementations = collectImplementations(schema.typeMap, nil)
 
 	// Enforce correct interface implementations
-	for _, ttype := range schema.typeMap {
-		if ttype, ok := ttype.(*Object); ok {
-			for _, iface := range ttype.Interfaces() {
-				err := assertObjectImplementsInterface(&schema, ttype, iface)
-				if err != nil {
-					return schema, err
-				}
-			}
-		}
+	if err := assertImplementations(&schema); err != nil {
+		return schema, err
 	}
 	// No value can fill an input object that requires itself.
 	if err := assertNoInputCycles(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap))); err != nil {
@@ -287,15 +280,8 @@ func (gq *Schema) AddImplementation() error {
 	candidate.possibleTypes.store(buildPossibleTypeMap(&candidate))
 
 	// Enforce correct interface implementations
-	for _, ttype := range candidate.typeMap {
-		if ttype, ok := ttype.(*Object); ok {
-			for _, iface := range ttype.Interfaces() {
-				err := assertObjectImplementsInterface(&candidate, ttype, iface)
-				if err != nil {
-					return err
-				}
-			}
-		}
+	if err := assertImplementations(&candidate); err != nil {
+		return err
 	}
 
 	gq.replaceImplementations(candidate.implementations)
@@ -612,6 +598,20 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			}
 		}
 	}
+	if iface, ok := objectType.(*Interface); ok {
+		interfaces := iface.Interfaces()
+		if err := iface.Error(); err != nil {
+			return typeMap, err
+		}
+		for _, inner := range interfaces {
+			if err := inner.Error(); err != nil {
+				return typeMap, err
+			}
+			if typeMap, err = typeMapReducer(schema, typeMap, inner, added); err != nil {
+				return typeMap, err
+			}
+		}
+	}
 
 	switch objectType := objectType.(type) {
 	case *Object:
@@ -663,7 +663,51 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 	return typeMap, nil
 }
 
-func assertObjectImplementsInterface(schema *Schema, object *Object, iface *Interface) error {
+// implementingType is an object or interface type, which implements
+// interfaces.
+type implementingType interface {
+	Named
+	Fields() FieldDefinitionMap
+	Interfaces() []*Interface
+}
+
+// assertImplementations checks every object and interface type of schema, in
+// name order, against the interfaces it implements: it declares the
+// interfaces they implement, it does not implement itself, and its fields
+// satisfy theirs.
+func assertImplementations(schema *Schema) error {
+	for _, name := range slices.Sorted(maps.Keys(schema.typeMap)) {
+		ttype, ok := schema.typeMap[name].(implementingType)
+		if !ok {
+			continue
+		}
+		interfaces := ttype.Interfaces()
+		for i, iface := range interfaces {
+			// TODO(#375): reject an object that lists an interface twice.
+			if _, isInterface := ttype.(*Interface); isInterface && slices.Contains(interfaces[:i], iface) {
+				return invariantf(false, `Type %v can only implement %v once.`, name, iface)
+			}
+			if iface == ttype {
+				return invariantf(false, `Type %v cannot implement itself because it would create a circular reference.`, name)
+			}
+			for _, transitive := range iface.Interfaces() {
+				if slices.Contains(interfaces, transitive) {
+					continue
+				}
+				if transitive == ttype {
+					return invariantf(false, `Type %v cannot implement %v because it would create a circular reference.`, name, iface)
+				}
+				return invariantf(false, `Type %v must implement %v because it is implemented by %v.`, name, transitive, iface)
+			}
+			if err := assertObjectImplementsInterface(schema, ttype, iface); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func assertObjectImplementsInterface(schema *Schema, object implementingType, iface *Interface) error {
 	objectFieldMap := object.Fields()
 	ifaceFieldMap := iface.Fields()
 
@@ -816,6 +860,10 @@ func isTypeSubTypeOf(schema *Schema, maybeSubType Type, superType Type) bool {
 	// possible object type.
 	if superType, ok := superType.(*Interface); ok {
 		if maybeSubType, ok := maybeSubType.(*Object); ok && schema.IsPossibleType(superType, maybeSubType) {
+			return true
+		}
+		// Or an interface that implements it.
+		if maybeSubType, ok := maybeSubType.(*Interface); ok && slices.Contains(maybeSubType.Interfaces(), superType) {
 			return true
 		}
 	}

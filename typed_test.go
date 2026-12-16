@@ -2,7 +2,12 @@ package graphql_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1454,4 +1459,785 @@ func TestArgsAs_InExecutionWithoutFieldDefinition(t *testing.T) {
 	if got := seen.Input.Title.Value(); got != "a" {
 		t.Errorf("got %q, want the value read from Args", got)
 	}
+}
+
+// nsStrictStatus is a database null type of an enum whose Scan accepts only
+// database values, as the sql.Scanner contract allows.
+type nsStrictStatus struct {
+	V     scStatus
+	Valid bool
+}
+
+func (n nsStrictStatus) Value() (driver.Value, error) { return string(n.V), nil }
+
+func (n *nsStrictStatus) Scan(value interface{}) error {
+	s, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("unsupported %T", value)
+	}
+	n.V, n.Valid = scStatus(s), true
+	return nil
+}
+
+// nsNamedStatus is a database null type of an enum whose Scan accepts only
+// the enum's Go type.
+type nsNamedStatus struct {
+	V     scStatus
+	Valid bool
+}
+
+func (n nsNamedStatus) Value() (driver.Value, error) { return string(n.V), nil }
+
+func (n *nsNamedStatus) Scan(value interface{}) error {
+	if n.Valid {
+		return fmt.Errorf("scanned into a used value")
+	}
+	v, ok := value.(scStatus)
+	if !ok {
+		// A rejected value leaves the target half written.
+		n.Valid = true
+		return fmt.Errorf("unsupported %T", value)
+	}
+	n.V, n.Valid = v, true
+	return nil
+}
+
+// nsNoStatus rejects every value.
+type nsNoStatus struct {
+	V     scStatus
+	Valid bool
+}
+
+func (n nsNoStatus) Value() (driver.Value, error) { return string(n.V), nil }
+
+func (n *nsNoStatus) Scan(value interface{}) error { return fmt.Errorf("unsupported %T", value) }
+
+type nsStrictArgs struct {
+	S nsStrictStatus
+	N nsNamedStatus
+	X nsNoStatus
+}
+
+// Scan receives a database value: the enum value as its string.
+func TestArgsAsScanReceivesDatabaseValue(t *testing.T) {
+	reg := scRegistry(t)
+	var got nsStrictArgs
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.ArgsOf[nsStrictArgs](reg),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					var err error
+					got, err = graphql.ArgsAs[nsStrictArgs](p)
+					return "ok", err
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		query string
+		vars  map[string]interface{}
+	}{
+		{"literal", `{ x(s: ACTIVE, n: ACTIVE) }`, nil},
+		{"variable", `query($s: Status) { x(s: $s, n: $s) }`, map[string]interface{}{"s": "ACTIVE"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got = nsStrictArgs{}
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tt.query, VariableValues: tt.vars})
+			// A scanner written for the enum's Go type still gets it.
+			if len(result.Errors) > 0 || got.S != (nsStrictStatus{V: scActive, Valid: true}) || got.N != (nsNamedStatus{V: scActive, Valid: true}) {
+				t.Errorf("got %+v, %v", got, result.Errors)
+			}
+		})
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x(x: ACTIVE) }`})
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "unsupported string") {
+		t.Errorf("a scanner that rejects both values reports the database value's error: %v", result.Errors)
+	}
+}
+
+// givenSchema returns a schema whose patch field runs resolve, with the
+// patch arguments of OpOrder and a default for status and for the street of
+// an address, and records what ArgsAsGiven returns.
+func givenSchema(t *testing.T, mode graphql.CoercionMode, middleware func(graphql.FieldResolveFn) graphql.FieldResolveFn) (*graphql.Schema, *OpOrder, *graphql.Given) {
+	t.Helper()
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[OpAddress](reg, graphql.InputOfConfig{Operation: graphql.Patch, Fields: graphql.InputObjectConfigFieldMap{
+		"street": {Type: graphql.String, DefaultValue: "Main"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	args := graphql.ArgsOf[OpOrder](reg, graphql.Patch)
+	args["status"].DefaultValue = "open"
+	order, given := &OpOrder{}, &graphql.Given{}
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		var err error
+		*order, *given, err = graphql.ArgsAsGiven[OpOrder](p)
+		return "ok", err
+	}
+	if middleware != nil {
+		resolve = middleware(resolve)
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"x": {Type: graphql.String}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"patch": {Type: graphql.String, Args: args, Resolve: resolve},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: mode},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &schema, order, given
+}
+
+func runGiven(t *testing.T, schema *graphql.Schema, query string, vars map[string]interface{}) {
+	t.Helper()
+	result := graphql.Do(graphql.Params{Schema: *schema, RequestString: query, VariableValues: vars})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+}
+
+func TestArgsAsGiven(t *testing.T) {
+	// legacy and spec are the paths in each mode: the default coercion
+	// drops an explicit null from Args, or replaces it with the default, so
+	// there a null is not given.
+	for _, tt := range []struct {
+		name         string
+		query        string
+		vars         map[string]interface{}
+		legacy, spec []string
+	}{
+		{"explicit null, nested input given in part",
+			`mutation { patch(id: "1", note: null, address: {city: "Lisbon"}) }`, nil,
+			[]string{"ID", "Address", "Address.City"},
+			[]string{"ID", "Note", "Address", "Address.City"}},
+		{"null through variables, nested null",
+			`mutation($note: String, $a: PatchOpAddressInput) { patch(id: "1", note: $note, address: $a) }`,
+			map[string]interface{}{"note": nil, "a": map[string]interface{}{"city": nil}},
+			[]string{"ID", "Address"},
+			[]string{"ID", "Note", "Address", "Address.City"}},
+		{"null where there is a default",
+			`mutation { patch(id: "1", status: null, address: {street: null}) }`, nil,
+			[]string{"ID", "Address"},
+			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"null where there is a default, through variables",
+			`mutation($s: String, $a: PatchOpAddressInput) { patch(id: "1", status: $s, address: $a) }`,
+			map[string]interface{}{"s": nil, "a": map[string]interface{}{"street": nil}},
+			[]string{"ID", "Address"},
+			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"null through a variable with a default of its own",
+			`mutation($n: String = "fallback") { patch(id: "1", note: $n) }`,
+			map[string]interface{}{"n": nil},
+			[]string{"ID"},
+			[]string{"ID", "Note"}},
+		{"lists are given as a whole",
+			`mutation { patch(id: "1", tags: ["a"], lines: [{product: "p"}]) }`, nil,
+			[]string{"ID", "Tags", "Lines"},
+			[]string{"ID", "Tags", "Lines"}},
+		{"a value sent where there is a default",
+			`mutation { patch(id: "1", status: "closed", address: {street: "Elm"}) }`, nil,
+			[]string{"ID", "Status", "Address", "Address.Street"},
+			[]string{"ID", "Status", "Address", "Address.Street"}},
+		{"a null address",
+			`mutation { patch(id: "1", address: null) }`, nil,
+			[]string{"ID"},
+			[]string{"ID", "Address"}},
+	} {
+		for mode, want := range map[graphql.CoercionMode][]string{graphql.CoercionLegacy: tt.legacy, graphql.CoercionSpec: tt.spec} {
+			t.Run(tt.name, func(t *testing.T) {
+				schema, _, given := givenSchema(t, mode, nil)
+				runGiven(t, schema, tt.query, tt.vars)
+				if got := given.Paths(); !slices.Equal(got, want) {
+					t.Errorf("mode %d: paths %v, want %v", mode, got, want)
+				}
+			})
+		}
+	}
+
+	schema, order, given := givenSchema(t, graphql.CoercionSpec, nil)
+	runGiven(t, schema, `mutation { patch(id: "1", note: "n", address: {city: "Lisbon"}) }`, nil)
+	// Defaults are decoded but not given.
+	if order.Status != "open" || order.Address.Street != "Main" || given.Has("Status") || given.Has("Address.Street") {
+		t.Errorf("defaults: %+v %v", order, given.Paths())
+	}
+	if names := given.Names(); !slices.Equal(names, []string{"ID", "Note", "Address"}) || !given.Has("Address.City") {
+		t.Errorf("names %v", names)
+	}
+	if (graphql.Given{}).Paths() != nil || (graphql.Given{}).Has("ID") {
+		t.Error("the zero Given has no field")
+	}
+}
+
+func TestArgsAsGiven_Middleware(t *testing.T) {
+	// A middleware that removes, replaces and adds arguments.
+	middleware := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			args := map[string]interface{}{}
+			for name, value := range p.Args {
+				args[name] = value
+			}
+			delete(args, "note")
+			args["email"] = "added@example.com"
+			args["customer"] = "replaced"
+			args["status"] = "over the default"
+			if address, ok := args["address"].(map[string]interface{}); ok {
+				address = map[string]interface{}{"street": address["street"]}
+				args["address"] = address
+			}
+			// An argument the schema does not declare, with a nested value.
+			args["meta"] = map[string]interface{}{"Key": "k"}
+			p.Args = args
+			return next(p)
+		}
+	}
+	schema, order, given := givenSchema(t, graphql.CoercionSpec, middleware)
+	runGiven(t, schema, `mutation { patch(id: "1", note: "secret", address: {city: "Lisbon"}) }`, nil)
+	want := []string{"ID", "Customer", "Email", "Address"}
+	if got := given.Paths(); !slices.Equal(got, want) {
+		t.Errorf("paths %v, want %v", got, want)
+	}
+	if order.Note != nil || order.Email != "added@example.com" || order.Status != "over the default" || order.Address.City != "" {
+		t.Errorf("decoded %+v", order)
+	}
+
+	// The same arguments changed by hand in the resolver, with a struct that
+	// has the undeclared argument.
+	var gotGiven graphql.Given
+	reg := graphql.NewTypeRegistry()
+	args := graphql.ArgsOf[OpOrder](reg, graphql.Patch)
+	schema2, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"patch": {Type: graphql.String, Args: args, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				delete(p.Args["address"].(map[string]interface{}), "city")
+				p.Args["meta"] = map[string]interface{}{"Key": "k"}
+				var err error
+				_, gotGiven, err = graphql.ArgsAsGiven[opOrderWithMeta](p)
+				return "ok", err
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGiven(t, &schema2, `{ patch(id: "1", address: {city: "Lisbon"}) }`, nil)
+	if got := gotGiven.Paths(); !slices.Equal(got, []string{"Meta", "Meta.Key", "ID", "Address"}) {
+		t.Errorf("by hand: %v", got)
+	}
+}
+
+type opOrderWithMeta struct {
+	OpOrder
+	Meta struct{ Key string }
+}
+
+func TestArgsAsGiven_WithoutExecutor(t *testing.T) {
+	order, given, err := graphql.ArgsAsGiven[OpOrder](graphql.ResolveParams{Args: map[string]interface{}{
+		"id":      "1",
+		"note":    nil,
+		"address": map[string]interface{}{"city": "Lisbon"},
+		"tags":    []interface{}{"a"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := given.Paths(); !slices.Equal(got, []string{"ID", "Note", "Address", "Address.City", "Tags"}) {
+		t.Errorf("paths %v", got)
+	}
+	if order.ID != "1" || order.Address.City != "Lisbon" || given.Has("Address.Street") {
+		t.Errorf("decoded %+v", order)
+	}
+	if _, _, err := graphql.ArgsAsGiven[int](graphql.ResolveParams{}); err == nil {
+		t.Error("a non-struct type must be an error")
+	}
+	if _, given, err := graphql.ArgsAsGiven[OpOrder](graphql.ResolveParams{Args: map[string]interface{}{"id": 1.5}}); err == nil || given.Paths() != nil {
+		t.Errorf("a value that does not fit: %v, %v", err, given.Paths())
+	}
+}
+
+// The parts of a scalar's value are not given fields, nor are those of an
+// input field given only by its default.
+func TestArgsAsGiven_WholeValues(t *testing.T) {
+	point := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Point",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} { return map[string]interface{}{"X": 1} },
+	})
+	address := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Address", Fields: graphql.InputObjectConfigFieldMap{
+		"city": {Type: graphql.String},
+	}})
+	type args struct {
+		P       struct{ X int }
+		Address struct{ City string }
+	}
+	var given graphql.Given
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": {Type: graphql.String, Args: graphql.FieldConfigArgument{
+				"p":       {Type: point},
+				"address": {Type: address, DefaultValue: map[string]interface{}{"city": "Lisbon"}},
+			}, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				var err error
+				_, given, err = graphql.ArgsAsGiven[args](p)
+				return "ok", err
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGiven(t, &schema, `{ x(p: "any") }`, nil)
+	if got := given.Paths(); !slices.Equal(got, []string{"P"}) {
+		t.Errorf("paths %v", got)
+	}
+}
+
+// A middleware may change the ResolveInfo too: without the field's
+// definition, no default is known, so every key present is given, status
+// with its default included.
+func TestArgsAsGiven_UnknownField(t *testing.T) {
+	schema, _, given := givenSchema(t, graphql.CoercionSpec, func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Info.FieldName = "renamed"
+			p.Args["email"] = "added@example.com"
+			return next(p)
+		}
+	})
+	runGiven(t, schema, `mutation { patch(id: "1") }`, nil)
+	if got := given.Paths(); !slices.Equal(got, []string{"ID", "Status", "Email"}) {
+		t.Errorf("paths %v", got)
+	}
+}
+
+// A value that code puts in place of an explicit null is given with
+// CoercionSpec; the default coercion may put a default there itself, so
+// there it is not.
+func TestArgsAsGiven_ReplacedNull(t *testing.T) {
+	replace := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Args["note"] = "replacement"
+			p.Args["status"] = "replacement"
+			return next(p)
+		}
+	}
+	for mode, want := range map[graphql.CoercionMode][]string{
+		graphql.CoercionSpec:   {"ID", "Status", "Note"},
+		graphql.CoercionLegacy: {"ID"},
+	} {
+		schema, order, given := givenSchema(t, mode, replace)
+		runGiven(t, schema, `mutation { patch(id: "1", note: null, status: null) }`, nil)
+		if got := given.Paths(); !slices.Equal(got, want) || order.Note == nil || *order.Note != "replacement" {
+			t.Errorf("mode %d: paths %v, want %v", mode, got, want)
+		}
+	}
+}
+
+// Inside an input that code added, coercion applied no default, so a field
+// with a default in the schema was set by code and is given.
+func TestArgsAsGiven_AddedInput(t *testing.T) {
+	add := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Args["address"] = map[string]interface{}{"street": "Elm"}
+			return next(p)
+		}
+	}
+	schema, order, given := givenSchema(t, graphql.CoercionSpec, add)
+	runGiven(t, schema, `mutation { patch(id: "1") }`, nil)
+	if got := given.Paths(); !slices.Equal(got, []string{"ID", "Address", "Address.Street"}) || order.Address == nil || order.Address.Street != "Elm" {
+		t.Errorf("paths %v", got)
+	}
+}
+
+// An input that the operation sets to null and code replaces with an object
+// gets no default from coercion, so its fields are given; a value put in the
+// arguments as a Go struct is given as a whole.
+func TestArgsAsGiven_ReplacedInput(t *testing.T) {
+	replace := func(next graphql.FieldResolveFn) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			p.Args["address"] = map[string]interface{}{"street": "Elm"}
+			return next(p)
+		}
+	}
+	schema, _, given := givenSchema(t, graphql.CoercionSpec, replace)
+	runGiven(t, schema, `mutation { patch(id: "1", address: null) }`, nil)
+	if got := given.Paths(); !slices.Equal(got, []string{"ID", "Address", "Address.Street"}) {
+		t.Errorf("replaced null: %v", got)
+	}
+
+	order, given2, err := graphql.ArgsAsGiven[OpOrder](graphql.ResolveParams{Args: map[string]interface{}{
+		"address": &OpAddress{Street: "Elm"},
+	}})
+	if err != nil || order.Address == nil || order.Address.Street != "Elm" || !slices.Equal(given2.Paths(), []string{"Address"}) {
+		t.Errorf("Go value: %v, %+v, %v", given2.Paths(), order.Address, err)
+	}
+}
+
+// OpGeo is decoded field by field, or whole through Scan when a field does
+// not fit.
+type OpGeo struct {
+	Lat  string
+	Long int
+}
+
+func (g *OpGeo) Scan(value interface{}) error {
+	values, ok := value.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("unsupported %T", value)
+	}
+	g.Lat = fmt.Sprint(values["lat"])
+	return nil
+}
+
+// A value that Scan decodes whole, after a field did not fit, keeps no path
+// of the attempt field by field.
+func TestArgsAsGiven_ScannedWhole(t *testing.T) {
+	type args struct{ Geo OpGeo }
+	got, given, err := graphql.ArgsAsGiven[args](graphql.ResolveParams{Args: map[string]interface{}{
+		"geo": map[string]interface{}{"lat": "1.5", "long": "not an int"},
+	}})
+	if err != nil || got.Geo.Lat != "1.5" || !slices.Equal(given.Paths(), []string{"Geo"}) {
+		t.Errorf("got %+v, %v, %v", got, given.Paths(), err)
+	}
+}
+
+// Leaves are the values given as a whole: a nested input given field by
+// field contributes its fields, not itself.
+func TestGivenLeaves(t *testing.T) {
+	for _, tt := range []struct {
+		query        string
+		paths, leave []string
+	}{
+		{`mutation { patch(id: "1", note: null, address: {city: "Lisbon"}) }`,
+			[]string{"ID", "Note", "Address", "Address.City"}, []string{"ID", "Note", "Address.City"}},
+		{`mutation { patch(id: "1", address: {}) }`,
+			[]string{"ID", "Address"}, []string{"ID"}},
+		{`mutation { patch(id: "1", address: null) }`,
+			[]string{"ID", "Address"}, []string{"ID", "Address"}},
+		{`mutation { patch(id: "1", lines: [{product: "p"}], tags: []) }`,
+			[]string{"ID", "Tags", "Lines"}, []string{"ID", "Tags", "Lines"}},
+	} {
+		schema, _, given := givenSchema(t, graphql.CoercionSpec, nil)
+		runGiven(t, schema, tt.query, nil)
+		if !slices.Equal(given.Paths(), tt.paths) || !slices.Equal(given.Leaves(), tt.leave) {
+			t.Errorf("%s: paths %v, leaves %v", tt.query, given.Paths(), given.Leaves())
+		}
+	}
+
+	// A Go value, and a value Scan decodes whole, are leaves.
+	_, given, err := graphql.ArgsAsGiven[OpOrder](graphql.ResolveParams{Args: map[string]interface{}{
+		"address": OpAddress{Street: "Elm"},
+	}})
+	if err != nil || !slices.Equal(given.Leaves(), []string{"Address"}) {
+		t.Errorf("Go value: %v, %v", given.Leaves(), err)
+	}
+	type geoArgs struct{ Geo OpGeo }
+	_, given, err = graphql.ArgsAsGiven[geoArgs](graphql.ResolveParams{Args: map[string]interface{}{
+		"geo": map[string]interface{}{"lat": "1.5", "long": "not an int"},
+	}})
+	if err != nil || !slices.Equal(given.Leaves(), []string{"Geo"}) {
+		t.Errorf("scanned whole: %v, %v", given.Leaves(), err)
+	}
+	if (graphql.Given{}).Leaves() != nil {
+		t.Error("the zero Given has no leaf")
+	}
+}
+
+// textCode parses itself from text.
+type textCode struct{ prefix, number string }
+
+func (c *textCode) UnmarshalText(text []byte) error {
+	prefix, number, ok := strings.Cut(string(text), "-")
+	if !ok {
+		return errors.New("want PREFIX-NUMBER")
+	}
+	*c = textCode{prefix, number}
+	return nil
+}
+
+// bothMethods has Scan and UnmarshalText; Scan is used.
+type bothMethods struct{ via string }
+
+func (b *bothMethods) Scan(value interface{}) error {
+	*b = bothMethods{"scan"}
+	return nil
+}
+
+func (b *bothMethods) UnmarshalText([]byte) error {
+	*b = bothMethods{"text"}
+	return nil
+}
+
+// panickyScanner panics in Scan.
+type panickyScanner struct{}
+
+func (*panickyScanner) Scan(interface{}) error { panic("scanner panicked") }
+
+var errScanSentinel = errors.New("sentinel")
+
+// errorPanicScanner panics with an error value.
+type errorPanicScanner struct{}
+
+func (*errorPanicScanner) Scan(interface{}) error { panic(errScanSentinel) }
+
+// csvList is a slice type that scans itself from comma separated bytes, as
+// database array types do.
+type csvList []string
+
+func (l *csvList) Scan(value interface{}) error {
+	b, ok := value.([]byte)
+	if !ok {
+		return errors.New("want bytes")
+	}
+	*l = strings.Split(string(b), ",")
+	return nil
+}
+
+func TestArgsAs_Methods(t *testing.T) {
+	type args struct {
+		Name     sql.NullString                   `graphql:"name"`
+		Count    sql.NullInt64                    `graphql:"count"`
+		Ratio    sql.NullFloat64                  `graphql:"ratio"`
+		Flag     sql.NullBool                     `graphql:"flag"`
+		Deleted  sql.NullTime                     `graphql:"deleted"`
+		Missing  sql.NullString                   `graphql:"missing"`
+		Null     sql.NullString                   `graphql:"null"`
+		Pointer  *sql.NullString                  `graphql:"pointer"`
+		Optional graphql.Optional[sql.NullString] `graphql:"optional"`
+		Codes    []textCode                       `graphql:"codes"`
+		When     time.Time                        `graphql:"when"`
+		Both     bothMethods                      `graphql:"both"`
+		Plain    string                           `graphql:"plain"`
+	}
+	deleted := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{
+		"name":     "Dune",
+		"count":    3,
+		"ratio":    1.5,
+		"flag":     true,
+		"deleted":  deleted,
+		"null":     nil,
+		"pointer":  "pointed",
+		"optional": "optional",
+		"codes":    []interface{}{"AB-1", "CD-2"},
+		"when":     "2026-12-04T08:00:00Z",
+		"both":     "x",
+		"plain":    "plain",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := args{
+		Name:     sql.NullString{String: "Dune", Valid: true},
+		Count:    sql.NullInt64{Int64: 3, Valid: true},
+		Ratio:    sql.NullFloat64{Float64: 1.5, Valid: true},
+		Flag:     sql.NullBool{Bool: true, Valid: true},
+		Deleted:  sql.NullTime{Time: deleted, Valid: true},
+		Pointer:  &sql.NullString{String: "pointed", Valid: true},
+		Optional: graphql.OptionalOf(sql.NullString{String: "optional", Valid: true}),
+		Codes:    []textCode{{"AB", "1"}, {"CD", "2"}},
+		When:     time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC),
+		Both:     bothMethods{"scan"},
+		Plain:    "plain",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestArgsAs_MethodErrors(t *testing.T) {
+	type args struct {
+		Count   sql.NullInt64  `graphql:"count"`
+		Code    textCode       `graphql:"code"`
+		Panicky panickyScanner `graphql:"panicky"`
+		Nested  struct {
+			Codes []textCode `graphql:"codes"`
+		} `graphql:"nested"`
+	}
+	one := func(key string, value interface{}) map[string]interface{} {
+		return map[string]interface{}{key: value}
+	}
+	tests := []struct {
+		name string
+		args map[string]interface{}
+		want string
+	}{
+		{"Scan error", one("count", "many"),
+			`graphql: cannot decode argument "count": string into sql.NullInt64: converting driver.Value type string ("many") to a int64: invalid syntax`},
+		{"UnmarshalText error", one("code", "AB1"),
+			`graphql: cannot decode argument "code": string into graphql_test.textCode: want PREFIX-NUMBER`},
+		{"UnmarshalText takes strings only", one("code", 1),
+			`graphql: cannot decode argument "code": int 1 does not fit graphql_test.textCode`},
+		{"Scan panic", one("panicky", "x"),
+			`graphql: cannot decode argument "panicky": string into graphql_test.panickyScanner: scanner panicked`},
+		{"path", one("nested", one("codes", []interface{}{"AB-1", "bad"})),
+			`graphql: cannot decode argument "nested.codes[1]": string into graphql_test.textCode: want PREFIX-NUMBER`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := graphql.ArgsAs[args](decodeParams(tt.args))
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("got %v\nwant %s", err, tt.want)
+			}
+			if !reflect.DeepEqual(got, args{}) {
+				t.Errorf("got %+v with an error, want the zero value", got)
+			}
+		})
+	}
+}
+
+func TestArgsAs_MethodsWholeValue(t *testing.T) {
+	type args struct {
+		List   csvList           `graphql:"list"`
+		Plain  csvList           `graphql:"plain"`
+		Broken errorPanicScanner `graphql:"broken"`
+	}
+	// Bytes do not decode item by item into strings, so Scan takes them
+	// whole; a list of strings still decodes item by item.
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{
+		"list":  []byte("a,b"),
+		"plain": []interface{}{"c", "d"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.List, csvList{"a", "b"}) || !reflect.DeepEqual(got.Plain, csvList{"c", "d"}) {
+		t.Errorf("got %+v", got)
+	}
+
+	// An error a method panics with keeps its identity.
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"broken": "x"}))
+	if !errors.Is(err, errScanSentinel) {
+		t.Errorf("got %v, want an error that wraps the one Scan panicked with", err)
+	}
+
+	// A slice that fails item by item and whose Scan fails reports Scan.
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"list": []interface{}{1}}))
+	if err == nil || !strings.Contains(err.Error(), `cannot decode argument "list": []interface {} into graphql_test.csvList: want bytes`) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// mapScanner is a struct whose Scan takes a map whole.
+type mapScanner struct {
+	N    int `graphql:"n"`
+	Seen interface{}
+}
+
+func (m *mapScanner) Scan(value interface{}) error {
+	if m.N != 0 {
+		return errors.New("Scan saw a partial result")
+	}
+	*m = mapScanner{Seen: value}
+	return nil
+}
+
+// codeList scans itself whole, and its items parse themselves from text.
+type codeList []textCode
+
+func (l *codeList) Scan(value interface{}) error {
+	*l = codeList{{"scanned", "whole"}}
+	return nil
+}
+
+func TestArgsAs_MethodsWholeStructAndItems(t *testing.T) {
+	type args struct {
+		Struct mapScanner `graphql:"struct"`
+		Codes  codeList   `graphql:"codes"`
+	}
+	// A map whose fields do not fit goes to Scan whole, on a fresh value.
+	value := map[string]interface{}{"n": "one", "extra": 2}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"struct": value}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Struct, mapScanner{Seen: value}) {
+		t.Errorf("struct: got %+v", got.Struct)
+	}
+	value = map[string]interface{}{"n": 1, "seen": "x"}
+	got, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"struct": value}))
+	if err != nil || got.Struct.N != 1 {
+		t.Errorf("a map that fits field by field: got %+v, %v", got.Struct, err)
+	}
+
+	// An item that its own UnmarshalText rejects is an error, even though the
+	// slice could Scan the value whole.
+	_, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"codes": []interface{}{"AB-1", "bad"}}))
+	want := `graphql: cannot decode argument "codes[1]": string into graphql_test.textCode: want PREFIX-NUMBER`
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	// Items of another shape go to Scan.
+	got, err = graphql.ArgsAs[args](decodeParams(map[string]interface{}{"codes": []interface{}{1}}))
+	if err != nil || !reflect.DeepEqual(got.Codes, codeList{{"scanned", "whole"}}) {
+		t.Errorf("items of another shape: got %+v, %v", got.Codes, err)
+	}
+}
+
+// delegatingItem decodes itself with ArgsAs, whose shape error it returns.
+type delegatingItem struct{ N int }
+
+func (d *delegatingItem) Scan(value interface{}) error {
+	decoded, err := graphql.ArgsAs[struct {
+		N int `graphql:"n"`
+	}](graphql.ResolveParams{Args: map[string]interface{}{"n": value}})
+	d.N = decoded.N
+	return err
+}
+
+// delegatingList scans itself whole.
+type delegatingList []delegatingItem
+
+func (l *delegatingList) Scan(interface{}) error {
+	*l = delegatingList{{N: 99}}
+	return nil
+}
+
+// An item method that returns a shape error from its own decoding rejects
+// the value; the list's Scan does not take it over.
+func TestArgsAs_MethodsKeepWrappedShapeErrors(t *testing.T) {
+	type args struct {
+		List delegatingList `graphql:"list"`
+	}
+	_, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"list": []interface{}{"one"}}))
+	if err == nil || !strings.Contains(err.Error(), `cannot decode argument "list[0]": string into graphql_test.delegatingItem`) {
+		t.Errorf("got %v, want the item's rejection", err)
+	}
+	got, err := graphql.ArgsAs[args](decodeParams(map[string]interface{}{"list": []interface{}{1}}))
+	if err != nil || !reflect.DeepEqual(got.List, delegatingList{{N: 1}}) {
+		t.Errorf("got %+v, %v", got.List, err)
+	}
+}
+
+type OpAddress struct {
+	Street string `gql:"input"`
+	City   string `gql:"input"`
+}
+
+type OpLine struct {
+	Product string `gql:"input"`
+}
+
+type OpOrder struct {
+	ID       string         `gql:"key"`
+	Customer string         `gql:"create"`
+	Status   string         `gql:"update"`
+	Note     *string        `gql:"input"`
+	Email    string         `gql:"create!;update?"`
+	Address  *OpAddress     `gql:"input"`
+	Tags     []string       `gql:"input"`
+	Lines    []OpLine       `gql:"input"`
+	Created  string         // in no operation's input
+	Billing  OpBillingInput `gql:"update?"`
+}
+
+// OpBillingInput ends with Input already.
+type OpBillingInput struct {
+	Line string `gql:"input"`
 }

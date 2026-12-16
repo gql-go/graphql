@@ -1,0 +1,405 @@
+{
+  "rule": "NoUndefinedVariablesRule",
+  "cases": [
+    {
+      "name": "TestValidate_NoUndefinedVariables_AllVariablesDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String, $b: String, $c: String) {",
+        "        field(a: $a, b: $b, c: $c)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_AllVariablesDeeplyDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String, $b: String, $c: String) {",
+        "        field(a: $a) {",
+        "          field(b: $b) {",
+        "            field(c: $c)",
+        "          }",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_AllVariablesDeeplyDefinedInInlineFragmentsDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String, $b: String, $c: String) {",
+        "        ... on Type {",
+        "          field(a: $a) {",
+        "            field(b: $b) {",
+        "              ... on Type {",
+        "                field(c: $c)",
+        "              }",
+        "            }",
+        "          }",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_AllVariablesInFragmentsDeeplyDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String, $b: String, $c: String) {",
+        "        ...FragA",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a) {",
+        "          ...FragB",
+        "        }",
+        "      }",
+        "      fragment FragB on Type {",
+        "        field(b: $b) {",
+        "          ...FragC",
+        "        }",
+        "      }",
+        "      fragment FragC on Type {",
+        "        field(c: $c)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariablesWithinSingleFragmentDefinedInMultipleOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String) {",
+        "        ...FragA",
+        "      }",
+        "      query Bar($a: String) {",
+        "        ...FragA",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableWithinFragmentsDefinedInOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String) {",
+        "        ...FragA",
+        "      }",
+        "      query Bar($b: String) {",
+        "        ...FragB",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a)",
+        "      }",
+        "      fragment FragB on Type {",
+        "        field(b: $b)",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableWithinRecursiveFragmentDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String) {",
+        "        ...FragA",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a) {",
+        "          ...FragA",
+        "        }",
+        "      }",
+        "    "
+      ],
+      "errors": []
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableNotDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String, $b: String, $c: String) {",
+        "        field(a: $a, b: $b, c: $c, d: $d)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$d\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 3, "column": 39}, {"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableNotDefinedByUnnamedQuery",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(a: $a)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined.",
+          "locations": [{"line": 3, "column": 18}, {"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_MultipleVariablesNotDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($b: String) {",
+        "        field(a: $a, b: $b, c: $c)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 3, "column": 18}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$c\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 3, "column": 32}, {"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableInFragmentNotDefinedByUnnamedQuery",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        ...FragA",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined.",
+          "locations": [{"line": 6, "column": 18}, {"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableInFragmentNotDefinedByOperation",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String, $b: String) {",
+        "        ...FragA",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a) {",
+        "          ...FragB",
+        "        }",
+        "      }",
+        "      fragment FragB on Type {",
+        "        field(b: $b) {",
+        "          ...FragC",
+        "        }",
+        "      }",
+        "      fragment FragC on Type {",
+        "        field(c: $c)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$c\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 16, "column": 18}, {"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_MultipleVariablesInFragmentsNotDefined",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($b: String) {",
+        "        ...FragA",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a) {",
+        "          ...FragB",
+        "        }",
+        "      }",
+        "      fragment FragB on Type {",
+        "        field(b: $b) {",
+        "          ...FragC",
+        "        }",
+        "      }",
+        "      fragment FragC on Type {",
+        "        field(c: $c)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 6, "column": 18}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$c\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 16, "column": 18}, {"line": 2, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_SingleVariableInFragmentNotDefinedByMultipleOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($a: String) {",
+        "        ...FragAB",
+        "      }",
+        "      query Bar($a: String) {",
+        "        ...FragAB",
+        "      }",
+        "      fragment FragAB on Type {",
+        "        field(a: $a, b: $b)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$b\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 9, "column": 25}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$b\" is not defined by operation \"Bar\".",
+          "locations": [{"line": 9, "column": 25}, {"line": 5, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariablesInFragmentNotDefinedByMultipleOperations",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($b: String) {",
+        "        ...FragAB",
+        "      }",
+        "      query Bar($a: String) {",
+        "        ...FragAB",
+        "      }",
+        "      fragment FragAB on Type {",
+        "        field(a: $a, b: $b)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 9, "column": 18}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$b\" is not defined by operation \"Bar\".",
+          "locations": [{"line": 9, "column": 25}, {"line": 5, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VariableInFragmentUsedByOtherOperation",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($b: String) {",
+        "        ...FragA",
+        "      }",
+        "      query Bar($a: String) {",
+        "        ...FragB",
+        "      }",
+        "      fragment FragA on Type {",
+        "        field(a: $a)",
+        "      }",
+        "      fragment FragB on Type {",
+        "        field(b: $b)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 9, "column": 18}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$b\" is not defined by operation \"Bar\".",
+          "locations": [{"line": 12, "column": 18}, {"line": 5, "column": 7}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_NoUndefinedVariables_VaMultipleUndefinedVariablesProduceMultipleErrors",
+      "schema": "",
+      "query": [
+        "",
+        "      query Foo($b: String) {",
+        "        ...FragAB",
+        "      }",
+        "      query Bar($a: String) {",
+        "        ...FragAB",
+        "      }",
+        "      fragment FragAB on Type {",
+        "        field1(a: $a, b: $b)",
+        "        ...FragC",
+        "        field3(a: $a, b: $b)",
+        "      }",
+        "      fragment FragC on Type {",
+        "        field2(c: $c)",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "Variable \"$a\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 9, "column": 19}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$c\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 14, "column": 19}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$a\" is not defined by operation \"Foo\".",
+          "locations": [{"line": 11, "column": 19}, {"line": 2, "column": 7}]
+        },
+        {
+          "message": "Variable \"$b\" is not defined by operation \"Bar\".",
+          "locations": [{"line": 9, "column": 26}, {"line": 5, "column": 7}]
+        },
+        {
+          "message": "Variable \"$c\" is not defined by operation \"Bar\".",
+          "locations": [{"line": 14, "column": 19}, {"line": 5, "column": 7}]
+        },
+        {
+          "message": "Variable \"$b\" is not defined by operation \"Bar\".",
+          "locations": [{"line": 11, "column": 26}, {"line": 5, "column": 7}]
+        }
+      ]
+    }
+  ]
+}

@@ -73,14 +73,21 @@ func getMapValueString(m map[string]interface{}, key string) string {
 }
 func getDescription(raw interface{}) string {
 	var desc string
+	present := false
 
 	switch node := raw.(type) {
 	case ast.DescribableNode:
 		if sval := node.GetDescription(); sval != nil {
-			desc = sval.Value
+			desc, present = sval.Value, true
 		}
 	case map[string]interface{}:
-		desc = getMapValueString(node, "Description.Value")
+		if description, ok := getMapValue(node, "Description").(map[string]interface{}); ok {
+			desc, present = getMapValueString(description, "Value"), true
+		}
+	}
+	if present && desc == "" {
+		// An empty description is still one, as graphql-js prints it.
+		return `""`
 	}
 	if desc != "" {
 		// A block string value is normalized when parsed; a description that
@@ -319,8 +326,12 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			variable := getMapValueString(node, "Variable")
 			ttype := getMapValueString(node, "Type")
 			defaultValue := getMapValueString(node, "DefaultValue")
+			directives := []string{}
+			for _, directive := range getMapSliceValue(node, "Directives") {
+				directives = append(directives, fmt.Sprintf("%v", directive))
+			}
 
-			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "")
+			return visitor.ActionUpdate, variable + ": " + ttype + wrap(" = ", defaultValue, "") + wrap(" ", join(directives, " "), "")
 
 		}
 		return visitor.ActionNoChange, nil
@@ -689,7 +700,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			}
 			hasArgDesc := false
 			for _, arg := range node.Arguments {
-				if arg.Description != nil && arg.Description.Value != "" {
+				if arg.Description != nil {
 					hasArgDesc = true
 					break
 				}
@@ -778,6 +789,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		switch node := p.Node.(type) {
 		case *ast.InterfaceDefinition:
 			name := fmt.Sprintf("%v", node.Name)
+			interfaces := toSliceString(node.Interfaces)
 			fields := node.Fields
 			directives := []string{}
 			for _, directive := range node.Directives {
@@ -786,6 +798,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			str := join([]string{
 				"interface",
 				name,
+				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
 				block(fields),
 			}, " ")
@@ -795,6 +808,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			return visitor.ActionUpdate, str
 		case map[string]interface{}:
 			name := getMapValueString(node, "Name")
+			interfaces := toSliceString(getMapValue(node, "Interfaces"))
 			fields := getMapValue(node, "Fields")
 			directives := []string{}
 			for _, directive := range getMapSliceValue(node, "Directives") {
@@ -803,6 +817,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			str := join([]string{
 				"interface",
 				name,
+				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
 				block(fields),
 			}, " ")
@@ -986,7 +1001,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 			args := toSliceString(node.Arguments)
 			hasArgDesc := false
 			for _, arg := range node.Arguments {
-				if arg.Description != nil && arg.Description.Value != "" {
+				if arg.Description != nil {
 					hasArgDesc = true
 					break
 				}
