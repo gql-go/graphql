@@ -155,17 +155,24 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   [subscriptions](https://gql-go.github.io/graphql/docs/subscriptions/) (`Subscribe`).
 - [Type system](https://gql-go.github.io/graphql/docs/schema/):
   objects, interfaces, unions, enums, input objects, lists and non-null,
-  defined in Go code.
+  defined in Go code. See how to
+  [build schemas from configuration](https://gql-go.github.io/graphql/docs/schema/dynamic-schemas/)
+  and [inspect schemas in Go](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/).
+  The Go type mapping section covers
+  [existing struct bindings](https://gql-go.github.io/graphql/docs/schema/objects-from-structs/#existing-code-using-bindfields-and-bindarg).
 - [Scalars](https://gql-go.github.io/graphql/docs/schema/custom-scalars/):
   `Int`, `Float`, `String`, `Boolean`, `ID` and `DateTime`, plus custom scalars.
 - [Directives](https://gql-go.github.io/graphql/docs/schema/directives/):
   `@include`, `@skip` and `@deprecated`, plus custom directives declared in the schema.
-- [Introspection](https://graphql.org/learn/introspection/) and
+- [Introspection](https://gql-go.github.io/graphql/docs/schema/introspection/) and
   [validation](https://gql-go.github.io/graphql/docs/validation/), with custom
-  rules through `ValidateDocument`.
+  rules through `ValidateDocument` that can
+  [follow fragments and variable uses](https://gql-go.github.io/graphql/docs/validation/#follow-fragments-and-variable-uses).
 - [Language tools](https://gql-go.github.io/graphql/docs/language-tools/):
-  lexer, parser, printer and visitor for queries and schema definition
-  language (`language/`).
+  [lexer](https://gql-go.github.io/graphql/docs/language-tools/#tokens-and-locations),
+  parser, printer and
+  [visitor](https://gql-go.github.io/graphql/docs/language-tools/#visiting)
+  for queries and schema definition language (`language/`).
 - [Resolvers](https://gql-go.github.io/graphql/docs/resolvers/):
   `context.Context` propagation, a default resolver for structs
   and maps, lazily defined fields for circular types, and resolvers that return
@@ -210,7 +217,15 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   and [ready-made rules](https://gql-go.github.io/graphql/docs/validation/#limits-and-introspection)
   for maximum depth, maximum aliases and disabling introspection.
 - [Validation limits](https://gql-go.github.io/graphql/docs/validation/#validation-limits)
-  on the work of validating a document and on the errors it reports.
+  on the work of validating a document and on the errors it reports, and
+  [limit errors](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#parser-limits)
+  that `errors.Is` matches, to tell a rejected document from a failed one.
+- The [October 2021](https://spec.graphql.org/October2021/) edition of the
+  specification: [interfaces that implement interfaces](https://gql-go.github.io/graphql/docs/schema/interfaces-and-unions/#interfaces-that-implement-interfaces),
+  [repeatable directives](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive),
+  [`@specifiedBy`](https://gql-go.github.io/graphql/docs/schema/custom-scalars/#defining-a-scalar),
+  a [description on the schema](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#the-schema)
+  and [directives on variable definitions](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive).
 
 ## Roadmap
 
@@ -235,7 +250,7 @@ any other item leaves the list.
   specification, including a single value passed to a list argument through
   a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
 - Mutation fields whose resolvers return a function run serially, in
-  document order, as the specification requires. ([#102](https://github.com/gql-go/graphql/issues/102))
+  document order, as the specification requires. In the next release. ([#102](https://github.com/gql-go/graphql/issues/102))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))
@@ -266,48 +281,35 @@ any other item leaves the list.
 
 ### 4. Specification catch-up
 
-October 2021 edition:
-
-- Interfaces implementing interfaces. In the next release. ([#23](https://github.com/gql-go/graphql/issues/23))
-- Repeatable directives. In the next release. ([#24](https://github.com/gql-go/graphql/issues/24))
-- `@specifiedBy` on custom scalars. In the next release. ([#25](https://github.com/gql-go/graphql/issues/25))
-- Description on the schema definition. In the next release. ([#26](https://github.com/gql-go/graphql/issues/26))
-- Directives on variable definitions. In the next release. ([#343](https://github.com/gql-go/graphql/issues/343))
-
 September 2025 edition:
 
-- `@oneOf` input objects. ([#27](https://github.com/gql-go/graphql/issues/27))
-- `@deprecated` on arguments and input fields. ([#28](https://github.com/gql-go/graphql/issues/28))
-- Schema coordinates. ([#29](https://github.com/gql-go/graphql/issues/29))
-- Descriptions on executable documents. ([#30](https://github.com/gql-go/graphql/issues/30))
-- Full Unicode support in the lexer. ([#31](https://github.com/gql-go/graphql/issues/31))
+- `@oneOf` input objects. In the next release. ([#27](https://github.com/gql-go/graphql/issues/27))
+- `@deprecated` on arguments and input fields. In the next release. ([#28](https://github.com/gql-go/graphql/issues/28))
+- Schema coordinates. In the next release. ([#29](https://github.com/gql-go/graphql/issues/29))
+- Descriptions on executable documents. In the next release. ([#30](https://github.com/gql-go/graphql/issues/30))
+- Full Unicode support in the lexer. In the next release. ([#31](https://github.com/gql-go/graphql/issues/31))
 
 September 2026 edition:
 
 - Directives on directive definitions, including `@deprecated`, and directive
   extensions. ([#328](https://github.com/gql-go/graphql/issues/328))
 - Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
-- Reject recursive `@oneOf` input objects that have no finite value. ([#330](https://github.com/gql-go/graphql/issues/330))
+- Reject recursive `@oneOf` input objects that have no finite value. In the next release. ([#330](https://github.com/gql-go/graphql/issues/330))
 
-Introspection for these features includes `isRepeatable`, `specifiedByURL`,
-`isOneOf`, `includeDeprecated` on arguments, input fields and directives, and
-`isDeprecated` and `deprecationReason` on directives.
+Introspection for these features includes `isOneOf`, `includeDeprecated` on
+arguments, input fields and directives, and `isDeprecated` and
+`deprecationReason` on directives.
 
 Divergences from the specification:
 
 - Union definitions without members, and type definitions without a field
   list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
-- `NewSchema` checks that arguments and input fields use input types and
-  that fields use output types. In the next release. ([#101](https://github.com/gql-go/graphql/issues/101))
 - Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
 - Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
 - `Int` literals outside the signed 32-bit range are rejected. ([#288](https://github.com/gql-go/graphql/issues/288))
-- The overlapping fields rule finds conflicts through nested fragments. In the next release. ([#312](https://github.com/gql-go/graphql/issues/312))
-- Validation suggestions ("Did you mean") use the distance and threshold of
-  `graphql-js`. In the next release. ([#326](https://github.com/gql-go/graphql/issues/326))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
@@ -327,7 +329,7 @@ Divergences from the specification:
   ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - An option to serialize values that implement `encoding.TextMarshaler`
   through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
-- Any value as the root in `Do`, not only a map. ([#70](https://github.com/gql-go/graphql/issues/70))
+- Any value as the root in `Do`, not only a map. In the next release. ([#70](https://github.com/gql-go/graphql/issues/70))
 - Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 - A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
 - Text decoded into the value of a database null type whose `Scan` rejects

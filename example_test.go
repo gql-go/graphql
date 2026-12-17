@@ -599,6 +599,23 @@ func ExampleSourceAs() {
 	// graphql: source is string, want *graphql_test.exampleBook
 }
 
+func ExampleDo_root() {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query", Fields: graphql.Fields{"name": &graphql.Field{Type: graphql.String}},
+	})})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema: schema, RequestString: "{ name }",
+		Root: struct {
+			Name string `json:"name"`
+		}{Name: "Synthetic library"},
+	})
+	fmt.Println(result.Data.(map[string]interface{})["name"])
+	// Output: Synthetic library
+}
+
 // A resolver computes the formatted address from the same data used by the
 // street and number fields.
 func ExampleObject() {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -292,6 +293,18 @@ func readString(s *source.Source, start int) (Token, error) {
 					valueBuffer.WriteRune('\t')
 					break
 				case 'u':
+					if position+1 < len(body) && body[position+1] == '{' {
+						charCode, size, ok := readVariableWidthEscape(body, position-1)
+						if !ok {
+							return Token{}, gqlerrors.NewSyntaxError(s, runePosition,
+								"Invalid character escape sequence: "+string(body[position-1:position-1+size]))
+						}
+						valueBuffer.WriteRune(charCode)
+						// The escape is ASCII, and the switch counts its u.
+						position += size - 2
+						runePosition += size - 2
+						break
+					}
 					// Check if there are at least 4 bytes available
 					if len(body) <= position+4 {
 						return Token{}, gqlerrors.NewSyntaxError(s, runePosition,
@@ -308,6 +321,22 @@ func readString(s *source.Source, start int) (Token, error) {
 						return Token{}, gqlerrors.NewSyntaxError(s, runePosition,
 							fmt.Sprintf("Invalid character escape sequence: "+
 								"\\u%v", string(body[position+1:position+5])))
+					}
+					if utf16.IsSurrogate(charCode) {
+						// A surrogate is valid only as the first half of a pair
+						// escaped as \uD83D\uDE00, as in JSON.
+						trailing := rune(-1)
+						if charCode < 0xDC00 && position+10 < len(body) && body[position+5] == '\\' && body[position+6] == 'u' {
+							trailing = uniCharCode(rune(body[position+7]), rune(body[position+8]), rune(body[position+9]), rune(body[position+10]))
+						}
+						if trailing < 0xDC00 || trailing > 0xDFFF {
+							return Token{}, gqlerrors.NewSyntaxError(s, runePosition,
+								fmt.Sprintf("Invalid character escape sequence: "+
+									"\\u%v", string(body[position+1:position+5])))
+						}
+						charCode = utf16.DecodeRune(charCode, trailing)
+						position += 6
+						runePosition += 6
 					}
 					valueBuffer.WriteRune(charCode)
 					position += 4
@@ -379,8 +408,9 @@ func readBlockString(s *source.Source, start int) (Token, error) {
 			y, _ := runeAt(body, position+2)
 			z, _ := runeAt(body, position+3)
 			if x == '"' && y == '"' && z == '"' {
-				stringContent := append(body[chunkStart:position], []byte(`"""`)...)
-				valueBuffer.Write(stringContent)
+				// The body is not appended to, so that lexing leaves it as it was.
+				valueBuffer.Write(body[chunkStart:position])
+				valueBuffer.WriteString(`"""`)
 				position += 4     // account for `"""` characters
 				runePosition += 4 // "       "   "     "
 				chunkStart = position
@@ -459,6 +489,46 @@ func leadingWhitespaceLen(in string) (n int) {
 // lineIsBlank returns true when given line has no content.
 func lineIsBlank(in string) bool {
 	return leadingWhitespaceLen(in) == len(in)
+}
+
+// readVariableWidthEscape reads the escape \u{...} that starts at the
+// backslash at start, as graphql-js does: one to eight hex digits that
+// encode a Unicode scalar value. It returns the character, the length of
+// the escape, and whether it is valid; when it is not, the length covers
+// the characters read up to the one that made it invalid.
+func readVariableWidthEscape(body []byte, start int) (rune, int, bool) {
+	var point rune
+	size := 3
+	for size < 12 && start+size < len(body) {
+		code := body[start+size]
+		size++
+		if code == '}' {
+			if size < 5 || !isScalarValue(point) {
+				break
+			}
+			return point, size, true
+		}
+		digit := char2hex(rune(code))
+		if digit < 0 {
+			if code >= utf8.RuneSelf {
+				// Report the whole character, not its first byte.
+				_, width := utf8.DecodeRune(body[start+size-1:])
+				size += width - 1
+			}
+			break
+		}
+		point = point<<4 | rune(digit)
+		if point < 0 {
+			break
+		}
+	}
+	return 0, size, false
+}
+
+// isScalarValue reports whether point is a Unicode scalar value: a code point
+// that is not a surrogate.
+func isScalarValue(point rune) bool {
+	return point >= 0 && point <= 0x10FFFF && !utf16.IsSurrogate(point)
 }
 
 // Converts four hexadecimal chars to the integer that the

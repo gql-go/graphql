@@ -38,8 +38,9 @@ func TestPlanCache_StoreKeepsGenerationOfTheWork(t *testing.T) {
 	if err := schema.AppendType(NewObject(ObjectConfig{Name: "Extra", Fields: Fields{"b": {Type: String}}})); err != nil {
 		t.Fatal(err)
 	}
-	cache.store(before, "\x00{ a }", PlanResult{})
-	if _, ok := cache.lookup(schemaGeneration(&schema), "\x00{ a }", func(PlanResult) bool { return true }); ok {
+	key := planCacheKey{query: "{ a }"}
+	cache.store(before, key, PlanResult{})
+	if _, ok := cache.lookup(schemaGeneration(&schema), key, func(PlanResult) bool { return true }); ok {
 		t.Error("entry from before AppendType reused")
 	}
 }

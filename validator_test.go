@@ -84,7 +84,7 @@ func sameVariableUsages(a, b []*VariableUsage) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Node != b[i].Node || a[i].Type != b[i].Type || a[i].hasLocationDefault != b[i].hasLocationDefault {
+		if a[i].Node != b[i].Node || a[i].Type != b[i].Type || a[i].hasLocationDefault != b[i].hasLocationDefault || a[i].parentObject != b[i].parentObject {
 			return false
 		}
 	}

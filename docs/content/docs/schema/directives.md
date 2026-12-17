@@ -16,8 +16,9 @@ resolvers decide what they do. This page adds both to the catalogue; the
 |---------------|-------|--------|
 | `@include(if: Boolean!)` | fields, fragment spreads, inline fragments | Keeps the selection only when `if` is `true`. |
 | `@skip(if: Boolean!)`    | fields, fragment spreads, inline fragments | Removes the selection when `if` is `true`. |
-| `@deprecated(reason: String)` | field definitions, enum values | Marks part of the schema as deprecated. |
+| `@deprecated(reason: String)` | field definitions, arguments and input fields (`v0.19.0`), enum values | Marks part of the schema as deprecated. |
 | `@specifiedBy(url: String!)` | scalars | Links a custom scalar to the specification of its format (`v0.18.0`). |
+| `@oneOf` | input objects | Makes an input object take exactly one of its fields (`v0.19.0`). |
 
 `@include` and `@skip` are usually driven by variables, so one document serves
 several cases:
@@ -33,12 +34,15 @@ A removed field is absent from the response, not `null`, and its resolver does
 not run.
 
 `@deprecated` belongs to the schema rather than to queries. In Go code it is the
-`DeprecationReason` of a field or enum value, which introspection reports; see
+`DeprecationReason` of a field, argument, input field or enum value, which
+introspection reports; see
 [Objects and fields]({{< relref "objects-and-fields" >}}) and
 [Enums]({{< relref "enums" >}}).
 `@specifiedBy` belongs to the schema too: in Go code it is the
 `SpecifiedByURL` of a scalar; see
-[Custom scalars]({{< relref "custom-scalars" >}}).
+[Custom scalars]({{< relref "custom-scalars" >}}). So does `@oneOf`, which is
+the `IsOneOf` of an input object; see
+[Input objects]({{< relref "input-objects#oneof-input-objects" >}}).
 
 ## Declaring a directive
 
@@ -89,7 +93,7 @@ or a rule applied several times, is declared repeatable (`v0.18.0`), as
 ```go
 var tagDirective = graphql.NewDirective(graphql.DirectiveConfig{
 	Name:         "tag",
-	Locations:    []string{graphql.DirectiveLocationField},
+	Locations:    []string{graphql.DirectiveLocationField, graphql.DirectiveLocationVariableDefinition},
 	Args:         graphql.FieldConfigArgument{"name": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
 	IsRepeatable: true,
 })
@@ -106,8 +110,8 @@ field uses them, so a variable can pass the argument:
 `query ($n: Int!) { title @truncate(length: $n) }` (`v0.15.0`; before, such a
 type had to be listed in `SchemaConfig.Types`).
 
-A directive declared on `DirectiveLocationVariableDefinition` goes on a
-variable of an operation, after its type and default value:
+A directive declared on `DirectiveLocationVariableDefinition`, as `tag` is
+above, goes on a variable of an operation, after its type and default value:
 `query ($n: Int = 10 @tag(name: "limit")) { ... }` (`v0.18.0`). The executor
 leaves it in the document, in the variable definition's `Directives`.
 

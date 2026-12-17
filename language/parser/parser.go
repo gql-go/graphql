@@ -226,6 +226,10 @@ func parseOperationDefinition(parser *Parser) (ast.Node, error) {
 			Loc:          loc(parser, start),
 		}), nil
 	}
+	description, err := parseDescription(parser)
+	if err != nil {
+		return nil, err
+	}
 	if operation, err = parseOperationType(parser); err != nil {
 		return nil, err
 	}
@@ -250,6 +254,7 @@ func parseOperationDefinition(parser *Parser) (ast.Node, error) {
 		VariableDefinitions: variableDefinitions,
 		Directives:          directives,
 		SelectionSet:        selectionSet,
+		Description:         description,
 		Loc:                 loc(parser, start),
 	}), nil
 }
@@ -305,6 +310,10 @@ func parseVariableDefinition(parser *Parser) (interface{}, error) {
 		err      error
 	)
 	start := parser.Token.Start
+	description, err := parseDescription(parser)
+	if err != nil {
+		return nil, err
+	}
 	if variable, err = parseVariable(parser); err != nil {
 		return nil, err
 	}
@@ -335,6 +344,7 @@ func parseVariableDefinition(parser *Parser) (interface{}, error) {
 		Type:         ttype,
 		DefaultValue: defaultValue,
 		Directives:   directivesp,
+		Description:  description,
 		Loc:          loc(parser, start),
 	}), nil
 }
@@ -571,7 +581,11 @@ func parseFragment(parser *Parser) (interface{}, error) {
  */
 func parseFragmentDefinition(parser *Parser) (ast.Node, error) {
 	start := parser.Token.Start
-	_, err := expectKeyWord(parser, lexer.FRAGMENT)
+	description, err := parseDescription(parser)
+	if err != nil {
+		return nil, err
+	}
+	_, err = expectKeyWord(parser, lexer.FRAGMENT)
 	if err != nil {
 		return nil, err
 	}
@@ -600,6 +614,7 @@ func parseFragmentDefinition(parser *Parser) (ast.Node, error) {
 		TypeCondition: typeCondition,
 		Directives:    directives,
 		SelectionSet:  selectionSet,
+		Description:   description,
 		Loc:           loc(parser, start),
 	}), nil
 }
@@ -943,6 +958,10 @@ func parseTypeSystemDefinition(parser *Parser) (ast.Node, error) {
 	if peekDescription(parser) {
 		if keywordToken, err = lookahead(parser); err != nil {
 			return nil, err
+		}
+		if keywordToken.Kind == lexer.BRACE_L {
+			return nil, gqlerrors.NewSyntaxError(parser.Source, parser.Token.Start,
+				"Unexpected description, descriptions are not supported on shorthand queries.")
 		}
 	}
 

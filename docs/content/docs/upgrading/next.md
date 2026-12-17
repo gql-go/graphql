@@ -7,275 +7,196 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
-## Directives on variable definitions parse
+## Parsing leaves the source unchanged
 
-**Who is affected:** code that parses operations with a directive on a
-variable definition, such as `query ($a: Int @tag) { ... }`, and code that
-snapshots or compares introspection results.
+**Who is affected:** code that reads `Source.Body`, or `Loc.Source`, after
+parsing a document with an escaped triple quote, `\"""`, in a block string.
 
-**What changed:** the parser accepts directives after a variable's type and
-default value, as the October 2021 edition of the specification allows, into
-`ast.VariableDefinition.Directives`; it was a syntax error. Validation checks
-them against the new `VARIABLE_DEFINITION` location, which
-`__DirectiveLocation` lists, and the printer prints them back
-([#343](https://github.com/gql-go/graphql/issues/343)).
-`VariableDefinition.Directives` is a pointer to a slice, nil when there are
-none, so that `VariableDefinition` stays comparable.
-
-**How to adjust:** update introspection snapshots once.
-
-## The printer keeps empty descriptions
-
-**Who is affected:** code that prints SDL with `printer.Print` whose
-definitions, fields, arguments, enum values or input fields have an empty
-description, such as `"" scalar S`, and compares the output.
-
-**What changed:** an empty description prints as `""` before the node, as
-`graphql-js` prints it, so the printed document parses back with the same
-descriptions; it was left out. A field or directive whose arguments include
-one with an empty description prints its arguments on separate lines, as for
-any other description ([#336](https://github.com/gql-go/graphql/issues/336)).
-
-**How to adjust:** nothing, unless output is compared with a saved copy;
-update that copy once.
-
-## `__Type.interfaces` is a list for interfaces, and interfaces can implement others
-
-**Who is affected:** code that snapshots or compares introspection
-results, and code that parses SDL with `interface A implements B`.
-
-**What changed:** `__Type.interfaces` lists the interfaces an interface
-implements, and is `[]` for one that implements none, as in the October
-2021 edition of the specification and in `graphql-js`; it was `null` for
-every interface. It is still `null` for scalars, unions, enums and input
-objects. The parser accepts `implements` on an interface definition, into
-`ast.InterfaceDefinition.Interfaces`, and prints it back; it was a syntax
-error ([#23](https://github.com/gql-go/graphql/issues/23)).
-
-**How to adjust:** update introspection snapshots once. Code that reads
-`interfaces` of an interface and treats `null` specially can treat an empty
-list the same way.
-
-## `NewSchema` checks where input and output types are used
-
-**Who is affected:** a schema with an argument, input object field or
-directive argument whose type is an object, interface or union; a directive
-argument with no type; a field whose type is an input object; or an enum
-with a value named `true`, `false` or `null`. The Go types allow all of these, since `*Object`
-satisfies `Input` and `*InputObject` satisfies `Output`.
-
-**What changed:** `NewSchema` and `AppendType` return an error for the first
-such type, in name order, with the message `graphql-js` gives, such as `The
-type of Query.book(filter:) must be Input Type but got: Book.` or `Enum type
-Truth cannot include value: true.`, as the specification requires
-([#101](https://github.com/gql-go/graphql/issues/101)). Before, the schema
-was built and only queries that reached the type failed; `graphql-js` runs
-no query at all against such a schema.
-
-**How to adjust:** use an input object for arguments and input fields, an
-object type for fields, and rename the enum value, for example:
-
-```go
-"book": &graphql.Field{
-	Type: bookType,
-	Args: graphql.FieldConfigArgument{
-		// was: Type: bookType
-		"filter": &graphql.ArgumentConfig{Type: bookFilterInput},
-	},
-},
-```
-
-## Subscriptions require exactly one root field
-
-**Who is affected:** callers of `Subscribe` or `ExecuteSubscription` whose
-subscription selects no root field or more than one distinct response name.
-
-**What changed:** both cases now return `Subscription must select exactly one
-top level field.` at the selection set. Previously, an empty selection returned
-a Go index error, and multiple fields could start a subscription on any one of
-them ([#369](https://github.com/gql-go/graphql/issues/369)).
-
-**How to adjust:** use a separate subscription for each root field. If a
-subscription is conditional, decide whether to send it before starting it.
-Repeated selections with the same response name still count as one field.
-
-## Directive names are unique in a schema
-
-**Who is affected:** a schema whose `SchemaConfig.Directives` lists two
-directives with the same name, such as its own `@specifiedBy` next to
-`graphql.SpecifiedDirectives`, which includes one.
-
-**What changed:** `NewSchema` returns the error `There can be only one
-directive named "@specifiedBy".`, as the specification requires that
-directive names be unique. Before, it accepted the schema, introspection
-listed both directives, and validation checked arguments against the first
-definition and locations against the last
-([#339](https://github.com/gql-go/graphql/issues/339)). `graphql-js` rejects
-this in SDL but not in a schema built in code.
-
-**How to adjust:** keep one definition of each directive. To replace a
-built-in directive with your own, list the others instead of appending
-`graphql.SpecifiedDirectives`:
-
-```go
-Directives: []*graphql.Directive{
-	graphql.IncludeDirective,
-	graphql.SkipDirective,
-	graphql.DeprecatedDirective,
-	mySpecifiedByDirective,
-},
-```
-
-## `__Directive` has an `isRepeatable` field, and `repeatable` parses
-
-**Who is affected:** code that snapshots or compares full introspection
-results, and code that parses SDL with `directive @tag repeatable on ...`.
-
-**What changed:** the `__Directive` introspection type has an `isRepeatable:
-Boolean!` field, as in the October 2021 edition of the specification; it is
-`false` unless `DirectiveConfig.IsRepeatable` is set. The parser accepts
-`repeatable` in a directive definition, into
-`ast.DirectiveDefinition.Repeatable`, and prints it back; it was a syntax
-error ([#24](https://github.com/gql-go/graphql/issues/24)).
-
-**How to adjust:** update introspection snapshots once.
-
-## A directive used twice at one location fails validation
-
-**Who is affected:** documents that put the same directive twice on one
-field, fragment, operation or definition, such as `title @include(if: true)
-@include(if: false)` or `@auth(role: "a") @auth(role: "b")`, and code that
-ranges over `graphql.SpecifiedRules`.
-
-**What changed:** `UniqueDirectivesPerLocationRule` joins
-`graphql.SpecifiedRules`, as the specification's "Directives Are Unique Per
-Location" requires and as `graphql-js` does. Such a document fails with
-`The directive "@include" can only be used once at this location.`, and is
-not executed; before, it was executed, and a resolver saw both directives
-in `Info.FieldASTs`. A type definition and its extensions count as one
-location. Directives the schema does not define are left to
-`KnownDirectivesRule` ([#334](https://github.com/gql-go/graphql/issues/334)).
-
-**How to adjust:** use the directive once, or declare a directive of your own
-repeatable with `DirectiveConfig.IsRepeatable`
-([#24](https://github.com/gql-go/graphql/issues/24)). A server that has to
-accept a built-in directive twice can validate such documents with
-`graphql.ValidateDocument` and a copy of `graphql.SpecifiedRules` without
-`UniqueDirectivesPerLocationRule`, and run them with `graphql.Execute`, or
-`graphql.ExecuteSubscription` for subscriptions; `Params.ValidationRules`
-adds rules to the specified ones and cannot remove one.
-
-## `@specifiedBy` is a specified directive
-
-**Who is affected:** code that snapshots or compares full introspection
-results or validation errors; code that ranges over
-`graphql.SpecifiedDirectives`; and a schema that declares its own
-`@specifiedBy` directive next to `graphql.SpecifiedDirectives`.
-
-**What changed:** `graphql.SpecifiedDirectives`, which a schema without
-`Directives` uses, includes `SpecifiedByDirective`, `@specifiedBy(url:
-String!)` on scalars, as in the October 2021 edition of the specification
-and in `graphql-js`. Validation knows it: `scalar UUID @specifiedBy(url:
-"...")` in a type system document validates, where it was an unknown
-directive, and a query that puts it on a field gets `Directive
-"specifiedBy" may not be used on FIELD.` The `__Type` introspection type
-has a nullable `specifiedByURL: String` field, set from
-`ScalarConfig.SpecifiedByURL`
-([#25](https://github.com/gql-go/graphql/issues/25)).
-
-A schema that declares its own `@specifiedBy` and also appends
-`graphql.SpecifiedDirectives` has the directive twice, which `NewSchema`
-rejects (see "Directive names are unique in a schema").
-
-**How to adjust:** update introspection and validation snapshots once. With
-a `@specifiedBy` of your own, remove it and set `ScalarConfig.SpecifiedByURL`
-on your scalars; or, to keep your declaration, list the other built-in
-directives instead of appending `graphql.SpecifiedDirectives`:
-
-```go
-Directives: []*graphql.Directive{
-	graphql.IncludeDirective,
-	graphql.SkipDirective,
-	graphql.DeprecatedDirective,
-	mySpecifiedByDirective,
-},
-```
-
-## A description on the schema definition parses
-
-**Who is affected:** code that parses SDL with a description before the
-schema definition, such as `"""The API""" schema { query: Query }`.
-
-**What changed:** it parses, as the October 2021 edition of the
-specification allows, into `ast.SchemaDefinition.Description`, and prints
-back the same way. It was a syntax error
-([#26](https://github.com/gql-go/graphql/issues/26)).
+**What changed:** the lexer replaced the backslash of `\"""` with a quote in
+the source body it was given, so the body, and the source lines that syntax
+errors quote, no longer matched the document. It leaves the body as it is
+([#434](https://github.com/gql-go/graphql/issues/434)); the block string's
+value is the same.
 
 **How to adjust:** nothing.
 
-## `__Schema` has a `description` field
+## Unicode escapes in strings follow the specification
 
-**Who is affected:** code that snapshots or compares full introspection
-results, such as schema exporters and snapshot tests.
+**Who is affected:** code that parses strings with `\u{...}` escapes, with
+escaped surrogate pairs such as `"\uD83D\uDE00"`, or with an escaped surrogate
+on its own, such as `"\uD83D"`.
 
-**What changed:** the `__Schema` introspection type has a nullable
-`description: String` field, as in the October 2021 edition of the
-specification. It is `null` unless `SchemaConfig.Description` is set
-([#26](https://github.com/gql-go/graphql/issues/26)).
+**What changed:** as the September 2025 edition of the specification and
+`graphql-js` define them ([#31](https://github.com/gql-go/graphql/issues/31)):
+
+- `\u{1F600}` escapes a character by its code point; it was a syntax error.
+- An escaped surrogate pair is the character it encodes; it gave two
+  replacement characters, U+FFFD.
+- An escaped surrogate that is not part of a pair is a syntax error, such as
+  `Invalid character escape sequence: \uD83D`; it gave a replacement
+  character.
+
+**How to adjust:** send the character, or escape it as a pair or as
+`\u{...}`, instead of an unpaired surrogate.
+
+## Operations, fragments and variable definitions take descriptions
+
+**Who is affected:** code that parses documents with a string before an
+operation, a fragment or a variable definition, such as
+`"Lists books." query { books { title } }`, and code that compares the
+syntax error of a description before a shorthand query.
+
+**What changed:** the parser accepts these descriptions, as the September 2025
+edition of the specification allows, into the new `Description` field of
+`ast.OperationDefinition`, `ast.FragmentDefinition` and
+`ast.VariableDefinition`, and the printer prints them back; they were syntax
+errors. Execution ignores them. A description before a shorthand query,
+`"d" { f }`, is still an error, now with `graphql-js`'s message
+`Unexpected description, descriptions are not supported on shorthand queries.`
+at the description instead of `Unexpected {` at the brace ([#30](https://github.com/gql-go/graphql/issues/30)).
+
+**How to adjust:** nothing, unless code relies on such documents failing to
+parse.
+
+## `@deprecated` applies to arguments and input fields
+
+**Who is affected:** code that snapshots or compares introspection results,
+and code that validates SDL documents with `@deprecated` on an argument or an
+input field.
+
+**What changed:** `graphql.DeprecatedDirective` lists the locations
+`ARGUMENT_DEFINITION` and `INPUT_FIELD_DEFINITION`, as in the September 2025
+edition of the specification and in `graphql-js`, so introspection reports
+them and validation accepts `@deprecated` there; it reported
+`Directive "deprecated" may not be used on ARGUMENT_DEFINITION.` before.
+`__InputValue` has the new fields `isDeprecated` and `deprecationReason`, and
+`__Field.args`, `__Directive.args` and `__Type.inputFields` take
+`includeDeprecated` ([#28](https://github.com/gql-go/graphql/issues/28)).
 
 **How to adjust:** update introspection snapshots once.
 
-## Conflicts through nested fragments are reported
+## `SpecifiedDirectives` includes `@oneOf`
 
-**Who is affected:** clients that send a document in which a field and a field
-of a fragment spread inside another fragment share a response name but cannot
-be merged, such as `{ dog { x: name ...A } }` with `fragment A on Dog { ...B }`
-and `fragment B on Dog { x: nickname }`.
+**Who is affected:** code that snapshots or compares introspection results
+or validation errors, code that ranges over `graphql.SpecifiedDirectives`, and
+a schema that declares its own directive named `oneOf` next to
+`graphql.SpecifiedDirectives`.
 
-**What changed:** validation reports the conflict, `Fields "x" conflict
-because name and nickname are different fields`, as it already did without
-the intermediate fragment and as `graphql-js` does
-([#312](https://github.com/gql-go/graphql/issues/312)). Before, such a
-document was accepted and the response held only one of the two fields under
-`x`.
+**What changed:** `graphql.SpecifiedDirectives` includes `@oneOf`, the
+directive of OneOf input objects in the September 2025 edition of the
+specification, as `graphql-js` does, so `__schema { directives }` lists it
+after `@specifiedBy`. `__Type` has the new field `isOneOf`
+([#27](https://github.com/gql-go/graphql/issues/27)). Validation knows the
+directive: `{ book @oneOf }` fails with `Directive "oneOf" may not be used on
+FIELD.` instead of `Unknown directive "oneOf".`, and `input X @oneOf { ... }`
+in a document passed to `ValidateDocument` is no longer an unknown directive.
+A schema that also declares its own `oneOf` directive gets the error `There
+can be only one directive named "@oneOf".`
 
-**How to adjust:** give the fields different aliases, so that the response
-holds both.
+**How to adjust:** update introspection and validation snapshots once. For a directive of
+your own named `oneOf`, list the built-in directives you keep instead of
+appending `graphql.SpecifiedDirectives`, as shown for `@specifiedBy` in
+[v0.18]({{< relref "v0.18#directive-names-are-unique-in-a-schema" >}}), or
+use `InputObjectConfig.IsOneOf`.
 
-## `gqlerrors.Error` has an unexported field
+## Mutation fields that return a function run in document order
 
-**Who is affected:** tests that compare `gqlerrors.Error` values by
-reflection, with `go-cmp` or `reflect.DeepEqual`.
+**Who is affected:** mutations in which a resolver, of a top-level field or
+of a field below one, returns a function (`func() (interface{}, error)`), when
+the order in which those functions run matters, or when one of them relies on
+the resolver of a later top-level field having already been called.
 
-**What changed:** `gqlerrors.Error` has an unexported field, which records
-the document limit an error reports so that `errors.Is` matches it with
-`gqlerrors.ErrLimit` (see [Parser limits]({{< relref "../execution/do-and-execute#parser-limits" >}})).
-`cmp.Diff` on two `gqlerrors.Error` values panics on the unexported field,
-and `reflect.DeepEqual` between a limit error and one built by hand with the
-same exported fields reports false.
+**What changed:** each top-level field of a mutation is completed before the
+next one is resolved, as the specification requires and as `graphql-js` does:
+its resolver is called, then the function it returned, if any, then the
+functions of the fields below it
+([#102](https://github.com/gql-go/graphql/issues/102)). Before, every
+top-level resolver was called first and the functions afterwards, in an order
+that followed the iteration of a map and so changed between executions: for
+`mutation { c a b }` the functions ran as `c`, `a`, `b` most of the time and
+in another order now and then. The errors of the top-level fields follow the
+same order. When the failure of a function reaches a non-null top-level
+field, or the context ends while a function runs, the top-level fields after
+it are not resolved; before, their resolvers had already been called. When the
+function of a non-null field fails below a nullable value, the top-level
+fields after it are resolved, as described in
+[the entry below](#a-non-null-field-whose-function-fails-nulls-its-nearest-nullable-parent).
+Mutations in which no resolver returns a function, and queries, are not
+affected.
 
-**How to adjust:** ignore the unexported fields, as is already needed for
-`gqlerrors.FormattedError`:
+**How to adjust:** nothing, unless a mutation resolver started work that the
+function of an earlier field waited for. That work does not start until the
+earlier field is complete; start it in the earlier field, or move the two
+into one field.
 
-```go
-cmp.Diff(want, got, cmpopts.IgnoreUnexported(gqlerrors.Error{}))
+## A field node shared between two places is checked in each
+
+**Who is affected:** code that builds a document by hand, rather than with
+the parser, and puts the same `*ast.Field` in two places of different types,
+such as two inline fragments or two fragments, then validates it.
+
+**What changed:** `OverlappingFieldsCanBeMergedRule` compares the field in
+each place it appears, so a field that returns different types in the two
+places, such as `size` of type `Int` on `Dog` and `String` on `Cat`, is
+reported as a conflict, as comparing every pair of fields, and `v0.8.1`,
+always did. Before, the rule's faster check met the node once, kept the
+first, and accepted the document. Documents from the parser never share a
+node and are not affected.
+
+**How to adjust:** nothing, unless such a document must be accepted; build
+each field node once for each place it appears.
+
+## Functions returned by resolvers are called in document order
+
+**Who is affected:** code in which resolvers return a function
+(`func() (interface{}, error)`), when it depends on the order in which the
+functions of fields at the same depth are called, or compares the `errors` of
+a result in which more than one of them failed.
+
+**What changed:** the functions are still called one level of the result
+after the other, those nearer the root first. In a level, they are called in
+the order of their fields in the document and of their items in a list
+([#35](https://github.com/gql-go/graphql/issues/35)); before, that order
+followed the iteration of a map and so changed between executions, and the
+errors the functions returned were in `errors` in that same order. Below a
+top-level field of a mutation, the functions used to be called depth-first,
+each with everything below it before the next; they are called level by
+level, as in a query. A function that a scalar serializes to and that returns
+another function is called until a value comes back; the inner function used
+to be left in the result, which then failed to encode as JSON.
+
+**How to adjust:** nothing for code that did not rely on an order. Update
+snapshots of `errors` once: the order no longer varies.
+
+## A non-null field whose function fails nulls its nearest nullable parent
+
+**Who is affected:** code in which the resolver of a non-null field, or of a
+field with non-null fields between it and the nearest nullable one, returns a
+function (`func() (interface{}, error)`) that fails or returns `nil`, and
+code with a scalar whose `Serialize` returns a function that panics, or a map
+or list that holds one.
+
+**What changed:** the failure puts `null` in the nearest nullable value above
+the field, the rest of `data` is kept and `errors` has every error of the
+request, as when the resolver fails without returning a function, as the
+specification requires and as `graphql-js` does
+([#411](https://github.com/gql-go/graphql/issues/411)). Before, the whole
+`data` was `null`, and `errors` had only that error. For `{ book { title }
+shelf }`, where `book` is nullable and the function of `title`, a `String!`,
+fails:
+
+```json
+{"data": {"book": null, "shelf": "A"}, "errors": [{"message": "...", "path": ["book", "title"]}]}
 ```
 
-## "Did you mean" suggestions are those of `graphql-js`
+where it was `{"data": null, "errors": [...]}`. The functions in a value
+replaced by `null` this way are not called; the other functions of the
+request are, where none was called after such a failure before. `data` is
+still `null` when every value from the field up to the root is non-null. A
+function that a scalar serialized to and that panics, alone or in a map or
+list, fails its field in the same way, and its error has the path and the
+location of the field; before, the panic made `data` `null` whatever the type
+of the field, and the error had neither.
 
-**Who is affected:** clients or tests that compare the full message of a
-validation error that suggests names, such as `Cannot query field "x" on type
-"Query". Did you mean ...?`.
-
-**What changed:** which names are suggested follows `graphql-js`: names are
-compared without case, a name that differs only in case is the closest, and a
-name is suggested when at most about 40% of the input has to change to reach
-it ([#326](https://github.com/gql-go/graphql/issues/326)). Before, the
-comparison was case-sensitive, did not count a swap of two adjacent
-characters as one change, and accepted changes of up to half the longer name,
-so long names got suggestions that shared little with them and short ones
-fewer. Only the suggestions in the messages change; no document is
-accepted or rejected differently.
-
-**How to adjust:** nothing, unless a test expects the old suggestions; update
-it to the new message.
+**How to adjust:** nothing for code that checks `errors`. Code that took a
+`null` `data` as the sign of such a failure reads `errors` instead.

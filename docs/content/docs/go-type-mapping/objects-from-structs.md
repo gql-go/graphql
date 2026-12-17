@@ -1,7 +1,9 @@
 ---
 title: Objects from structs
 description: "Derive GraphQL object types from Go structs with ObjectOf: names, descriptions and nullability from struct tags, embedded and recursive structs, and database null types."
-weight: 8
+url: /docs/schema/objects-from-structs/
+weight: 1
+prev: /docs/schema/metadata
 ---
 
 `graphql.ObjectOf` (`v0.15.0`) derives an object type from a Go struct, with a
@@ -306,6 +308,37 @@ is reported by the types that use it too:
 ```text
 graphql: field Data of main.User: no GraphQL type for map[string]string; leave it out with gql:"-" or give the field in ObjectOfConfig.Fields
 ```
+
+## Existing code using BindFields and BindArg
+
+`BindFields` builds a `graphql.Fields` map from a struct value. For a
+simple field, the part of its `json` tag before the comma supplies the
+GraphQL name. The generated resolver reads the same tag from the source
+struct. `BindArg` selects fields by the exact names in their `json` tags,
+up to the first comma. In this example, pass `"year"`. Passing `"Year"`
+(the Go field name) or no names produces an empty argument map. Unmatched
+names are silently ignored.
+
+```go
+type Book struct {
+	Title string `json:"title,omitempty"`
+	Year  int    `json:"year"`
+}
+
+fields := graphql.BindFields(Book{})
+args := graphql.BindArg(Book{}, "year")
+fmt.Println(fields["title"].Type, args["year"].Type, len(args))
+// String Int 1
+```
+
+Use exported fields and pass a struct or a non-nil pointer to one.
+`BindFields` descends into nested structs and cannot handle recursive
+types. For recursive models use `ObjectOf` (see
+[Nested, recursive and embedded structs](#nested-recursive-and-embedded-structs)).
+When moving to `ObjectOf` and
+[`ArgsOf`]({{< relref "inputs-from-structs" >}}), check the exposed names,
+field selection and nullability. In particular, an exported field without
+a `json` tag can become visible.
 
 ## Complete program
 

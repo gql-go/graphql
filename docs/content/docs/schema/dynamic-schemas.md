@@ -1,0 +1,109 @@
+---
+title: Dynamic schemas
+description: "Build a schema from configuration and register types before serving requests."
+weight: 2
+---
+
+A catalogue can offer a different set of fields for each installation.
+Build the field map from the installation's configuration at startup. The
+schema then describes exactly the fields a client can select.
+
+## Add fields before building the schema
+
+Start with a `graphql.Fields` map. Pass it to `NewObject` and use
+`AddFieldConfig` for fields that depend on configuration. A `FieldsThunk`
+is a different way to supply fields. When using one, return the complete
+map from the thunk. See [Types that refer to each other]({{< relref "objects-and-fields#types-that-refer-to-each-other" >}}).
+
+The program below reads the list of available editions from a map. Change
+the map and run it again to see how validation responds to a missing field.
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+
+	"github.com/gql-go/graphql"
+)
+
+func main() {
+	editions := map[string]interface{}{
+		"paperback": "Available",
+		"ebook":     "Coming soon",
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Query",
+		Fields: graphql.Fields{},
+	})
+	for name := range editions {
+		query.AddFieldConfig(name, &graphql.Field{Type: graphql.String})
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RootObject:    editions,
+		RequestString: "{ paperback ebook }",
+	})
+	data, err := json.Marshal(result)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(data))
+}
+```
+
+The [default resolver]({{< relref "../resolvers/default-resolver" >}})
+looks up each field by name in the root map. With both fields enabled the
+response is equivalent to
+
+```json
+{"data":{"ebook":"Coming soon","paperback":"Available"}}
+```
+
+## Register a type separately
+
+`NewSchema` follows references from the root types. Put additional types
+you already know about in `SchemaConfig.Types`. For example, an object
+implementing an interface might never appear directly as a field's return
+type.
+
+If a module supplies a type after `NewSchema`, call `AppendType` during
+setup. Insert this block after checking the schema error above.
+
+```go
+binding := graphql.NewEnum(graphql.EnumConfig{
+	Name: "Binding",
+	Values: graphql.EnumValueConfigMap{
+		"PAPERBACK": &graphql.EnumValueConfig{Value: "paperback"},
+		"EBOOK":     &graphql.EnumValueConfig{Value: "ebook"},
+	},
+})
+if err := schema.AppendType(binding); err != nil {
+	log.Fatal(err)
+}
+fmt.Println(schema.Type("Binding").Name()) // Binding
+```
+
+This makes `Binding` available by name, including through introspection.
+The query fields still return `String` because they describe availability.
+Registering an enum does not add a field or change existing field types.
+
+## Publish a finished schema
+
+Finish all calls to `AppendType` before sharing the schema. A copy of a
+`Schema` can share its type map with the original. Do not append from
+concurrent goroutines or while requests are running. A nested call from a
+type definition can return `graphql.ErrAppendTypeInProgress` (see
+[Upgrading to v0.14]({{< relref "../upgrading/v0.14" >}})).
+
+For a live configuration change, build a fresh schema with new type
+definitions. Switch new requests to it under synchronization and let
+in-flight requests finish with the old schema. Rebuild any
+[plans you keep]({{< relref "../execution/query-plans" >}}) for the new schema.

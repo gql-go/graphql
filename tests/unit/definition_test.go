@@ -3097,3 +3097,69 @@ var personType = graphql.NewObject(graphql.ObjectConfig{
 		return ok
 	},
 })
+
+// oneOfSchema has a OneOf Input Object By, an argument of that type on f and
+// a non-null one on g; both fields return their argument printed.
+func oneOfSchema(t *testing.T, mode graphql.CoercionMode) graphql.Schema {
+	t.Helper()
+	by := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:    "By",
+		IsOneOf: true,
+		Fields: graphql.InputObjectConfigFieldMap{
+			"id":   {Type: graphql.ID},
+			"name": {Type: graphql.String},
+		},
+	})
+	echo := func(p graphql.ResolveParams) (interface{}, error) {
+		return fmt.Sprint(p.Args["by"]), nil
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"by": {Type: by}}, Resolve: echo},
+			"g": {Type: graphql.String, Args: graphql.FieldConfigArgument{"by": {Type: graphql.NewNonNull(by)}}, Resolve: echo},
+		}}),
+		Coercion: graphql.CoercionConfig{Mode: mode},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// IsOneOf reports InputObjectConfig.IsOneOf, false by default.
+func TestInputObject_IsOneOf(t *testing.T) {
+	schema := oneOfSchema(t, graphql.CoercionLegacy)
+	if by := schema.Type("By").(*graphql.InputObject); !by.IsOneOf() {
+		t.Error("By is not OneOf")
+	}
+	plain := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Plain", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.String}}})
+	if plain.IsOneOf() {
+		t.Error("Plain is OneOf")
+	}
+}
+
+// The DeprecationReason of an argument or input field config reaches the
+// Argument and InputObjectField that NewObject, NewDirective and
+// NewInputObject define.
+func TestDeprecationReason_ArgumentsAndInputFields(t *testing.T) {
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Obj", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{
+			"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+		}},
+	}})
+	if got := object.Fields()["f"].Args[0].DeprecationReason; got != "Use new." {
+		t.Errorf("field argument: %q", got)
+	}
+	directive := graphql.NewDirective(graphql.DirectiveConfig{Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: graphql.FieldConfigArgument{
+		"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+	}})
+	if got := directive.Args[0].DeprecationReason; got != "Use new." {
+		t.Errorf("directive argument: %q", got)
+	}
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{
+		"old": {Type: graphql.Int, DeprecationReason: "Use new."},
+	}})
+	if got := input.Fields()["old"].DeprecationReason; got != "Use new." {
+		t.Errorf("input field: %q", got)
+	}
+}

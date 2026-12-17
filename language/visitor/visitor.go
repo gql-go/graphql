@@ -21,6 +21,13 @@ type KeyMap map[string][]string
 var QueryDocumentKeys = KeyMap{
 	"Name":     []string{},
 	"Document": []string{"Definitions"},
+
+	"TypeCoordinate":              []string{"Name"},
+	"MemberCoordinate":            []string{"Name", "MemberName"},
+	"ArgumentCoordinate":          []string{"Name", "FieldName", "ArgumentName"},
+	"DirectiveCoordinate":         []string{"Name"},
+	"DirectiveArgumentCoordinate": []string{"Name", "ArgumentName"},
+
 	"OperationDefinition": []string{
 		"Name",
 		"VariableDefinitions",

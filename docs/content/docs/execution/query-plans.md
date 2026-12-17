@@ -1,7 +1,8 @@
 ---
 title: Query plans and caching
 description: "Cache validated GraphQL query plans in Go so that repeated queries skip validation and planning."
-weight: 8
+url: /docs/query-plans/
+weight: 6
 ---
 
 Most of the time `graphql.Do` spends on a small request goes to parsing and
@@ -67,7 +68,7 @@ func (s *Server) Execute(ctx context.Context, req Request) *graphql.Result {
 | `MaxEntries` | 1024 | Number of queries kept; the least recently used ones are dropped. |
 | `MaxQueryBytes` | 64 KiB | Longer queries are not cached, and are parsed, validated and planned on every call. |
 | `Normalize` | off | Queries that differ only in literal arguments share a plan; see [Normalization](#normalization). |
-| `ParseOptions` | depth limit of 1000 | Options for parsing queries, such as `MaxTokens` and `MaxDepth` (`v0.17.0`); see [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}). |
+| `ParseOptions` | depth limit of 1000 | Options for parsing queries, such as `MaxTokens` and `MaxDepth` (`v0.17.0`); see [Parser limits]({{< relref "do-and-execute#parser-limits" >}}). |
 
 Things to know:
 
@@ -93,7 +94,7 @@ Things to know:
   rules of your own with `Get`, validate and plan yourself, and keep the plans
   as described in [Plans you keep](#plans-you-keep).
 - **Extensions.** As with `graphql.Execute`, the `Init`, parse and validation
-  hooks of [extensions]({{< relref "execution/extensions" >}}) do not run with
+  hooks of [extensions]({{< relref "extensions" >}}) do not run with
   `Get`; they do with [`graphql.Do`](#in-graphqldo).
 - **A nil cache works**: `Get` on a nil `*PlanCache` parses, validates and plans
   every time, which turns caching off without changing the code. A nil cache
@@ -123,7 +124,7 @@ A request seen before skips validation and planning, and parsing too unless
 the cache normalizes, and its result is the one `graphql.Do` gives without a
 cache. Unlike `Get`, it runs the
 `Init`, parse and validation hooks of
-[extensions]({{< relref "execution/extensions" >}}): a cached request still
+[extensions]({{< relref "extensions" >}}): a cached request still
 calls the parse and validation hooks, whose finish functions receive the
 result the cache keeps, so tracing and metrics see the same events. It
 parses with `Params.ParseOptions`, not the cache's, and reuses an entry only

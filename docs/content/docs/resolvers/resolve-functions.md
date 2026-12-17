@@ -18,7 +18,7 @@ field's value and an error. This page adds resolvers to a small catalogue; the
 
 | Field     | Content |
 |-----------|---------|
-| `Source`  | The value returned for the parent object. On a root field, the `RootObject` given to `graphql.Do`, or an empty `map[string]interface{}` when none is given. |
+| `Source`  | The value returned for the parent object. On a root field, the non-nil `Root` (`v0.19.0`) or the `RootObject` given to `graphql.Do`, or a nil `map[string]interface{}` when neither is given. |
 | `Args`    | The field's arguments, coerced to Go values. See [Arguments]({{< relref "../schema/objects-and-fields#arguments" >}}). |
 | `Info`    | A `graphql.ResolveInfo` describing where the field is in the request. |
 | `Context` | The `context.Context` given to `graphql.Do`, for cancellation and request-scoped values. |
@@ -82,7 +82,7 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   (`v0.16.0`), and so does `graphql:"-"`, unless its `gql` tag gives it a
   name (`v0.16.0`); the `gql` option `nooutput` keeps a field tagged with
   either, as for
-  [derived input objects]({{< relref "../schema/inputs-from-structs#one-struct-two-roles" >}}).
+  [derived input objects]({{< relref "../go-type-mapping/inputs-from-structs#one-struct-two-roles" >}}).
   A `gql` tag in another format is ignored, unless the schema sets
   [strict tags]({{< relref "default-resolver#strict-tags" >}}) (`v0.16.0`),
   where it is an error. The fields of embedded structs
@@ -128,7 +128,7 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
   [Null and omitted arguments]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}).
   For a partial update, `graphql.ArgsAsGiven` (`v0.15.0`) also returns the
   fields the arguments gave, as described in
-  [Fields a patch gave]({{< relref "../schema/inputs-from-structs#fields-a-patch-gave" >}}).
+  [Fields a patch gave]({{< relref "../go-type-mapping/inputs-from-structs#fields-a-patch-gave" >}}).
 
 `SourceAs` returns `p.Source` as the type asked for, and an error instead of a
 panic when it is something else, `nil` or a nil pointer. It accepts a `*Book`

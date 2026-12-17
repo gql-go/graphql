@@ -224,3 +224,75 @@ func TestPlanCacheReset(t *testing.T) {
 		t.Fatalf("expected new plan after Reset, got nil")
 	}
 }
+
+func TestDoRootValueWithPlanCache(t *testing.T) {
+	type root struct{ Name string }
+	var source interface{}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query", Fields: graphql.Fields{"value": &graphql.Field{Type: graphql.Boolean, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			source = p.Source
+			return true, nil
+		}}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	want := &root{"cached"}
+	// The first call builds the cached plan and the second reuses it.
+	for i := 0; i < 2; i++ {
+		source = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ value }", PlanCache: cache, Root: want})
+		if len(result.Errors) != 0 {
+			t.Fatalf("call %d: errors: %v", i, result.Errors)
+		}
+		if source != want {
+			t.Fatalf("call %d: Source = %#v, want %#v", i, source, want)
+		}
+	}
+}
+
+// Two requests whose operation name and text differ are different entries,
+// whatever bytes they hold.
+func TestPlanCache_OperationNameAndTextAreKeptApart(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "a", nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := []graphql.Params{
+		{RequestString: "A\x00{ a }"},
+		{OperationName: "\x00A", RequestString: "{ a }"},
+	}
+	var want []string
+	for _, request := range requests {
+		request.Schema = schema
+		result := graphql.Do(request)
+		if len(result.Errors) != 1 {
+			t.Fatalf("%q: errors %v, want one", request.RequestString, result.Errors)
+		}
+		want = append(want, result.Errors[0].Message)
+	}
+	if want[0] == want[1] {
+		t.Fatalf("the two requests fail alike: %q", want[0])
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for run := 0; run < 2; run++ {
+		for i, request := range requests {
+			request.Schema = schema
+			request.PlanCache = cache
+			result := graphql.Do(request)
+			if len(result.Errors) != 1 || result.Errors[0].Message != want[i] {
+				t.Errorf("run %d, %q: errors %v, want %q", run, request.RequestString, result.Errors, want[i])
+			}
+		}
+	}
+	// The cache keeps the request that parses and answers its second run;
+	// the one that does not parse is parsed each time.
+	if hits, misses := cache.HitsMisses(); hits != 1 || misses != 3 {
+		t.Errorf("%d hits and %d misses, want 1 and 3", hits, misses)
+	}
+}

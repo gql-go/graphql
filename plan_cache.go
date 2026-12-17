@@ -35,7 +35,7 @@ type PlanCache struct {
 	opts PlanCacheOptions
 
 	mu      sync.Mutex
-	entries map[string]*list.Element
+	entries map[planCacheKey]*list.Element
 	order   *list.List
 
 	hits   atomic.Uint64
@@ -138,7 +138,7 @@ func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions, rules v
 // internal cache entry layout. Stored as the value of a list.Element;
 // the list owns LRU order, the map owns key-to-element lookup.
 type planCacheEntry struct {
-	schema interface{}
+	schema planCacheSchemaKey
 	result PlanResult
 }
 
@@ -147,7 +147,7 @@ type planCacheEntry struct {
 // and AppendType replace, or the schema itself when it has none; and its
 // extensions, which AddExtensions changes on one copy only, and which a plan
 // runs with.
-func schemaGeneration(schema *Schema) interface{} {
+func schemaGeneration(schema *Schema) planCacheSchemaKey {
 	if schema == nil {
 		return planCacheSchemaKey{}
 	}
@@ -170,8 +170,16 @@ type planCacheSchemaKey struct {
 	extensions     int
 }
 
+// planCacheKey identifies a request in the cache: its operation name and
+// its text, or, with normalized set, the key of its normalized document.
+type planCacheKey struct {
+	normalized bool
+	operation  string
+	query      string
+}
+
 type planCacheItem struct {
-	key string
+	key planCacheKey
 	e   *planCacheEntry
 }
 
@@ -186,7 +194,7 @@ func NewPlanCache(opts PlanCacheOptions) *PlanCache {
 	}
 	return &PlanCache{
 		opts:    opts,
-		entries: make(map[string]*list.Element, opts.MaxEntries),
+		entries: make(map[planCacheKey]*list.Element, opts.MaxEntries),
 		order:   list.New(),
 	}
 }
@@ -238,7 +246,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 
 	if !c.opts.Normalize {
 		// Plain cache: raw query string is the key.
-		key := operationName + "\x00" + query
+		key := planCacheKey{operation: operationName, query: query}
 		gen := schemaGeneration(schema)
 		if pr, ok := c.lookup(gen, key, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions)); ok {
 			return pr
@@ -257,10 +265,11 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	if parseErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr)}
 	}
-	normDoc, synthArgs, cacheKey, normErr := normalizedKey(schema, doc, query, operationName)
+	normDoc, synthArgs, normKey, normErr := normalizedKey(schema, doc, query, operationName)
 	if normErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
+	cacheKey := planCacheKey{normalized: true, query: normKey}
 	gen := schemaGeneration(schema)
 	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions)); ok {
 		// Stash this call's synthArgs onto the returned result.
@@ -326,7 +335,7 @@ func (c *PlanCache) Reset() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries = make(map[string]*list.Element, c.opts.MaxEntries)
+	c.entries = make(map[planCacheKey]*list.Element, c.opts.MaxEntries)
 	c.order = list.New()
 }
 
@@ -342,7 +351,7 @@ func (c *PlanCache) reusable(query string, opts parser.ParseOptions, rules valid
 
 // lookup returns the entry for key made against schema generation gen, if
 // reuse accepts it; an entry it rejects counts as a miss.
-func (c *PlanCache) lookup(gen interface{}, key string, reuse func(PlanResult) bool) (PlanResult, bool) {
+func (c *PlanCache) lookup(gen planCacheSchemaKey, key planCacheKey, reuse func(PlanResult) bool) (PlanResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.entries[key]
@@ -368,7 +377,7 @@ func (c *PlanCache) lookup(gen interface{}, key string, reuse func(PlanResult) b
 
 // store keeps pr for key, made against schema generation gen, which the
 // caller takes before the work: a schema changed during it does not match.
-func (c *PlanCache) store(gen interface{}, key string, pr PlanResult) {
+func (c *PlanCache) store(gen planCacheSchemaKey, key planCacheKey, pr PlanResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.entries[key]; ok {
@@ -396,15 +405,16 @@ func (c *PlanCache) store(gen interface{}, key string, pr PlanResult) {
 // and planning, and parsing unless the cache normalizes, and the extensions'
 // parse and validation hooks see the result the cache keeps, as they would
 // see the work.
-func doCached(p Params, c *PlanCache) *Result {
-	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
+func doCached(p *Params, c *PlanCache) *Result {
+	extErrs, parseFinishFn := handleExtensionsParseDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
 	var (
 		pr        PlanResult
 		hit       bool
-		key       string
+		cached    bool
+		key       planCacheKey
 		doc       *ast.Document
 		synthArgs map[string]interface{}
 		parseErr  error
@@ -421,13 +431,13 @@ func doCached(p Params, c *PlanCache) *Result {
 			normDoc, args, normKey, normErr := normalizedKey(&p.Schema, doc, p.RequestString, p.OperationName)
 			// A document that cannot be normalized is run as it is, uncached.
 			if normErr == nil {
-				doc, synthArgs, key = normDoc, args, normKey
+				doc, synthArgs, key, cached = normDoc, args, planCacheKey{normalized: true, query: normKey}, true
 				// Another layout of the query is validated again.
 				pr, hit = c.lookup(gen, key, reuse)
 			}
 		}
 	} else {
-		key = p.OperationName + "\x00" + p.RequestString
+		key, cached = planCacheKey{operation: p.OperationName, query: p.RequestString}, true
 		// A document Get could not parse is parsed again, so that the
 		// parse hooks receive the error.
 		if pr, hit = c.lookup(gen, key, func(pr PlanResult) bool { return !pr.parseFailed && reuse(pr) }); !hit {
@@ -442,7 +452,7 @@ func doCached(p Params, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 
-	extErrs, validationFinishFn := handleExtensionsValidationDidStart(&p)
+	extErrs, validationFinishFn := handleExtensionsValidationDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
@@ -454,7 +464,7 @@ func doCached(p Params, c *PlanCache) *Result {
 		if pr.validationFailed() {
 			pr.errorsFor = p.RequestString
 		}
-		if key != "" {
+		if cached {
 			c.store(gen, key, pr)
 		}
 	}
@@ -487,7 +497,7 @@ func doCached(p Params, c *PlanCache) *Result {
 	}
 	return executePlan(pr.Plan, ExecuteParams{
 		Schema:        p.Schema,
-		Root:          p.RootObject,
+		Root:          p.rootValue(),
 		AST:           doc,
 		OperationName: p.OperationName,
 		Args:          args,

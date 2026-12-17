@@ -11,9 +11,10 @@ import (
 	"github.com/gql-go/graphql/testutil"
 )
 
-// costSchema has an object type, Item, that reaches itself, fails on demand
-// and implements an interface, and root fields that return lists of any
-// length and take list and input object arguments.
+// costSchema has an object type, Item, that reaches itself, fails on demand,
+// in a resolver or in the function one returns, and implements an interface,
+// and root fields that return lists of any length and take list and input
+// object arguments.
 func costSchema(t *testing.T) *graphql.Schema {
 	t.Helper()
 	node := graphql.NewInterface(graphql.InterfaceConfig{
@@ -41,6 +42,12 @@ func costSchema(t *testing.T) *graphql.Schema {
 				}},
 				"child": &graphql.Field{Type: item, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					return struct{}{}, nil
+				}},
+				"lazy": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) { return "lazy", nil }, nil
+				}},
+				"lazyFail": &graphql.Field{Type: graphql.NewNonNull(graphql.String), Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return func() (interface{}, error) { return nil, errors.New("failed") }, nil
 				}},
 			}
 		}),
@@ -157,6 +164,18 @@ var costShapes = []struct {
 	}},
 	{"failing list items", 5000, same, none, false, func(n int) costRequest {
 		return costRequest{document: fmt.Sprintf("{ items(n: %d) { fail } }", n)}
+	}},
+	{"functions of list items", 20000, none, same, false, func(n int) costRequest {
+		return costRequest{document: fmt.Sprintf("{ items(n: %d) { lazy } }", n)}
+	}},
+	// Each item is null for its function that failed, and the function
+	// after it is not called.
+	{"failing functions of list items", 5000, same, none, false, func(n int) costRequest {
+		return costRequest{document: fmt.Sprintf("{ items(n: %d) { lazyFail lazy } }", n)}
+	}},
+	// Every function is checked against the value that is null.
+	{"functions after a failing one", 20000, one, same, false, func(n int) costRequest {
+		return costRequest{document: fmt.Sprintf("{ item { lazyFail } items(n: %d) { lazy } }", n)}
 	}},
 	{"list variable", 20000, none, one, false, func(n int) costRequest {
 		return costRequest{

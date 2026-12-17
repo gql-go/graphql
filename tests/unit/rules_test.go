@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/testutil"
 )
 
 func TestValidate_FieldsOnCorrectTypeErrorMessage_WorksWithNoSuggestions(t *testing.T) {
@@ -123,4 +125,60 @@ func TestValidate_KnownDirectives_OnVariableDefinition(t *testing.T) {
 			t.Errorf("%s: data %v", request, result.Data)
 		}
 	}
+}
+
+// A literal of a OneOf Input Object gives exactly one field, not null, and a
+// variable in one of its fields is non-null, also in a non-null argument.
+func TestValidate_OneOfInputObject(t *testing.T) {
+	schema := oneOfSchema(t, graphql.CoercionLegacy)
+	for request, want := range map[string]string{
+		`{ f(by: {id: "1"}) }`:                                  ``,
+		`{ g(by: {name: "n"}) }`:                                ``,
+		`{ f(by: {id: "1", name: "n"}) }`:                       "Argument \"by\" has invalid value {id: \"1\", name: \"n\"}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`{ f(by: {}) }`:                                         "Argument \"by\" has invalid value {}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`{ f(by: {id: null}) }`:                                 "Argument \"by\" has invalid value {id: null}.\nField \"By.id\" must be non-null.",
+		`{ f(by: {id: "1", name: null}) }`:                      "Argument \"by\" has invalid value {id: \"1\", name: null}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`{ f(by: {id: 1.5}) }`:                                  "Argument \"by\" has invalid value {id: 1.5}.\nIn field \"id\": Expected type \"ID\", found 1.5.",
+		`query ($by: By = {id: "1", name: "n"}) { f(by: $by) }`: "Variable \"$by\" has invalid default value: {id: \"1\", name: \"n\"}.\nOneOf Input Object \"By\" must specify exactly one key.",
+		`query ($id: ID!) { f(by: {id: $id}) }`:                 ``,
+		`query ($id: ID) { f(by: {id: $id}) }`:                  `Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "By".`,
+		`query ($id: ID = "1") { f(by: {id: $id}) }`:            `Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "By".`,
+		`query ($id: ID) { g(by: {id: $id}) }`:                  `Variable "$id" is of type "ID" but must be non-nullable to be used for OneOf Input Object "By".`,
+		`query ($by: By) { f(by: $by) }`:                        ``,
+	} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, VariableValues: map[string]interface{}{"id": "1"}})
+		got := ""
+		if len(result.Errors) > 0 {
+			got = result.Errors[0].Message
+		}
+		if got != want || len(result.Errors) > 1 {
+			t.Errorf("%s: got %v, want %q", request, result.Errors, want)
+		}
+	}
+}
+
+// KnownDirectivesRule accepts @deprecated on the arguments and input fields
+// of an SDL document, and still rejects it on a type.
+func TestValidate_KnownDirectives_DeprecatedOnInputValues(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.String},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.ExpectPassesRuleWithSchema(t, &schema, graphql.KnownDirectivesRule, `
+      type Query {
+        f(old: Int @deprecated(reason: "Use new."), new: Int): String
+      }
+      input In {
+        old: Int @deprecated
+      }
+    `)
+	testutil.ExpectFailsRuleWithSchema(t, &schema, graphql.KnownDirectivesRule, `
+      type Query @deprecated {
+        f: String
+      }
+    `, []gqlerrors.FormattedError{
+		testutil.RuleError(`Directive "deprecated" may not be used on OBJECT.`, 2, 18),
+	})
 }

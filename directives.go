@@ -41,6 +41,7 @@ var SpecifiedDirectives = []*Directive{
 	SkipDirective,
 	DeprecatedDirective,
 	SpecifiedByDirective,
+	OneOfDirective,
 }
 
 // Directive structs are used by the GraphQL runtime as a way of modifying execution
@@ -109,6 +110,7 @@ func NewDirective(config DirectiveConfig) *Directive {
 			Type:               argConfig.Type,
 			DefaultValue:       argConfig.DefaultValue,
 			Metadata:           argConfig.Metadata,
+			DeprecationReason:  argConfig.DeprecationReason,
 		})
 	}
 
@@ -174,6 +176,17 @@ var SpecifiedByDirective = NewDirective(DirectiveConfig{
 	},
 })
 
+// OneOfDirective is @oneOf, which marks an input object in SDL as a OneOf
+// Input Object. An input object built in Go code sets
+// InputObjectConfig.IsOneOf instead.
+var OneOfDirective = NewDirective(DirectiveConfig{
+	Name:        "oneOf",
+	Description: "Indicates exactly one field must be supplied and this field must not be `null`.",
+	Locations: []string{
+		DirectiveLocationInputObject,
+	},
+})
+
 // DeprecatedDirective  Used to declare element of a GraphQL schema as deprecated.
 var DeprecatedDirective = NewDirective(DirectiveConfig{
 	Name:        "deprecated",
@@ -189,6 +202,8 @@ var DeprecatedDirective = NewDirective(DirectiveConfig{
 	},
 	Locations: []string{
 		DirectiveLocationFieldDefinition,
+		DirectiveLocationArgumentDefinition,
+		DirectiveLocationInputFieldDefinition,
 		DirectiveLocationEnumValue,
 	},
 })

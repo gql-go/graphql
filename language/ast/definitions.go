@@ -33,6 +33,9 @@ type OperationDefinition struct {
 	VariableDefinitions []*VariableDefinition
 	Directives          []*Directive
 	SelectionSet        *SelectionSet
+	// Description is the description before the operation type, or nil.
+	// Execution ignores it.
+	Description *StringValue
 }
 
 func NewOperationDefinition(op *OperationDefinition) *OperationDefinition {
@@ -81,6 +84,9 @@ type FragmentDefinition struct {
 	TypeCondition       *Named
 	Directives          []*Directive
 	SelectionSet        *SelectionSet
+	// Description is the description before the fragment keyword, or nil.
+	// Execution ignores it.
+	Description *StringValue
 }
 
 func NewFragmentDefinition(fd *FragmentDefinition) *FragmentDefinition {
@@ -96,6 +102,7 @@ func NewFragmentDefinition(fd *FragmentDefinition) *FragmentDefinition {
 		TypeCondition:       fd.TypeCondition,
 		Directives:          fd.Directives,
 		SelectionSet:        fd.SelectionSet,
+		Description:         fd.Description,
 	}
 }
 
@@ -134,6 +141,9 @@ type VariableDefinition struct {
 	// value, or nil when it has none. A pointer keeps VariableDefinition
 	// comparable.
 	Directives *[]*Directive
+	// Description is the description before the variable, or nil. Execution
+	// ignores it.
+	Description *StringValue
 }
 
 func NewVariableDefinition(vd *VariableDefinition) *VariableDefinition {

@@ -1,7 +1,8 @@
 ---
 title: Language tools
 description: "Parse, walk, rewrite and print GraphQL documents in Go with the parser, visitor and printer packages."
-weight: 9
+weight: 8
+next: /docs/migrating
 ---
 
 The packages under `language/` work on GraphQL documents without executing
@@ -13,6 +14,8 @@ them.
 
 | Package | Use |
 |---------|-----|
+| `language/lexer` | Reads tokens from a source. |
+| `language/location` | Converts a position in a source to a line and column. |
 | `language/parser` | Parses a document, or a single value, into a tree. |
 | `language/ast` | The node types of the tree, such as `ast.Document`, `ast.OperationDefinition` and `ast.Field`. |
 | `language/kinds` | Names for each kind of node, such as `kinds.Field`. |
@@ -48,11 +51,10 @@ Syntax Error broken.graphql (1:18) Expected Name, found EOF
 Without a name, the message says `GraphQL`; `graphql.Do` names its source
 `GraphQL request`.
 
-Each node records where it is in the text in `Loc`, as byte offsets (`Start`,
-`End`) and a pointer to the source. A comment that contains a multibyte
-character, such as `# café`, shifts the offsets of everything after it
-([#164](https://github.com/gql-go/graphql/issues/164)), so check the text before
-slicing the source with them. `ParseOptions{NoLocation: true}` leaves `Loc`
+Each node records its span (`Start`, `End`) and a pointer to the source in
+`Loc`. Both offsets can differ from byte offsets for names after a byte
+order mark. See [Tokens and locations](#tokens-and-locations).
+`ParseOptions{NoLocation: true}` leaves `Loc`
 out, and `NoSource: true` keeps the offsets without the source; both save memory
 when the positions are not needed.
 
@@ -68,6 +70,13 @@ one has no limit. The error matches `parser.ErrMaxTokens` or
 documents that come from clients; `graphql.Do` takes them in
 [`Params.ParseOptions`]({{< relref "execution/do-and-execute#parser-limits" >}}).
 
+Strings and block strings take any Unicode character, including those
+outside the Basic Multilingual Plane, such as emoji. A string escapes a
+character as `\u` and four hex digits, as `\u{...}` with one to eight
+(`v0.19.0`), as in `"\u{1F600}"`, or as a surrogate pair, `"\uD83D\uDE00"`,
+as JSON does (`v0.19.0`); an escaped surrogate that is not part of a pair is a
+syntax error.
+
 `parser.ParseValue` parses a single value, such as `{a: [1, "two", $v]}`, into an
 `ast.Value`.
 
@@ -75,6 +84,48 @@ The parser also reads the type system language (SDL): `type`, `interface`,
 `schema` and the other definitions parse into their own nodes, and print back.
 Building a schema from SDL, or printing a schema as SDL, is on the roadmap
 ([#40](https://github.com/gql-go/graphql/issues/40)).
+
+## Tokens and locations
+
+For a tool that only needs token positions, call `lexer.Lex` once per
+source. Each call to the returned function with `0` advances from the end
+of the last token. Stop at `lexer.EOF` or the first error.
+
+```go
+src := source.NewSource(&source.Source{
+	Name: "books.graphql",
+	Body: []byte("{\n  books { title }\n}"),
+})
+next := lexer.Lex(src)
+for {
+	token, err := next(0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if token.Kind == lexer.EOF {
+		break
+	}
+	if token.Kind == lexer.NAME {
+		pos := location.GetLocation(src, token.Start)
+		fmt.Printf("%s:%d:%d %s\n", src.Name, pos.Line, pos.Column, token.Value)
+	}
+}
+```
+
+```text
+books.graphql:2:3 books
+books.graphql:2:11 title
+```
+
+Line and column numbers start at one. This example uses ASCII without a
+byte order mark. `location.GetLocation` expects a byte offset. A name
+immediately after a UTF-8 byte order mark and whitespace can have a
+`Start` and `End` that count the mark as one position instead of three bytes. For
+files with a leading mark, strip it before creating the source and use
+that same source for the lookup.
+
+Tokenization alone cannot tell an
+alias from a field name. Use the parser when the role of a name matters.
 
 ## The tree
 
@@ -96,7 +147,22 @@ for _, def := range doc.Definitions {
 
 Selections are `*ast.Field`, `*ast.FragmentSpread` or `*ast.InlineFragment`. The
 same tree is what resolvers see in `p.Info.FieldASTs`, and what
-[validation rules]({{< relref "validation#writing-a-rule" >}}) walk.
+[validation rules]({{< relref "execution/validation#writing-a-rule" >}}) walk.
+
+An operation, a fragment and a variable definition may have a description
+(`v0.19.0`), as in the September 2025 edition of the specification, in their
+`Description` field, nil when there is none:
+
+```graphql
+"""Lists the books of an author."""
+query Books("The author's id." $id: ID!) { ...BookList }
+
+"Fields shown in every list." fragment BookList on Query { books(author: $id) { title } }
+```
+
+Validation and execution ignore descriptions. A shorthand query, `{ ... }`,
+cannot have one: the parser reports
+`Unexpected description, descriptions are not supported on shorthand queries.`
 
 ## Printing
 
@@ -122,7 +188,9 @@ trailing blank lines, common indentation, a carriage return or a control
 character, as `graphql-js` does (`v0.16.0`). An empty description prints as
 `""` (`v0.18.0`). A printed document parses back to the same descriptions. A schema definition takes a description too, as
 `"""The API""" schema { query: Query }` (`v0.18.0`), in
-`ast.SchemaDefinition.Description`.
+`ast.SchemaDefinition.Description`. Descriptions of operations, fragments and
+variable definitions print before them, and when a variable definition has
+one, the variable definitions print one per line (`v0.19.0`).
 
 ## Visiting
 
@@ -195,6 +263,88 @@ before sending or executing it. Even adding a field can conflict: the helper
 skips a selection set that already uses the `__typename` response key, but an
 alias of that name inside a fragment still clashes with the field it adds
 around the fragment.
+
+### Combine visitors
+
+`VisitInParallel` lets several visitors share a single walk. It calls
+them in order on each node in the same goroutine. For example, count the
+field selections and collect their names in separate visitors.
+
+```go
+doc, err := parser.Parse(parser.ParseParams{Source: "{ books { title } }"})
+if err != nil {
+	log.Fatal(err)
+}
+count := 0
+var names []string
+counter := &visitor.VisitorOptions{
+	Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+		if _, ok := p.Node.(*ast.Field); ok {
+			count++
+		}
+		return visitor.ActionNoChange, nil
+	},
+}
+collector := &visitor.VisitorOptions{
+	Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+		if field, ok := p.Node.(*ast.Field); ok {
+			names = append(names, field.Name.Value)
+		}
+		return visitor.ActionNoChange, nil
+	},
+}
+visitor.Visit(doc, visitor.VisitInParallel(counter, collector), nil)
+fmt.Println(count, names) // 2 [books title]
+```
+
+Create a fresh `VisitInParallel` wrapper for each walk. It remembers
+which visitors stopped, so reusing the wrapper after `ActionBreak` would
+leave those visitors out of the next walk.
+
+On entry, `ActionSkip` skips the subtree for that visitor alone and
+`ActionBreak` stops that visitor. If one returns `ActionUpdate`, later
+visitors miss that entry. When another pass needs to see the rewritten
+document, run it separately on the result.
+
+## Schema coordinates
+
+A schema coordinate names an element of a schema in one string (`v0.19.0`),
+as in the September 2025 edition of the specification:
+
+| Coordinate | Names |
+|------------|-------|
+| `Book` | a type |
+| `Book.title` | a field, an input field or an enum value |
+| `Query.books(author:)` | an argument of a field |
+| `@deprecated` | a directive |
+| `@deprecated(reason:)` | an argument of a directive |
+
+`parser.ParseSchemaCoordinate` parses one into an `ast.SchemaCoordinate`, one
+of `*ast.TypeCoordinate`, `*ast.MemberCoordinate`, `*ast.ArgumentCoordinate`,
+`*ast.DirectiveCoordinate` and `*ast.DirectiveArgumentCoordinate`, which
+`printer.Print` prints back. A coordinate has no spaces, commas or comments.
+
+`graphql.ResolveSchemaCoordinate` finds the element in a schema, as
+`resolveSchemaCoordinate` does in `graphql-js`:
+
+```go
+element, err := graphql.ResolveSchemaCoordinate(&schema, "Query.books(author:)")
+if err != nil {
+	return err
+}
+if element == nil {
+	return fmt.Errorf("Query.books has no author argument")
+}
+fmt.Println(element.Kind, element.Field.Name, element.Argument.Name())
+// FieldArgument books author
+```
+
+The result's `Kind` tells which of its fields are set. It is `nil` when the
+element does not exist, and the error is set when the coordinate is not valid
+or what would hold the element does not exist, as for `Unknown.field`:
+`Expected "Unknown" to be defined as a type in the schema.` Meta-fields, such
+as `Query.__typename`, are not fields of their type and resolve to `nil`.
+`graphql.ResolveASTSchemaCoordinate` does the same for a parsed coordinate.
 
 ## Type information
 

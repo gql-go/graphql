@@ -9,7 +9,9 @@ import (
 // does not allow among the named types of typeMap and the given directives,
 // with the message graphql-js's validateSchema gives: a field whose type is
 // not an output type, an argument or input field whose type is not an input
-// type, and an enum value named true, false or null. Names are checked in
+// type, a deprecated argument or input field that is required, a field of a
+// OneOf Input Object that is non-null or has a default value, and an enum
+// value named true, false or null. Names are checked in
 // sorted order, so the error does not change between runs. A field, argument
 // or input field without a type is rejected when it is defined; a directive
 // argument without one is rejected here.
@@ -28,8 +30,21 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 		case *InputObject:
 			fields := ttype.Fields()
 			for _, fieldName := range slices.Sorted(maps.Keys(fields)) {
-				if fieldType := fields[fieldName].Type; fieldType != nil && !IsInputType(fieldType) {
-					return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, name, fieldName, fieldType)
+				field := fields[fieldName]
+				if field.Type != nil && !IsInputType(field.Type) {
+					return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, name, fieldName, field.Type)
+				}
+				if field.DeprecationReason != "" && isRequiredInput(field.Type, field.DefaultValue) {
+					return invariantf(false, `Required input field %v.%v cannot be deprecated.`, name, fieldName)
+				}
+				if !ttype.IsOneOf() {
+					continue
+				}
+				if _, nonNull := field.Type.(*NonNull); nonNull {
+					return invariantf(false, `OneOf input field %v.%v must be nullable.`, name, fieldName)
+				}
+				if field.DefaultValue != nil {
+					return invariantf(false, `OneOf input field %v.%v cannot have a default value.`, name, fieldName)
 				}
 			}
 		case *Enum:
@@ -46,6 +61,9 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 			if !IsInputType(arg.Type) {
 				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 			}
+			if arg.DeprecationReason != "" && isRequiredInput(arg.Type, arg.DefaultValue) {
+				return invariantf(false, `Required argument @%v(%v:) cannot be deprecated.`, directive.Name, arg.Name())
+			}
 		}
 	}
 	return nil
@@ -61,7 +79,150 @@ func assertFieldPositions(typeName string, fields FieldDefinitionMap) error {
 			if arg.Type != nil && !IsInputType(arg.Type) {
 				return invariantf(false, `The type of %v.%v(%v:) must be Input Type but got: %v.`, typeName, fieldName, arg.Name(), arg.Type)
 			}
+			if arg.DeprecationReason != "" && isRequiredInput(arg.Type, arg.DefaultValue) {
+				return invariantf(false, `Required argument %v.%v(%v:) cannot be deprecated.`, typeName, fieldName, arg.Name())
+			}
 		}
 	}
 	return nil
+}
+
+// isRequiredInput reports whether an argument or input field of type t with
+// the default value def must be given: non-null, without a default.
+func isRequiredInput(t Input, def interface{}) bool {
+	_, nonNull := t.(*NonNull)
+	return nonNull && def == nil
+}
+
+// finiteValueTarget returns the input object that a field of input must be
+// given a value of when it is used: for a OneOf Input Object, the type of
+// any field that is an input object, and otherwise the type of a non-null
+// field that is one. It returns nil when the field can be left out or given
+// a value of another type, such as an empty list.
+func finiteValueTarget(input *InputObject, fieldType Type) *InputObject {
+	if !input.IsOneOf() {
+		nonNull, ok := fieldType.(*NonNull)
+		if !ok {
+			return nil
+		}
+		fieldType = nonNull.OfType
+	}
+	target, _ := fieldType.(*InputObject)
+	return target
+}
+
+// infiniteInputCycle implements the specification's
+// InputObjectHasUnbreakableCycle for the input objects reachable from starts,
+// in time linear in their fields: it marks the input objects that have a
+// finite value, propagating from those that need no other, and returns a
+// cycle among the rest, as the input object it starts from and its fields,
+// such as "A.b" and "B.a". The cycle is the first that a walk from the first
+// input object without a finite value reaches, in the order of the walk from
+// starts, and starts where that walk comes back. It returns nil when every
+// one has a finite value.
+func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
+	type state struct {
+		fields     []string
+		targets    []*InputObject
+		dependents []*InputObject
+		unresolved int
+		finite     bool
+	}
+	states := map[*InputObject]*state{}
+	var order []*InputObject
+	var collect func(input *InputObject)
+	collect = func(input *InputObject) {
+		if states[input] != nil {
+			return
+		}
+		st := &state{}
+		states[input] = st
+		order = append(order, input)
+		fields := input.Fields()
+		names := slices.Sorted(maps.Keys(fields))
+		for _, name := range names {
+			if target := finiteValueTarget(input, fields[name].Type); target != nil {
+				st.fields = append(st.fields, name)
+				st.targets = append(st.targets, target)
+			}
+		}
+		for _, name := range names {
+			if named, ok := GetNamed(fields[name].Type).(*InputObject); ok {
+				collect(named)
+			}
+		}
+	}
+	for _, start := range starts {
+		collect(start)
+	}
+
+	var finite []*InputObject
+	markFinite := func(input *InputObject) {
+		if st := states[input]; !st.finite {
+			st.finite = true
+			finite = append(finite, input)
+		}
+	}
+	for _, input := range order {
+		st := states[input]
+		for _, target := range st.targets {
+			states[target].dependents = append(states[target].dependents, input)
+		}
+		if input.IsOneOf() {
+			// One field that needs no input object is enough. One without
+			// fields, which a map of nil fields leaves, has no cycle to report.
+			if fields := len(input.Fields()); fields == 0 || len(st.targets) < fields {
+				markFinite(input)
+			}
+		} else {
+			st.unresolved = len(st.targets)
+			if st.unresolved == 0 {
+				markFinite(input)
+			}
+		}
+	}
+	for len(finite) > 0 {
+		input := finite[len(finite)-1]
+		finite = finite[:len(finite)-1]
+		for _, dependent := range states[input].dependents {
+			st := states[dependent]
+			if st.finite {
+				continue
+			}
+			if dependent.IsOneOf() {
+				markFinite(dependent)
+				continue
+			}
+			st.unresolved--
+			if st.unresolved == 0 {
+				markFinite(dependent)
+			}
+		}
+	}
+
+	// Each input object without a finite value has a field whose target has
+	// none either, so following those fields from one reaches a cycle.
+	for _, input := range order {
+		if states[input].finite {
+			continue
+		}
+		at := map[*InputObject]int{}
+		var path []string
+		for {
+			if start, ok := at[input]; ok {
+				cycle := path[start:]
+				return input, cycle
+			}
+			at[input] = len(path)
+			st := states[input]
+			for i, target := range st.targets {
+				if !states[target].finite {
+					path = append(path, input.Name()+"."+st.fields[i])
+					input = target
+					break
+				}
+			}
+		}
+	}
+	return nil, nil
 }

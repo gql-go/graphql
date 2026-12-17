@@ -1,7 +1,9 @@
 ---
 title: Subscriptions
 description: "Define GraphQL subscriptions in Go, run them with graphql.Subscribe and end the stream cleanly."
-weight: 6
+url: /docs/subscriptions/
+weight: 7
+next: /docs/serving-over-http
 ---
 
 A subscription is an operation that returns a stream of results instead of one:
@@ -16,7 +18,8 @@ The fields of the schema's `Subscription` type have two functions:
 
 - **`Subscribe`** returns the stream of events, as a `chan interface{}`. It is
   called once per subscription, with the arguments and the context of the
-  request, and the root value as `p.Source`.
+  request, and the root value as `p.Source`: `Params.Root` (`v0.19.0`) when
+  set, otherwise `Params.RootObject`.
 - **`Resolve`** maps each event to the field's value. It is called once per
   event, with the event as `p.Source`.
 
@@ -49,7 +52,7 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
 Each event is executed as a query whose root value is the event: the
 subscription field and everything selected below it are resolved again for
 every event. Without a `Resolve` function, the
-[default resolver]({{< relref "resolvers/default-resolver" >}}) reads the
+[default resolver]({{< relref "../resolvers/default-resolver" >}}) reads the
 field's name from the event, so either publish events shaped like the response,
 such as `map[string]interface{}{"bookAdded": book}`, or return `p.Source` from
 `Resolve` as above. This is the same contract as `graphql-js`.
@@ -82,7 +85,7 @@ result has the shape of a `graphql.Do` result, so it encodes to JSON the same
 way.
 
 `graphql.ExecuteSubscription` does the same for a document that is already
-parsed, like [`graphql.Execute`]({{< relref "execution/do-and-execute#execute" >}}),
+parsed, like [`graphql.Execute`]({{< relref "do-and-execute#execute" >}}),
 and likewise does not validate it.
 
 `graphql.Do` and `graphql.Execute` do not run subscriptions: given a
@@ -194,7 +197,7 @@ counts as one field.
 ## Extensions
 
 The parse, validation and `Init` hooks of
-[extensions]({{< relref "execution/extensions" >}}) do not run for
+[extensions]({{< relref "extensions" >}}) do not run for
 subscriptions, and no hook wraps the `Subscribe` call. Every event is executed
 like a query, so `ExecutionDidStart` runs once per event and
 `ResolveFieldDidStart` once per resolved field of each event, and each result

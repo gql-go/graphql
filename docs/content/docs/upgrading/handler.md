@@ -25,4 +25,4 @@ cookie authentication
 ([GHSA-4gfj-j6mf-x2mh](https://github.com/gql-go/handler/security/advisories/GHSA-4gfj-j6mf-x2mh)).
 
 **How to adjust:** send mutations as a `POST` with JSON; see
-[Serving over HTTP]({{< relref "../http/serving-over-http#gql-gohandler" >}}).
+[Serving over HTTP]({{< relref "../serving-over-http#gql-gohandler" >}}).

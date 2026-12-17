@@ -54,8 +54,9 @@ and an error:
 ```
 
 `p.Source` is the value returned for the parent object; here, the `*Book` that
-the `book` or `books` field returned. On the root type it is the `RootObject`
-given to `graphql.Do`, or an empty `map[string]interface{}` when none is given.
+the `book` or `books` field returned. On the root type it is the non-nil `Root`
+(`v0.19.0`) or the `RootObject` given to `graphql.Do`, or a nil
+`map[string]interface{}` when neither is given.
 
 A field without `Resolve` uses the default resolver, which reads the field from
 the source: a map key with the field's name, or the first struct field whose name
@@ -146,6 +147,18 @@ declares no default of its own. `books(limit: null)` is still a validation
 error; a variable sent as `null` gets a default by default, and is a field
 error in spec mode. Validation treats directive arguments the same way.
 
+An argument with a `DeprecationReason` is deprecated (`v0.19.0`), as
+`@deprecated` marks it in SDL. It keeps working; introspection leaves it out
+of `args` unless the client asks with `args(includeDeprecated: true)`, and
+then reports `isDeprecated` and `deprecationReason`. Only an optional argument
+can be deprecated, since a client cannot stop sending a required one:
+`NewSchema` rejects a non-null argument without a `DefaultValue` that has a
+`DeprecationReason`, as `graphql-js` does:
+
+```text
+Required argument Query.books(limit:) cannot be deprecated.
+```
+
 ### Null and omitted arguments
 
 The specification treats `books`, `books(limit: null)` and `books(limit: 5)` as
@@ -205,6 +218,22 @@ if args.Input.Description.State() == graphql.ArgumentNull {
 `ArgumentState`, and `Value` returns what `p.Args` holds, which is the
 `DefaultValue` when the request gave none.
 
+To test code that consumes the decoded input, construct all three states
+directly (`v0.14.0`). The zero value represents an omitted field. An empty
+string still counts as a supplied value.
+
+```go
+var patch UpdateBookArgs
+fmt.Println(patch.Input.Title.State() == graphql.ArgumentOmitted)
+patch.Input.Title = graphql.OptionalNull[string]()
+fmt.Println(patch.Input.Title.State() == graphql.ArgumentNull)
+patch.Input.Title = graphql.OptionalOf("")
+value, set := patch.Input.Title.Get()
+fmt.Println(value == "", set)
+```
+
+The first two lines print `true` and the last prints `true true`.
+
 Inside the value of a custom scalar, the state does not come from the request,
 which gives the scalar as one value: it comes from what the scalar's
 `ParseValue` or `ParseLiteral` returned. A key with a value is set, a key with
@@ -232,13 +261,13 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
   though `limit` has a `DefaultValue`, and an input object keeps a field sent
   as `null` as a key with a `nil` value. A `DefaultValue` applies only when the
   value is omitted.
-- `CoercionReport` keeps the default `p.Args` and calls `OnDifference` wherever
+- `CoercionReport` keeps the `CoercionLegacy` result in `p.Args` and calls `OnDifference` wherever
   spec mode would behave differently, with a `Kind`:
-  - `null dropped`: the key is absent by default;
-  - `null defaulted`: the default replaces the `null`, in `LegacyValue`;
-  - `default applied`: an input field whose variable is not sent gets its
+  - `CoercionNullDropped` (`null dropped`): the key is absent by default;
+  - `CoercionNullDefaulted` (`null defaulted`): the default replaces the `null`, in `LegacyValue`;
+  - `CoercionDefaultApplied` (`default applied`): an input field whose variable is not sent gets its
     default in spec mode, in `SpecValue`, and is absent by default;
-  - `null rejected`: a variable with a default, such as `$v: String = "a"`,
+  - `CoercionNullRejected` (`null rejected`): a variable with a default, such as `$v: String = "a"`,
     is sent as `null` for a non-null argument or field. By default the
     default is used; spec mode returns a field error, such as `Argument "id"
     of non-null type "ID!" must not be null.`, and the resolver does not run.

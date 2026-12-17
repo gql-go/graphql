@@ -2,7 +2,7 @@
 title: Upgrading between releases
 description: "Every behaviour change in each release of gql-go/graphql and gql-go/handler: who is affected, what changed and how to adjust the code."
 linkTitle: Upgrading
-weight: 2
+weight: 11
 ---
 
 Each release keeps the API of the previous one: code that compiles keeps

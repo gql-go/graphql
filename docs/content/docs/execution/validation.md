@@ -1,7 +1,8 @@
 ---
 title: Validation
 description: "Validate GraphQL documents against a schema in Go with the rules of the specification, and write validation rules of your own."
-weight: 7
+url: /docs/validation/
+weight: 2
 ---
 
 Validation checks a document against the schema before it runs: that the fields
@@ -54,7 +55,7 @@ if !result.IsValid {
 With `nil` rules, or an empty list, it uses `graphql.SpecifiedRules`; otherwise
 it applies exactly the rules given, in a single walk of the document. Validate
 documents yourself when you execute them with
-[`graphql.Execute`]({{< relref "execution/do-and-execute#execute" >}}), which
+[`graphql.Execute`]({{< relref "do-and-execute#execute" >}}), which
 does not validate, or to check documents ahead of time, for example when you
 register the operations a client may send.
 
@@ -130,6 +131,66 @@ A rule that never does sets `FixedVisitFuncs: true` in its `VisitorOptions`
 of the library's rules are. Validation honours it only for a rule that also
 sets `ShareAncestors: true`.
 
+### Follow fragments and variable uses
+
+A rule that checks an operation needs to account for selections in named
+fragments. Given a schema whose query root is `Query` with a `books` field,
+consider a variable used only in a fragment.
+
+```graphql
+query Catalogue($show: Boolean!) {
+  ...Titles
+}
+fragment Titles on Query {
+  books @include(if: $show) { title }
+}
+```
+
+Use the `ctx` supplied to the rule. In an operation callback, pass the
+`*ast.OperationDefinition` to a helper like this one.
+
+```go
+func describeUses(ctx *graphql.ValidationContext, op *ast.OperationDefinition) {
+	fmt.Println(len(ctx.VariableUsages(op)))
+	for _, fragment := range ctx.RecursivelyReferencedFragments(op) {
+		fmt.Println(fragment.Name.Value)
+	}
+	for _, use := range ctx.RecursiveVariableUsages(op) {
+		fmt.Println(use.Node.Name.Value, use.Type)
+	}
+}
+```
+
+This prints `0`, `Titles` and `show Boolean!` on separate lines.
+`VariableUsages` counts uses within the given definition, excluding the
+variable declaration. `RecursiveVariableUsages` includes uses in reachable
+fragments. Each use records the expected input type at that position,
+which can be `nil` while validating an invalid document.
+
+`ctx.FragmentSpreads(op.SelectionSet)` finds spread nodes even under fields
+and inline fragments. It stops at a named spread. Resolve its name with
+`ctx.Fragment(name)`, which returns `nil` for a missing definition, or use
+`RecursivelyReferencedFragments` to follow the whole chain once per
+fragment name. Treat the returned slices as read-only.
+
+For a standalone analysis of a parsed document, create a fresh context for
+that document and reuse the same helper.
+
+```go
+info := graphql.NewTypeInfo(&graphql.TypeInfoConfig{Schema: &schema})
+ctx := graphql.NewValidationContext(&schema, doc, info)
+for _, def := range doc.Definitions {
+	if op, ok := def.(*ast.OperationDefinition); ok {
+		describeUses(ctx, op)
+	}
+}
+```
+
+Creating the context does not run validation or advance the type information
+through the document. Use `ValidateDocument` to run rules and read the
+current field or parent type in their callbacks. `VisitUsingRules` is an
+internal helper exposed for testing.
+
 ## Adding rules
 
 `graphql.Do` and `graphql.Subscribe` take rules of your own in
@@ -163,7 +224,7 @@ rules replace each other's; use a cache for each set of rules. A hit does not
 run the rules again, so a rule used with a cache must decide from the document
 and the schema alone, not from state that changes between requests, such as
 the caller's role; check that in a resolver or a
-[field middleware]({{< relref "resolvers/field-middleware" >}}) instead.
+[field middleware]({{< relref "../resolvers/field-middleware" >}}) instead.
 
 `graphql.ValidateDocument` takes the whole list instead, for a document you
 run with `graphql.Execute`. To keep the specified rules there, copy them
@@ -193,7 +254,7 @@ reading the schema from the endpoint.
 These limits are the application's choice. Whatever the rules, the parser
 stops at 1000 levels of nesting and planning rejects operations deeper than
 1000 levels, which keeps deep documents from exhausting the stack; see
-[Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}).
+[Parser limits]({{< relref "do-and-execute#parser-limits" >}}).
 Query cost analysis ([#21](https://github.com/gql-go/graphql/issues/21)) is on
 the roadmap.
 
@@ -240,7 +301,7 @@ documents from trusted sources only. `errors.Is` tells these errors apart
 (`v0.18.0`): the merged fields error matches `graphql.ErrMaxMergedFields`,
 the last error past `MaxErrors` matches `graphql.ErrMaxErrors`, the errors
 before it keep their own identity, and both sentinels match
-`gqlerrors.ErrLimit`, as the [parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}) do:
+`gqlerrors.ErrLimit`, as the [parser limits]({{< relref "do-and-execute#parser-limits" >}}) do:
 
 ```go
 result := graphql.Do(graphql.Params{

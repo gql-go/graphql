@@ -15,7 +15,15 @@ works and the helper the [complete program](#complete-program) uses.
 A resolver that returns a value of type `func() (interface{}, error)` defers its
 field: the executor stores the function, resolves the remaining fields, and then
 calls the stored functions one at a time, level by level. The function's result
-is the field's value.
+is the field's value. A level is a depth of the result: the functions of the
+fields nearest the root are called first. Within a level, they are called in
+the order of their fields in the document and of their items in a list
+(`v0.19.0`; before, that order changed between executions).
+
+An error the function returns is the error of its field, as if the resolver
+had returned it: the field is `null`, or, when its type is non-null, the
+nearest nullable parent is (`v0.19.0`; before, the whole `data` was `null`
+for a non-null field).
 
 The executor calls those functions in its own goroutine, so the work only runs
 in parallel if the resolver has already started it before returning:
@@ -124,12 +132,14 @@ then failed to encode as JSON).
 
 ## Mutations
 
-The top-level fields of a mutation must run one after another. Functions
-returned by mutation resolvers are called only after every mutation resolver has
-run, and in an order that can change between executions
-([#102](https://github.com/gql-go/graphql/issues/102)). Return values directly
-from mutation resolvers whose order matters; fields below them can still be
-concurrent.
+The top-level fields of a mutation run one after another, in the order of the
+document. Each one is completed before the next is resolved: the function its
+resolver returned is called, and so are the functions of the fields below it
+(`v0.19.0`; before, the functions were called after every mutation resolver
+had run, in an order that changed between executions). Work that a mutation
+resolver starts and that the function it returns waits for is therefore over
+when the next field begins. Work the function does not wait for, such as a
+goroutine left running, still overlaps with the fields after it.
 
 ## Without a resolver
 

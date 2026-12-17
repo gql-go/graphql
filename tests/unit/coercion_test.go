@@ -905,3 +905,9 @@ func TestResolveParams_ArgumentStateTypedNilVariable(t *testing.T) {
 		}
 	}
 }
+
+// In spec mode, executed without validation, a literal of a OneOf Input
+// Object that is not exactly one non-null field gives the argument no value.
+func TestCoercion_InvalidOneOfLiteral(t *testing.T) {
+	expectInvalidOneOfLiteral(t, graphql.CoercionSpec)
+}

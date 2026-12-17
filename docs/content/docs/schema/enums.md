@@ -9,7 +9,7 @@ the values are names, such as `HARDCOVER`; in Go each name maps to a value of
 your choice, usually a constant of a named type. This page adds a book format
 to the catalogue; the [complete program](#complete-program) is at the end. An
 enum can also be the type of a Go type in derived object and input types
-(`v0.15.0`); see [Scalars and enums from Go types]({{< relref "scalars-from-types" >}}).
+(`v0.15.0`); see [Scalars and enums from Go types]({{< relref "../go-type-mapping/scalars-from-types" >}}).
 
 ## Defining an enum
 

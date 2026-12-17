@@ -19,6 +19,11 @@ type Params struct {
 	// level type (e.g. the query object type).
 	RootObject map[string]interface{}
 
+	// Root is the value provided to top-level resolvers, in Do and in
+	// Subscribe. When non-nil, it takes precedence over RootObject; otherwise
+	// RootObject is used.
+	Root interface{}
+
 	// A mapping of variable name to runtime value to use for all variables
 	// defined in the requestString.
 	VariableValues map[string]interface{}
@@ -81,10 +86,6 @@ func Do(p Params) *Result {
 func do(p Params) *Result {
 	// Init hooks may change p, but the request is the one Do was given.
 	request := p.RequestString
-	source := source.NewSource(&source.Source{
-		Body: []byte(p.RequestString),
-		Name: "GraphQL request",
-	})
 
 	// run init on the extensions
 	extErrs := handleExtensionsInits(&p)
@@ -95,8 +96,12 @@ func do(p Params) *Result {
 	}
 	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
 		p.RequestString = request
-		return doCached(p, p.PlanCache)
+		return doCached(&p, p.PlanCache)
 	}
+	source := source.NewSource(&source.Source{
+		Body: []byte(request),
+		Name: "GraphQL request",
+	})
 
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
 	if len(extErrs) != 0 {
@@ -158,10 +163,19 @@ func do(p Params) *Result {
 
 	return execute(ExecuteParams{
 		Schema:        p.Schema,
-		Root:          p.RootObject,
+		Root:          p.rootValue(),
 		AST:           AST,
 		OperationName: p.OperationName,
 		Args:          p.VariableValues,
 		Context:       p.Context,
 	})
+}
+
+// rootValue is the root value of the request: Root when set, RootObject
+// otherwise.
+func (p Params) rootValue() interface{} {
+	if p.Root != nil {
+		return p.Root
+	}
+	return p.RootObject
 }
