@@ -188,7 +188,10 @@ func TestDo_ConditionlessInlineFragmentOnWrappedField(t *testing.T) {
 	object := graphql.NewObject(graphql.ObjectConfig{Name: "A", Fields: graphql.Fields{
 		"s": &graphql.Field{Type: graphql.String},
 	}})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+	other := graphql.NewObject(graphql.ObjectConfig{Name: "B", Fields: graphql.Fields{
+		"s": &graphql.Field{Type: graphql.String},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Types: []graphql.Type{other}, Query: graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
 			"plain":  &graphql.Field{Type: object},
@@ -216,6 +219,20 @@ func TestDo_ConditionlessInlineFragmentOnWrappedField(t *testing.T) {
 			got, err := json.Marshal(result.Data)
 			if err != nil || string(got) != tt.want {
 				t.Fatalf("data = %s, err = %v; want %s", got, err, tt.want)
+			}
+		})
+	}
+	for _, field := range []string{"strict", "list"} {
+		t.Run(field+" with incompatible type condition", func(t *testing.T) {
+			result := graphql.Do(graphql.Params{
+				Schema: schema, RootObject: root, RequestString: fmt.Sprintf("{ %s { ... on B { s } } }", field),
+			})
+			want := `Fragment cannot be spread here as objects of type "A" can never be of type "B".`
+			if len(result.Errors) != 1 || result.Errors[0].Message != want {
+				t.Fatalf("errors = %v; want exactly %q", result.Errors, want)
+			}
+			if result.Data != nil {
+				t.Fatalf("data = %v; want nil for an invalid spread", result.Data)
 			}
 		})
 	}
