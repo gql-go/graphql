@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -181,4 +182,41 @@ func TestValidate_KnownDirectives_DeprecatedOnInputValues(t *testing.T) {
     `, []gqlerrors.FormattedError{
 		testutil.RuleError(`Directive "deprecated" may not be used on OBJECT.`, 2, 18),
 	})
+}
+
+func TestDo_ConditionlessInlineFragmentOnWrappedField(t *testing.T) {
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "A", Fields: graphql.Fields{
+		"s": &graphql.Field{Type: graphql.String},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"plain":  &graphql.Field{Type: object},
+			"strict": &graphql.Field{Type: graphql.NewNonNull(object)},
+			"list":   &graphql.Field{Type: graphql.NewList(object)},
+		},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := map[string]interface{}{"s": "x"}
+	root := map[string]interface{}{"plain": item, "strict": item, "list": []interface{}{item}}
+	for _, tt := range []struct{ name, document, want string }{
+		{"plain", "{ plain { ... { s } } }", `{"plain":{"s":"x"}}`},
+		{"explicit condition", "{ strict { ... on A { s } } }", `{"strict":{"s":"x"}}`},
+		{"non-null", "{ strict { ... { s } } }", `{"strict":{"s":"x"}}`},
+		{"non-null with include", "{ strict { ... @include(if: true) { s } } }", `{"strict":{"s":"x"}}`},
+		{"list", "{ list { ... { s } } }", `{"list":[{"s":"x"}]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tt.document, RootObject: root})
+			if len(result.Errors) != 0 {
+				t.Fatalf("unexpected validation errors: %v", result.Errors)
+			}
+			got, err := json.Marshal(result.Data)
+			if err != nil || string(got) != tt.want {
+				t.Fatalf("data = %s, err = %v; want %s", got, err, tt.want)
+			}
+		})
+	}
 }
