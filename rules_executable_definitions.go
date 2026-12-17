@@ -8,10 +8,8 @@ import (
 	"github.com/gql-go/graphql/language/visitor"
 )
 
-// ExecutableDefinitionsRule reports each definition of a document that is not
-// an operation or a fragment, such as a type or a schema definition, as the
-// specification's "Executable Definitions" requires: a document sent for
-// execution holds only executable definitions.
+// ExecutableDefinitionsRule reports each definition other than an operation
+// or a fragment in a document sent for execution.
 func ExecutableDefinitionsRule(context *ValidationContext) *ValidationRuleInstance {
 	visitorOpts := &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
@@ -27,6 +25,9 @@ func ExecutableDefinitionsRule(context *ValidationContext) *ValidationRuleInstan
 							continue
 						}
 						reportError(context, fmt.Sprintf("The %s definition is not executable.", definitionSubject(definition)), []ast.Node{definition})
+						if context.aborted {
+							break
+						}
 					}
 					return visitor.ActionSkip, nil
 				},

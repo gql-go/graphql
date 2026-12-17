@@ -1082,6 +1082,36 @@ func TestPlanQuery_UnknownDefinitionType(t *testing.T) {
       type Query { foo: String }
     `
 	expected := &graphql.Result{
+		Errors: []gqlerrors.FormattedError{
+			testutil.RuleError(`The "Query" definition is not executable.`, 3, 7),
+		},
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"foo": &graphql.Field{Type: graphql.String},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: query,
+	})
+	if !testutil.EqualResults(expected, result) {
+		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))
+	}
+}
+
+func TestPlanQuery_ExecuteRejectsUnknownDefinitionType(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ foo } type Query { foo: String }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := &graphql.Result{
 		Data: nil,
 		Errors: []gqlerrors.FormattedError{
 			{
@@ -1101,9 +1131,9 @@ func TestPlanQuery_UnknownDefinitionType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := graphql.Do(graphql.Params{
-		Schema:        schema,
-		RequestString: query,
+	result := graphql.Execute(graphql.ExecuteParams{
+		Schema: schema,
+		AST:    doc,
 	})
 	if !testutil.EqualResults(expected, result) {
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, result))

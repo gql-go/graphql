@@ -14,7 +14,7 @@ adds limits on depth and aliases and turns introspection off.
 
 ## The specified rules
 
-`graphql.SpecifiedRules` holds the 25 rules that `graphql.Do` applies. A
+`graphql.SpecifiedRules` holds the 26 rules that `graphql.Do` applies. A
 document that breaks one of them is not executed: the response has `data: null`
 and an error for every problem found, with its location and, for misspelled
 names, a suggestion:
@@ -29,13 +29,12 @@ Validation reports the first 100 problems it finds (`v0.17.0`), as
 fields and types of the schema; an option to turn them off
 ([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
 
-Two rules of the specification are not implemented yet, so documents that
-break them pass validation:
+Validation of a subscription's single root field is still pending.
+([#150](https://github.com/gql-go/graphql/issues/150))
 
-| Rule | Example | Issue |
-|------|---------|-------|
-| Executable definitions | `type Foo { a: Int } { book { title } }` passes, and fails later in execution. | [#155](https://github.com/gql-go/graphql/issues/155) |
-| Single root field in subscriptions | `subscription { a b }` | [#150](https://github.com/gql-go/graphql/issues/150) |
+`ExecutableDefinitionsRule` (`v0.19.0`) limits executable documents to
+operations and fragments. It reports type system definitions and extensions
+before execution.
 
 `UniqueDirectivesPerLocationRule` (`v0.18.0`) rejects a directive used twice
 at one location, such as `title @include(if: true) @include(if: false)`, with
