@@ -13,6 +13,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 type dbFlag bool
@@ -588,5 +589,40 @@ func TestIntLiteralOutOfRangeFailsValidation(t *testing.T) {
 		if result.Data != nil || len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Argument "a" has invalid value 2147483648.`) {
 			t.Errorf("past the largest Int, cache %v: %v, %v", c != nil, result.Data, result.Errors)
 		}
+	}
+}
+
+// TestIntLiteralOutOfRangeWithoutValidation checks what Execute gives for an
+// Int literal past the 32-bit range when the document is not validated: the
+// argument takes its default, or is left out of the arguments, with no error.
+func TestIntLiteralOutOfRangeWithoutValidation(t *testing.T) {
+	got := map[string]interface{}{}
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		a, found := p.Args["a"]
+		got[p.Info.FieldName] = []interface{}{a, found}
+		return "ok", nil
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": &graphql.Field{Type: graphql.String, Resolve: resolve,
+				Args: graphql.FieldConfigArgument{"a": &graphql.ArgumentConfig{Type: graphql.Int}}},
+			"y": &graphql.Field{Type: graphql.String, Resolve: resolve,
+				Args: graphql.FieldConfigArgument{"a": &graphql.ArgumentConfig{Type: graphql.Int, DefaultValue: 7}}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: "{ x(a: 2147483648) y(a: 2147483648) }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+	if len(result.Errors) > 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	want := map[string]interface{}{"x": []interface{}{nil, false}, "y": []interface{}{7, true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("arguments %v, want %v", got, want)
 	}
 }
