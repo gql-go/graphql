@@ -1659,6 +1659,9 @@ type (
 	defBadType struct {
 		A int `gql:"default:\"1\""`
 	}
+	defBadIntRange struct {
+		A int64 `gql:"?;default:5000000000"`
+	}
 	defBadEmpty struct {
 		A int `gql:"default:"`
 	}
@@ -1718,6 +1721,8 @@ func TestGQLTag_DefaultErrors(t *testing.T) {
 			"default null is the same as no default; leave it out"},
 		{"type", inputOf[defBadType], argsOf[defBadType],
 			`default "1" is not a valid Int!: Expected type "Int", found "1".`},
+		{"Int past 32 bits", inputOf[defBadIntRange], argsOf[defBadIntRange],
+			`default 5000000000 is not a valid Int: Expected type "Int", found 5000000000.`},
 		{"empty", inputOf[defBadEmpty], argsOf[defBadEmpty],
 			"gql tag option default has no value; write a GraphQL value, as default:10"},
 		{"unknown field", inputOf[defBadField], argsOf[defBadField],

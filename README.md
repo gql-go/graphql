@@ -295,7 +295,7 @@ September 2026 edition:
 - Directives on directive definitions, including `@deprecated`, and directive
   extensions. ([#328](https://github.com/gql-go/graphql/issues/328))
 - Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
-- Reject recursive `@oneOf` input objects that have no finite value. ([#330](https://github.com/gql-go/graphql/issues/330))
+- Reject recursive `@oneOf` input objects that have no finite value. In the next release. ([#330](https://github.com/gql-go/graphql/issues/330))
 
 Introspection for these features includes `isOneOf`, `includeDeprecated` on
 arguments, input fields and directives, and `isDeprecated` and
@@ -310,7 +310,7 @@ Divergences from the specification:
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - Validation of the single root field rule for subscriptions. In the next release. ([#150](https://github.com/gql-go/graphql/issues/150))
 - Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
-- `Int` literals outside the signed 32-bit range are rejected. ([#288](https://github.com/gql-go/graphql/issues/288))
+- `Int` literals outside the signed 32-bit range are rejected. In the next release. ([#288](https://github.com/gql-go/graphql/issues/288))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 

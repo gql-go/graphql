@@ -7,6 +7,19 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Parsing leaves the source unchanged
+
+**Who is affected:** code that reads `Source.Body`, or `Loc.Source`, after
+parsing a document with an escaped triple quote, `\"""`, in a block string.
+
+**What changed:** the lexer replaced the backslash of `\"""` with a quote in
+the source body it was given, so the body, and the source lines that syntax
+errors quote, no longer matched the document. It leaves the body as it is
+([#434](https://github.com/gql-go/graphql/issues/434)); the block string's
+value is the same.
+
+**How to adjust:** nothing.
+
 ## Unicode escapes in strings follow the specification
 
 **Who is affected:** code that parses strings with `\u{...}` escapes, with
@@ -187,6 +200,39 @@ of the field, and the error had neither.
 
 **How to adjust:** nothing for code that checks `errors`. Code that took a
 `null` `data` as the sign of such a failure reads `errors` instead.
+
+## `Int` literals outside the signed 32-bit range fail validation
+
+**Who is affected:** clients that write an `Int` literal past
+`-2147483648..2147483647` in a document, such as `{ x(a: 2147483648) }`;
+code that calls `graphql.Int.ParseLiteral` with one; scalars derived from a
+Go integer type, such as `type Money int64` through `ConfigureType`, which parse
+as `Int` does; code that runs `Execute` on a document it did not validate;
+and schemas derived from Go types whose integer field has a `default:` past
+that range in its `gql` tag, such as `gql:"?;default:5000000000"` on an
+`int64`.
+
+**What changed:** `Int.ParseLiteral` returns `nil` for such a literal, so
+validation reports `Argument "a" has invalid value 2147483648.`, as the
+specification requires and as `graphql-js` does
+([#288](https://github.com/gql-go/graphql/issues/288)). Before, on a 64-bit
+platform, the resolver got the value, while a variable with the same value
+was already rejected by `ParseValue`; through a `PlanCache` with
+`Normalize`, the request already failed, with `Variable "$__pcv0" got
+invalid value 2147483648.`, and now gets the validation error. A variable
+default in the document, such as `query ($v: Int = 2147483648)`, fails with
+`Variable "$v" has invalid default value: 2147483648.` A scalar derived from
+a Go integer type rejects such a literal too, as it already rejected a
+variable with that value. `Execute` on a document that was not validated
+gives the argument its default, or leaves it out of `p.Args`, with no error;
+before, the resolver got the value. A tag default past the range makes
+`ObjectOf`, `InputOf` or `ArgsOf`, and so `NewSchema`, return an error.
+
+**How to adjust:** send a value that fits, or declare the argument with a
+scalar of your own for larger integers, such as one backed by `int64` or a
+string; give a tag default a value in range, or the field such a scalar.
+Validate a document with `ValidateDocument` before `Execute` to report such
+a literal.
 
 ## A subscription that selects more than one root field fails validation
 

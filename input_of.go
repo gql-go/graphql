@@ -717,8 +717,9 @@ func definedFieldTypes(input *InputObject) map[string]Type {
 
 // assertNoInputCycles reports an input object among names in typeMap, or
 // reachable from them, that reaches itself through non-null fields only,
-// with the message of graphql-js. The input objects are walked in the order
-// of their names, so the error does not depend on map order.
+// or that cannot be given a finite value through a OneOf Input Object, with
+// the messages of graphql-js. The input objects are walked in the order of
+// their names, so the error does not depend on map order.
 func assertNoInputCycles(typeMap TypeMap, names []string) error {
 	slices.Sort(names)
 	var inputs []*InputObject
@@ -729,6 +730,9 @@ func assertNoInputCycles(typeMap TypeMap, names []string) error {
 	}
 	if cyclic, path := nonNullCycle(inputs, definedFieldTypes); cyclic != nil {
 		return invariantf(false, "Cannot reference Input Object %q within itself through a series of non-null fields: %q.", cyclic.Name(), strings.Join(path, "."))
+	}
+	if cyclic, path := infiniteInputCycle(inputs); cyclic != nil {
+		return invariantf(false, "Input Object %v cannot be provided a finite value because it references itself through fields: %v.", cyclic, strings.Join(path, ", "))
 	}
 	return nil
 }
