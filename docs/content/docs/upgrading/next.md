@@ -200,3 +200,19 @@ of the field, and the error had neither.
 
 **How to adjust:** nothing for code that checks `errors`. Code that took a
 `null` `data` as the sign of such a failure reads `errors` instead.
+
+### Executable documents reject type system definitions
+
+This affects clients that send type system definitions or extensions to
+`graphql.Do` or `graphql.Subscribe` and callers that use the default
+`graphql.SpecifiedRules` to validate SDL.
+
+Validation reports an error for each type system definition or extension, up
+to the configured validation error limit.
+For example, `type Query { title: String }` produces
+`The "Query" definition is not executable.`. The error points to the
+definition in the document. ([#155](https://github.com/gql-go/graphql/issues/155))
+
+Send only operations and fragments in requests. For SDL checks, pass an
+explicit, non-empty list of the rules you want to run to
+`graphql.ValidateDocument`.

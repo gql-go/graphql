@@ -69,6 +69,7 @@ func TestValidate_SpecifiedBy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rules := []graphql.ValidationRuleFn{graphql.KnownDirectivesRule, graphql.ProvidedNonNullArgumentsRule}
 	for document, want := range map[string]string{
 		`scalar UUID @specifiedBy(url: "https://example.com/uuid")`: ``,
 		`scalar UUID @specifiedBy`:                                  `Directive "@specifiedBy" argument "url" of type "String!" is required but not provided.`,
@@ -79,7 +80,7 @@ func TestValidate_SpecifiedBy(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := ""
-		if result := graphql.ValidateDocument(&schema, doc, nil); len(result.Errors) > 0 {
+		if result := graphql.ValidateDocument(&schema, doc, rules); len(result.Errors) > 0 {
 			got = result.Errors[0].Message
 		}
 		if got != want {
