@@ -749,3 +749,39 @@ func ExampleConcurrencyConfig() {
 	fmt.Println(string(out))
 	// Output: {"author":"author","book":"book"}
 }
+
+// A batch resolver receives every call of its field at one level of the
+// result, here the author of each book, and loads them together.
+func ExampleField_batchResolve() {
+	authors := map[string]string{"Dune": "Frank Herbert", "Emma": "Jane Austen"}
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"author": &graphql.Field{
+			Type: graphql.String,
+			BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				fmt.Println("loading", len(calls), "authors")
+				results := make([]graphql.BatchResult, len(calls))
+				for i, call := range calls {
+					results[i].Value = authors[call.Source.(string)]
+				}
+				return results
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{
+				Type:    graphql.NewList(book),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return []string{"Dune", "Emma"}, nil },
+			},
+		}}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ books { author } }"})
+	out, _ := json.Marshal(result.Data)
+	fmt.Println(string(out))
+	// Output:
+	// loading 2 authors
+	// {"books":[{"author":"Frank Herbert"},{"author":"Jane Austen"}]}
+}

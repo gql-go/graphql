@@ -17,8 +17,9 @@ const DefaultMaxConcurrentResolvers = 64
 // execution. A resolver that runs this way must be safe to call while other
 // resolvers of the same request run.
 type ConcurrencyConfig struct {
-	// Resolvers makes concurrent every field that has a Resolve function,
-	// unless its Field.Concurrency is FieldConcurrencyOff. Fields served by
+	// Resolvers makes concurrent every field that has a Resolve or a
+	// BatchResolve function, unless its Field.Concurrency is
+	// FieldConcurrencyOff. Fields served by
 	// the default resolver and introspection fields are not. The root
 	// fields of a mutation always run one after the other; the fields below
 	// each of them follow this setting.
@@ -114,7 +115,7 @@ func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefin
 	case FieldConcurrencyOff:
 		return false
 	}
-	return eCtx.concurrency.resolvers && field.Resolve != nil && !isIntrospectionObject(parent) &&
+	return eCtx.concurrency.resolvers && (field.Resolve != nil || field.BatchResolve != nil) && !isIntrospectionObject(parent) &&
 		field != SchemaMetaFieldDef && field != TypeMetaFieldDef && field != TypeNameMetaFieldDef
 }
 
@@ -184,9 +185,10 @@ func (h *concurrentHook) call(eCtx *executionContext, value interface{}, err err
 }
 
 // ErrFieldDiscarded is the error that the ResolveFieldFinishFunc of an
-// extension receives for a concurrent field whose result the execution did
-// not wait for, since the failure of another field replaced by null the
-// value it was part of. Its resolver may still be running.
+// extension receives for a concurrent field, or a field with a
+// BatchResolve, whose result the execution did not wait for, since the
+// failure of another field replaced by null the value it was part of. Its
+// resolver may still be running.
 var ErrFieldDiscarded = errors.New("graphql: the field is not in the result, and its resolver was not waited for")
 
 var errResolverExited = errors.New("graphql: the resolver ended its goroutine without returning")
@@ -244,7 +246,13 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		value, err := resolve(params)
 		r = resolved{value: value, err: err}
 	}()
+	return eCtx.awaitResult(result, nil, fp, &params.Info, path, extInfo, hook)
+}
 
+// awaitResult returns the function that waits for what the resolver of the
+// field fp resolved to, from result or as the result of call, and completes
+// the value of the field.
+func (eCtx *executionContext) awaitResult(result chan resolved, call *batchCall, fp *fieldPlan, info *ResolveInfo, path *ResponsePath, extInfo *ResolveInfo, hook *concurrentHook) resultFunc {
 	eCtx.thunks = true
 	// The value is completed after the field returns, so the function
 	// carries the field's context, which extensions may have set, for the
@@ -254,14 +262,48 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		parentCtx := eCtx.Context
 		eCtx.Context = fieldCtx
 		defer func() { eCtx.Context = parentCtx }()
-		return completeConcurrentValueCatchingError(eCtx, result, fp, params.Info, path, extInfo, hook)
+		return completeConcurrentValueCatchingError(eCtx, result, call, fp, *info, path, extInfo, hook)
+	}
+}
+
+// receive waits for what a resolver resolved to, sent to result by a
+// concurrent resolver or held by its batch for call, and returns the error
+// of the caller's context when that ends first.
+func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (resolved, error) {
+	done := eCtx.callerContext.Done()
+	if call != nil {
+		ready, r := call.result()
+		select {
+		case <-ready:
+			return *r, nil
+		case <-done:
+		}
+		// A result that is there is taken, as a resolver that is not
+		// concurrent would have returned it.
+		select {
+		case <-ready:
+			return *r, nil
+		default:
+			return resolved{}, eCtx.callerContext.Err()
+		}
+	}
+	select {
+	case r := <-result:
+		return r, nil
+	case <-done:
+	}
+	select {
+	case r := <-result:
+		return r, nil
+	default:
+		return resolved{}, eCtx.callerContext.Err()
 	}
 }
 
 // completeConcurrentValueCatchingError waits for the result of a concurrent
-// resolver, or for the caller's context to end, and goes on as
-// resolvePlannedField does once a resolver has returned.
-func completeConcurrentValueCatchingError(eCtx *executionContext, result chan resolved, fp *fieldPlan, info ResolveInfo, path *ResponsePath, extInfo *ResolveInfo, hook *concurrentHook) (completed interface{}) {
+// resolver or of a call in a batch, or for the caller's context to end, and
+// goes on as resolvePlannedField does once a resolver has returned.
+func completeConcurrentValueCatchingError(eCtx *executionContext, result chan resolved, call *batchCall, fp *fieldPlan, info ResolveInfo, path *ResponsePath, extInfo *ResolveInfo, hook *concurrentHook) (completed interface{}) {
 	noted := eCtx.noted
 	defer func() {
 		if r := recover(); r != nil {
@@ -269,19 +311,10 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, fp.returnType, eCtx)
 		}
 	}()
-	var r resolved
-	select {
-	case r = <-result:
-	case <-eCtx.callerContext.Done():
-		// A result that is there is taken, as a resolver that is not
-		// concurrent would have returned it.
-		select {
-		case r = <-result:
-		default:
-			err := eCtx.callerContext.Err()
-			hook.call(eCtx, nil, err)
-			panic(gqlerrors.FormatError(err))
-		}
+	r, err := eCtx.receive(result, call)
+	if err != nil {
+		hook.call(eCtx, nil, err)
+		panic(gqlerrors.FormatError(err))
 	}
 	if r.panicked {
 		// As for a resolver that is not concurrent, a panic leaves the

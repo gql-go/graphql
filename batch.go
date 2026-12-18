@@ -1,0 +1,322 @@
+package graphql
+
+import (
+	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/gql-go/graphql/gqlerrors"
+)
+
+// BatchResult is the result of one call of a field in a batch: the value
+// that Resolve would have returned for it, and its error.
+type BatchResult struct {
+	Value interface{}
+	Err   error
+}
+
+// BatchResolveFn resolves every call of a field at one level of the result
+// at once, such as the author of each book of a list, so that they can be
+// loaded together. It returns one result for each call, in the order of the
+// calls; a result of another length fails every call. A panic is recovered
+// and fails every call too.
+type BatchResolveFn func(calls []ResolveParams) []BatchResult
+
+// batchKey identifies a batch: the calls of one field at one depth of the
+// result.
+type batchKey struct {
+	field *FieldDefinition
+	depth int
+}
+
+// batch gathers the calls of a field until the execution reaches their
+// depth, where the batch resolver is called, once for each part of at most
+// Field.MaxBatch calls. Its fields are read and written with the lock of
+// its execution's batching, but for concurrent, size and the parts, which
+// do not change once they are set.
+type batch struct {
+	exec       *executionContext
+	key        batchKey
+	parent     Composite
+	concurrent bool
+	calls      []ResolveParams
+	called     bool
+	size       int
+	parts      []batchPart
+}
+
+// batchPart is one call of a batch resolver: results is what each of its
+// calls resolved to, once ready is closed.
+type batchPart struct {
+	ready   chan struct{}
+	results []resolved
+}
+
+// batchCall is what the resolver of a batch field returns to the executor,
+// through the field middleware of the schema: a place in a batch, which
+// stands for the result of the call.
+type batchCall struct {
+	batch *batch
+	index int
+}
+
+// batching is the state of the batch resolvers of one execution. mu guards
+// it, since field middleware may call the resolver it wraps from another
+// goroutine.
+type batching struct {
+	// used is set once a call joined a batch, so that a request without
+	// batch fields does not take the lock.
+	used atomic.Bool
+	mu   sync.Mutex
+	// open are the batches that have not been called, and byDepth lists
+	// them by depth in the order they were opened.
+	open    map[batchKey]*batch
+	byDepth [][]*batch
+	// field is the batch field the executor is resolving, if any, and
+	// depth and concurrent are its own, for the call that its resolver
+	// adds to a batch.
+	field      *FieldDefinition
+	depth      int
+	concurrent bool
+}
+
+// batchResolver returns the resolver that field middleware wraps for a
+// field with a BatchResolve.
+func batchResolver(field *FieldDefinition) FieldResolveFn {
+	return func(p ResolveParams) (interface{}, error) {
+		return enqueueBatchCall(field, p)
+	}
+}
+
+// expectBatchCall tells the batching which batch field the executor is
+// resolving, at which depth of the result, and whether its batch resolver
+// runs in a goroutine of its own; a nil field, that it is resolving none.
+func (eCtx *executionContext) expectBatchCall(field *FieldDefinition, depth int, concurrent bool) {
+	eCtx.batching.mu.Lock()
+	eCtx.batching.field, eCtx.batching.depth, eCtx.batching.concurrent = field, depth, concurrent
+	eCtx.batching.mu.Unlock()
+}
+
+// callBatchField calls resolve, the field middleware around the resolver of
+// the batch field, or that resolver when resolve is nil, for a call at
+// depth. The call that it adds to a batch while it runs is one of that
+// depth, and of a batch whose resolver runs as concurrent says.
+func (eCtx *executionContext) callBatchField(field *FieldDefinition, resolve FieldResolveFn, p ResolveParams, depth int, concurrent bool) (interface{}, error) {
+	eCtx.expectBatchCall(field, depth, concurrent)
+	defer eCtx.expectBatchCall(nil, 0, false)
+	if resolve == nil {
+		return enqueueBatchCall(field, p)
+	}
+	return resolve(p)
+}
+
+// enqueueBatchCall adds a call of field to the batch of its depth and
+// returns its place there. Outside an execution, as when a test calls a
+// resolver that middleware returned, it calls the batch resolver for this
+// call alone.
+func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, error) {
+	eCtx := p.exec
+	if eCtx == nil {
+		r := callBatchResolver(field, p.Info.ParentType, []ResolveParams{p})[0]
+		if r.panicked {
+			panic(r.panic)
+		}
+		return r.value, r.err
+	}
+	batching := &eCtx.batching
+	batching.used.Store(true)
+	batching.mu.Lock()
+	defer batching.mu.Unlock()
+	if batching.field != field {
+		// A call that field middleware makes once the executor has left
+		// the field, as from a function it returned: a batch of its own,
+		// called on the goroutine that waits for its result.
+		b := &batch{exec: eCtx, key: batchKey{field: field}, parent: p.Info.ParentType, calls: []ResolveParams{p}}
+		return &batchCall{batch: b}, nil
+	}
+	key := batchKey{field: field, depth: batching.depth}
+	b := batching.open[key]
+	if b == nil {
+		b = &batch{exec: eCtx, key: key, parent: p.Info.ParentType, concurrent: batching.concurrent}
+		if batching.open == nil {
+			batching.open = map[batchKey]*batch{}
+		}
+		batching.open[key] = b
+		for len(batching.byDepth) <= key.depth {
+			batching.byDepth = append(batching.byDepth, nil)
+		}
+		batching.byDepth[key.depth] = append(batching.byDepth[key.depth], b)
+	}
+	b.calls = append(b.calls, p)
+	return &batchCall{batch: b, index: len(b.calls) - 1}, nil
+}
+
+// callBatchResolver calls the batch resolver of field for calls and returns
+// what each call resolved to.
+func callBatchResolver(field *FieldDefinition, parent Composite, calls []ResolveParams) (results []resolved) {
+	results = make([]resolved, len(calls))
+	defer func() {
+		if p := recover(); p != nil {
+			for i := range results {
+				results[i] = resolved{panicked: true, panic: p}
+			}
+		}
+	}()
+	returned := field.BatchResolve(calls)
+	if len(returned) != len(calls) {
+		err := fmt.Errorf("graphql: BatchResolve of %v.%v returned %d results for %d calls", parent, field.Name, len(returned), len(calls))
+		for i := range results {
+			results[i] = resolved{err: err}
+		}
+		return results
+	}
+	for i, r := range returned {
+		results[i] = resolved{value: r.Value, err: r.Err}
+	}
+	return results
+}
+
+// callBatches calls the batch resolvers of the batches open at depth,
+// before the execution waits for any of their calls: in goroutines of
+// their own for a concurrent field, so that the batches of a level wait
+// together.
+func (eCtx *executionContext) callBatches(depth int) {
+	batching := &eCtx.batching
+	if !batching.used.Load() {
+		return
+	}
+	batching.mu.Lock()
+	var batches []*batch
+	if depth < len(batching.byDepth) {
+		batches = batching.byDepth[depth]
+		batching.byDepth[depth] = nil
+	}
+	batching.mu.Unlock()
+	for _, b := range batches {
+		b.call(b.concurrent)
+	}
+}
+
+// call calls the batch resolver of b for the calls it has, unless it was
+// called already, in a goroutine for each part when concurrent is set and
+// in the calling goroutine otherwise.
+func (b *batch) call(concurrent bool) {
+	batching := &b.exec.batching
+	batching.mu.Lock()
+	if b.called {
+		batching.mu.Unlock()
+		return
+	}
+	b.called = true
+	if batching.open[b.key] == b {
+		delete(batching.open, b.key)
+	}
+	calls := b.calls
+	b.calls = nil
+	b.size = len(calls)
+	if limit := b.key.field.MaxBatch; limit > 0 && limit < b.size {
+		b.size = limit
+	}
+	for from := 0; from < len(calls); from += b.size {
+		b.parts = append(b.parts, batchPart{
+			ready:   make(chan struct{}),
+			results: make([]resolved, min(b.size, len(calls)-from)),
+		})
+	}
+	batching.mu.Unlock()
+
+	for i := range b.parts {
+		from := i * b.size
+		b.callPart(&b.parts[i], calls[from:min(from+b.size, len(calls))], concurrent)
+	}
+}
+
+// callPart calls the batch resolver of b for calls and closes the part with
+// their results, which are read only once it is closed. When the caller's
+// context has ended, the calls fail with its error instead.
+func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool) {
+	eCtx := b.exec
+	fail := func(err error) {
+		for i := range part.results {
+			part.results[i].err = gqlerrors.FormatError(err)
+		}
+		close(part.ready)
+	}
+	if !concurrent {
+		if err := eCtx.callerContext.Err(); err != nil {
+			fail(err)
+			return
+		}
+		copy(part.results, callBatchResolver(b.key.field, b.parent, calls))
+		close(part.ready)
+		return
+	}
+	if err := eCtx.acquire(); err != nil {
+		fail(err)
+		return
+	}
+	c := &eCtx.concurrency
+	slots, total := c.slots, c.total
+	if c.limit <= 0 {
+		slots = nil
+	}
+	go func() {
+		// A resolver may also leave through runtime.Goexit; see
+		// resolveConcurrently.
+		for i := range part.results {
+			part.results[i].err = errResolverExited
+		}
+		defer func() {
+			close(part.ready)
+			if slots != nil {
+				<-slots
+			}
+			if total != nil {
+				<-total
+			}
+		}()
+		copy(part.results, callBatchResolver(b.key.field, b.parent, calls))
+	}()
+}
+
+// result returns where the result of call is, once ready is closed. A
+// batch that was not called by then, which is that of a call that field
+// middleware made late or returned from somewhere else, is called here.
+func (call *batchCall) result() (ready chan struct{}, r *resolved) {
+	b := call.batch
+	b.call(false)
+	part := &b.parts[call.index/b.size]
+	return part.ready, &part.results[call.index%b.size]
+}
+
+// resolveBatched returns the function that waits for the result of call, a
+// call of the batch field fp, and completes the value of the field. It is
+// a function of its own for the reason resolveConcurrently is.
+//
+//go:noinline
+func (eCtx *executionContext) resolveBatched(call *batchCall, fp *fieldPlan, info ResolveInfo, path *ResponsePath, extInfo *ResolveInfo, finish resolveFieldFinishFuncHandler) resultFunc {
+	var hook *concurrentHook
+	if finish != nil {
+		hook = &concurrentHook{finish: finish}
+		eCtx.concurrency.started = append(eCtx.concurrency.started, hook)
+	}
+	return eCtx.awaitResult(nil, call, fp, &info, path, extInfo, hook)
+}
+
+// batchCallValue waits for the result of call, which reached the executor
+// as the value of a function instead of the value of its field, and returns
+// its value. It panics with its error, as the completion of a function
+// does.
+func (eCtx *executionContext) batchCallValue(call *batchCall) interface{} {
+	r, err := eCtx.receive(nil, call)
+	if err != nil {
+		panic(gqlerrors.FormatError(err))
+	}
+	if r.panicked {
+		panic(r.panic)
+	}
+	if r.err != nil {
+		panic(gqlerrors.FormatError(r.err))
+	}
+	return r.value
+}
