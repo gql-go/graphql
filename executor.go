@@ -25,6 +25,11 @@ type ExecuteParams struct {
 	// ErrorPresenter presents the errors of this call's result instead of
 	// the schema's SchemaConfig.ErrorPresenter.
 	ErrorPresenter ErrorPresenter
+
+	// MaxConcurrency replaces ConcurrencyConfig.MaxPerRequest for this
+	// execution: a positive value is the limit and a negative one removes
+	// it. Zero keeps the schema's.
+	MaxConcurrency int
 }
 
 // Execute runs an operation against a schema. Behavior is unchanged
@@ -85,6 +90,8 @@ type executionContext struct {
 	nonNull    []*ResponsePath
 	nonNullSet map[*ResponsePath]struct{}
 	nulled     map[*ResponsePath]struct{}
+
+	concurrency concurrency
 
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.

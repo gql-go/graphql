@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/parser"
@@ -720,4 +721,31 @@ func ExampleUnion() {
 	fmt.Println(string(out))
 	// Output:
 	// {"data":{"pets":[{"__typename":"Dog","barks":true},{"__typename":"Cat","meows":true}]}}
+}
+
+// With ConcurrencyConfig.Resolvers, the executor calls the resolvers of a
+// request in goroutines, so fields that wait do so together.
+func ExampleConcurrencyConfig() {
+	var waiting sync.WaitGroup
+	waiting.Add(2)
+	// Each resolver returns once the other one has started.
+	together := func(p graphql.ResolveParams) (interface{}, error) {
+		waiting.Done()
+		waiting.Wait()
+		return p.Info.FieldName, nil
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"book":   &graphql.Field{Type: graphql.String, Resolve: together},
+			"author": &graphql.Field{Type: graphql.String, Resolve: together},
+		}}),
+		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ book author }"})
+	out, _ := json.Marshal(result.Data)
+	fmt.Println(string(out))
+	// Output: {"author":"author","book":"book"}
 }

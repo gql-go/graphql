@@ -71,6 +71,11 @@ type Params struct {
 	// ValidationOptions limit the work of validating RequestString. The zero
 	// value has the default limits, and NoValidationLimits removes them.
 	ValidationOptions ValidationOptions
+
+	// MaxConcurrency replaces ConcurrencyConfig.MaxPerRequest for this
+	// request: a positive value is the limit and a negative one removes it.
+	// Zero keeps the schema's.
+	MaxConcurrency int
 }
 
 func Do(p Params) *Result {
@@ -168,6 +173,8 @@ func do(p Params) *Result {
 		OperationName: p.OperationName,
 		Args:          p.VariableValues,
 		Context:       p.Context,
+
+		MaxConcurrency: p.MaxConcurrency,
 	})
 }
 

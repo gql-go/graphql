@@ -37,6 +37,8 @@ type TypedFieldConfig[S, A, R any] struct {
 	DeprecationReason string
 	Description       string
 	Metadata          Metadata
+	// Concurrency is the Concurrency of the Field.
+	Concurrency FieldConcurrency
 }
 
 // TypedField returns a Field whose resolver receives its source and arguments
@@ -52,6 +54,7 @@ func TypedField[S, A, R any](config TypedFieldConfig[S, A, R]) *Field {
 		DeprecationReason: config.DeprecationReason,
 		Description:       config.Description,
 		Metadata:          config.Metadata,
+		Concurrency:       config.Concurrency,
 	}
 	argsType := reflect.TypeFor[A]()
 	field.check = func(parent Named, name string, args []*Argument) error {
