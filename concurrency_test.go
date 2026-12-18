@@ -108,19 +108,43 @@ func TestRunsConcurrently(t *testing.T) {
 	}
 }
 
-// A place that is free when the context has already ended is given back.
+// endedContext is a context that has ended and whose Done is never ready,
+// as a context is to a select that found a free place first.
+type endedContext struct{ context.Context }
+
+func (endedContext) Done() <-chan struct{} { return nil }
+func (endedContext) Err() error            { return context.Canceled }
+
+// A place that is free when the context has already ended is given back,
+// whether acquire noticed the context while it waited or after it.
 func TestAcquireAfterTheContextEnded(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	eCtx := &executionContext{callerContext: ctx}
-	eCtx.setConcurrency(newConcurrencyOptions(ConcurrencyConfig{MaxPerRequest: 1, MaxTotal: 1}), 0)
-	for range 3 {
-		if err := eCtx.acquire(); err != context.Canceled {
-			t.Fatalf("acquire returned %v, want the context's error", err)
-		}
+	contexts := map[string]context.Context{
+		"noticed while waiting or after": cancelled,
+		"noticed after":                  endedContext{context.Background()},
 	}
-	if len(eCtx.concurrency.slots) != 0 || len(eCtx.concurrency.total) != 0 {
-		t.Errorf("%d places of the request and %d of the schema are taken, want none",
-			len(eCtx.concurrency.slots), len(eCtx.concurrency.total))
+	configs := []ConcurrencyConfig{
+		{MaxPerRequest: 1, MaxTotal: 1},
+		{MaxPerRequest: 1},
+		{MaxPerRequest: -1, MaxTotal: 1},
+		{MaxPerRequest: -1},
+	}
+	for name, ctx := range contexts {
+		for _, config := range configs {
+			eCtx := &executionContext{callerContext: ctx}
+			eCtx.setConcurrency(newConcurrencyOptions(config), 0)
+			for range 3 {
+				if err := eCtx.acquire(); err != context.Canceled {
+					t.Fatalf("%s, %+v: acquire returned %v, want the context's error", name, config, err)
+				}
+				// Checked after each call: a place left taken would keep
+				// the next call waiting.
+				if len(eCtx.concurrency.slots) != 0 || len(eCtx.concurrency.total) != 0 {
+					t.Fatalf("%s, %+v: %d places of the request and %d of the schema are taken, want none",
+						name, config, len(eCtx.concurrency.slots), len(eCtx.concurrency.total))
+				}
+			}
+		}
 	}
 }
