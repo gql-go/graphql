@@ -146,8 +146,9 @@ func TestValidationCostIsLinear(t *testing.T) {
 
 // TestValidationCostIsLinear_Subscriptions validates subscriptions that
 // share a fragment, at two sizes, so that the check of a single root field
-// does not walk the fragment again for each operation. It runs that rule
-// alone: OverlappingFieldsCanBeMergedRule examines the fragment from each
+// does not walk the fragment again for each operation, also when a fragment
+// cycle leaves a summary incomplete. It runs that rule alone:
+// OverlappingFieldsCanBeMergedRule examines the fragment from each
 // operation, which ValidationOptions.MaxMergedFields bounds.
 func TestValidationCostIsLinear_Subscriptions(t *testing.T) {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -162,18 +163,47 @@ func TestValidationCostIsLinear_Subscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := []graphql.ValidationRuleFn{graphql.SingleFieldSubscriptionsRule}
-	testutil.ExpectLinearCost(t, 1000, func(n int) func() {
-		document, err := parser.Parse(parser.ParseParams{Source: repeatParts(n, func(i int) string {
-			return fmt.Sprintf("subscription S%d { ...F }", i)
-		}) + "fragment F on Subscription { " + repeatParts(n, func(int) string { return "a" }) + "}"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result := graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.NoValidationLimits()); !result.IsValid {
-			t.Fatalf("size %d: %v", n, result.Errors)
-		}
-		return func() {
-			graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.NoValidationLimits())
-		}
-	})
+	tests := []struct {
+		name     string
+		valid    bool
+		document func(n int) string
+	}{
+		{"sharing a fragment", true, func(n int) string {
+			return repeatParts(n, func(i int) string { return fmt.Sprintf("subscription S%d { ...F }", i) }) +
+				"fragment F on Subscription { " + repeatParts(n, func(int) string { return "a" }) + "}"
+		}},
+		// The first operation leaves G summarized as empty inside the cycle,
+		// and every other one spreads G.
+		{"sharing a fragment cycle", false, func(n int) string {
+			return "subscription S { ...F } " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("subscription S%d { ...G }", i) }) +
+				"fragment F on Subscription { ...G " + repeatParts(n, func(int) string { return "a" }) + "} " +
+				"fragment G on Subscription { ...F }"
+		}},
+		// The first operation leaves G summarized as one field of
+		// introspection, where the walk from G meets a plain field first; the
+		// rule leaves operations through a cycle to NoFragmentCyclesRule.
+		{"sharing a fragment cycle behind introspection", true, func(n int) string {
+			return "subscription S { ...F } " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("subscription S%d { ...G }", i) }) +
+				"fragment F on Subscription { ...G " + repeatParts(n, func(int) string { return "x: a" }) + "} " +
+				"fragment G on Subscription { ...F x: __typename }"
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 1000, func(n int) func() {
+				document, err := parser.Parse(parser.ParseParams{Source: test.document(n)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result := graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.NoValidationLimits()); result.IsValid != test.valid {
+					t.Fatalf("size %d: valid %v, %d errors", n, result.IsValid, len(result.Errors))
+				}
+				return func() {
+					graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.NoValidationLimits())
+				}
+			})
+		})
+	}
 }

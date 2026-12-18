@@ -181,25 +181,24 @@ for range results {
 | Error | Result |
 |-------|--------|
 | Syntax, validation or variable error, such as more than one root field | One result with the error; the stream ends. |
-| No root field is left after `@skip` and `@include` | `Subscription must select exactly one top level field.`, at the selection set; the stream ends. |
+| `ExecuteSubscription`, which does not validate, gets an operation that does not select exactly one root field | `Subscription must select exactly one top level field.`, at the selection set; the stream ends. |
 | `Subscribe` returns an error, or `nil, nil` | One result with the error, without location or path ([#149](https://github.com/gql-go/graphql/issues/149)); the stream ends. |
 | `Subscribe` panics | One result with the error; the stream ends. |
 | The field has no `Subscribe` function | `the subscription function "name" is not defined`. |
 | A field fails while executing an event | That event's result has the error, as in a query; the stream goes on. |
 
-The specification requires a subscription to select a single root field.
-Validation reports more than one (`v0.19.0`): `subscription S { a b }` fails
-with `Subscription "S" must select only one top level field.`, at the fields
-past the first, and a root field of introspection such as `__typename` fails
-too. Validation cannot know the variables, so a root field that `@skip` or
-`@include` leaves out with a variable still counts there; execution then
-reports an operation left with no root field, with the error in the table,
-before calling any `Subscribe` function. The September 2025 edition of the
-specification forbids `@skip` and `@include` on the root fields of a
-subscription; validation does not report them yet
-([#438](https://github.com/gql-go/graphql/issues/438)). Selecting the same
-field twice under one response name, for example through a fragment, counts
-as one field.
+The specification requires a subscription to select a single root field,
+and validation reports any other number (`v0.19.0`): `subscription S { a b }`
+fails with `Subscription "S" must select only one top level field.`, at the
+fields past the first, and a root field of introspection such as
+`__typename` fails too. Since the root field must be known without the
+variables, `@skip` and `@include` are not allowed on the root selections of a
+subscription, directly or through fragments, as the September 2025 edition
+of the specification requires: `subscription S($b: Boolean!) { a @include(if: $b) }`
+fails with ``Subscription "S" must not use `@skip` or `@include` directives
+in the top level selection.``. They are allowed below the root field.
+Selecting the same field twice under one response name, for example through
+a fragment, counts as one field.
 
 ## Extensions
 

@@ -146,13 +146,32 @@ func TestSingleFieldSubscriptionsRule(t *testing.T) {
         spamEmails
       }`,
 		testutil.RuleError(`Subscription "ImportantEmails" must select only one top level field.`, 5, 11, 11, 9, 12, 9, 17, 9))
-	passes("does not infinite loop on recursive fragments", `
+	fails("does not infinite loop on recursive fragments", `
       subscription NoInfiniteLoop {
         ...A
       }
 
       fragment A on SubscriptionRoot {
         ...A
+      }`,
+		testutil.RuleError(`Subscription "NoInfiniteLoop" must select one top level field.`, 2, 35))
+	passes("leaves an operation through a fragment cycle to NoFragmentCyclesRule", `
+      subscription S0 {
+        ...F
+      }
+
+      subscription S1 {
+        ...G
+      }
+
+      fragment F on SubscriptionRoot {
+        ...G
+        x: importantEmails
+      }
+
+      fragment G on SubscriptionRoot {
+        ...F
+        x: __typename
       }`)
 	fails("fails with many more than one root field via fragments (anonymous)", `
       subscription {
@@ -196,15 +215,77 @@ func TestSingleFieldSubscriptionsRule(t *testing.T) {
         __typename
       }`,
 		testutil.RuleError(`Anonymous Subscription must not select an introspection top level field.`, 3, 9))
-	passes("leaves out a field a literal @skip or @include removes", `
+	fails("fails with @skip or @include directive", `
+      subscription RequiredRuntimeValidation($bool: Boolean!) {
+        newMessage @include(if: $bool) {
+          body
+          sender
+        }
+        disallowedSecondRootField @skip(if: $bool)
+      }`,
+		testutil.RuleError("Subscription \"RequiredRuntimeValidation\" must not use `@skip` or `@include` directives in the top level selection.", 3, 20, 7, 35))
+	fails("fails with @skip or @include directive in anonymous subscription", `
+      subscription ($bool: Boolean!) {
+        newMessage @include(if: $bool) {
+          body
+          sender
+        }
+        disallowedSecondRootField @skip(if: $bool)
+      }`,
+		testutil.RuleError("Anonymous Subscription must not use `@skip` or `@include` directives in the top level selection.", 3, 20, 7, 35))
+	fails("fails with literal @skip or @include on fields, inline fragments and spreads", `
       subscription {
         importantEmails
-        notImportantEmails @skip(if: true)
-        spamEmails @include(if: false)
-        ... @skip(if: true) {
-          deletedEmails
+        notImportantEmails @skip(if: false)
+        ... @include(if: true) {
+          spamEmails
+        }
+        ...F @skip(if: false) @include(if: true)
+      }
+
+      fragment F on SubscriptionRoot {
+        deletedEmails
+      }`,
+		testutil.RuleError("Anonymous Subscription must not use `@skip` or `@include` directives in the top level selection.", 4, 28, 5, 13, 8, 14))
+	fails("reports @skip and @include in the order the fragments are walked", `
+      subscription {
+        ...F
+        importantEmails @skip(if: true)
+      }
+
+      fragment F on SubscriptionRoot {
+        notImportantEmails @include(if: true)
+      }`,
+		testutil.RuleError("Anonymous Subscription must not use `@skip` or `@include` directives in the top level selection.", 8, 28, 4, 25))
+	fails("fails with @skip in a spread fragment, below a field-only operation", `
+      subscription {
+        ...F
+      }
+
+      fragment F on SubscriptionRoot {
+        importantEmails @skip(if: false)
+      }`,
+		testutil.RuleError("Anonymous Subscription must not use `@skip` or `@include` directives in the top level selection.", 7, 25))
+	passes("allows @skip and @include below the root field", `
+      subscription {
+        newMessage {
+          body @skip(if: true)
+          sender @include(if: false)
         }
       }`)
+	fails("fails with no root field through a fragment on another type", `
+      subscription NoRootField {
+        ... on QueryRoot {
+          dummy
+        }
+      }`,
+		testutil.RuleError(`Subscription "NoRootField" must select one top level field.`, 2, 32))
+	fails("counts a field with a directive other than @skip or @include", `
+      subscription {
+        importantEmails
+        notImportantEmails @custom(if: false)
+      }`,
+		testutil.RuleError(`Anonymous Subscription must select only one top level field.`, 4, 9))
 	passes("leaves out a fragment on another type", `
       subscription {
         importantEmails
@@ -232,12 +313,6 @@ func TestSingleFieldSubscriptionsRule(t *testing.T) {
         }
       }`,
 		testutil.RuleError(`Anonymous Subscription must select only one top level field.`, 5, 11))
-	fails("counts a field that @skip or @include leaves out by a variable", `
-      subscription ($skip: Boolean!) {
-        importantEmails
-        notImportantEmails @skip(if: $skip)
-      }`,
-		testutil.RuleError(`Anonymous Subscription must select only one top level field.`, 4, 9))
 	fails("checks each operation that spreads a shared fragment", `
       subscription A {
         ...F

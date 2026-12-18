@@ -234,31 +234,44 @@ string; give a tag default a value in range, or the field such a scalar.
 Validate a document with `ValidateDocument` before `Execute` to report such
 a literal.
 
-## A subscription that selects more than one root field fails validation
+## A subscription must select one root field, without `@skip` or `@include`
 
 **Who is affected:** clients that send a subscription with more than one
 root field, or with a root field of introspection, such as
-`subscription { a b }` or `subscription { __typename }`; clients that choose
-the root field of a subscription with `@skip` or `@include` on a variable,
-such as `subscription ($b: Boolean!) { a @include(if: $b) b @skip(if: $b) }`;
+`subscription { a b }` or `subscription { __typename }`; clients that put
+`@skip` or `@include` on the root selections of a subscription, directly or
+through a fragment, such as `subscription ($b: Boolean!) { a @include(if: $b) }`;
 and code that ranges over `graphql.SpecifiedRules`.
 
 **What changed:** `SingleFieldSubscriptionsRule` joins
-`graphql.SpecifiedRules`, as the specification's "Single Root Field" requires
-and as `graphql-js` does ([#150](https://github.com/gql-go/graphql/issues/150)).
-Such a document fails validation with `Anonymous Subscription must select only
-one top level field.`, or `Subscription "S" must ...` for a named operation,
-at the fields past the first, and a root field of introspection with `...
-must not select an introspection top level field.` Before, a subscription with
-two root fields passed validation and failed when it executed, with
-`Subscription must select exactly one top level field.` at the selection set;
-that error remains for an operation that `@skip` or `@include` leaves with no
-root field. Validation does not know the values of variables, so it counts
-every root field whose `@skip` or `@include` takes a variable, and the
-operation fails even when the variables would leave one; a literal
-`@skip(if: true)` or `@include(if: false)` leaves its field out.
+`graphql.SpecifiedRules`, as the "Single Root Field" rule of the September
+2025 edition of the specification requires and as `graphql-js` does
+([#150](https://github.com/gql-go/graphql/issues/150),
+[#438](https://github.com/gql-go/graphql/issues/438)). Such a document fails
+validation:
 
-**How to adjust:** send one subscription operation for each root field. To
-choose among root fields, write one operation for each in the document, such
-as `subscription A { a } subscription B { b }`, and pick it with
-`operationName` instead of a variable.
+- `@skip` or `@include` on a root selection, whatever its argument, fails
+  with ``Anonymous Subscription must not use `@skip` or `@include` directives
+  in the top level selection.``, or `Subscription "S" must ...` for a named
+  operation, at the directives. Before, a subscription with a single root
+  field ran as the directive decided, and one left with no root field failed
+  when it executed.
+- More than one root field fails with `... must select only one top level
+  field.`, at the fields past the first. Before, it passed validation and
+  failed when it executed, with `Subscription must select exactly one top
+  level field.` at the selection set.
+- No root field, such as through a fragment on another type, fails with
+  `... must select one top level field.` at the selection set.
+- A root field of introspection fails with `... must not select an
+  introspection top level field.`
+
+`@skip` and `@include` below the root field, such as
+`subscription { book { title @skip(if: $b) } }`, are not affected.
+`ExecuteSubscription`, which does not validate, still reports a number of
+root fields other than one with the execution error above.
+
+**How to adjust:** send one subscription operation for each root field,
+without `@skip` or `@include` on it. To choose among root fields, write one
+operation for each in the document, such as
+`subscription A { a } subscription B { b }`, and pick it with `operationName`
+instead of a variable.

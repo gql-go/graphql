@@ -9,12 +9,12 @@ import (
 	"github.com/gql-go/graphql/language/visitor"
 )
 
-// SingleFieldSubscriptionsRule reports a subscription operation that selects
-// more than one root field, or a root field of introspection such as
-// __typename, as the specification's "Single Root Field" requires. The root
-// fields are those of the operation's selection set and of the fragments it
-// spreads, of the schema's subscription type, without those that a literal
-// @skip or @include leaves out; one selected twice under one response name
+// SingleFieldSubscriptionsRule reports a subscription operation that does not
+// select exactly one root field, that selects a root field of introspection
+// such as __typename, or that uses @skip or @include on its root selections,
+// as the specification's "Single Root Field" requires. The root fields are
+// those of the operation's selection set and of the fragments it spreads, of
+// the schema's subscription type; one selected twice under one response name
 // counts once. It reports nothing when the schema has no subscription type.
 func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleInstance {
 	// The summaries of the fragments are kept for the whole document, so
@@ -36,19 +36,42 @@ func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleIns
 						summaries = &rootFieldSummaries{context: context, subscriptionType: schema.SubscriptionType(), fragments: map[string]*rootFieldSummary{}}
 					}
 					// A valid operation has one root field that is not of
-					// introspection; only an operation with an error is walked
-					// in full, to report every field, and ValidationOptions.MaxErrors
-					// bounds how many there are.
+					// introspection, and no @skip or @include; only an operation
+					// with an error is walked in full, to report every node, and
+					// ValidationOptions.MaxErrors bounds how many there are.
 					var summary rootFieldSummary
 					summaries.add(&summary, operation.SelectionSet)
-					if len(summary.names) < 2 && (len(summary.fields) == 0 || !isIntrospectionField(summary.fields[0])) {
+					if !summary.forbidden && len(summary.names) == 1 && !isIntrospectionField(summary.fields[0]) {
 						return visitor.ActionSkip, nil
 					}
 					subject := "Anonymous Subscription"
 					if operation.Name != nil {
 						subject = fmt.Sprintf(`Subscription "%s"`, operation.Name.Value)
 					}
-					fields := subscriptionRootFields(context, schema.SubscriptionType(), operation.SelectionSet)
+					if !summary.forbidden && len(summary.names) == 0 {
+						reportError(context, subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
+						return visitor.ActionSkip, nil
+					}
+					// Through a fragment cycle, which NoFragmentCyclesRule
+					// reports, a summary can miss fields, and the walk below
+					// could then report nothing, escaping MaxErrors; a
+					// directive or two names still make it report.
+					if summary.partial && !summary.forbidden && len(summary.names) < 2 {
+						return visitor.ActionSkip, nil
+					}
+					forbidden, fields := subscriptionRootFields(context, schema.SubscriptionType(), operation.SelectionSet)
+					if len(forbidden) > 0 {
+						nodes := make([]ast.Node, len(forbidden))
+						for i, directive := range forbidden {
+							nodes[i] = directive
+						}
+						reportError(context, subject+" must not use `@skip` or `@include` directives in the top level selection.", nodes)
+						return visitor.ActionSkip, nil
+					}
+					if len(fields) == 0 {
+						reportError(context, subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
+						return visitor.ActionSkip, nil
+					}
 					if len(fields) > 1 {
 						var extra []ast.Node
 						for _, group := range fields[1:] {
@@ -80,11 +103,16 @@ func isIntrospectionField(field *ast.Field) bool {
 }
 
 // rootFieldSummary holds the first two response names that a set of
-// selections selects at the root of a subscription, and the first field of
-// each: enough to tell one root field from more than one.
+// selections selects at the root of a subscription, the first field of each,
+// and whether @skip or @include appears on those selections: enough to tell
+// a valid set from one with an error. A summary is partial when it took in
+// a fragment whose own summary was not complete yet, in a fragment cycle.
 type rootFieldSummary struct {
-	names  []string
-	fields []*ast.Field
+	names     []string
+	fields    []*ast.Field
+	forbidden bool
+	partial   bool
+	complete  bool
 }
 
 func (s *rootFieldSummary) addField(name string, field *ast.Field) {
@@ -101,6 +129,8 @@ func (s *rootFieldSummary) addField(name string, field *ast.Field) {
 }
 
 func (s *rootFieldSummary) merge(other *rootFieldSummary) {
+	s.forbidden = s.forbidden || other.forbidden
+	s.partial = s.partial || other.partial || !other.complete
 	for i, name := range other.names {
 		s.addField(name, other.fields[i])
 	}
@@ -114,25 +144,26 @@ type rootFieldSummaries struct {
 }
 
 // summaryFrame is a fragment, or an operation's selection set, whose summary
-// is being computed: its selections, flattened through the inline fragments
-// that apply, and how many of them are done.
+// is being computed: its items, as flatten gives them, and how many of them
+// are done.
 type summaryFrame struct {
-	summary    *rootFieldSummary
-	selections []ast.Selection
-	next       int
+	summary *rootFieldSummary
+	items   []ast.Node
+	next    int
 }
 
 // add adds to summary the root fields of set, with those of the fragments it
 // spreads from their summaries. The fragments are walked with a stack of
 // their own rather than by recursion, so that a long chain of spreads cannot
 // exhaust the goroutine stack. A fragment met again while its own summary is
-// being computed, in a cycle, counts as empty there; NoFragmentCyclesRule
-// reports the cycle.
+// being computed, in a cycle, makes the summaries that take it in partial;
+// NoFragmentCyclesRule reports the cycle.
 func (s *rootFieldSummaries) add(summary *rootFieldSummary, set *ast.SelectionSet) {
-	stack := []*summaryFrame{{summary: summary, selections: s.flatten(set, nil)}}
+	stack := []*summaryFrame{{summary: summary, items: s.flatten(set, nil)}}
 	for len(stack) > 0 {
 		frame := stack[len(stack)-1]
-		if frame.next == len(frame.selections) {
+		if frame.next == len(frame.items) {
+			frame.summary.complete = true
 			stack = stack[:len(stack)-1]
 			if len(stack) > 0 {
 				parent := stack[len(stack)-1]
@@ -141,109 +172,111 @@ func (s *rootFieldSummaries) add(summary *rootFieldSummary, set *ast.SelectionSe
 			}
 			continue
 		}
-		switch selection := frame.selections[frame.next].(type) {
+		switch item := frame.items[frame.next].(type) {
+		case *ast.Directive:
+			frame.summary.forbidden = true
 		case *ast.Field:
-			name := selection.Name.Value
-			if selection.Alias != nil {
-				name = selection.Alias.Value
-			}
-			frame.summary.addField(name, selection)
+			frame.summary.addField(getFieldEntryKey(item), item)
 		case *ast.FragmentSpread:
-			name := selection.Name.Value
+			name := item.Name.Value
 			if known, found := s.fragments[name]; found {
 				frame.summary.merge(known)
 				break
 			}
 			fragmentSummary := &rootFieldSummary{}
 			s.fragments[name] = fragmentSummary
-			var selections []ast.Selection
+			var items []ast.Node
 			if fragment := s.context.Fragment(name); fragment != nil && fragmentAppliesTo(s.context, fragment.TypeCondition, s.subscriptionType) {
-				selections = s.flatten(fragment.SelectionSet, nil)
+				items = s.flatten(fragment.SelectionSet, nil)
 			}
-			stack = append(stack, &summaryFrame{summary: fragmentSummary, selections: selections})
+			stack = append(stack, &summaryFrame{summary: fragmentSummary, items: items})
 			continue
 		}
 		frame.next++
 	}
 }
 
-// flatten appends to selections the fields and fragment spreads of set that
-// literal @skip and @include keep, in order, through the inline fragments
-// that apply to the subscription type. Inline fragments nest no deeper than
-// the document, which ParseOptions.MaxDepth bounds.
-func (s *rootFieldSummaries) flatten(set *ast.SelectionSet, selections []ast.Selection) []ast.Selection {
+// flatten appends to items, in document order, the fields and fragment
+// spreads of set, through the inline fragments that apply to the
+// subscription type, and in place of a selection with @skip or @include,
+// which is left out as graphql-js does, that directive. Inline fragments
+// nest no deeper than the document, which ParseOptions.MaxDepth bounds.
+func (s *rootFieldSummaries) flatten(set *ast.SelectionSet, items []ast.Node) []ast.Node {
 	if set == nil {
-		return selections
+		return items
 	}
 	for _, selection := range set.Selections {
-		if !includedByLiterals(selectionDirectives(selection)) {
+		if directive := skipOrInclude(selection); directive != nil {
+			items = append(items, directive)
 			continue
 		}
 		switch selection := selection.(type) {
 		case *ast.Field:
 			if selection.Name != nil {
-				selections = append(selections, selection)
+				items = append(items, selection)
 			}
 		case *ast.InlineFragment:
 			if fragmentAppliesTo(s.context, selection.TypeCondition, s.subscriptionType) {
-				selections = s.flatten(selection.SelectionSet, selections)
+				items = s.flatten(selection.SelectionSet, items)
 			}
 		case *ast.FragmentSpread:
 			if selection.Name != nil {
-				selections = append(selections, selection)
+				items = append(items, selection)
 			}
 		}
 	}
-	return selections
+	return items
 }
 
-// subscriptionRootFields returns the fields that set selects on
-// subscriptionType, through inline fragments and the fragments it spreads,
-// grouped by response name in the order each name first appears. It walks
-// the fragments with a stack of its own, as rootFieldSummaries.add does.
-func subscriptionRootFields(context *ValidationContext, subscriptionType *Object, set *ast.SelectionSet) [][]*ast.Field {
+// subscriptionRootFields returns the @skip and @include directives on the
+// selections that set makes on subscriptionType, and the fields it selects,
+// through inline fragments and the fragments it spreads, both in the order
+// graphql-js meets them, the fields grouped by response name in the order
+// each name first appears. It walks the fragments with a stack of its own,
+// as rootFieldSummaries.add does.
+func subscriptionRootFields(context *ValidationContext, subscriptionType *Object, set *ast.SelectionSet) ([]*ast.Directive, [][]*ast.Field) {
 	walker := &rootFieldSummaries{context: context, subscriptionType: subscriptionType}
+	var forbidden []*ast.Directive
 	var groups [][]*ast.Field
 	index := map[string]int{}
 	visited := map[string]bool{}
 	type frame struct {
-		selections []ast.Selection
-		next       int
+		items []ast.Node
+		next  int
 	}
-	stack := []*frame{{selections: walker.flatten(set, nil)}}
+	stack := []*frame{{items: walker.flatten(set, nil)}}
 	for len(stack) > 0 {
 		top := stack[len(stack)-1]
-		if top.next == len(top.selections) {
+		if top.next == len(top.items) {
 			stack = stack[:len(stack)-1]
 			continue
 		}
-		selection := top.selections[top.next]
+		item := top.items[top.next]
 		top.next++
-		switch selection := selection.(type) {
+		switch item := item.(type) {
+		case *ast.Directive:
+			forbidden = append(forbidden, item)
 		case *ast.Field:
-			name := selection.Name.Value
-			if selection.Alias != nil {
-				name = selection.Alias.Value
-			}
+			name := getFieldEntryKey(item)
 			i, found := index[name]
 			if !found {
 				i = len(groups)
 				index[name] = i
 				groups = append(groups, nil)
 			}
-			groups[i] = append(groups[i], selection)
+			groups[i] = append(groups[i], item)
 		case *ast.FragmentSpread:
-			name := selection.Name.Value
+			name := item.Name.Value
 			if visited[name] {
 				continue
 			}
 			visited[name] = true
 			if fragment := context.Fragment(name); fragment != nil && fragmentAppliesTo(context, fragment.TypeCondition, subscriptionType) {
-				stack = append(stack, &frame{selections: walker.flatten(fragment.SelectionSet, nil)})
+				stack = append(stack, &frame{items: walker.flatten(fragment.SelectionSet, nil)})
 			}
 		}
 	}
-	return groups
+	return forbidden, groups
 }
 
 func selectionDirectives(selection ast.Selection) []*ast.Directive {
@@ -258,27 +291,18 @@ func selectionDirectives(selection ast.Selection) []*ast.Directive {
 	return nil
 }
 
-// includedByLiterals reports whether directives keep a selection: only a
-// literal if argument decides, since validation has no variable values.
-func includedByLiterals(directives []*ast.Directive) bool {
-	for _, directive := range directives {
-		if directive.Name == nil {
-			continue
-		}
-		name := directive.Name.Value
-		if name != SkipDirective.Name && name != IncludeDirective.Name {
-			continue
-		}
-		for _, arg := range directive.Arguments {
-			if arg.Name == nil || arg.Name.Value != "if" {
-				continue
-			}
-			if value, ok := arg.Value.(*ast.BooleanValue); ok && value.Value == (name == SkipDirective.Name) {
-				return false
+// skipOrInclude returns the @skip directive of selection, or else its
+// @include directive, or nil.
+func skipOrInclude(selection ast.Selection) *ast.Directive {
+	directives := selectionDirectives(selection)
+	for _, name := range []string{SkipDirective.Name, IncludeDirective.Name} {
+		for _, directive := range directives {
+			if directive != nil && directive.Name != nil && directive.Name.Value == name {
+				return directive
 			}
 		}
 	}
-	return true
+	return nil
 }
 
 // fragmentAppliesTo reports whether a fragment with typeCondition applies to

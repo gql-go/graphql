@@ -29,13 +29,12 @@ Validation reports the first 100 problems it finds (`v0.17.0`), as
 fields and types of the schema; an option to turn them off
 ([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
 
-These rules of the specification are not implemented yet, or not fully, so
-documents that break them pass validation:
+One rule of the specification is not implemented yet, so documents that
+break it pass validation:
 
 | Rule | Example | Issue |
 |------|---------|-------|
 | Executable definitions | `type Foo { a: Int } { book { title } }` passes, and fails later in execution. | [#155](https://github.com/gql-go/graphql/issues/155) |
-| Single root field in subscriptions: no `@skip` or `@include` on root fields (September 2025 edition) | `subscription ($b: Boolean!) { a @include(if: $b) }` passes. | [#438](https://github.com/gql-go/graphql/issues/438) |
 
 `UniqueDirectivesPerLocationRule` (`v0.18.0`) rejects a directive used twice
 at one location, such as `title @include(if: true) @include(if: false)`, with
@@ -43,8 +42,10 @@ at one location, such as `title @include(if: true) @include(if: false)`, with
 
 `SingleFieldSubscriptionsRule` (`v0.19.0`) rejects a subscription that selects
 more than one root field, such as `subscription S { a b }`, with
-`Subscription "S" must select only one top level field.`, or a root field of
-introspection such as `__typename`.
+`Subscription "S" must select only one top level field.`, one that selects
+none, or a root field of introspection such as `__typename`, and `@skip` or
+`@include` on its root selections, as the September 2025 edition of the
+specification requires.
 
 ## Validating a document
 
