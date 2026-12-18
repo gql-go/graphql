@@ -10,6 +10,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
@@ -336,6 +337,20 @@ func TestSingleFieldSubscriptionsRule(t *testing.T) {
       fragment F on SubscriptionRoot {
         importantEmails
       }`)
+}
+
+// A fragment built without a selection set, which the parser never gives,
+// selects no root field.
+func TestSingleFieldSubscriptionsRule_FragmentWithoutSelectionSet(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: "subscription { ...F } fragment F on SubscriptionRoot { importantEmails }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Definitions[1].(*ast.FragmentDefinition).SelectionSet = nil
+	result := graphql.ValidateDocument(singleFieldSubscriptionsSchema(t, true), doc, []graphql.ValidationRuleFn{graphql.SingleFieldSubscriptionsRule})
+	if len(result.Errors) != 1 || result.Errors[0].Message != "Anonymous Subscription must select one top level field." {
+		t.Errorf("expected the no root field error, got %v", result.Errors)
+	}
 }
 
 func TestSingleFieldSubscriptionsRule_SkipsWithoutSubscriptionType(t *testing.T) {

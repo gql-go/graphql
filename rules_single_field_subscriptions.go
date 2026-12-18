@@ -68,10 +68,6 @@ func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleIns
 						reportError(context, subject+" must not use `@skip` or `@include` directives in the top level selection.", nodes)
 						return visitor.ActionSkip, nil
 					}
-					if len(fields) == 0 {
-						reportError(context, subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
-						return visitor.ActionSkip, nil
-					}
 					if len(fields) > 1 {
 						var extra []ast.Node
 						for _, group := range fields[1:] {
@@ -206,21 +202,23 @@ func (s *rootFieldSummaries) flatten(set *ast.SelectionSet, items []ast.Node) []
 		return items
 	}
 	for _, selection := range set.Selections {
-		if directive := skipOrInclude(selection); directive != nil {
-			items = append(items, directive)
-			continue
-		}
 		switch selection := selection.(type) {
 		case *ast.Field:
-			if selection.Name != nil {
+			if directive := skipOrInclude(selection.Directives); directive != nil {
+				items = append(items, directive)
+			} else if selection.Name != nil {
 				items = append(items, selection)
 			}
 		case *ast.InlineFragment:
-			if fragmentAppliesTo(s.context, selection.TypeCondition, s.subscriptionType) {
+			if directive := skipOrInclude(selection.Directives); directive != nil {
+				items = append(items, directive)
+			} else if fragmentAppliesTo(s.context, selection.TypeCondition, s.subscriptionType) {
 				items = s.flatten(selection.SelectionSet, items)
 			}
 		case *ast.FragmentSpread:
-			if selection.Name != nil {
+			if directive := skipOrInclude(selection.Directives); directive != nil {
+				items = append(items, directive)
+			} else if selection.Name != nil {
 				items = append(items, selection)
 			}
 		}
@@ -279,22 +277,9 @@ func subscriptionRootFields(context *ValidationContext, subscriptionType *Object
 	return forbidden, groups
 }
 
-func selectionDirectives(selection ast.Selection) []*ast.Directive {
-	switch selection := selection.(type) {
-	case *ast.Field:
-		return selection.Directives
-	case *ast.InlineFragment:
-		return selection.Directives
-	case *ast.FragmentSpread:
-		return selection.Directives
-	}
-	return nil
-}
-
-// skipOrInclude returns the @skip directive of selection, or else its
+// skipOrInclude returns the @skip directive among directives, or else the
 // @include directive, or nil.
-func skipOrInclude(selection ast.Selection) *ast.Directive {
-	directives := selectionDirectives(selection)
+func skipOrInclude(directives []*ast.Directive) *ast.Directive {
 	for _, name := range []string{SkipDirective.Name, IncludeDirective.Name} {
 		for _, directive := range directives {
 			if directive != nil && directive.Name != nil && directive.Name.Value == name {
@@ -318,8 +303,8 @@ func fragmentAppliesTo(context *ValidationContext, typeCondition *ast.Named, obj
 	if conditionType == object {
 		return true
 	}
-	if abstract, ok := conditionType.(Abstract); ok {
-		return context.Schema().IsPossibleType(abstract, object)
+	if IsAbstractType(conditionType) {
+		return context.Schema().IsPossibleType(conditionType.(Abstract), object)
 	}
 	return false
 }
