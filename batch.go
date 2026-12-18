@@ -39,10 +39,13 @@ type batch struct {
 	key        batchKey
 	parent     Composite
 	concurrent bool
-	calls      []ResolveParams
-	called     bool
-	size       int
-	parts      []batchPart
+	// alone is set for the batch of one call that was made late, which is
+	// called for whichever execution waits for its result.
+	alone  bool
+	calls  []ResolveParams
+	called bool
+	size   int
+	parts  []batchPart
 }
 
 // batchPart is one call of a batch resolver: results is what each of its
@@ -72,12 +75,17 @@ type batching struct {
 	// them by depth in the order they were opened.
 	open    map[batchKey]*batch
 	byDepth [][]*batch
-	// field is the batch field the executor is resolving, if any, and
-	// depth and concurrent are its own, for the call that its resolver
-	// adds to a batch.
-	field      *FieldDefinition
+}
+
+// batchTicket is what the executor gives a call of a batch field, in its
+// ResolveParams, for the resolver of the field to add the call to the batch
+// of its level: the depth of the call in the result, and whether the batch
+// resolver runs in a goroutine of its own. It is used once the resolver,
+// with the field middleware around it, has returned.
+type batchTicket struct {
 	depth      int
 	concurrent bool
+	used       atomic.Bool
 }
 
 // batchResolver returns the resolver that field middleware wraps for a
@@ -88,22 +96,14 @@ func batchResolver(field *FieldDefinition) FieldResolveFn {
 	}
 }
 
-// expectBatchCall tells the batching which batch field the executor is
-// resolving, at which depth of the result, and whether its batch resolver
-// runs in a goroutine of its own; a nil field, that it is resolving none.
-func (eCtx *executionContext) expectBatchCall(field *FieldDefinition, depth int, concurrent bool) {
-	eCtx.batching.mu.Lock()
-	eCtx.batching.field, eCtx.batching.depth, eCtx.batching.concurrent = field, depth, concurrent
-	eCtx.batching.mu.Unlock()
-}
-
 // callBatchField calls resolve, the field middleware around the resolver of
 // the batch field, or that resolver when resolve is nil, for a call at
 // depth. The call that it adds to a batch while it runs is one of that
 // depth, and of a batch whose resolver runs as concurrent says.
-func (eCtx *executionContext) callBatchField(field *FieldDefinition, resolve FieldResolveFn, p ResolveParams, depth int, concurrent bool) (interface{}, error) {
-	eCtx.expectBatchCall(field, depth, concurrent)
-	defer eCtx.expectBatchCall(nil, 0, false)
+func callBatchField(field *FieldDefinition, resolve FieldResolveFn, p ResolveParams, depth int, concurrent bool) (interface{}, error) {
+	ticket := &batchTicket{depth: depth, concurrent: concurrent}
+	p.batch = ticket
+	defer ticket.used.Store(true)
 	if resolve == nil {
 		return enqueueBatchCall(field, p)
 	}
@@ -123,21 +123,23 @@ func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, err
 		}
 		return r.value, r.err
 	}
+	ticket := p.batch
+	if ticket == nil || ticket.used.Load() {
+		// A call that field middleware makes once the executor has left
+		// the field, as from a function it returned, or with parameters
+		// of its own: a batch of its own, called on the goroutine that
+		// waits for its result.
+		b := &batch{exec: eCtx, key: batchKey{field: field}, parent: p.Info.ParentType, alone: true, calls: []ResolveParams{p}}
+		return &batchCall{batch: b}, nil
+	}
 	batching := &eCtx.batching
 	batching.used.Store(true)
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
-	if batching.field != field {
-		// A call that field middleware makes once the executor has left
-		// the field, as from a function it returned: a batch of its own,
-		// called on the goroutine that waits for its result.
-		b := &batch{exec: eCtx, key: batchKey{field: field}, parent: p.Info.ParentType, calls: []ResolveParams{p}}
-		return &batchCall{batch: b}, nil
-	}
-	key := batchKey{field: field, depth: batching.depth}
+	key := batchKey{field: field, depth: ticket.depth}
 	b := batching.open[key]
 	if b == nil {
-		b = &batch{exec: eCtx, key: key, parent: p.Info.ParentType, concurrent: batching.concurrent}
+		b = &batch{exec: eCtx, key: key, parent: p.Info.ParentType, concurrent: ticket.concurrent}
 		if batching.open == nil {
 			batching.open = map[batchKey]*batch{}
 		}
@@ -243,7 +245,9 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 		close(part.ready)
 	}
 	if !concurrent {
-		if err := eCtx.callerContext.Err(); err != nil {
+		// The context that counts for a call made late is that of the
+		// execution that waits for it, which receive watches.
+		if err := eCtx.callerContext.Err(); err != nil && !b.alone {
 			fail(err)
 			return
 		}

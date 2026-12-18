@@ -719,6 +719,10 @@ type ResolveParams struct {
 	// exec lets ArgumentState read the variables as sent; it is nil on a
 	// ResolveParams built outside execution.
 	exec *executionContext
+
+	// batch is set for a call of a field with a BatchResolve: where the
+	// call joins its batch.
+	batch *batchTicket
 }
 
 type FieldResolveFn func(p ResolveParams) (interface{}, error)

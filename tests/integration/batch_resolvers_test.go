@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -766,10 +767,11 @@ func TestBatchResolve_FieldMiddlewareUses(t *testing.T) {
 	}
 }
 
-// A field with a batch resolver added to a type after the schema was built
-// goes through the field middleware of the schema, and the finish hook of
-// an extension is called for a call that the middleware answered.
-func TestBatchResolve_FieldAddedLater(t *testing.T) {
+// A field with a batch resolver added to a type with AddFieldConfig, after
+// the type was created, goes through the field middleware of the schema,
+// and the finish hook of an extension is called for a call that the
+// middleware answered.
+func TestBatchResolve_FieldAddedWithAddFieldConfig(t *testing.T) {
 	ext := &hookExtension{where: map[string]bool{}, failOn: "late finished with <nil>, not for 2"}
 	var wrapped []string
 	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
@@ -784,15 +786,6 @@ func TestBatchResolve_FieldAddedLater(t *testing.T) {
 	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
 		"id": &graphql.Field{Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil }},
 	}})
-	schema := mustSchema(t, graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"items": &graphql.Field{Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) {
-				return []int{1, 2, 3}, nil
-			}},
-		}}),
-		FieldMiddleware: []graphql.FieldMiddleware{middleware},
-		Extensions:      []graphql.Extension{ext},
-	})
 	var batches []int
 	item.AddFieldConfig("late", &graphql.Field{
 		Type: graphql.String,
@@ -804,6 +797,15 @@ func TestBatchResolve_FieldAddedLater(t *testing.T) {
 			}
 			return results
 		},
+	})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"items": &graphql.Field{Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []int{1, 2, 3}, nil
+			}},
+		}}),
+		FieldMiddleware: []graphql.FieldMiddleware{middleware},
+		Extensions:      []graphql.Extension{ext},
 	})
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { late } }`})
 	want := `{"items":[{"late":"late 1"},{"late":null},{"late":"late 3"}]}`
@@ -826,9 +828,27 @@ func TestBatchResolve_FieldAddedLater(t *testing.T) {
 	}
 }
 
+// endingContext is a context that a test ends, and whose Done is never
+// ready, so that the request goes on to its end and shows what the
+// execution does once the context has ended.
+type endingContext struct {
+	context.Context
+	ended atomic.Bool
+}
+
+func (c *endingContext) Done() <-chan struct{} { return nil }
+
+func (c *endingContext) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
 // A batch resolver is not called once the context of the request has
-// ended, on the goroutine of the execution or while a part of its batch
-// waits for a place.
+// ended, on the goroutine of the execution or after a part of its batch
+// waited for a place: the calls it would have received fail with the error
+// of the context.
 func TestBatchResolve_NotCalledAfterTheContextEnds(t *testing.T) {
 	cases := map[string]graphql.ConcurrencyConfig{
 		"on the goroutine of the execution": {},
@@ -836,21 +856,16 @@ func TestBatchResolve_NotCalledAfterTheContextEnds(t *testing.T) {
 		"without a limit for the request":   {Resolvers: true, MaxPerRequest: -1, MaxTotal: 1},
 	}
 	for name, config := range cases {
-		ctx, cancel := context.WithCancel(context.Background())
-		release := make(chan struct{})
-		var mu sync.Mutex
-		calls := 0
+		ctx := &endingContext{Context: context.Background()}
+		var calls atomic.Int32
 		item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
 			"batched": &graphql.Field{
 				Type:     graphql.String,
 				MaxBatch: 1,
 				BatchResolve: func(batch []graphql.ResolveParams) []graphql.BatchResult {
-					mu.Lock()
-					calls++
-					mu.Unlock()
-					cancel()
-					<-release
-					return make([]graphql.BatchResult, len(batch))
+					calls.Add(1)
+					ctx.ended.Store(true)
+					return []graphql.BatchResult{{Value: "resolved"}}
 				},
 			},
 		}})
@@ -864,29 +879,18 @@ func TestBatchResolve_NotCalledAfterTheContextEnds(t *testing.T) {
 			}}),
 			Concurrency: config,
 		})
-		finished := make(chan *graphql.Result, 1)
-		go func() {
-			finished <- graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { batched } }`, Context: ctx})
-		}()
-		// Do returns when the context ends, while the first part is
-		// still in the batch resolver.
-		select {
-		case result := <-finished:
-			if len(result.Errors) == 0 {
-				t.Errorf("%s: no errors, want the context's", name)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: the request did not end with its context", name)
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { batched } }`, Context: ctx})
+		if got := calls.Load(); got != 1 {
+			t.Errorf("%s: the batch resolver was called %d times, want once", name, got)
 		}
-		close(release)
-		// The execution goes on after Do has returned: the other parts
-		// would be called shortly after the first one returns.
-		time.Sleep(50 * time.Millisecond)
-		mu.Lock()
-		if calls != 1 {
-			t.Errorf("%s: the batch resolver was called %d times, want once", name, calls)
+		want := `{"items":[{"batched":"resolved"},{"batched":null},{"batched":null}]}`
+		if got := dataJSON(t, result); got != want {
+			t.Errorf("%s:\ndata %s\nwant %s", name, got, want)
 		}
-		mu.Unlock()
+		wantErrors := []string{"context canceled at [items 1 batched]", "context canceled at [items 2 batched]"}
+		if got := errorList(result); !reflect.DeepEqual(got, wantErrors) {
+			t.Errorf("%s: errors %q, want %q", name, got, wantErrors)
+		}
 	}
 }
 
@@ -1043,5 +1047,88 @@ func TestBatchResolve_LateCallKeepsItsOwnConcurrency(t *testing.T) {
 	}
 	if ranOn != executor {
 		t.Errorf("the batch resolver of a field that is not concurrent ran on goroutine %s, the execution on %s", ranOn, executor)
+	}
+}
+
+// Calls that field middleware makes once it has returned are resolved
+// alone, even when they are of one field and one level and are all made
+// before the result of any of them is waited for.
+func TestBatchResolve_LateCallsAreResolvedAlone(t *testing.T) {
+	type answer struct {
+		value interface{}
+		err   error
+	}
+	log := &batchLog{}
+	start := make(chan struct{})
+	var once sync.Once
+	var called sync.WaitGroup
+	called.Add(2)
+	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if field.Name != "author" {
+			return next, nil
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			answered := make(chan answer, 1)
+			go func() {
+				<-start
+				value, err := next(p)
+				called.Done()
+				called.Wait()
+				answered <- answer{value, err}
+			}()
+			return func() (interface{}, error) {
+				// The first function the executor calls: both calls of
+				// the middleware have returned by then.
+				once.Do(func() { close(start) })
+				a := <-answered
+				return a.value, a.err
+			}, nil
+		}, nil
+	}
+	schema := batchSchema(t, log, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{middleware}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ a: book(title: "a") { author { name } } b: book(title: "b") { author { name } } }`,
+		Context:       ctx,
+	})
+	want := `{"a":{"author":{"name":"author of a"}},"b":{"author":{"name":"author of b"}}}`
+	if got := dataJSON(t, result); got != want || len(result.Errors) > 0 {
+		t.Fatalf("data %s, errors %v; want %s", got, result.Errors, want)
+	}
+	if got, want := unordered(log.take()), []string{"author: a", "author: b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("batches %q, want %q", got, want)
+	}
+}
+
+// A ResolveParams that field middleware kept from a request whose context
+// has ended, and passes to next in another request, is resolved for that
+// request: the context that ended is not the one that counts.
+func TestBatchResolve_KeptParamsInALaterRequest(t *testing.T) {
+	log := &batchLog{}
+	kept := map[interface{}]graphql.ResolveParams{}
+	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if field.Name != "author" {
+			return next, nil
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			if _, ok := kept[p.Source]; !ok {
+				kept[p.Source] = p
+			}
+			return next(kept[p.Source])
+		}, nil
+	}
+	schema := batchSchema(t, log, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{middleware}})
+	const document = `{ books { author { name } } }`
+	want := `{"books":[{"author":{"name":"author of dune"}},{"author":{"name":"author of emma"}},{"author":{"name":"author of ulysses"}}]}`
+	first, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, ctx := range []context.Context{first, context.Background()} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: document, Context: ctx})
+		if got := dataJSON(t, result); got != want || len(result.Errors) > 0 {
+			t.Errorf("data %s, errors %v; want %s", got, result.Errors, want)
+		}
+		cancel()
 	}
 }

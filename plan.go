@@ -1243,7 +1243,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		}
 		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef)
 		var resolveFnError error
-		result, resolveFnError = eCtx.callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
+		result, resolveFnError = callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
 		if call, ok := result.(*batchCall); ok && resolveFnError == nil {
 			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
 		}

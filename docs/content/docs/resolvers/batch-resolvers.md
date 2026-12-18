@@ -110,13 +110,15 @@ or fail it or answer in its place without calling `next`, and that call is
 then not in the batch. Calling `next` adds the call to the batch. What `next`
 returns is not the value of the field but a value that stands for it, and
 never an error: return it as it is, from the middleware itself. A middleware
-that calls `next` later, from a function it returned or in a goroutine, still
-gets the right result, but the call is then likely to be resolved alone, when
-its result is waited for. A middleware that calls `next` with a
+that calls `next` once it has returned, from a function it returned or in a
+goroutine, still gets the right result, but the call is then resolved alone,
+when its result is waited for. A middleware that calls `next` with a
 `ResolveParams` it built, instead of the one it received, resolves each call
 alone too.
 
 The [hooks of an extension]({{< relref "../execution/extensions#concurrent-fields" >}})
-run for each call, as for a concurrent field: `ResolveFieldDidStart` when the
-call joins its batch, and the finish function when the result of the call is
-collected, with its value and its error.
+run for each call, as for a concurrent field: `ResolveFieldDidStart` before
+the middleware, whether or not the call then joins a batch, and the finish
+function when the result of the call is collected, with its value and its
+error. When a middleware returns a function, the finish function receives
+that function, as for any resolver that returns one.
