@@ -93,7 +93,7 @@ func TestSchemaSubscribe(t *testing.T) {
 				}
 			`,
 			ExpectedResults: []testutil.TestResponse{
-				{Errors: []string{"Cannot query field \"xxx\" on type \"Subscription\"."}},
+				{Errors: []string{"Anonymous Subscription must select only one top level field.", "Cannot query field \"xxx\" on type \"Subscription\"."}},
 			},
 		},
 		{
@@ -290,22 +290,48 @@ func TestSubscribeInvalidRootFieldCount(t *testing.T) {
 		},
 	})
 
-	for _, query := range []string{
-		`subscription { name @skip(if: true) }`,
-		`subscription { name @include(if: false) }`,
-		`subscription { name age }`,
-		`subscription { first: name second: name }`,
+	// Validation reports @skip and @include on a root field, at the
+	// directive, and more than one root field, at the fields past the first.
+	// Execution, which runs without validation in ExecuteSubscription,
+	// reports a number of root fields other than one at the selection set.
+	const skipOrInclude = "Anonymous Subscription must not use `@skip` or `@include` directives in the top level selection."
+	const executionError = "Subscription must select exactly one top level field."
+	for _, test := range []struct {
+		query     string
+		validated bool
+		want      string
+		column    int
+	}{
+		{`subscription { name @skip(if: true) }`, true, skipOrInclude, 21},
+		{`subscription { name @include(if: false) }`, true, skipOrInclude, 21},
+		{`subscription { name age }`, true, "Anonymous Subscription must select only one top level field.", 21},
+		{`subscription { first: name second: name }`, true, "Anonymous Subscription must select only one top level field.", 28},
+		{`subscription { name @skip(if: true) }`, false, executionError, 14},
+		{`subscription { name @include(if: false) }`, false, executionError, 14},
+		{`subscription { name age }`, false, executionError, 14},
 	} {
-		t.Run(query, func(t *testing.T) {
-			results := graphql.Subscribe(graphql.Params{Schema: schema, RequestString: query})
+		name := test.query
+		if !test.validated {
+			name = "not validated " + name
+		}
+		t.Run(name, func(t *testing.T) {
+			var results chan *graphql.Result
+			if test.validated {
+				results = graphql.Subscribe(graphql.Params{Schema: schema, RequestString: test.query})
+			} else {
+				document, err := parser.Parse(parser.ParseParams{Source: test.query})
+				if err != nil {
+					t.Fatal(err)
+				}
+				results = graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document})
+			}
 			result := <-results
-			const want = "Subscription must select exactly one top level field."
-			if result == nil || len(result.Errors) != 1 || result.Errors[0].Message != want {
-				t.Fatalf("expected one error %q, got %+v", want, result)
+			if result == nil || len(result.Errors) != 1 || result.Errors[0].Message != test.want {
+				t.Fatalf("expected one error %q, got %+v", test.want, result)
 			}
 			loc := result.Errors[0].Locations
-			if len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != 14 {
-				t.Errorf("expected the selection set at 1:14, got %v", loc)
+			if len(loc) != 1 || loc[0].Line != 1 || loc[0].Column != test.column {
+				t.Errorf("expected the error at 1:%d, got %v", test.column, loc)
 			}
 			if _, ok := <-results; ok {
 				t.Error("expected the result channel to be closed")
