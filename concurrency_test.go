@@ -148,3 +148,29 @@ func TestAcquireAfterTheContextEnded(t *testing.T) {
 		}
 	}
 }
+
+// A result that is there when the context has ended is taken, whichever of
+// the two the wait notices first.
+func TestReceiveTakesAResultThatIsThere(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	eCtx := &executionContext{callerContext: ctx}
+	field := &FieldDefinition{Name: "field", BatchResolve: func(calls []ResolveParams) []BatchResult {
+		return []BatchResult{{Value: "batched"}}
+	}}
+	for range 64 {
+		// The batch of a call made late is called when it is waited for.
+		placeholder, err := enqueueBatchCall(field, ResolveParams{exec: eCtx})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != nil || r.value != "batched" {
+			t.Fatalf("a call of a batch resolved to %v, %v; want its value", r.value, err)
+		}
+		result := make(chan resolved, 1)
+		result <- resolved{value: "concurrent"}
+		if r, err := eCtx.receive(result, nil); err != nil || r.value != "concurrent" {
+			t.Fatalf("a concurrent resolver resolved to %v, %v; want its value", r.value, err)
+		}
+	}
+}

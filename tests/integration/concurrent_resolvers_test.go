@@ -666,6 +666,8 @@ type hookExtension struct {
 	events    []string
 	where     map[string]bool
 	discarded []string
+	// failOn is an event whose finish hook fails.
+	failOn string
 }
 
 type hookKey struct{}
@@ -691,7 +693,11 @@ func (e *hookExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.
 		e.mu.Lock()
 		e.where[goroutine()] = true
 		e.mu.Unlock()
-		e.record(fmt.Sprintf("%s finished with %v, %v", field, value, err))
+		event := fmt.Sprintf("%s finished with %v, %v", field, value, err)
+		e.record(event)
+		if e.failOn == event {
+			panic("the hook of " + field + " failed")
+		}
 		if errors.Is(err, graphql.ErrFieldDiscarded) {
 			e.discarded = append(e.discarded, field)
 			panic("the hook of " + field + " failed")

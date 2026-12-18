@@ -92,6 +92,7 @@ type executionContext struct {
 	nulled     map[*ResponsePath]struct{}
 
 	concurrency concurrency
+	batching    batching
 
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.

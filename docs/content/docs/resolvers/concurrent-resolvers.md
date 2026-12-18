@@ -30,7 +30,8 @@ Ten fields that wait 1 ms each then take about 1.5 ms instead of 15 ms, and so
 do the fields of the items of a list: in `books { author }`, the `author` of
 every book is resolved at once.
 
-**Which fields.** With `Resolvers`, every field that has a `Resolve` function.
+**Which fields.** With `Resolvers`, every field that has a `Resolve` function,
+or a [`BatchResolve`]({{< relref "batch-resolvers#concurrency" >}}) one.
 Fields served by the [default resolver]({{< relref "default-resolver" >}}) and
 introspection fields are left out: a goroutine to read a struct field only
 costs. `Field.Concurrency` decides for one field, whatever the schema says:
