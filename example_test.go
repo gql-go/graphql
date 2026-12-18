@@ -615,3 +615,109 @@ func ExampleDo_root() {
 	fmt.Println(result.Data.(map[string]interface{})["name"])
 	// Output: Synthetic library
 }
+
+// A resolver computes the formatted address from the same data used by the
+// street and number fields.
+func ExampleObject() {
+	address := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Address",
+		Fields: graphql.Fields{
+			"street": &graphql.Field{Type: graphql.String},
+			"number": &graphql.Field{Type: graphql.Int},
+			"formatted": &graphql.Field{
+				Type: graphql.String,
+				Resolve: func(p graphql.ResolveParams) (any, error) {
+					value := p.Source.(map[string]any)
+					return fmt.Sprintf("%d %s", value["number"], value["street"]), nil
+				},
+			},
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"address": &graphql.Field{Type: address}},
+		}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ address { street number formatted } }`,
+		RootObject:    map[string]any{"address": map[string]any{"street": "Oak Street", "number": 42}},
+	})
+	out, err := json.Marshal(result)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"address":{"formatted":"42 Oak Street","number":42,"street":"Oak Street"}}}
+}
+
+// A FieldsThunk defers the field definitions until person has been assigned.
+func ExampleObject_fieldsThunk() {
+	var person *graphql.Object
+	person = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Person",
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{
+				"name":       &graphql.Field{Type: graphql.String},
+				"bestFriend": &graphql.Field{Type: person},
+			}
+		}),
+	})
+	fmt.Println(person.Fields()["bestFriend"].Type.Name())
+	// Output: Person
+}
+
+// ResolveType selects a union member from the Go value; inline fragments
+// select fields that belong to that member.
+func ExampleUnion() {
+	type dogValue struct{ Barks bool }
+	type catValue struct{ Meows bool }
+	dog := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Dog",
+		Fields: graphql.Fields{"barks": &graphql.Field{Type: graphql.Boolean}},
+	})
+	cat := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Cat",
+		Fields: graphql.Fields{"meows": &graphql.Field{Type: graphql.Boolean}},
+	})
+	pet := graphql.NewUnion(graphql.UnionConfig{
+		Name:  "Pet",
+		Types: []*graphql.Object{dog, cat},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+			switch p.Value.(type) {
+			case dogValue:
+				return dog
+			case catValue:
+				return cat
+			default:
+				return nil
+			}
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"pets": &graphql.Field{Type: graphql.NewList(pet)}},
+		}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ pets { __typename ... on Dog { barks } ... on Cat { meows } } }`,
+		RootObject:    map[string]any{"pets": []any{dogValue{Barks: true}, catValue{Meows: true}}},
+	})
+	out, err := json.Marshal(result)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"pets":[{"__typename":"Dog","barks":true},{"__typename":"Cat","meows":true}]}}
+}
