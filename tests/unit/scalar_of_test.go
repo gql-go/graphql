@@ -401,3 +401,38 @@ func TestConfigureType_LeafRefusalStays(t *testing.T) {
 		t.Errorf("a type pointing to itself: %v", err)
 	}
 }
+
+// A scalar derived from an integer type parses as Int does, so a literal past
+// the signed 32-bit range fails validation, as a variable with that value
+// fails coercion, whatever the size of the Go type.
+func TestConfigureType_DerivedIntScalarRange(t *testing.T) {
+	type bigInt int64
+	reg := graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[bigInt](reg, graphql.ScalarOfConfig{Name: "BigInt"}); err != nil {
+		t.Fatal(err)
+	}
+	type args struct {
+		A bigInt `json:"a"`
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": &graphql.Field{Type: graphql.String, Args: graphql.ArgsOf[args](reg),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return "ok", nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x(a: 2147483647) }"}); len(result.Errors) > 0 {
+		t.Errorf("the largest Int: %v", result.Errors)
+	}
+	literal := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ x(a: 5000000000) }"})
+	if len(literal.Errors) != 1 || !strings.Contains(literal.Errors[0].Message, `Argument "a" has invalid value 5000000000.`) {
+		t.Errorf("a literal past 32 bits: %v", literal.Errors)
+	}
+	variable := graphql.Do(graphql.Params{Schema: schema, RequestString: "query($a: BigInt!) { x(a: $a) }",
+		VariableValues: map[string]interface{}{"a": 5000000000}})
+	if len(variable.Errors) == 0 {
+		t.Error("a variable past 32 bits: no error")
+	}
+}
