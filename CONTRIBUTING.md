@@ -28,6 +28,19 @@ are a good place to start, and
 [`help wanted`](https://github.com/gql-go/graphql/labels/help%20wanted) marks
 work the maintainers would especially like help with.
 
+## Release milestones
+
+Maintainers assign an issue to a [release milestone](https://github.com/gql-go/graphql/milestones)
+once they agree on a target version. The
+[Roadmap](https://github.com/orgs/gql-go/projects/1) tracks the issue's area
+and status. Check the milestone and any dependencies before starting work.
+
+Link the pull request to its issue. Use `Fixes` when the pull request completes
+the issue. When several pull requests are needed, leave the issue open until
+the last one is merged and keep the milestone on the issue so the work is
+counted once. A pull request that tracks work on its own can carry the milestone.
+See [Versions and tags](AGENTS.md#versions-and-tags) for the release process.
+
 ## Development
 
 You need Go at the version in `go.mod` or newer.
