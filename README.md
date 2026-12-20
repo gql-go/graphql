@@ -339,7 +339,7 @@ Divergences from the specification:
 ### 7. Ecosystem
 
 - Schema utilities: print a schema as SDL, build a schema from SDL, and
-  detect breaking changes between two schemas. ([#40](https://github.com/gql-go/graphql/issues/40))
+  detect breaking changes between two schemas. In the next release. ([#40](https://github.com/gql-go/graphql/issues/40))
 - HTTP transport, in [`gql-go/handler`](https://github.com/gql-go/handler):
   the GraphQL over HTTP specification (`application/graphql-response+json`
   and status codes), `graphql-transport-ws`, server-sent events and
