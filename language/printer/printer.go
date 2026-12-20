@@ -1055,6 +1055,12 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		}
 		return visitor.ActionNoChange, nil
 	},
+	"TypeSystemExtension": func(p visitor.VisitFuncParams) (string, interface{}) {
+		if node, ok := p.Node.(map[string]interface{}); ok {
+			return visitor.ActionUpdate, "extend " + strings.TrimSuffix(getMapValueString(node, "TypeSystemDefinition"), " {}")
+		}
+		return visitor.ActionNoChange, nil
+	},
 	"DirectiveDefinition": func(p visitor.VisitFuncParams) (string, interface{}) {
 		switch node := p.Node.(type) {
 		case *ast.DirectiveDefinition:

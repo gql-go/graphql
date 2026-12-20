@@ -47,6 +47,10 @@ func definitionSubject(definition ast.Node) string {
 		if definition.Definition != nil {
 			name = definition.Definition.Name
 		}
+	case *ast.TypeSystemExtension:
+		if definition.TypeSystemDefinition != nil {
+			return definitionSubject(definition.TypeSystemDefinition)
+		}
 	case *ast.DirectiveDefinition:
 		name = definition.Name
 	case interface{ GetName() *ast.Name }:

@@ -1,0 +1,434 @@
+package graphql
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
+	"github.com/gql-go/graphql/language/visitor"
+)
+
+type sdlNamedDefinition interface {
+	ast.TypeDefinition
+	GetName() *ast.Name
+}
+
+func sdlStandardTypes() []Type {
+	return []Type{String, Boolean, Int, Float, ID, SchemaType, DirectiveType,
+		TypeType, FieldType, InputValueType, EnumValueType, TypeKindEnumType, DirectiveLocationEnumType}
+}
+
+func sdlKnownTypesRule(context *ValidationContext) *ValidationRuleInstance {
+	known := map[string]bool{}
+	for _, typ := range sdlStandardTypes() {
+		known[typ.Name()] = true
+	}
+	if schema := context.Schema(); schema != nil {
+		for name := range schema.TypeMap() {
+			known[name] = true
+		}
+	}
+	for _, definition := range context.Document().Definitions {
+		if typ, ok := definition.(sdlNamedDefinition); ok && typ.GetName() != nil {
+			known[typ.GetName().Value] = true
+		}
+	}
+	check := func(p visitor.VisitFuncParams) (string, interface{}) {
+		named := p.Node.(*ast.Named)
+		if named.Name != nil && !known[named.Name.Value] {
+			return reportError(context, fmt.Sprintf(`Unknown type "%s".`, named.Name.Value), []ast.Node{named})
+		}
+		return visitor.ActionNoChange, nil
+	}
+	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.Named: {Kind: check}},
+	}}
+}
+
+func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance {
+	definitions := map[string]sdlNamedDefinition{}
+	for _, definition := range context.Document().Definitions {
+		if typ, ok := definition.(sdlNamedDefinition); ok && typ.GetName() != nil {
+			if _, exists := definitions[typ.GetName().Value]; !exists {
+				definitions[typ.GetName().Value] = typ
+			}
+		}
+	}
+	seenSchema := false
+	seenTypes := map[string]*ast.Name{}
+	seenOperations := map[string]ast.Node{}
+	seenMembers := map[string]map[string]*ast.Name{}
+	schema := context.Schema()
+	if schema != nil {
+		seenSchema = schema.QueryType() != nil
+	}
+	report := func(message string, nodes ...ast.Node) {
+		reportError(context, message, nodes)
+	}
+	member := func(owner *ast.Name, name *ast.Name, label string, exists bool) {
+		if owner == nil || name == nil || context.aborted {
+			return
+		}
+		sdlReservedName(context, name)
+		members := seenMembers[owner.Value]
+		if members == nil {
+			members = map[string]*ast.Name{}
+			seenMembers[owner.Value] = members
+		}
+		if exists {
+			report(fmt.Sprintf(`%s "%s.%s" already exists in the schema. It cannot also be defined in this type extension.`, label, owner.Value, name.Value), name)
+		} else if first := members[name.Value]; first != nil {
+			report(fmt.Sprintf(`%s "%s.%s" can only be defined once.`, label, owner.Value, name.Value), first, name)
+		} else {
+			members[name.Value] = name
+		}
+	}
+	check := func(definition ast.Node) {
+		var extension bool
+		switch node := definition.(type) {
+		case *ast.TypeExtensionDefinition:
+			extension, definition = true, node.Definition
+			if node.Definition == nil {
+				return
+			}
+		case *ast.TypeSystemExtension:
+			extension, definition = true, node.TypeSystemDefinition
+		}
+		var existing Type
+		if typ, ok := definition.(sdlNamedDefinition); ok && typ.GetName() != nil {
+			name := typ.GetName()
+			sdlReservedName(context, name)
+			if schema != nil {
+				existing = schema.Type(name.Value)
+			}
+			switch {
+			case extension:
+				base := definitions[name.Value]
+				kind := typ.GetKind()
+				if base == nil && existing == nil {
+					report(fmt.Sprintf(`Cannot extend type "%s" because it is not defined.`, name.Value), name)
+				} else if base != nil && base.GetKind() != kind || existing != nil && sdlDefinitionKind(existing) != kind {
+					label := strings.ToLower(strings.TrimSuffix(kind, "Definition"))
+					report(fmt.Sprintf(`Cannot extend non-%s type "%s".`, label, name.Value), typ)
+				}
+			case existing != nil:
+				report(fmt.Sprintf(`Type "%s" already exists in the schema. It cannot also be defined in this type definition.`, name.Value), name)
+			case seenTypes[name.Value] != nil:
+				report(fmt.Sprintf(`There can be only one type named "%s".`, name.Value), seenTypes[name.Value], name)
+			default:
+				seenTypes[name.Value] = name
+			}
+		}
+		switch def := definition.(type) {
+		case *ast.SchemaDefinition:
+			if !extension && seenSchema {
+				message := "Must provide only one schema definition."
+				if schema != nil && schema.QueryType() != nil {
+					message = "Cannot define a new schema within a schema extension."
+				}
+				report(message, def)
+			}
+			if !extension {
+				seenSchema = true
+			}
+			for _, operation := range def.OperationTypes {
+				if context.aborted {
+					break
+				}
+				if sdlExistingRoot(schema, operation.Operation) != nil {
+					report(fmt.Sprintf("Type for %s already defined in the schema. It cannot be redefined.", operation.Operation), operation)
+				} else if first := seenOperations[operation.Operation]; first != nil {
+					report(fmt.Sprintf("There can be only one %s type in schema.", operation.Operation), first, operation)
+				} else {
+					seenOperations[operation.Operation] = operation
+				}
+			}
+		case *ast.ObjectDefinition:
+			base, _ := existing.(*Object)
+			for _, field := range def.Fields {
+				if context.aborted {
+					break
+				}
+				member(def.Name, field.Name, "Field", extension && base != nil && base.Fields()[sdlName(field.Name)] != nil)
+				sdlArgumentDefinitions(context, sdlName(def.Name)+"."+sdlName(field.Name), field.Arguments)
+			}
+		case *ast.InterfaceDefinition:
+			base, _ := existing.(*Interface)
+			for _, field := range def.Fields {
+				if context.aborted {
+					break
+				}
+				member(def.Name, field.Name, "Field", extension && base != nil && base.Fields()[sdlName(field.Name)] != nil)
+				sdlArgumentDefinitions(context, sdlName(def.Name)+"."+sdlName(field.Name), field.Arguments)
+			}
+		case *ast.InputObjectDefinition:
+			base, _ := existing.(*InputObject)
+			for _, field := range def.Fields {
+				if context.aborted {
+					break
+				}
+				member(def.Name, field.Name, "Field", extension && base != nil && base.Fields()[sdlName(field.Name)] != nil)
+			}
+		case *ast.EnumDefinition:
+			base, _ := existing.(*Enum)
+			for _, value := range def.Values {
+				if context.aborted {
+					break
+				}
+				member(def.Name, value.Name, "Enum value", extension && base != nil && base.getNameLookup()[sdlName(value.Name)] != nil)
+			}
+		case *ast.DirectiveDefinition:
+			sdlReservedName(context, def.Name)
+			sdlArgumentDefinitions(context, "@"+sdlName(def.Name), def.Arguments)
+			locations := DirectiveLocationEnumType.getNameLookup()
+			for _, location := range def.Locations {
+				if context.aborted {
+					break
+				}
+				if locations[location.Value] == nil {
+					report(fmt.Sprintf(`Unknown directive location "%s".`, location.Value), location)
+				}
+			}
+		}
+	}
+	enter := func(p visitor.VisitFuncParams) (string, interface{}) {
+		for _, definition := range p.Node.(*ast.Document).Definitions {
+			check(definition)
+			if context.aborted {
+				break
+			}
+		}
+		return visitor.ActionSkip, nil
+	}
+	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.Document: {Kind: enter}},
+	}}
+}
+
+func sdlDefinitionKind(typ Type) string {
+	switch typ.(type) {
+	case *Object:
+		return kinds.ObjectDefinition
+	case *Interface:
+		return kinds.InterfaceDefinition
+	case *InputObject:
+		return kinds.InputObjectDefinition
+	case *Scalar:
+		return kinds.ScalarDefinition
+	case *Union:
+		return kinds.UnionDefinition
+	case *Enum:
+		return kinds.EnumDefinition
+	default:
+		return ""
+	}
+}
+
+func sdlExistingRoot(schema *Schema, name string) *Object {
+	if schema != nil {
+		switch name {
+		case ast.OperationTypeQuery:
+			return schema.QueryType()
+		case ast.OperationTypeMutation:
+			return schema.MutationType()
+		case ast.OperationTypeSubscription:
+			return schema.SubscriptionType()
+		}
+	}
+	return nil
+}
+func sdlName(name *ast.Name) string {
+	if name == nil {
+		return ""
+	}
+	return name.Value
+}
+
+func sdlArgumentDefinitions(context *ValidationContext, coordinate string, args []*ast.InputValueDefinition) {
+	seen := map[string]*ast.Name{}
+	for _, arg := range args {
+		if context.aborted {
+			break
+		}
+		if arg.Name == nil {
+			continue
+		}
+		sdlReservedName(context, arg.Name)
+		name := arg.Name.Value
+		if first := seen[name]; first != nil {
+			reportError(context, fmt.Sprintf(`Argument "%s(%s:)" can only be defined once.`, coordinate, name), []ast.Node{first, arg.Name})
+		} else {
+			seen[name] = arg.Name
+		}
+	}
+}
+
+func sdlReservedName(context *ValidationContext, name *ast.Name) {
+	if name != nil && strings.HasPrefix(name.Value, "__") {
+		reportError(context, fmt.Sprintf(`Name "%s" must not begin with "__", which is reserved by GraphQL introspection.`, name.Value), []ast.Node{name})
+	}
+}
+
+type sdlDirectiveArgument struct {
+	name     string
+	typeName string
+}
+
+type sdlDirectiveSignature struct {
+	locations map[string]bool
+	required  []sdlDirectiveArgument
+	argNames  map[string]bool
+	inputs    map[string]Input
+}
+
+func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
+	directives := map[string]sdlDirectiveSignature{}
+	existing := SpecifiedDirectives
+	if schema := context.Schema(); schema != nil {
+		existing = schema.Directives()
+	}
+	for _, directive := range existing {
+		signature := sdlDirectiveSignature{locations: map[string]bool{}, argNames: map[string]bool{}, inputs: map[string]Input{}}
+		for _, location := range directive.Locations {
+			signature.locations[location] = true
+		}
+		for _, arg := range directive.Args {
+			_, required := arg.Type.(*NonNull)
+			if required && arg.DefaultValue == nil {
+				signature.required = append(signature.required, sdlDirectiveArgument{arg.Name(), arg.Type.String()})
+			}
+			signature.argNames[arg.Name()] = true
+			signature.inputs[arg.Name()] = arg.Type
+		}
+		directives[directive.Name] = signature
+	}
+	for _, node := range context.Document().Definitions {
+		definition, ok := node.(*ast.DirectiveDefinition)
+		if !ok || definition.Name == nil {
+			continue
+		}
+		name := definition.Name.Value
+		if _, exists := directives[name]; exists && context.Schema() != nil {
+			continue
+		}
+		signature := sdlDirectiveSignature{locations: map[string]bool{}, argNames: map[string]bool{}}
+		for _, location := range definition.Locations {
+			signature.locations[location.Value] = true
+		}
+		for _, arg := range definition.Arguments {
+			_, required := arg.Type.(*ast.NonNull)
+			argName := sdlName(arg.Name)
+			if required && arg.DefaultValue == nil {
+				signature.required = append(signature.required, sdlDirectiveArgument{argName, sdlTypeName(arg.Type)})
+			}
+			signature.argNames[argName] = true
+		}
+		directives[name] = signature
+	}
+	check := func(p visitor.VisitFuncParams) (string, interface{}) {
+		directive := p.Node.(*ast.Directive)
+		name := sdlName(directive.Name)
+		signature, ok := directives[name]
+		if !ok {
+			return reportError(context, fmt.Sprintf(`Unknown directive "@%s".`, name), []ast.Node{directive})
+		}
+		location := getDirectiveLocationForASTPath(p.Ancestors)
+		if !signature.locations[location] {
+			reportError(context, fmt.Sprintf(`Directive "@%s" may not be used on %s.`, name, location), []ast.Node{directive})
+		}
+		provided := make(map[string]bool, len(directive.Arguments))
+		for _, argument := range directive.Arguments {
+			if context.aborted {
+				break
+			}
+			argName := sdlName(argument.Name)
+			provided[argName] = true
+			if !signature.argNames[argName] {
+				reportError(context, fmt.Sprintf(`Unknown argument "%s" on directive "@%s".`, argName, name), []ast.Node{argument.Name})
+			} else if typ := signature.inputs[argName]; typ != nil {
+				if valid, messages := isValidLiteralValue(typ, argument.Value); !valid {
+					reportError(context, fmt.Sprintf(`Invalid value for directive "@%s" argument "%s". %s`, name, argName, strings.Join(messages, " ")), []ast.Node{argument.Value})
+				}
+			}
+		}
+		for _, argument := range signature.required {
+			if context.aborted {
+				break
+			}
+			if !provided[argument.name] {
+				reportError(context, fmt.Sprintf(`Directive "@%s" argument "%s" of type "%s" is required, but it was not provided.`, name, argument.name, argument.typeName), []ast.Node{directive})
+			}
+		}
+		return visitor.ActionNoChange, nil
+	}
+	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Directive: {Kind: check},
+			kinds.Variable: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				return reportError(context, "A type system document cannot contain variables.", []ast.Node{p.Node.(ast.Node)})
+			}},
+		},
+	}}
+}
+
+func sdlTypeName(typ ast.Type) string {
+	switch typ := typ.(type) {
+	case *ast.Named:
+		return sdlName(typ.Name)
+	case *ast.List:
+		return "[" + sdlTypeName(typ.Type) + "]"
+	case *ast.NonNull:
+		return sdlTypeName(typ.Type) + "!"
+	default:
+		return ""
+	}
+}
+func sdlDefinitionsRule(context *ValidationContext) *ValidationRuleInstance {
+	check := func(p visitor.VisitFuncParams) (string, interface{}) {
+		document := p.Node.(*ast.Document)
+		for _, definition := range document.Definitions {
+			switch definition.(type) {
+			case *ast.OperationDefinition, *ast.FragmentDefinition:
+				reportError(context, "A type system document cannot contain executable definitions.", []ast.Node{definition})
+			}
+			if context.aborted {
+				break
+			}
+		}
+		return visitor.ActionSkip, nil
+	}
+	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.Document: {Kind: check}},
+	}}
+}
+
+// UniqueDirectiveNamesRule reports repeated directive definitions in an SDL
+// document and definitions that conflict with directives of an existing schema.
+func UniqueDirectiveNamesRule(context *ValidationContext) *ValidationRuleInstance {
+	existing := map[string]bool{}
+	if schema := context.Schema(); schema != nil {
+		for _, directive := range schema.Directives() {
+			existing[directive.Name] = true
+		}
+	}
+	defined := map[string]*ast.Name{}
+	check := func(p visitor.VisitFuncParams) (string, interface{}) {
+		definition := p.Node.(*ast.DirectiveDefinition)
+		if definition.Name == nil {
+			return visitor.ActionNoChange, nil
+		}
+		name := definition.Name.Value
+		switch {
+		case existing[name]:
+			return reportError(context, fmt.Sprintf(`Directive "@%s" already exists in the schema. It cannot be redefined.`, name), []ast.Node{definition.Name})
+		case defined[name] != nil:
+			return reportError(context, fmt.Sprintf(`There can be only one directive named "@%s".`, name), []ast.Node{defined[name], definition.Name})
+		}
+		defined[name] = definition.Name
+		return visitor.ActionNoChange, nil
+	}
+	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.DirectiveDefinition: {Kind: check}},
+	}}
+}

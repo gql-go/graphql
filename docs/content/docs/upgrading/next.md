@@ -292,5 +292,4 @@ validation and failed in execution with `GraphQL cannot execute a request
 containing a ObjectDefinition`, without a location.
 
 **How to adjust:** send only operations and fragments in requests. To check
-SDL, pass `graphql.ValidateDocument` an explicit, non-empty list of the rules
-to run.
+SDL, use [`graphql.ValidateSDL`]({{< relref "../execution/validation#validating-sdl" >}}).

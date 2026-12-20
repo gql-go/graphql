@@ -8,6 +8,23 @@ A catalogue can offer a different set of fields for each installation.
 Build the field map from the installation's configuration at startup. The
 schema then describes exactly the fields a client can select.
 
+## Build a schema from SDL
+
+`graphql.BuildSchema` (`v0.19.0`) validates an SDL document and builds a
+schema from its definitions and extensions. Pass Go resolvers by object
+and field name. For example, the key `Fields["Query"]["hello"]` configures
+the resolver for the `hello` field in `type Query { hello: String! }`.
+Fields without a resolver use the default resolver.
+
+Use `ResolveTypes` or `IsTypeOf` to bind runtime values to the object types
+of an interface or union, and `Scalars` to supply custom scalar coercion
+functions. With no implementation, a custom scalar passes Go values through
+and converts literals to their corresponding Go values.
+
+Errors from SDL validation carry source locations. To validate an SDL
+document without constructing a schema, use
+[`ValidateSDL`]({{< relref "../execution/validation#validating-sdl" >}}).
+
 ## Add fields before building the schema
 
 Start with a `graphql.Fields` map. Pass it to `NewObject` and use

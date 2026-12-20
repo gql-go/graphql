@@ -34,7 +34,7 @@ func UniqueDirectivesPerLocationRule(context *ValidationContext) *ValidationRule
 					if def, ok := def.(*ast.DirectiveDefinition); ok && def.Name != nil {
 						// The document cannot redefine a directive of the
 						// schema: a request would otherwise make one repeatable.
-						if _, ok := unique[def.Name.Value]; !ok {
+						if _, ok := unique[def.Name.Value]; !ok || context.sdl && context.Schema() == nil {
 							unique[def.Name.Value] = !def.Repeatable
 						}
 					}

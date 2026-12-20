@@ -88,9 +88,21 @@ type Parser struct {
 
 	tokens int
 	depth  int
+	sdl    bool
 }
 
 func Parse(p ParseParams) (*ast.Document, error) {
+	return parseWithGrammar(p, false)
+}
+
+// ParseSDL parses a document using the type system grammar, including
+// extensions, omitted member blocks and leading pipes. Use SDL validation
+// to check the definitions and references in the resulting document.
+func ParseSDL(p ParseParams) (*ast.Document, error) {
+	return parseWithGrammar(p, true)
+}
+
+func parseWithGrammar(p ParseParams, sdl bool) (*ast.Document, error) {
 	var sourceObj *source.Source
 	switch src := p.Source.(type) {
 	case *source.Source:
@@ -103,6 +115,7 @@ func Parse(p ParseParams) (*ast.Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	parser.sdl = sdl
 	doc, err := parseDocument(parser)
 	if err != nil {
 		return nil, err
@@ -981,6 +994,10 @@ func parseTypeSystemDefinition(parser *Parser) (ast.Node, error) {
  * OperationTypeDefinition : OperationType : NamedType
  */
 func parseSchemaDefinition(parser *Parser) (ast.Node, error) {
+	return parseSchemaDefinitionOrExtension(parser, false)
+}
+
+func parseSchemaDefinitionOrExtension(parser *Parser, extension bool) (ast.Node, error) {
 	start := parser.Token.Start
 	description, err := parseDescription(parser)
 	if err != nil {
@@ -994,11 +1011,7 @@ func parseSchemaDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	operationTypesI, err := reverse(
-		parser,
-		lexer.BRACE_L, parseOperationTypeDefinition, lexer.BRACE_R,
-		true,
-	)
+	operationTypesI, err := parseSDLBlock(parser, parseOperationTypeDefinition, extension && len(directives) > 0, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1073,6 +1086,10 @@ func parseScalarTypeDefinition(parser *Parser) (ast.Node, error) {
  *   type Name ImplementsInterfaces? Directives? { FieldDefinition+ }
  */
 func parseObjectTypeDefinition(parser *Parser) (ast.Node, error) {
+	return parseObjectTypeDefinitionOrExtension(parser, false)
+}
+
+func parseObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.Node, error) {
 	start := parser.Token.Start
 	description, err := parseDescription(parser)
 	if err != nil {
@@ -1094,10 +1111,7 @@ func parseObjectTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	iFields, err := reverse(parser,
-		lexer.BRACE_L, parseFieldDefinition, lexer.BRACE_R,
-		false,
-	)
+	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), parser.sdl && extension)
 	if err != nil {
 		return nil, err
 	}
@@ -1264,6 +1278,10 @@ func parseInputValueDef(parser *Parser) (interface{}, error) {
  *   interface Name Directives? { FieldDefinition+ }
  */
 func parseInterfaceTypeDefinition(parser *Parser) (ast.Node, error) {
+	return parseInterfaceTypeDefinitionOrExtension(parser, false)
+}
+
+func parseInterfaceTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.Node, error) {
 	start := parser.Token.Start
 	description, err := parseDescription(parser)
 	if err != nil {
@@ -1289,10 +1307,7 @@ func parseInterfaceTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	iFields, err := reverse(parser,
-		lexer.BRACE_L, parseFieldDefinition, lexer.BRACE_R,
-		false,
-	)
+	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), extension)
 	if err != nil {
 		return nil, err
 	}
@@ -1358,6 +1373,11 @@ func parseUnionTypeDefinition(parser *Parser) (ast.Node, error) {
  */
 func parseUnionMembers(parser *Parser) ([]*ast.Named, error) {
 	members := []*ast.Named{}
+	if parser.sdl {
+		if _, err := skip(parser, lexer.PIPE); err != nil {
+			return nil, err
+		}
+	}
 	for {
 		member, err := parseNamed(parser)
 		if err != nil {
@@ -1377,6 +1397,10 @@ func parseUnionMembers(parser *Parser) ([]*ast.Named, error) {
  * EnumTypeDefinition : Description? enum Name Directives? { EnumValueDefinition+ }
  */
 func parseEnumTypeDefinition(parser *Parser) (ast.Node, error) {
+	return parseEnumTypeDefinitionOrExtension(parser, false)
+}
+
+func parseEnumTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.Node, error) {
 	start := parser.Token.Start
 	description, err := parseDescription(parser)
 	if err != nil {
@@ -1394,10 +1418,7 @@ func parseEnumTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	iEnumValueDefs, err := reverse(parser,
-		lexer.BRACE_L, parseEnumValueDefinition, lexer.BRACE_R,
-		false,
-	)
+	iEnumValueDefs, err := parseSDLBlock(parser, parseEnumValueDefinition, parser.sdl && (!extension || len(directives) > 0), extension)
 	if err != nil {
 		return nil, err
 	}
@@ -1448,6 +1469,10 @@ func parseEnumValueDefinition(parser *Parser) (interface{}, error) {
  *   - Description? input Name Directives? { InputValueDefinition+ }
  */
 func parseInputObjectTypeDefinition(parser *Parser) (ast.Node, error) {
+	return parseInputObjectTypeDefinitionOrExtension(parser, false)
+}
+
+func parseInputObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.Node, error) {
 	start := parser.Token.Start
 	description, err := parseDescription(parser)
 	if err != nil {
@@ -1465,10 +1490,7 @@ func parseInputObjectTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	iInputValueDefinitions, err := reverse(parser,
-		lexer.BRACE_L, parseInputValueDef, lexer.BRACE_R,
-		false,
-	)
+	iInputValueDefinitions, err := parseSDLBlock(parser, parseInputValueDef, parser.sdl && (!extension || len(directives) > 0), extension)
 	if err != nil {
 		return nil, err
 	}
@@ -1487,24 +1509,66 @@ func parseInputObjectTypeDefinition(parser *Parser) (ast.Node, error) {
 	}), nil
 }
 
-/**
- * TypeExtensionDefinition : extend ObjectTypeDefinition
- */
+func parseSDLBlock(parser *Parser, parseItem parseFn, optional, requireItems bool) ([]interface{}, error) {
+	if optional && !peek(parser, lexer.BRACE_L) {
+		return nil, nil
+	}
+	return reverse(parser, lexer.BRACE_L, parseItem, lexer.BRACE_R, requireItems)
+}
+
 func parseTypeExtensionDefinition(parser *Parser) (ast.Node, error) {
 	start := parser.Token.Start
 	_, err := expectKeyWord(parser, lexer.EXTEND)
 	if err != nil {
 		return nil, err
 	}
-
-	definition, err := parseObjectTypeDefinition(parser)
+	if !parser.sdl || parser.Token.Value == lexer.TYPE {
+		definition, err := parseObjectTypeDefinitionOrExtension(parser, true)
+		if err != nil {
+			return nil, err
+		}
+		object := definition.(*ast.ObjectDefinition)
+		if parser.sdl && len(object.Fields) == 0 {
+			return ast.NewTypeSystemExtension(object, loc(parser, start)), nil
+		}
+		return ast.NewTypeExtensionDefinition(&ast.TypeExtensionDefinition{
+			Loc: loc(parser, start), Definition: object,
+		}), nil
+	}
+	if !peek(parser, lexer.NAME) {
+		return nil, unexpected(parser, lexer.Token{})
+	}
+	var definition ast.Node
+	switch parser.Token.Value {
+	case lexer.SCHEMA:
+		definition, err = parseSchemaDefinitionOrExtension(parser, true)
+	case lexer.SCALAR:
+		definition, err = parseScalarTypeDefinition(parser)
+	case lexer.INTERFACE:
+		definition, err = parseInterfaceTypeDefinitionOrExtension(parser, true)
+	case lexer.UNION:
+		definition, err = parseUnionTypeDefinition(parser)
+	case lexer.ENUM:
+		definition, err = parseEnumTypeDefinitionOrExtension(parser, true)
+	case lexer.INPUT:
+		definition, err = parseInputObjectTypeDefinitionOrExtension(parser, true)
+	default:
+		return nil, unexpected(parser, lexer.Token{})
+	}
 	if err != nil {
 		return nil, err
 	}
-	return ast.NewTypeExtensionDefinition(&ast.TypeExtensionDefinition{
-		Loc:        loc(parser, start),
-		Definition: definition.(*ast.ObjectDefinition),
-	}), nil
+	switch definition := definition.(type) {
+	case *ast.ScalarDefinition:
+		if len(definition.Directives) == 0 {
+			return nil, unexpected(parser, lexer.Token{})
+		}
+	case *ast.UnionDefinition:
+		if len(definition.Directives) == 0 && len(definition.Types) == 0 {
+			return nil, unexpected(parser, lexer.Token{})
+		}
+	}
+	return ast.NewTypeSystemExtension(definition.(ast.TypeSystemDefinition), loc(parser, start)), nil
 }
 
 /**
@@ -1565,6 +1629,11 @@ func parseDirectiveDefinition(parser *Parser) (ast.Node, error) {
  */
 func parseDirectiveLocations(parser *Parser) ([]*ast.Name, error) {
 	locations := []*ast.Name{}
+	if parser.sdl {
+		if _, err := skip(parser, lexer.PIPE); err != nil {
+			return nil, err
+		}
+	}
 	for {
 		if name, err := parseName(parser); err != nil {
 			return locations, err
@@ -1730,7 +1799,8 @@ func unexpectedEmpty(parser *Parser, beginLoc int, openKind, closeKind lexer.Tok
 	return gqlerrors.NewSyntaxError(parser.Source, beginLoc, description)
 }
 
-//  Returns list of parse nodes, determined by
+//	Returns list of parse nodes, determined by
+//
 // the parseFn. This list begins with a lex token of openKind
 // and ends with a lex token of closeKind. Advances the parser
 // to the next lex token after the closing token.

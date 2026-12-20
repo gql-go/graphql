@@ -482,7 +482,7 @@ func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables 
 			return nil, def.PrivateName, coercionError(fmt.Sprintf(`Argument "%s" has invalid value %v.`, def.PrivateName, printer.Print(arg.Value)))
 		}
 		if !given {
-			if def.DefaultValue != nil {
+			if def.DefaultValue != nil || def.hasNullDefault {
 				results[def.PrivateName] = def.DefaultValue
 			}
 			continue
@@ -562,7 +562,7 @@ func specValueFromAST(value ast.Value, t Input, variables map[string]interface{}
 				return nil, true, false
 			}
 			if !fieldGiven {
-				if field.DefaultValue != nil {
+				if field.DefaultValue != nil || field.hasNullDefault {
 					fields[name] = field.DefaultValue
 				} else if _, required := field.Type.(*NonNull); required {
 					return nil, true, false
@@ -643,7 +643,7 @@ func specCoerceValue(t Input, value interface{}) interface{} {
 		for name, field := range t.Fields() {
 			fieldValue, sent := given[name]
 			if !sent {
-				if field.DefaultValue != nil {
+				if field.DefaultValue != nil || field.hasNullDefault {
 					fields[name] = field.DefaultValue
 				}
 				continue

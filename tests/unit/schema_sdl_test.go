@@ -1,0 +1,176 @@
+package unit_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/testutil"
+)
+
+func TestBuildSchema(t *testing.T) {
+	const sdl = `
+		"Root description"
+		schema { query: Root }
+		directive @tag(value: String!) repeatable on | OBJECT
+		scalar Date
+		extend scalar Date @specifiedBy(url: "https://example.com/date")
+		interface Node
+		extend interface Node { id: ID! }
+		type Book implements Node @tag(value: "primary") @tag(value: "book") { id: ID! }
+		extend type Book { title: String! }
+		type Film { title: String }
+		union Media = Book
+		extend union Media = Film
+		enum Format { PRINT }
+		extend enum Format { DIGITAL @deprecated }
+		input Options { format: Format = PRINT }
+		extend input Options { aliases: [String!] = "default" }
+		type Root { media(options: Options = {}): [Media!]! }
+	`
+	schema, err := graphql.BuildSchema(sdl, graphql.BuildSchemaOptions{
+		Fields: map[string]map[string]graphql.SDLFieldResolver{
+			"Root": {
+				"media": {Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return []interface{}{map[string]interface{}{"title": p.Args["options"].(map[string]interface{})["aliases"].([]interface{})[0]}}, nil
+				}},
+			},
+		},
+		ResolveTypes: map[string]graphql.ResolveTypeFn{
+			"Media": func(p graphql.ResolveTypeParams) *graphql.Object {
+				return p.Info.Schema.Type("Book").(*graphql.Object)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schema.Description() != "Root description" || schema.Type("Date").(*graphql.Scalar).SpecifiedByURL() != "https://example.com/date" {
+		t.Fatalf("schema metadata was lost")
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ media { ... on Book { title } } }`})
+	want := &graphql.Result{Data: map[string]interface{}{
+		"media": []interface{}{map[string]interface{}{"title": "default"}},
+	}}
+	if !testutil.EqualResults(want, result) {
+		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	}
+}
+
+func TestBuildSchemaRootExtension(t *testing.T) {
+	schema, err := graphql.BuildSchema(
+		`schema { query: Read }
+		extend schema { mutation: Write }
+		type Read { x: Int }
+		type Write { y: Int }`,
+		graphql.BuildSchemaOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schema.QueryType().Name() != "Read" || schema.MutationType().Name() != "Write" {
+		t.Fatalf("unexpected roots %v and %v", schema.QueryType(), schema.MutationType())
+	}
+}
+
+func TestBuildSchemaSpecifiedDirectiveDefinition(t *testing.T) {
+	_, err := graphql.BuildSchema(
+		`directive @deprecated repeatable on FIELD_DEFINITION
+		type Query { x: Int @deprecated @deprecated }`,
+		graphql.BuildSchemaOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildSchemaInvalid(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sdl  string
+		want string
+	}{
+		{"executable definitions", `type Query { x: Int } { x }`, "cannot contain executable definitions"},
+		{"duplicate directive", `directive @tag on OBJECT directive @tag on FIELD type Query { x: Int }`, "one directive named"},
+		{"duplicate extension field", `type Query { x: Int } extend type Query { x: String }`, "can only be defined once"},
+		{"empty object extension", `type Query { x: Int } extend type Query {}`, "Unexpected empty"},
+		{"duplicate enum extension value", `type Query { x: E } enum E { A } extend enum E { A }`, "can only be defined once"},
+		{"wrong extension kind", `type Query { x: Int } extend enum Query { A }`, "Cannot extend non-enum"},
+		{"unknown type", `type Query { x: Missing }`, `Unknown type "Missing"`},
+		{"wrong input type", `type Query { x(x: Query): Int }`, "must have an input type"},
+		{"non-object implicit root", `type Query { x: Int } scalar Mutation`, "implicit schema root Mutation must be an object type"},
+		{"reserved field name", `type Query { __private: String }`, "reserved by GraphQL introspection"},
+		{"wrong directive location", `type Query @include(if: true) { x: Int }`, "may not be used on OBJECT"},
+		{"unknown directive location", `directive @tag on NOWHERE type Query { x: Int }`, "Unknown directive location"},
+		{"required directive argument", `scalar Date @specifiedBy type Query { x: Date }`, `"url" of type "String!" is required`},
+		{"invalid directive argument", `scalar Date @specifiedBy(url: 12) type Query { x: Date }`, `Invalid value for directive "@specifiedBy"`},
+		{"invalid default", `type Query { x(n: Int = "bad"): Int }`, "expected a literal of type Int"},
+		{"invalid oneOf default", `input X @oneOf { a: Int = null } type Query { x(x: X): Int }`, "cannot have a default value"},
+		{"circular default", `input X { x: X = {} } type Query { x(x: X): Int }`, "has a circular default value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := graphql.BuildSchema(tc.sdl, graphql.BuildSchemaOptions{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestBuildSchemaDeprecation(t *testing.T) {
+	schema, err := graphql.BuildSchema(
+		`input Filter { name: String @deprecated(reason: "") }
+		type Query { count(filter: Filter @deprecated(reason: null)): Int @deprecated(reason: null) }`,
+		graphql.BuildSchemaOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		root: __type(name: "Query") {
+			fields(includeDeprecated: true) {
+				isDeprecated deprecationReason
+				args(includeDeprecated: true) { isDeprecated deprecationReason }
+			}
+		}
+		filter: __type(name: "Filter") {
+			inputFields(includeDeprecated: true) { isDeprecated deprecationReason }
+		}
+	}`})
+	want := &graphql.Result{Data: map[string]interface{}{
+		"root": map[string]interface{}{"fields": []interface{}{map[string]interface{}{
+			"isDeprecated": true, "deprecationReason": nil,
+			"args": []interface{}{map[string]interface{}{"isDeprecated": true, "deprecationReason": nil}},
+		}}},
+		"filter": map[string]interface{}{"inputFields": []interface{}{
+			map[string]interface{}{"isDeprecated": true, "deprecationReason": ""},
+		}},
+	}}
+	if !testutil.EqualResults(want, result) {
+		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	}
+}
+
+func TestBuildSchemaNullDefaults(t *testing.T) {
+	schema, err := graphql.BuildSchema(
+		`input Filter { name: String = null }
+		type Query { count(name: String = null, filter: Filter = {}): Int }`,
+		graphql.BuildSchemaOptions{
+			Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+			Fields: map[string]map[string]graphql.SDLFieldResolver{"Query": {
+				"count": {Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					filter := p.Args["filter"].(map[string]interface{})
+					return len(p.Args) + len(filter), nil
+				}},
+			}},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ count }`})
+	want := &graphql.Result{Data: map[string]interface{}{"count": 3}}
+	if !testutil.EqualResults(want, result) {
+		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	}
+}

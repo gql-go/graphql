@@ -147,6 +147,7 @@ var QueryDocumentKeys = KeyMap{
 	},
 
 	"TypeExtensionDefinition": []string{"Definition"},
+	"TypeSystemExtension":     []string{"TypeSystemDefinition"},
 
 	"DirectiveDefinition": []string{"Name", "Arguments", "Locations"},
 }

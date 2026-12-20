@@ -200,6 +200,30 @@ func (def *TypeExtensionDefinition) GetOperation() string {
 	return ""
 }
 
+// TypeSystemExtension wraps a schema or type extension. Object extensions
+// with a field block also have the TypeExtensionDefinition representation.
+type TypeSystemExtension struct {
+	TypeSystemDefinition
+	Loc  *Location
+	Kind string
+}
+
+// NewTypeSystemExtension creates an extension with the given SDL definition
+// and source location.
+func NewTypeSystemExtension(definition TypeSystemDefinition, loc *Location) *TypeSystemExtension {
+	return &TypeSystemExtension{TypeSystemDefinition: definition, Loc: loc, Kind: kinds.TypeSystemExtension}
+}
+
+// GetKind returns the kind of an extension node.
+func (def *TypeSystemExtension) GetKind() string {
+	return def.Kind
+}
+
+// GetLoc returns the location starting at the extend keyword.
+func (def *TypeSystemExtension) GetLoc() *Location {
+	return def.Loc
+}
+
 // DirectiveDefinition implements Node, Definition
 type DirectiveDefinition struct {
 	Kind        string
