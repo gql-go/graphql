@@ -293,3 +293,17 @@ containing a ObjectDefinition`, without a location.
 
 **How to adjust:** send only operations and fragments in requests. To check
 SDL, use [`graphql.ValidateSDL`]({{< relref "../execution/validation#validating-sdl" >}}).
+
+## String values are printed with GraphQL escapes
+
+**Who is affected:** code that snapshots or compares the output of
+`printer.Print`, `PrintSchema` or introspection `defaultValue` when a string
+contains control characters (such as `\a`, `\v`, `\x00` or `\x08`) or
+non-ASCII whitespace/format characters (such as U+00A0 or U+FEFF).
+
+**What changed:** `printer.Print` now escapes `*ast.StringValue` nodes using
+GraphQL string escape rules instead of Go's `strconv.Quote`, so printed strings
+are valid GraphQL literals (for example, `\a` prints as `\u0007` and `\x08` as
+`\b` instead of Go-only escapes that the GraphQL parser rejects).
+
+**How to adjust:** update snapshots that contain affected characters once.

@@ -760,11 +760,15 @@ func init() {
 // | Number        | Int / Float          |
 
 func astFromValue(value interface{}, ttype Type) ast.Value {
+	return astFromValueWithCompoundScalars(value, ttype, false)
+}
+
+func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScalars bool) ast.Value {
 
 	if ttype, ok := ttype.(*NonNull); ok {
 		// Note: we're not checking that the result is non-null.
 		// This function is not responsible for validating the input value.
-		val := astFromValue(value, ttype.OfType)
+		val := astFromValueWithCompoundScalars(value, ttype.OfType, compoundScalars)
 		return val
 	}
 	if isNullish(value) {
@@ -783,7 +787,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			values := []ast.Value{}
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
-				itemAST := astFromValue(item, itemType)
+				itemAST := astFromValueWithCompoundScalars(item, itemType, compoundScalars)
 				if itemAST == nil {
 					// Keeps the position of a nil item.
 					itemAST = ast.NewNullValue(&ast.NullValue{})
@@ -797,7 +801,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 		// Because GraphQL will accept single values as a "list of one" when
 		// expecting a list, if there's a non-array value and an expected list type,
 		// create an AST using the list's item type.
-		val := astFromValue(value, ttype.OfType)
+		val := astFromValueWithCompoundScalars(value, ttype.OfType, compoundScalars)
 		return val
 	}
 
@@ -809,7 +813,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 			if !fieldValue.IsValid() {
 				continue
 			}
-			fieldAST := astFromValue(fieldValue.Interface(), fields[name].Type)
+			fieldAST := astFromValueWithCompoundScalars(fieldValue.Interface(), fields[name].Type, compoundScalars)
 			if fieldAST == nil {
 				// A key present with a nil value is an explicit null, unlike
 				// a missing key.
@@ -833,6 +837,17 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 				}
 			}
 			value = serialized
+		}
+	}
+
+	if compoundScalars {
+		if scalar, isScalar := ttype.(*Scalar); isScalar && !isSpecifiedScalarName(scalar.Name()) {
+			if node := schemaASTCompoundScalar(reflect.ValueOf(value), nil); node != nil {
+				return node
+			}
+			if node := schemaASTScalarFloat(reflect.ValueOf(value)); node != nil {
+				return node
+			}
 		}
 	}
 

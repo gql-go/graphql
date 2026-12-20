@@ -254,6 +254,34 @@ func TestPrinter_TypeSystemExtensionNilDefinition(t *testing.T) {
 	}
 }
 
+func TestPrinter_StringValueEscapes(t *testing.T) {
+	raw := "a\ab\vc\bd\x00"
+	want := `"a\u0007b\u000Bc\bd\u0000"`
+	val := ast.NewStringValue(&ast.StringValue{Value: raw})
+	if got := printer.Print(val); got != want {
+		t.Fatalf("standalone StringValue: got %v, want %v", got, want)
+	}
+	doc := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewScalarDefinition(&ast.ScalarDefinition{
+				Name: ast.NewName(&ast.Name{Value: "S"}),
+				Directives: []*ast.Directive{
+					ast.NewDirective(&ast.Directive{
+						Name: ast.NewName(&ast.Name{Value: "d"}),
+						Arguments: []*ast.Argument{
+							ast.NewArgument(&ast.Argument{Name: ast.NewName(&ast.Name{Value: "x"}), Value: val}),
+						},
+					}),
+				},
+			}),
+		},
+	})
+	wantDoc := "scalar S @d(x: " + want + ")\n"
+	if got := printer.Print(doc); got != wantDoc {
+		t.Fatalf("document StringValue: got %q, want %q", got, wantDoc)
+	}
+}
+
 func BenchmarkPrint(b *testing.B) {
 	q, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {
