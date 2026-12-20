@@ -1007,7 +1007,7 @@ func parseSchemaDefinitionOrExtension(parser *Parser, extension bool) (ast.Node,
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1067,7 +1067,7 @@ func parseScalarTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1107,11 +1107,11 @@ func parseObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.N
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
-	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), parser.sdl && extension)
+	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1185,7 +1185,7 @@ func parseFieldDefinition(parser *Parser) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1259,7 +1259,7 @@ func parseInputValueDef(parser *Parser) (interface{}, error) {
 			defaultValue = val
 		}
 	}
-	if directives, err = parseDirectives(parser); err != nil {
+	if directives, err = parseDirectiveList(parser, parser.sdl); err != nil {
 		return nil, err
 	}
 	return ast.NewInputValueDefinition(&ast.InputValueDefinition{
@@ -1303,11 +1303,11 @@ func parseInterfaceTypeDefinitionOrExtension(parser *Parser, extension bool) (as
 		// Nil, as in a tree built without the field.
 		interfaces = nil
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
-	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), extension)
+	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1344,7 +1344,7 @@ func parseUnionTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1414,11 +1414,11 @@ func parseEnumTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.Nod
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
-	iEnumValueDefs, err := parseSDLBlock(parser, parseEnumValueDefinition, parser.sdl && (!extension || len(directives) > 0), extension)
+	iEnumValueDefs, err := parseSDLBlock(parser, parseEnumValueDefinition, parser.sdl && (!extension || len(directives) > 0), parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1452,7 +1452,7 @@ func parseEnumValueDefinition(parser *Parser) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1486,11 +1486,11 @@ func parseInputObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (
 	if err != nil {
 		return nil, err
 	}
-	directives, err := parseDirectives(parser)
+	directives, err := parseDirectiveList(parser, parser.sdl)
 	if err != nil {
 		return nil, err
 	}
-	iInputValueDefinitions, err := parseSDLBlock(parser, parseInputValueDef, parser.sdl && (!extension || len(directives) > 0), extension)
+	iInputValueDefinitions, err := parseSDLBlock(parser, parseInputValueDef, parser.sdl && (!extension || len(directives) > 0), parser.sdl)
 	if err != nil {
 		return nil, err
 	}
@@ -1522,7 +1522,7 @@ func parseTypeExtensionDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !parser.sdl || parser.Token.Value == lexer.TYPE {
+	if !parser.sdl || (peek(parser, lexer.NAME) && parser.Token.Value == lexer.TYPE) {
 		definition, err := parseObjectTypeDefinitionOrExtension(parser, true)
 		if err != nil {
 			return nil, err

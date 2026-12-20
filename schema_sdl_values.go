@@ -9,7 +9,7 @@ import (
 	"github.com/gql-go/graphql/language/ast"
 )
 
-func (b *sdlSchemaBuilder) defineInputFields(definition *ast.InputObjectDefinition) error {
+func (b *sdlSchemaBuilder) defineInputFields(definition *ast.InputObjectDefinition, stopOnError bool) error {
 	name := definition.Name.Value
 	fields := b.inputFields[name]
 	defaults := b.defaults[name]
@@ -21,13 +21,19 @@ func (b *sdlSchemaBuilder) defineInputFields(definition *ast.InputObjectDefiniti
 		fieldName := field.Name.Value
 		typ := b.resolveType(field.Type)
 		if !IsInputType(typ) {
-			return fmt.Errorf("%s.%s must have an input type, got %s", name, fieldName, sdlTypeName(field.Type))
+			if stopOnError {
+				return fmt.Errorf("%s.%s must have an input type, got %s", name, fieldName, sdlTypeName(field.Type))
+			}
+			continue
 		}
 		if field.DefaultValue != nil {
 			if b.isOneOf(b.types[name].(*InputObject)) {
-				return fmt.Errorf("OneOf input field %s.%s cannot have a default value", name, fieldName)
+				if stopOnError {
+					return fmt.Errorf("OneOf input field %s.%s cannot have a default value", name, fieldName)
+				}
+			} else {
+				defaults[fieldName] = &sdlInputDefault{field: field}
 			}
-			defaults[fieldName] = &sdlInputDefault{field: field}
 		}
 		reason, deprecation := sdlDeprecation(field.Directives)
 		fields[fieldName] = &InputObjectFieldConfig{
@@ -63,11 +69,12 @@ func (b *sdlSchemaBuilder) inputDefault(typeName, fieldName string) (interface{}
 		return nil, fmt.Errorf("input field %s.%s has a circular default value", typeName, fieldName)
 	}
 	def.visiting = true
+	defer func() { def.visiting = false }()
 	value, err := b.literal(def.field.DefaultValue, b.inputFields[typeName][fieldName].Type)
 	if err != nil {
 		return nil, fmt.Errorf("default value of %s.%s: %w", typeName, fieldName, err)
 	}
-	def.value, def.complete, def.visiting = value, true, false
+	def.value, def.complete = value, true
 	return value, nil
 }
 
@@ -163,7 +170,34 @@ func (b *sdlSchemaBuilder) objectLiteral(node *ast.ObjectValue, typ *InputObject
 		}
 		value[key] = item
 	}
-	for _, key := range slices.Sorted(maps.Keys(fields)) {
+	if b.validateOnly {
+		unchecked, ok := b.uncheckedDefaults[name]
+		if !ok {
+			unchecked = slices.Sorted(maps.Keys(b.defaults[name]))
+			b.uncheckedDefaults[name] = unchecked
+		}
+		if len(unchecked) > 0 {
+			var remaining []string
+			for i, key := range unchecked {
+				if _, given := value[key]; given {
+					remaining = append(remaining, key)
+					continue
+				}
+				if _, err := b.inputDefault(name, key); err != nil {
+					b.uncheckedDefaults[name] = append(remaining, unchecked[i:]...)
+					return nil, err
+				}
+			}
+			b.uncheckedDefaults[name] = remaining
+		}
+		for _, key := range b.requiredInputFields(name) {
+			if _, given := value[key]; !given {
+				return nil, fmt.Errorf("required input field %s.%s was not provided", name, key)
+			}
+		}
+		return value, nil
+	}
+	for _, key := range b.checkInputFields(name) {
 		if _, given := value[key]; given {
 			continue
 		}
@@ -173,13 +207,47 @@ func (b *sdlSchemaBuilder) objectLiteral(node *ast.ObjectValue, typ *InputObject
 				return nil, err
 			}
 			value[key] = item
-		} else if field := fields[key]; field.DefaultValue != nil || field.hasNullDefault {
-			value[key] = field.DefaultValue
-		} else if _, required := fields[key].Type.(*NonNull); required {
+		} else {
 			return nil, fmt.Errorf("required input field %s.%s was not provided", name, key)
 		}
 	}
 	return value, nil
+}
+
+func (b *sdlSchemaBuilder) requiredInputFields(name string) []string {
+	if cached, ok := b.inputRequiredFields[name]; ok {
+		return cached
+	}
+	var keys []string
+	defaults := b.defaults[name]
+	for key, field := range b.inputFields[name] {
+		if defaults[key] != nil || field.DefaultValue != nil || field.hasNullDefault {
+			continue
+		}
+		if _, required := field.Type.(*NonNull); required {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	b.inputRequiredFields[name] = keys
+	return keys
+}
+
+func (b *sdlSchemaBuilder) checkInputFields(name string) []string {
+	if cached, ok := b.inputCheckFields[name]; ok {
+		return cached
+	}
+	var keys []string
+	defaults := b.defaults[name]
+	for key, field := range b.inputFields[name] {
+		_, required := field.Type.(*NonNull)
+		if required || defaults[key] != nil {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	b.inputCheckFields[name] = keys
+	return keys
 }
 
 func (b *sdlSchemaBuilder) isOneOf(typ *InputObject) bool {

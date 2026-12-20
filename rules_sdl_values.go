@@ -63,6 +63,7 @@ func sdlInputLiteralsRule(context *ValidationContext) *ValidationRuleInstance {
 
 func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]map[string]Input) {
 	builder := newSDLSchemaBuilder()
+	builder.validateOnly = true
 	builder.oneOfExtensions = map[string]bool{}
 	directives := map[string]map[string]Input{}
 	if schema := context.Schema(); schema != nil {
@@ -79,6 +80,7 @@ func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]
 	}
 	var inputs []*ast.InputObjectDefinition
 	var inputExtensions []*ast.InputObjectDefinition
+	var enumExtensions []*ast.EnumDefinition
 	var directiveDefinitions []*ast.DirectiveDefinition
 	for _, definition := range context.Document().Definitions {
 		switch definition := definition.(type) {
@@ -86,8 +88,9 @@ func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]
 			if name := sdlName(definition.Name); name != "" && builder.types[name] == nil {
 				// The SDL declaration does not specify literal coercion.
 				builder.types[name] = NewScalar(ScalarConfig{
-					Name: name, Serialize: sdlSerializeScalar,
-					ParseValue:   func(value interface{}) interface{} { return value },
+					Name:         name,
+					Serialize:    sdlSerializeScalar,
+					ParseValue:   sdlSerializeScalar,
 					ParseLiteral: func(value ast.Value) interface{} { return value },
 				})
 			}
@@ -101,25 +104,69 @@ func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]
 				inputs = append(inputs, definition)
 			}
 		case *ast.TypeSystemExtension:
-			if input, ok := definition.TypeSystemDefinition.(*ast.InputObjectDefinition); ok {
-				inputExtensions = append(inputExtensions, input)
-				if sdlDirective(input.Directives, "oneOf") != nil {
-					builder.oneOfExtensions[sdlName(input.Name)] = true
+			switch ext := definition.TypeSystemDefinition.(type) {
+			case *ast.InputObjectDefinition:
+				inputExtensions = append(inputExtensions, ext)
+				if sdlDirective(ext.Directives, "oneOf") != nil {
+					builder.oneOfExtensions[sdlName(ext.Name)] = true
 				}
+			case *ast.EnumDefinition:
+				enumExtensions = append(enumExtensions, ext)
 			}
 		case *ast.DirectiveDefinition:
 			directiveDefinitions = append(directiveDefinitions, definition)
 		}
 	}
+	if len(enumExtensions) > 0 {
+		mergedEnums := make(map[string]EnumValueConfigMap)
+		for _, definition := range enumExtensions {
+			name := sdlName(definition.Name)
+			values := mergedEnums[name]
+			if values == nil {
+				existing, ok := builder.types[name].(*Enum)
+				if !ok {
+					continue
+				}
+				values = EnumValueConfigMap{}
+				for _, value := range existing.Values() {
+					values[value.Name] = &EnumValueConfig{Value: value.Value}
+				}
+				mergedEnums[name] = values
+			}
+			for _, value := range definition.Values {
+				valueName := value.Name.Value
+				values[valueName] = &EnumValueConfig{Value: valueName}
+			}
+		}
+		for name, values := range mergedEnums {
+			builder.types[name] = NewEnum(EnumConfig{Name: name, Values: values})
+		}
+		for _, fields := range builder.inputFields {
+			for _, field := range fields {
+				field.Type = builder.rebindInputType(field.Type)
+			}
+		}
+	}
 	for _, definition := range inputs {
 		// Type position errors come from sdlKnownTypesRule.
-		_ = builder.defineInputFields(definition)
+		_ = builder.defineInputFields(definition, false)
 	}
 	for _, definition := range inputExtensions {
 		name := sdlName(definition.Name)
 		if _, ok := builder.types[name].(*InputObject); ok {
-			_ = builder.defineInputFields(definition)
+			_ = builder.defineInputFields(definition, false)
 		}
+	}
+	existingDirectives := SpecifiedDirectives
+	if schema := context.Schema(); schema != nil {
+		existingDirectives = schema.Directives()
+	}
+	for _, directive := range existingDirectives {
+		args := make(map[string]Input, len(directive.Args))
+		for _, arg := range directive.Args {
+			args[arg.Name()] = builder.rebindInputType(arg.Type)
+		}
+		directives[directive.Name] = args
 	}
 	for _, definition := range directiveDefinitions {
 		name := sdlName(definition.Name)
@@ -136,4 +183,18 @@ func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]
 		directives[name] = args
 	}
 	return builder, directives
+}
+
+func (b *sdlSchemaBuilder) rebindInputType(typ Input) Input {
+	switch typ := typ.(type) {
+	case *NonNull:
+		return NewNonNull(b.rebindInputType(typ.OfType))
+	case *List:
+		return NewList(b.rebindInputType(typ.OfType))
+	default:
+		if updated := b.types[typ.Name()]; IsInputType(updated) {
+			return updated
+		}
+		return typ
+	}
 }

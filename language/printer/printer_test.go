@@ -247,6 +247,13 @@ func TestPrinter_CorrectlyPrintsStringArgumentsWithProperQuoting(t *testing.T) {
 	}
 }
 
+func TestPrinter_TypeSystemExtensionNilDefinition(t *testing.T) {
+	node := ast.NewTypeSystemExtension(nil, nil)
+	if got := printer.Print(node); got != nil {
+		t.Fatalf("expected nil result, got %#v", got)
+	}
+}
+
 func BenchmarkPrint(b *testing.B) {
 	q, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
 	if err != nil {

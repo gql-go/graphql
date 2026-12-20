@@ -207,3 +207,41 @@ func TestValidationCostIsLinear_Subscriptions(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateSDLLinearCost(t *testing.T) {
+	tests := []struct {
+		name     string
+		document func(n int) string
+	}{
+		{"optional input fields", func(n int) string {
+			fields := repeatParts(n, func(i int) string { return fmt.Sprintf("f%d: Int", i) })
+			items := repeatParts(n, func(int) string { return "{}" })
+			return fmt.Sprintf("input Big { %s } type Query { q(xs: [Big] = [%s]): Int }", fields, items)
+		}},
+		{"defaulted input fields with override", func(n int) string {
+			fields := repeatParts(n, func(i int) string { return fmt.Sprintf("f%d: Int = 1", i) })
+			items := repeatParts(n, func(int) string { return "{ f0: 2 }" })
+			return fmt.Sprintf("input Big { %s } type Query { q(xs: [Big] = [%s]): Int }", fields, items)
+		}},
+		{"repeated enum extensions", func(n int) string {
+			exts := repeatParts(n, func(i int) string { return fmt.Sprintf("extend enum E { V%d }", i+1) })
+			return fmt.Sprintf("enum E { V0 } %s type Query { q(e: E = V0): Int }", exts)
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 400, func(n int) func() {
+				document, err := parser.ParseSDL(parser.ParseParams{Source: test.document(n)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result := graphql.ValidateSDL(nil, document, nil); !result.IsValid {
+					t.Fatalf("size %d: expected valid SDL, got %v", n, result.Errors)
+				}
+				return func() {
+					graphql.ValidateSDL(nil, document, nil)
+				}
+			})
+		})
+	}
+}

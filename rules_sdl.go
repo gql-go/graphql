@@ -132,9 +132,7 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 	seenOperations := map[string]ast.Node{}
 	seenMembers := map[string]map[string]*ast.Name{}
 	schema := context.Schema()
-	if schema != nil {
-		seenSchema = schema.QueryType() != nil
-	}
+	seenSchema = sdlHasSchema(schema)
 	report := func(message string, nodes ...ast.Node) {
 		reportError(context, message, nodes)
 	}
@@ -182,6 +180,9 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 					report(fmt.Sprintf(`Cannot extend type "%s" because it is not defined.`, name.Value), name)
 				} else if base != nil && base.GetKind() != kind || existing != nil && sdlDefinitionKind(existing) != kind {
 					label := strings.ToLower(strings.TrimSuffix(kind, "Definition"))
+					if kind == kinds.InputObjectDefinition {
+						label = "input object"
+					}
 					report(fmt.Sprintf(`Cannot extend non-%s type "%s".`, label, name.Value), typ)
 				}
 			case existing != nil:
@@ -196,7 +197,7 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 		case *ast.SchemaDefinition:
 			if !extension && seenSchema {
 				message := "Must provide only one schema definition."
-				if schema != nil && schema.QueryType() != nil {
+				if sdlHasSchema(schema) {
 					message = "Cannot define a new schema within a schema extension."
 				}
 				report(message, def)
@@ -297,6 +298,10 @@ func sdlDefinitionKind(typ Type) string {
 	}
 }
 
+func sdlHasSchema(schema *Schema) bool {
+	return schema != nil && (schema.QueryType() != nil || schema.MutationType() != nil || schema.SubscriptionType() != nil)
+}
+
 func sdlExistingRoot(schema *Schema, name string) *Object {
 	if schema != nil {
 		switch name {
@@ -351,7 +356,6 @@ type sdlDirectiveSignature struct {
 	locations map[string]bool
 	required  []sdlDirectiveArgument
 	argNames  map[string]bool
-	inputs    map[string]Input
 }
 
 func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
@@ -361,7 +365,7 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 		existing = schema.Directives()
 	}
 	for _, directive := range existing {
-		signature := sdlDirectiveSignature{locations: map[string]bool{}, argNames: map[string]bool{}, inputs: map[string]Input{}}
+		signature := sdlDirectiveSignature{locations: map[string]bool{}, argNames: map[string]bool{}}
 		for _, location := range directive.Locations {
 			signature.locations[location] = true
 		}
@@ -371,7 +375,6 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 				signature.required = append(signature.required, sdlDirectiveArgument{arg.Name(), arg.Type.String()})
 			}
 			signature.argNames[arg.Name()] = true
-			signature.inputs[arg.Name()] = arg.Type
 		}
 		directives[directive.Name] = signature
 	}
@@ -418,10 +421,6 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 			provided[argName] = true
 			if !signature.argNames[argName] {
 				reportError(context, fmt.Sprintf(`Unknown argument "%s" on directive "@%s".`, argName, name), []ast.Node{argument.Name})
-			} else if typ := signature.inputs[argName]; typ != nil {
-				if valid, messages := isValidLiteralValue(typ, argument.Value); !valid {
-					reportError(context, fmt.Sprintf(`Invalid value for directive "@%s" argument "%s". %s`, name, argName, strings.Join(messages, " ")), []ast.Node{argument.Value})
-				}
 			}
 		}
 		for _, argument := range signature.required {

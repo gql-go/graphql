@@ -175,7 +175,8 @@ func TestBuildSchemaInvalid(t *testing.T) {
 		{"duplicate directive", `directive @tag on OBJECT directive @tag on FIELD type Query { x: Int }`, "one directive named"},
 		{"duplicate extension field", `type Query { x: Int } extend type Query { x: String }`, "can only be defined once"},
 		{"empty object extension", `type Query { x: Int } extend type Query {}`, "Unexpected empty"},
-		{"empty object", `type Query {}`, "fields"},
+		{"empty object braces", `type Query {}`, "Unexpected empty"},
+		{"empty object", `type Query`, "fields"},
 		{"empty interface", `type Query { x: Empty } interface Empty`, "fields"},
 		{"empty input object", `type Query { x(arg: Empty): Int } input Empty`, "fields"},
 		{"empty union", `type Query { x: Empty } union Empty`, "Union"},
@@ -262,5 +263,181 @@ func TestBuildSchemaNullDefaults(t *testing.T) {
 	want := &graphql.Result{Data: map[string]interface{}{"count": 3}}
 	if !testutil.EqualResults(want, result) {
 		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	}
+
+	intro := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		q: __type(name: "Query") { fields { args { name defaultValue } } }
+		f: __type(name: "Filter") { inputFields { name defaultValue } }
+	}`})
+	wantIntro := &graphql.Result{Data: map[string]interface{}{
+		"q": map[string]interface{}{"fields": []interface{}{map[string]interface{}{
+			"args": []interface{}{
+				map[string]interface{}{"name": "filter", "defaultValue": "{name: null}"},
+				map[string]interface{}{"name": "name", "defaultValue": "null"},
+			},
+		}}},
+		"f": map[string]interface{}{"inputFields": []interface{}{
+			map[string]interface{}{"name": "name", "defaultValue": "null"},
+		}},
+	}}
+	if !testutil.EqualResults(wantIntro, intro) {
+		t.Fatalf("unexpected introspection result: %v", testutil.Diff(wantIntro, intro))
+	}
+	if got, err := graphql.InputValueType.Fields()["isDeprecated"].Resolve(graphql.ResolveParams{}); err != nil || got != false {
+		t.Fatalf("unexpected nil-source isDeprecated: %v, %v", got, err)
+	}
+}
+
+func TestBuildSchemaFallbackScalarLiteralsAndValues(t *testing.T) {
+	schema, err := graphql.BuildSchema(`
+		scalar Any
+		type Query {
+			s(v: Any = "hi"): Any
+			b(v: Any = true): Any
+			e(v: Any = FOO): Any
+			i(v: Any = 42): Any
+			big(v: Any = 99999999999999999999999999999): Any
+			f(v: Any = 1.5): Any
+			l(v: Any = [1, "a"]): Any
+			o(v: Any = { a: 1 }): Any
+			v(v: Any): Any
+		}
+	`, graphql.BuildSchemaOptions{
+		Fields: map[string]map[string]graphql.SDLFieldResolver{"Query": {
+			"f": {Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["v"], nil }},
+			"v": {Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["v"], nil }},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{
+		Schema:         schema,
+		RequestString:  `query($x: Any) { f v(v: $x) }`,
+		VariableValues: map[string]interface{}{"x": 2.5},
+	})
+	want := &graphql.Result{Data: map[string]interface{}{"f": 1.5, "v": 2.5}}
+	if !testutil.EqualResults(want, res) {
+		t.Fatalf("unexpected result: %v", testutil.Diff(want, res))
+	}
+	anyScalar := schema.Type("Any").(*graphql.Scalar)
+	if got := anyScalar.ParseLiteral(&ast.FloatValue{Value: "1e309"}); got != nil {
+		t.Fatalf("expected nil for overflow float, got %v", got)
+	}
+	if got := anyScalar.ParseLiteral(&ast.Variable{Name: ast.NewName(&ast.Name{Value: "x"})}); got != nil {
+		t.Fatalf("expected nil for variable literal, got %v", got)
+	}
+}
+
+func TestBuildSchemaInputObjectLiteralsAndErrors(t *testing.T) {
+	// Populated object literal, list literal, and cached checkInputFields across two args.
+	schema, err := graphql.BuildSchema(`
+		input Item { a: Int! b: String = "def" c: String = null }
+		type Query {
+			items(first: Item = { a: 1 }, second: Item = { a: 2, b: "x" }, list: [Int] = [1, 2]): Int
+		}
+	`, graphql.BuildSchemaOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schema.QueryType() == nil {
+		t.Fatal("missing query type")
+	}
+
+	for _, tc := range []struct {
+		name string
+		sdl  string
+		want string
+	}{
+		{"null for non-null", `type Query { f(x: Int! = null): Int }`, "expected Int!, found null"},
+		{"list element error", `type Query { f(x: [Int] = [1, "bad"]): Int }`, "expected a literal of type Int"},
+		{"unknown input field", `input A { a: Int } type Query { f(x: A = { b: 1 }): Int }`, "unknown input field A.b"},
+		{"input field literal error", `input A { a: Int } type Query { f(x: A = { a: "bad" }): Int }`, "expected a literal of type Int"},
+		{"oneOf null field", `input A @oneOf { a: Int } type Query { f(x: A = { a: null }): Int }`, "must not be null"},
+		{"missing required input field", `input A { a: Int! } type Query { f(x: A = {}): Int }`, "required input field A.a was not provided"},
+		{"reserved type name", `type Int { x: Int } type Query { a: Int }`, `cannot define reserved type "Int"`},
+		{"duplicate interface", `interface I { a: Int } type Query implements I & I { a: Int }`, "can implement I only once"},
+		{"duplicate interface on interface", `interface I { a: Int } interface J implements I & I { a: Int } type Query { a: Int }`, "can implement I only once"},
+		{"duplicate union member", `type A { a: Int } union U = A | A type Query { u: U }`, "can include A only once"},
+		{"non-distinct roots", `schema { query: Q mutation: Q } type Q { a: Int }`, "must be distinct"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := graphql.BuildSchema(tc.sdl, graphql.BuildSchemaOptions{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestBuildSchemaOptionsAndResolverErrors(t *testing.T) {
+	// Built-in scalar redeclaration and Subscription root + IsTypeOf fallback.
+	type book struct{ Title string }
+	schema, err := graphql.BuildSchema(`
+		scalar Int
+		schema { query: Query subscription: Sub }
+		type Book { title: String }
+		union Result = Book
+		type Query { result: Result }
+		type Sub { tick: Int }
+	`, graphql.BuildSchemaOptions{
+		IsTypeOf: map[string]graphql.IsTypeOfFn{
+			"Book": func(p graphql.IsTypeOfParams) bool {
+				_, ok := p.Value.(book)
+				return ok
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schema.SubscriptionType().Name() != "Sub" {
+		t.Fatalf("unexpected subscription root: %v", schema.SubscriptionType())
+	}
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `{ result { ... on Book { title } } }`,
+		RootObject:    map[string]interface{}{"result": book{Title: "Go"}},
+	})
+	want := &graphql.Result{Data: map[string]interface{}{"result": map[string]interface{}{"title": "Go"}}}
+	if !testutil.EqualResults(want, res) {
+		t.Fatalf("unexpected result: %v", testutil.Diff(want, res))
+	}
+
+	// Custom scalar panicking in ParseLiteral, rejecting input/arg/directive defaults, and invalid ScalarConfig.
+	panicScalar := graphql.ScalarConfig{
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} { panic("boom") },
+	}
+	rejectScalar := graphql.ScalarConfig{
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
+	}
+	for _, tc := range []struct {
+		name string
+		sdl  string
+		opts graphql.BuildSchemaOptions
+		want string
+	}{
+		{"unknown object in Fields", `type Query { x: Int }`, graphql.BuildSchemaOptions{Fields: map[string]map[string]graphql.SDLFieldResolver{"Missing": {}}}, `unknown object "Missing"`},
+		{"introspection object in Fields", `type Query { x: Int }`, graphql.BuildSchemaOptions{Fields: map[string]map[string]graphql.SDLFieldResolver{"__Schema": {}}}, `unknown object "__Schema"`},
+		{"unknown field in Fields", `type Query { x: Int }`, graphql.BuildSchemaOptions{Fields: map[string]map[string]graphql.SDLFieldResolver{"Query": {"nope": {}}}}, `unknown field Query.nope`},
+		{"unknown ResolveTypes", `type Query { x: Int }`, graphql.BuildSchemaOptions{ResolveTypes: map[string]graphql.ResolveTypeFn{"Query": func(graphql.ResolveTypeParams) *graphql.Object { return nil }}}, `unknown interface or union "Query"`},
+		{"unknown IsTypeOf", `type Query { x: Int }`, graphql.BuildSchemaOptions{IsTypeOf: map[string]graphql.IsTypeOfFn{"__Schema": func(graphql.IsTypeOfParams) bool { return false }}}, `unknown object "__Schema"`},
+		{"unknown Scalars", `type Query { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"Missing": rejectScalar}}, `unknown custom scalar "Missing"`},
+		{"builtin in Scalars", `type Query { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"Int": rejectScalar}}, `unknown custom scalar "Int"`},
+		{"invalid ScalarConfig", `scalar S type Query { x: S }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": {}}}, "serialize"},
+		{"panic in ParseLiteral", `scalar S type Query { x(a: S = "v"): Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": panicScalar}}, "boom"},
+		{"input default rejected by custom scalar", `scalar S input In { a: S = "v" } type Query { x(i: In): Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of In.a"},
+		{"nested input default rejected by custom scalar", `scalar S input A { b: B = {} } input B { s: S = "v" } type Query { x(a: A): Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of B.s"},
+		{"interface field arg default rejected by custom scalar", `scalar S interface I { f(a: S = "v"): Int } type Query { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of I.f(a:)"},
+		{"directive arg default rejected by custom scalar", `scalar S directive @d(a: S = "v") on OBJECT type Query { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of @d(a:)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := graphql.BuildSchema(tc.sdl, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
 	}
 }

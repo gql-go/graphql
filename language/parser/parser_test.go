@@ -808,3 +808,29 @@ func toError(err error) *gqlerrors.Error {
 		return nil
 	}
 }
+
+func TestParseSDL_Errors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{"extend string type keyword", `extend "type" type Query { x: Int }`},
+		{"extend non-name", `extend 123`},
+		{"extend unknown keyword", `extend unknown Foo { x: Int }`},
+		{"extend scalar without directives", `extend scalar Date`},
+		{"extend union without directives or members", `extend union Media`},
+		{"empty object braces", `type Foo {}`},
+		{"empty interface braces", `interface Foo {}`},
+		{"empty enum braces", `enum Foo {}`},
+		{"empty input braces", `input Foo {}`},
+		{"variable in SDL directive", `type Query @tag(x: $v) { a: Int }`},
+		{"leading pipe union lexer error", "union U = | \x00"},
+		{"leading pipe directive location lexer error", "directive @d on | \x00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseSDL(ParseParams{Source: tc.source}); err == nil {
+				t.Fatalf("expected syntax error for %q", tc.source)
+			}
+		})
+	}
+}

@@ -55,13 +55,17 @@ func BuildSchema(sdl string, options BuildSchemaOptions) (Schema, error) {
 }
 
 type sdlSchemaBuilder struct {
-	types           map[string]Type
-	objectFields    map[string]Fields
-	inputFields     map[string]InputObjectConfigFieldMap
-	interfaces      map[string][]*Interface
-	unionTypes      map[string][]*Object
-	defaults        map[string]map[string]*sdlInputDefault
-	oneOfExtensions map[string]bool
+	types               map[string]Type
+	objectFields        map[string]Fields
+	inputFields         map[string]InputObjectConfigFieldMap
+	interfaces          map[string][]*Interface
+	unionTypes          map[string][]*Object
+	defaults            map[string]map[string]*sdlInputDefault
+	oneOfExtensions     map[string]bool
+	validateOnly        bool
+	inputCheckFields    map[string][]string
+	inputRequiredFields map[string][]string
+	uncheckedDefaults   map[string][]string
 }
 
 type sdlInputDefault struct {
@@ -110,6 +114,8 @@ func newSDLSchemaBuilder() *sdlSchemaBuilder {
 		types: map[string]Type{}, objectFields: map[string]Fields{},
 		inputFields: map[string]InputObjectConfigFieldMap{}, interfaces: map[string][]*Interface{},
 		unionTypes: map[string][]*Object{}, defaults: map[string]map[string]*sdlInputDefault{},
+		inputCheckFields: map[string][]string{}, inputRequiredFields: map[string][]string{},
+		uncheckedDefaults: map[string][]string{},
 	}
 	for _, typ := range sdlStandardTypes() {
 		builder.types[typ.Name()] = typ
@@ -138,7 +144,7 @@ func (builder *sdlSchemaBuilder) build(definitions []sdlNamedDefinition, directi
 	}
 	for _, definition := range definitions {
 		if input, ok := definition.(*ast.InputObjectDefinition); ok {
-			if err := builder.defineInputFields(input); err != nil {
+			if err := builder.defineInputFields(input, true); err != nil {
 				return Schema{}, err
 			}
 		}
@@ -368,7 +374,7 @@ func (b *sdlSchemaBuilder) resolveType(node ast.Type) Type {
 
 func (b *sdlSchemaBuilder) checkResolvers(options BuildSchemaOptions) error {
 	for _, name := range slices.Sorted(maps.Keys(options.Fields)) {
-		if _, ok := b.types[name].(*Object); !ok {
+		if _, ok := b.types[name].(*Object); !ok || b.objectFields[name] == nil {
 			return fmt.Errorf("field resolvers refer to unknown object %q", name)
 		}
 		for _, field := range slices.Sorted(maps.Keys(options.Fields[name])) {
