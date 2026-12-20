@@ -32,7 +32,9 @@ func sdlKnownTypesRule(context *ValidationContext) *ValidationRuleInstance {
 	}
 	for _, definition := range context.Document().Definitions {
 		if typ, ok := definition.(sdlNamedDefinition); ok && typ.GetName() != nil {
-			known[typ.GetName().Value] = typ.GetKind()
+			if known[typ.GetName().Value] == "" {
+				known[typ.GetName().Value] = typ.GetKind()
+			}
 		}
 	}
 	check := func(p visitor.VisitFuncParams) (string, interface{}) {
@@ -187,6 +189,8 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 				}
 			case existing != nil:
 				report(fmt.Sprintf(`Type "%s" already exists in the schema. It cannot also be defined in this type definition.`, name.Value), name)
+			case isSpecifiedScalarName(name.Value) && typ.GetKind() != kinds.ScalarDefinition:
+				report(fmt.Sprintf(`Cannot define built-in scalar "%s" as a non-scalar type.`, name.Value), name)
 			case seenTypes[name.Value] != nil:
 				report(fmt.Sprintf(`There can be only one type named "%s".`, name.Value), seenTypes[name.Value], name)
 			default:
@@ -249,6 +253,10 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 				if context.aborted {
 					break
 				}
+				if name := sdlName(value.Name); name == "true" || name == "false" || name == "null" {
+					report(fmt.Sprintf(`Enum value "%s.%s" cannot be named "%s".`, sdlName(def.Name), name, name), value.Name)
+					continue
+				}
 				member(def.Name, value.Name, "Enum value", extension && base != nil && base.getNameLookup()[sdlName(value.Name)] != nil)
 			}
 		case *ast.DirectiveDefinition:
@@ -300,6 +308,15 @@ func sdlDefinitionKind(typ Type) string {
 
 func sdlHasSchema(schema *Schema) bool {
 	return schema != nil && (schema.QueryType() != nil || schema.MutationType() != nil || schema.SubscriptionType() != nil)
+}
+
+func isSpecifiedScalarName(name string) bool {
+	switch name {
+	case Int.Name(), Float.Name(), String.Name(), Boolean.Name(), ID.Name():
+		return true
+	default:
+		return false
+	}
 }
 
 func sdlExistingRoot(schema *Schema, name string) *Object {

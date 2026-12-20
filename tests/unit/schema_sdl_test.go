@@ -95,25 +95,36 @@ func TestBuildSchemaSpecifiedDirectiveDefinition(t *testing.T) {
 
 func TestBuildSchemaDefaultTypeResolver(t *testing.T) {
 	schema, err := graphql.BuildSchema(
-		`type Book { title: String } union Result = Book type Query { result: Result }`,
+		`type Book { title: String } type Film { director: String } union Result = Book | Film type Query { result: Result }`,
 		graphql.BuildSchemaOptions{},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := graphql.Do(graphql.Params{
-		Schema: schema, RequestString: `{ result { ... on Book { title } } }`,
-		RootObject: map[string]interface{}{"result": map[string]interface{}{"__typename": "Book", "title": "GraphQL"}},
-	})
-	want := &graphql.Result{Data: map[string]interface{}{"result": map[string]interface{}{"title": "GraphQL"}}}
-	if !testutil.EqualResults(want, result) {
-		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	for _, tc := range []struct {
+		name string
+		root map[string]interface{}
+		want map[string]interface{}
+	}{
+		{"book", map[string]interface{}{"__typename": "Book", "title": "GraphQL"}, map[string]interface{}{"title": "GraphQL"}},
+		{"film", map[string]interface{}{"__typename": "Film", "director": "Wachowski"}, map[string]interface{}{"director": "Wachowski"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := graphql.Do(graphql.Params{
+				Schema: schema, RequestString: `{ result { ... on Book { title } ... on Film { director } } }`,
+				RootObject: map[string]interface{}{"result": tc.root},
+			})
+			want := &graphql.Result{Data: map[string]interface{}{"result": tc.want}}
+			if !testutil.EqualResults(want, result) {
+				t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+			}
+		})
 	}
 }
 
 func TestBuildSchemaCustomScalarDefaults(t *testing.T) {
 	schema, err := graphql.BuildSchema(
-		`scalar Decimal type Query { decimal(value: Decimal = 1e309): String }`,
+		`scalar Decimal directive @d(value: Decimal) on OBJECT type Query @d(value: 1e309) { decimal(value: Decimal = 1e309): String }`,
 		graphql.BuildSchemaOptions{
 			Scalars: map[string]graphql.ScalarConfig{"Decimal": {
 				Serialize:  func(value interface{}) interface{} { return value },
@@ -355,7 +366,8 @@ func TestBuildSchemaInputObjectLiteralsAndErrors(t *testing.T) {
 		{"input field literal error", `input A { a: Int } type Query { f(x: A = { a: "bad" }): Int }`, "expected a literal of type Int"},
 		{"oneOf null field", `input A @oneOf { a: Int } type Query { f(x: A = { a: null }): Int }`, "must not be null"},
 		{"missing required input field", `input A { a: Int! } type Query { f(x: A = {}): Int }`, "required input field A.a was not provided"},
-		{"reserved type name", `type Int { x: Int } type Query { a: Int }`, `cannot define reserved type "Int"`},
+		{"built-in scalar collision", `type Int { x: Int } type Query { a: Int }`, `Cannot define built-in scalar "Int"`},
+		{"reserved enum value", `enum E { true } type Query { e: E }`, `cannot be named "true"`},
 		{"duplicate interface", `interface I { a: Int } type Query implements I & I { a: Int }`, "can implement I only once"},
 		{"duplicate interface on interface", `interface I { a: Int } interface J implements I & I { a: Int } type Query { a: Int }`, "can implement I only once"},
 		{"duplicate union member", `type A { a: Int } union U = A | A type Query { u: U }`, "can include A only once"},
@@ -433,6 +445,7 @@ func TestBuildSchemaOptionsAndResolverErrors(t *testing.T) {
 		{"nested input default rejected by custom scalar", `scalar S input A { b: B = {} } input B { s: S = "v" } type Query { x(a: A): Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of B.s"},
 		{"interface field arg default rejected by custom scalar", `scalar S interface I { f(a: S = "v"): Int } type Query { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of I.f(a:)"},
 		{"directive arg default rejected by custom scalar", `scalar S directive @d(a: S = "v") on OBJECT type Query { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "default value of @d(a:)"},
+		{"applied directive arg rejected by custom scalar", `scalar S directive @d(a: S) on OBJECT type Query @d(a: "v") { x: Int }`, graphql.BuildSchemaOptions{Scalars: map[string]graphql.ScalarConfig{"S": rejectScalar}}, "directive @d(a:)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := graphql.BuildSchema(tc.sdl, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {

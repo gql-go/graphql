@@ -27,6 +27,7 @@ func TestBuildSDLSchemaInternalErrors(t *testing.T) {
 		{"non-output field type", `input In { a: Int } type Q { x: In }`, "must have an output type"},
 		{"non-object union member", `scalar S union U = S type Q { u: U }`, "must be an object type"},
 		{"non-object explicit root", `scalar S schema { query: S }`, "must be an object type"},
+		{"reserved type name", `type Int { x: Int } type Q { a: Int }`, `cannot define reserved type "Int"`},
 		{"missing required input field", `input A { a: Int! } type Q { f(x: A = {}): Int }`, "required input field A.a was not provided"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

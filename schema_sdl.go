@@ -9,7 +9,9 @@ import (
 	"slices"
 
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
 )
 
 // SDLFieldResolver holds the Go resolvers for a field declared in SDL.
@@ -106,7 +108,7 @@ func buildSDLSchema(document *ast.Document, options BuildSchemaOptions) (Schema,
 	for _, extension := range extensions {
 		mergeSDLTypeExtension(byName[extension.GetName().Value], extension)
 	}
-	return builder.build(definitions, directives, schemaDefinition, schemaExtensions, options)
+	return builder.build(document, definitions, directives, schemaDefinition, schemaExtensions, options)
 }
 
 func newSDLSchemaBuilder() *sdlSchemaBuilder {
@@ -123,7 +125,7 @@ func newSDLSchemaBuilder() *sdlSchemaBuilder {
 	return builder
 }
 
-func (builder *sdlSchemaBuilder) build(definitions []sdlNamedDefinition, directives []*ast.DirectiveDefinition, schemaDefinition *ast.SchemaDefinition, schemaExtensions []*ast.SchemaDefinition, options BuildSchemaOptions) (Schema, error) {
+func (builder *sdlSchemaBuilder) build(document *ast.Document, definitions []sdlNamedDefinition, directives []*ast.DirectiveDefinition, schemaDefinition *ast.SchemaDefinition, schemaExtensions []*ast.SchemaDefinition, options BuildSchemaOptions) (Schema, error) {
 	types := make([]Type, 0, len(definitions))
 	for _, definition := range definitions {
 		name := definition.GetName().Value
@@ -195,6 +197,11 @@ func (builder *sdlSchemaBuilder) build(definitions []sdlNamedDefinition, directi
 	directiveTypes, err := builder.directives(directives)
 	if err != nil {
 		return Schema{}, err
+	}
+	if len(options.Scalars) > 0 {
+		if err := builder.validateDirectives(document, directiveTypes); err != nil {
+			return Schema{}, err
+		}
 	}
 	config, err := builder.config(schemaDefinition, schemaExtensions)
 	if err != nil {
@@ -427,6 +434,39 @@ func (b *sdlSchemaBuilder) directives(definitions []*ast.DirectiveDefinition) ([
 		}
 	}
 	return directives, nil
+}
+
+func (b *sdlSchemaBuilder) validateDirectives(document *ast.Document, directives []*Directive) error {
+	argsByDirective := make(map[string]map[string]Input, len(directives))
+	for _, directive := range directives {
+		if len(directive.Args) == 0 {
+			continue
+		}
+		args := make(map[string]Input, len(directive.Args))
+		for _, arg := range directive.Args {
+			args[arg.Name()] = arg.Type
+		}
+		argsByDirective[directive.Name] = args
+	}
+	var visitErr error
+	visitor.Visit(document, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Directive: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				directive := p.Node.(*ast.Directive)
+				args := argsByDirective[directive.Name.Value]
+				for _, arg := range directive.Arguments {
+					if typ := args[arg.Name.Value]; typ != nil {
+						if _, err := b.literal(arg.Value, typ); err != nil {
+							visitErr = fmt.Errorf("directive @%s(%s:): %w", directive.Name.Value, arg.Name.Value, err)
+							return visitor.ActionBreak, nil
+						}
+					}
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}, nil)
+	return visitErr
 }
 
 func (b *sdlSchemaBuilder) config(definition *ast.SchemaDefinition, extensions []*ast.SchemaDefinition) (SchemaConfig, error) {

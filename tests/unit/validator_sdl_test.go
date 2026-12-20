@@ -210,6 +210,9 @@ func TestValidateSDLAdditionalRulesAndEdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	visitRes := graphql.ValidateSDL(nil, visitDoc, nil)
+	if visitRes.IsValid || !hasError(visitRes, "expected a literal of type Int") {
+		t.Fatalf("expected literal type error, got %v", visitRes.Errors)
+	}
 	for _, e := range visitRes.Errors {
 		if strings.Contains(e.Message, "circular") {
 			t.Fatalf("unexpected false circular default error: %v", visitRes.Errors)
@@ -217,15 +220,21 @@ func TestValidateSDLAdditionalRulesAndEdgeCases(t *testing.T) {
 	}
 
 	// Invalid field or oneOf default must not drop subsequent valid input fields.
-	for _, sdl := range []string{
-		`input In { bad: Query, good: Int } type Query { f(x: In = { good: 1 }): Int }`,
-		`input In @oneOf { a: Int = 1, b: String } type Query { f(x: In = { b: "ok" }): Int }`,
+	for _, tc := range []struct {
+		sdl     string
+		wantErr string
+	}{
+		{`input In { bad: Query, good: Int } type Query { f(x: In = { good: 1 }): Int }`, "must have an input type"},
+		{`input In @oneOf { a: Int = 1, b: String } type Query { f(x: In = { b: "ok" }): Int }`, ""},
 	} {
-		doc, err := parser.ParseSDL(parser.ParseParams{Source: sdl})
+		doc, err := parser.ParseSDL(parser.ParseParams{Source: tc.sdl})
 		if err != nil {
 			t.Fatal(err)
 		}
 		res := graphql.ValidateSDL(nil, doc, nil)
+		if tc.wantErr != "" && !hasError(res, tc.wantErr) {
+			t.Fatalf("expected error containing %q, got %v", tc.wantErr, res.Errors)
+		}
 		for _, e := range res.Errors {
 			if strings.Contains(e.Message, "unknown input field") {
 				t.Fatalf("valid field was dropped: %v", res.Errors)
