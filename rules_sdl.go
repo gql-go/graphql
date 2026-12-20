@@ -263,12 +263,17 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 			sdlReservedName(context, def.Name)
 			sdlArgumentDefinitions(context, "@"+sdlName(def.Name), def.Arguments)
 			locations := DirectiveLocationEnumType.getNameLookup()
+			seenLocations := make(map[string]*ast.Name, len(def.Locations))
 			for _, location := range def.Locations {
 				if context.aborted {
 					break
 				}
 				if locations[location.Value] == nil {
 					report(fmt.Sprintf(`Unknown directive location "%s".`, location.Value), location)
+				} else if first := seenLocations[location.Value]; first != nil {
+					report(fmt.Sprintf(`Directive "@%s" location "%s" can only be defined once.`, sdlName(def.Name), location.Value), first, location)
+				} else {
+					seenLocations[location.Value] = location
 				}
 			}
 		}

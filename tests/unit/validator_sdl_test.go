@@ -182,6 +182,7 @@ func TestValidateSDLAdditionalRulesAndEdgeCases(t *testing.T) {
 		{"non-input default type", `type Query { f(x: Query = 1): Int }`, "must have an input type"},
 		{"list type name in error", `type Query { f(x: [Query]): Int }`, "must have an input type"},
 		{"extend missing enum with literal", `extend enum Missing { A } type Query { f(x: Int = 1): Int }`, `Cannot extend type "Missing"`},
+		{"duplicate directive location", `directive @d on FIELD | FIELD type Query { x: Int }`, `Directive "@d" location "FIELD" can only be defined once.`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, err := parser.ParseSDL(parser.ParseParams{Source: tc.sdl})
@@ -330,8 +331,8 @@ func TestValidateSDLErrorLimits(t *testing.T) {
 			t.Fatalf("case %d parse failed: %v", i, err)
 		}
 		res := graphql.ValidateSDL(nil, doc, nil)
-		if res.IsValid || len(res.Errors) == 0 {
-			t.Fatalf("case %d expected validation errors", i)
+		if res.IsValid || len(res.Errors) != 101 || !strings.Contains(res.Errors[100].Message, "Validation aborted") {
+			t.Fatalf("case %d expected 100 errors plus abort sentinel, got %d errors: %v", i, len(res.Errors), res.Errors)
 		}
 	}
 }
