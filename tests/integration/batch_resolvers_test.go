@@ -1162,3 +1162,53 @@ func TestBatchResolve_LateCallAfterTheContextEnds(t *testing.T) {
 		t.Errorf("errors %q, want %q", got, want)
 	}
 }
+
+// When middleware reuses a retained batchCall across requests and a canceled
+// request waits on it first, the batch stays uncalled so a later active
+// request still invokes BatchResolve and receives its result.
+func TestBatchResolve_RetainedCallAfterCanceledWaiter(t *testing.T) {
+	log := &batchLog{}
+	canceled := &endingContext{Context: context.Background()}
+	var saved interface{}
+	var saveErr error
+	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if field.Name != "author" {
+			return next, nil
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			if saved == nil {
+				// Return a thunk that creates the late batchCall and ends
+				// the first request's context before the executor waits on it.
+				return func() (interface{}, error) {
+					saved, saveErr = next(p)
+					canceled.ended.Store(true)
+					return saved, saveErr
+				}, nil
+			}
+			return saved, saveErr
+		}, nil
+	}
+	schema := batchSchema(t, log, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{middleware}})
+
+	first := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ book(title: "a") { author { name } } }`, Context: canceled})
+	if saved == nil || saveErr != nil {
+		t.Fatalf("saved = %v, %v; want a retained batchCall", saved, saveErr)
+	}
+	if got := log.take(); len(got) != 0 {
+		t.Fatalf("batch resolvers called for canceled waiter: %q", got)
+	}
+	if got, want := errorList(first), []string{"context canceled at [book author]"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("first errors %q, want %q", got, want)
+	}
+
+	second := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ book(title: "a") { author { name } } }`})
+	if got, want := log.take(), []string{"author: a"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("second calls %q, want %q", got, want)
+	}
+	if got, want := dataJSON(t, second), `{"book":{"author":{"name":"author of a"}}}`; got != want {
+		t.Errorf("second data %s, want %s", got, want)
+	}
+	if len(second.Errors) != 0 {
+		t.Errorf("second errors %v, want none", second.Errors)
+	}
+}

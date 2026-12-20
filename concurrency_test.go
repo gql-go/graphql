@@ -156,21 +156,32 @@ func TestReceiveTakesAResultThatIsThere(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	eCtx := &executionContext{callerContext: ctx}
-	field := &FieldDefinition{Name: "field", BatchResolve: func(calls []ResolveParams) []BatchResult {
+	var calls int
+	field := &FieldDefinition{Name: "field", BatchResolve: func([]ResolveParams) []BatchResult {
+		calls++
 		return []BatchResult{{Value: "batched"}}
 	}}
 	for range 64 {
+		calls = 0
 		placeholder, err := enqueueBatchCall(field, ResolveParams{exec: eCtx})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != nil || r.err == nil || r.err.Error() != context.Canceled.Error() {
-			t.Fatalf("a call of a batch not called yet resolved to %v, %v, %v; want the error of the context", r.value, r.err, err)
+		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != context.Canceled {
+			t.Fatalf("a call of a batch not called yet resolved to %v, %v, %v; want context.Canceled", r.value, r.err, err)
+		}
+		if calls != 0 {
+			t.Fatalf("BatchResolve was called %d times for a canceled uncalled batch; want 0", calls)
 		}
 		called, _ := enqueueBatchCall(field, ResolveParams{exec: eCtx})
-		called.(*batchCall).batch.call(false, context.Background())
-		if r, err := eCtx.receive(nil, called.(*batchCall)); err != nil || r.value != "batched" {
-			t.Fatalf("a call of a batch resolved to %v, %v; want its value", r.value, err)
+		if err := called.(*batchCall).batch.call(false, context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := eCtx.receive(nil, called.(*batchCall)); err != nil || r.err != nil || r.value != "batched" {
+			t.Fatalf("a call of a batch resolved to %v, %v, %v; want its value", r.value, r.err, err)
+		}
+		if calls != 1 {
+			t.Fatalf("BatchResolve was called %d times for an already-called batch; want 1", calls)
 		}
 		result := make(chan resolved, 1)
 		result <- resolved{value: "concurrent"}

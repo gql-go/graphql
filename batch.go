@@ -193,20 +193,28 @@ func (eCtx *executionContext) callBatches(depth int) {
 	}
 	batching.mu.Unlock()
 	for _, b := range batches {
-		b.call(b.concurrent, eCtx.callerContext)
+		_ = b.call(b.concurrent, eCtx.callerContext)
 	}
 }
 
 // call calls the batch resolver of b for the calls it has, unless it was
 // called already, in a goroutine for each part when concurrent is set and
-// in the calling goroutine otherwise. When ctx, the context of the request
-// that calls it, has ended, the calls fail with its error instead.
-func (b *batch) call(concurrent bool, ctx context.Context) {
+// in the calling goroutine otherwise. When !concurrent and ctx, the context
+// of the request that calls it, has ended, b is left uncalled and ctx.Err()
+// is returned so another request sharing a retained batchCall is not
+// poisoned by this waiter's cancellation.
+func (b *batch) call(concurrent bool, ctx context.Context) error {
 	batching := &b.exec.batching
 	batching.mu.Lock()
 	if b.called {
 		batching.mu.Unlock()
-		return
+		return nil
+	}
+	if !concurrent {
+		if err := ctx.Err(); err != nil {
+			batching.mu.Unlock()
+			return err
+		}
 	}
 	b.called = true
 	if batching.open[b.key] == b {
@@ -230,6 +238,7 @@ func (b *batch) call(concurrent bool, ctx context.Context) {
 		from := i * b.size
 		b.callPart(&b.parts[i], calls[from:min(from+b.size, len(calls))], concurrent, ctx)
 	}
+	return nil
 }
 
 // callPart calls the batch resolver of b for calls and closes the part with
@@ -285,11 +294,13 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 // middleware made late or returned from somewhere else, is called here, for
 // waiter, the execution that waits for it: a call kept from a request that
 // has ended counts for the request that uses it.
-func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r *resolved) {
+func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r *resolved, err error) {
 	b := call.batch
-	b.call(false, waiter.callerContext)
+	if err := b.call(false, waiter.callerContext); err != nil {
+		return nil, nil, err
+	}
 	part := &b.parts[call.index/b.size]
-	return part.ready, &part.results[call.index%b.size]
+	return part.ready, &part.results[call.index%b.size], nil
 }
 
 // resolveBatched returns the function that waits for the result of call, a
