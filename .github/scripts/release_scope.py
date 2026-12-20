@@ -68,10 +68,20 @@ def load_plan(raw):
     return plan
 
 
-def command(*args):
-    # Git and gh receive an argument vector. Repository metadata never enters a shell.
-    return subprocess.run(
-        args, capture_output=True, check=True, shell=False, text=True, encoding="utf-8"
+ALLOWED_COMMANDS = frozenset({"git", "gh"})
+
+
+def command(executable, *args):
+    if executable not in ALLOWED_COMMANDS:
+        raise ValueError(f"unsupported executable: {executable}")
+    # Executable is allowlisted and shell=False passes an argument vector directly.
+    return subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+        [executable, *args],
+        capture_output=True,
+        check=True,
+        shell=False,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
 
 

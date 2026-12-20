@@ -238,6 +238,10 @@ class ReleaseScopeTests(unittest.TestCase):
             self.assertEqual(result, (candidate, [dict(pull, scoped_commit=True)], []))
             self.github.commit_pulls.assert_called_once_with(candidate)
 
+    def test_command_rejects_unlisted_executable(self):
+        with self.assertRaisesRegex(ValueError, "unsupported executable"):
+            scope.command("sh", "-c", "true")
+
     def test_other_patch_line_stays_outside_pilot(self):
         findings, notes = scope.release_findings(
             self.plan, self.github, "v0.19.1", "v0.19.0", "head", "release-0.19"
