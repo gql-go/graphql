@@ -201,18 +201,96 @@ of the field, and the error had neither.
 **How to adjust:** nothing for code that checks `errors`. Code that took a
 `null` `data` as the sign of such a failure reads `errors` instead.
 
-### Executable documents reject type system definitions
+## `Int` literals outside the signed 32-bit range fail validation
 
-This affects clients that send type system definitions or extensions to
-`graphql.Do` or `graphql.Subscribe` and callers that use the default
-`graphql.SpecifiedRules` to validate SDL.
+**Who is affected:** clients that write an `Int` literal past
+`-2147483648..2147483647` in a document, such as `{ x(a: 2147483648) }`;
+code that calls `graphql.Int.ParseLiteral` with one; scalars derived from a
+Go integer type, such as `type Money int64` through `ConfigureType`, which parse
+as `Int` does; code that runs `Execute` on a document it did not validate;
+and schemas derived from Go types whose integer field has a `default:` past
+that range in its `gql` tag, such as `gql:"?;default:5000000000"` on an
+`int64`.
 
-Validation reports an error for each type system definition or extension, up
-to the configured validation error limit.
-For example, `type Query { title: String }` produces
-`The "Query" definition is not executable.`. The error points to the
-definition in the document. ([#155](https://github.com/gql-go/graphql/issues/155))
+**What changed:** `Int.ParseLiteral` returns `nil` for such a literal, so
+validation reports `Argument "a" has invalid value 2147483648.`, as the
+specification requires and as `graphql-js` does
+([#288](https://github.com/gql-go/graphql/issues/288)). Before, on a 64-bit
+platform, the resolver got the value, while a variable with the same value
+was already rejected by `ParseValue`; through a `PlanCache` with
+`Normalize`, the request already failed, with `Variable "$__pcv0" got
+invalid value 2147483648.`, and now gets the validation error. A variable
+default in the document, such as `query ($v: Int = 2147483648)`, fails with
+`Variable "$v" has invalid default value: 2147483648.` A scalar derived from
+a Go integer type rejects such a literal too, as it already rejected a
+variable with that value. `Execute` on a document that was not validated
+gives the argument its default, or leaves it out of `p.Args`, with no error;
+before, the resolver got the value. A tag default past the range makes
+`ObjectOf`, `InputOf` or `ArgsOf`, and so `NewSchema`, return an error.
 
-Send only operations and fragments in requests. For SDL checks, pass an
-explicit, non-empty list of the rules you want to run to
-`graphql.ValidateDocument`.
+**How to adjust:** send a value that fits, or declare the argument with a
+scalar of your own for larger integers, such as one backed by `int64` or a
+string; give a tag default a value in range, or the field such a scalar.
+Validate a document with `ValidateDocument` before `Execute` to report such
+a literal.
+
+## A subscription must select one root field, without `@skip` or `@include`
+
+**Who is affected:** clients that send a subscription with more than one
+root field, or with a root field of introspection, such as
+`subscription { a b }` or `subscription { __typename }`; clients that put
+`@skip` or `@include` on the root selections of a subscription, directly or
+through a fragment, such as `subscription ($b: Boolean!) { a @include(if: $b) }`;
+and code that ranges over `graphql.SpecifiedRules`.
+
+**What changed:** `SingleFieldSubscriptionsRule` joins
+`graphql.SpecifiedRules`, as the "Single Root Field" rule of the September
+2025 edition of the specification requires and as `graphql-js` does
+([#150](https://github.com/gql-go/graphql/issues/150),
+[#438](https://github.com/gql-go/graphql/issues/438)). Such a document fails
+validation:
+
+- `@skip` or `@include` on a root selection, whatever its argument, fails
+  with ``Anonymous Subscription must not use `@skip` or `@include` directives
+  in the top level selection.``, or `Subscription "S" must ...` for a named
+  operation, at the directives. Before, a subscription with a single root
+  field ran as the directive decided, and one left with no root field failed
+  when it executed.
+- More than one root field fails with `... must select only one top level
+  field.`, at the fields past the first. Before, it passed validation and
+  failed when it executed, with `Subscription must select exactly one top
+  level field.` at the selection set.
+- No root field, such as through a fragment on another type, fails with
+  `... must select one top level field.` at the selection set.
+- A root field of introspection fails with `... must not select an
+  introspection top level field.`
+
+`@skip` and `@include` below the root field, such as
+`subscription { book { title @skip(if: $b) } }`, are not affected.
+`ExecuteSubscription`, which does not validate, still reports a number of
+root fields other than one with the execution error above.
+
+**How to adjust:** send one subscription operation for each root field,
+without `@skip` or `@include` on it. To choose among root fields, write one
+operation for each in the document, such as
+`subscription A { a } subscription B { b }`, and pick it with `operationName`
+instead of a variable.
+
+## Executable documents reject type system definitions
+
+**Who is affected:** clients that send type system definitions or extensions
+to `graphql.Do` or `graphql.Subscribe`, and callers that validate SDL with the
+default `graphql.SpecifiedRules`.
+
+**What changed:** `ExecutableDefinitionsRule` joins `graphql.SpecifiedRules`,
+as the specification's "Executable Definitions" requires and as `graphql-js`
+does ([#155](https://github.com/gql-go/graphql/issues/155)). Validation
+reports an error at each type system definition or extension, up to the
+validation error limit: `type Query { title: String }` produces
+`The "Query" definition is not executable.` Before, such a document passed
+validation and failed in execution with `GraphQL cannot execute a request
+containing a ObjectDefinition`, without a location.
+
+**How to adjust:** send only operations and fragments in requests. To check
+SDL, pass `graphql.ValidateDocument` an explicit, non-empty list of the rules
+to run.

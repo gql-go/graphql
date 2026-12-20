@@ -62,6 +62,7 @@ func Subscribe(p Params) chan *Result {
 		OperationName:  p.OperationName,
 		Args:           p.VariableValues,
 		Context:        p.Context,
+		MaxConcurrency: p.MaxConcurrency,
 	})
 }
 
@@ -89,6 +90,8 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			OperationName: p.OperationName,
 			Args:          p.Args,
 			Context:       p.Context,
+
+			MaxConcurrency: p.MaxConcurrency,
 		})
 	}
 	var resultChannel = make(chan *Result)

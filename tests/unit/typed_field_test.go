@@ -649,3 +649,14 @@ func TestTypedField_Methods(t *testing.T) {
 		t.Errorf("a Scanner for an input object: got %v", err)
 	}
 }
+
+func TestTypedField_Concurrency(t *testing.T) {
+	for _, setting := range []graphql.FieldConcurrency{graphql.FieldConcurrencyDefault, graphql.FieldConcurrencyOn, graphql.FieldConcurrencyOff} {
+		field := graphql.TypedField(graphql.TypedFieldConfig[any, graphql.NoArgs, string]{
+			Name: "name", Type: graphql.String, Concurrency: setting,
+		})
+		if field.Concurrency != setting {
+			t.Errorf("Concurrency = %v, want %v", field.Concurrency, setting)
+		}
+	}
+}

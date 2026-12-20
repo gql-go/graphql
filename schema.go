@@ -39,6 +39,11 @@ type SchemaConfig struct {
 	// wrapped; Resolve is, for each event of a subscription.
 	FieldMiddleware []FieldMiddleware
 
+	// Concurrency configures the resolvers that run in a goroutine of
+	// their own. The default is none, except the fields whose
+	// Field.Concurrency is FieldConcurrencyOn.
+	Concurrency ConcurrencyConfig
+
 	// ErrorPresenter presents each error of every result of the schema, from
 	// Do, Execute, ExecutePlan and subscriptions. A call can replace it with
 	// its own, in Params or ExecuteParams.
@@ -99,6 +104,14 @@ type schemaOptions struct {
 	// errorPresenter is a pointer for the same reason as defaultResolver.
 	errorPresenter *ErrorPresenter
 	description    string
+	concurrency    *concurrencyOptions
+}
+
+func (gq *Schema) concurrencyOptions() *concurrencyOptions {
+	if gq.options == nil {
+		return nil
+	}
+	return gq.options.concurrency
 }
 
 func (gq *Schema) serializationConfig() *SerializationConfig {
@@ -252,6 +265,9 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	}
 	if len(config.FieldMiddleware) > 0 {
 		options.middleware = &fieldMiddleware{chain: slices.Clone(config.FieldMiddleware), built: map[*FieldDefinition]FieldResolveFn{}}
+	}
+	if config.Concurrency != (ConcurrencyConfig{}) {
+		options.concurrency = newConcurrencyOptions(config.Concurrency)
 	}
 	if options != (schemaOptions{}) {
 		schema.options = &options
