@@ -275,3 +275,22 @@ without `@skip` or `@include` on it. To choose among root fields, write one
 operation for each in the document, such as
 `subscription A { a } subscription B { b }`, and pick it with `operationName`
 instead of a variable.
+
+## Executable documents reject type system definitions
+
+**Who is affected:** clients that send type system definitions or extensions
+to `graphql.Do` or `graphql.Subscribe`, and callers that validate SDL with the
+default `graphql.SpecifiedRules`.
+
+**What changed:** `ExecutableDefinitionsRule` joins `graphql.SpecifiedRules`,
+as the specification's "Executable Definitions" requires and as `graphql-js`
+does ([#155](https://github.com/gql-go/graphql/issues/155)). Validation
+reports an error at each type system definition or extension, up to the
+validation error limit: `type Query { title: String }` produces
+`The "Query" definition is not executable.` Before, such a document passed
+validation and failed in execution with `GraphQL cannot execute a request
+containing a ObjectDefinition`, without a location.
+
+**How to adjust:** send only operations and fragments in requests. To check
+SDL, pass `graphql.ValidateDocument` an explicit, non-empty list of the rules
+to run.
