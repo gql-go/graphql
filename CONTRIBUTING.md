@@ -33,12 +33,18 @@ work the maintainers would especially like help with.
 Maintainers assign an issue to a [release milestone](https://github.com/gql-go/graphql/milestones)
 once they agree on a target version. The
 [Roadmap](https://github.com/orgs/gql-go/projects/1) tracks the issue's area
-and status. Check the milestone and any dependencies before starting work.
+and status. Before starting a feature, confirm that its issue is in the
+[approved release plan](.github/release-plan.json) and matching milestone,
+its design is accepted, and its blocking dependencies are complete. Use the
+**Release scope** workflow with the issue number to check whether it is ready.
+Maintainers assign ready issues and move them to **In Progress**.
 
 Link the pull request to its issue. Use `Fixes` when the pull request completes
 the issue. When several pull requests are needed, leave the issue open until
 the last one is merged and keep the milestone on the issue so the work is
 counted once. A pull request that tracks work on its own can carry the milestone.
+Use `Scope: #123` on a line in the pull request body to identify the issue
+whose scope applies. Use `Fixes #123` when the pull request completes it.
 See [Versions and tags](AGENTS.md#versions-and-tags) for the release process.
 
 ## Development
