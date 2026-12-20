@@ -18,8 +18,10 @@ Fields without a resolver use the default resolver.
 
 Use `ResolveTypes` or `IsTypeOf` to bind runtime values to the object types
 of an interface or union, and `Scalars` to supply custom scalar coercion
-functions. With no implementation, a custom scalar passes Go values through
-and converts literals to their corresponding Go values.
+functions. With no implementation, a custom scalar converts literals to Go
+values and serializes strings, booleans, and numbers. The default type
+resolver recognizes `__typename` in a `map[string]interface{}` and can use
+the object types' `IsTypeOf` predicates.
 
 Errors from SDL validation carry source locations. To validate an SDL
 document without constructing a schema, use

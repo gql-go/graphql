@@ -12,7 +12,11 @@ import (
 func (b *sdlSchemaBuilder) defineInputFields(definition *ast.InputObjectDefinition) error {
 	name := definition.Name.Value
 	fields := b.inputFields[name]
-	defaults := make(map[string]*sdlInputDefault)
+	defaults := b.defaults[name]
+	if defaults == nil {
+		defaults = map[string]*sdlInputDefault{}
+		b.defaults[name] = defaults
+	}
 	for _, field := range definition.Fields {
 		fieldName := field.Name.Value
 		typ := b.resolveType(field.Type)
@@ -20,7 +24,7 @@ func (b *sdlSchemaBuilder) defineInputFields(definition *ast.InputObjectDefiniti
 			return fmt.Errorf("%s.%s must have an input type, got %s", name, fieldName, sdlTypeName(field.Type))
 		}
 		if field.DefaultValue != nil {
-			if b.types[name].(*InputObject).IsOneOf() {
+			if b.isOneOf(b.types[name].(*InputObject)) {
 				return fmt.Errorf("OneOf input field %s.%s cannot have a default value", name, fieldName)
 			}
 			defaults[fieldName] = &sdlInputDefault{field: field}
@@ -31,7 +35,6 @@ func (b *sdlSchemaBuilder) defineInputFields(definition *ast.InputObjectDefiniti
 		}
 		_, fields[fieldName].hasNullDefault = field.DefaultValue.(*ast.NullValue)
 	}
-	b.defaults[name] = defaults
 	return nil
 }
 
@@ -140,7 +143,8 @@ func (b *sdlSchemaBuilder) literal(node ast.Value, typ Input) (interface{}, erro
 func (b *sdlSchemaBuilder) objectLiteral(node *ast.ObjectValue, typ *InputObject) (interface{}, error) {
 	name := typ.Name()
 	fields := b.inputFields[name]
-	if typ.IsOneOf() && len(node.Fields) != 1 {
+	oneOf := b.isOneOf(typ)
+	if oneOf && len(node.Fields) != 1 {
 		return nil, fmt.Errorf("oneOf input object %s requires one field", name)
 	}
 	value := make(map[string]interface{}, len(node.Fields))
@@ -154,7 +158,7 @@ func (b *sdlSchemaBuilder) objectLiteral(node *ast.ObjectValue, typ *InputObject
 		if err != nil {
 			return nil, err
 		}
-		if typ.IsOneOf() && isNullish(item) {
+		if oneOf && isNullish(item) {
 			return nil, fmt.Errorf("oneOf input field %s.%s must not be null", name, key)
 		}
 		value[key] = item
@@ -169,11 +173,17 @@ func (b *sdlSchemaBuilder) objectLiteral(node *ast.ObjectValue, typ *InputObject
 				return nil, err
 			}
 			value[key] = item
+		} else if field := fields[key]; field.DefaultValue != nil || field.hasNullDefault {
+			value[key] = field.DefaultValue
 		} else if _, required := fields[key].Type.(*NonNull); required {
 			return nil, fmt.Errorf("required input field %s.%s was not provided", name, key)
 		}
 	}
 	return value, nil
+}
+
+func (b *sdlSchemaBuilder) isOneOf(typ *InputObject) bool {
+	return typ.IsOneOf() || b.oneOfExtensions[typ.Name()]
 }
 
 func sdlUntypedValue(node ast.Value) interface{} {

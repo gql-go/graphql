@@ -12,6 +12,7 @@ var SpecifiedSDLRules = []ValidationRuleFn{
 	UniqueDirectiveNamesRule,
 	sdlKnownTypesRule,
 	sdlDirectiveUsesRule,
+	sdlInputLiteralsRule,
 	UniqueDirectivesPerLocationRule,
 	UniqueArgumentNamesRule,
 	UniqueInputFieldNamesRule,

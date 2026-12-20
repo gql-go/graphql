@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -20,30 +21,101 @@ func sdlStandardTypes() []Type {
 }
 
 func sdlKnownTypesRule(context *ValidationContext) *ValidationRuleInstance {
-	known := map[string]bool{}
+	known := map[string]string{}
 	for _, typ := range sdlStandardTypes() {
-		known[typ.Name()] = true
+		known[typ.Name()] = sdlDefinitionKind(typ)
 	}
 	if schema := context.Schema(); schema != nil {
-		for name := range schema.TypeMap() {
-			known[name] = true
+		for name, typ := range schema.TypeMap() {
+			known[name] = sdlDefinitionKind(typ)
 		}
 	}
 	for _, definition := range context.Document().Definitions {
 		if typ, ok := definition.(sdlNamedDefinition); ok && typ.GetName() != nil {
-			known[typ.GetName().Value] = true
+			known[typ.GetName().Value] = typ.GetKind()
 		}
 	}
 	check := func(p visitor.VisitFuncParams) (string, interface{}) {
 		named := p.Node.(*ast.Named)
-		if named.Name != nil && !known[named.Name.Value] {
+		if named.Name != nil && known[named.Name.Value] == "" {
 			return reportError(context, fmt.Sprintf(`Unknown type "%s".`, named.Name.Value), []ast.Node{named})
 		}
 		return visitor.ActionNoChange, nil
 	}
+	checkPosition := func(typ ast.Type, location string, allowed ...string) {
+		for typ != nil {
+			switch node := typ.(type) {
+			case *ast.List:
+				typ = node.Type
+			case *ast.NonNull:
+				typ = node.Type
+			case *ast.Named:
+				name := sdlName(node.Name)
+				if kind := known[name]; kind != "" && !slices.Contains(allowed, kind) {
+					reportError(context, fmt.Sprintf("%s must have %s, got %s.", location, sdlPositionName(allowed), name), []ast.Node{node})
+				}
+				return
+			default:
+				return
+			}
+		}
+	}
+	checkList := func(types []*ast.Named, location, allowed string) {
+		for _, typ := range types {
+			if context.aborted {
+				break
+			}
+			checkPosition(typ, location, allowed)
+		}
+	}
 	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{kinds.Named: {Kind: check}},
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Named: {Kind: check},
+			kinds.FieldDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				field := p.Node.(*ast.FieldDefinition)
+				checkPosition(field.Type, "Field "+sdlName(field.Name), kinds.ObjectDefinition, kinds.InterfaceDefinition, kinds.UnionDefinition, kinds.EnumDefinition, kinds.ScalarDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.InputValueDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				field := p.Node.(*ast.InputValueDefinition)
+				checkPosition(field.Type, "Input "+sdlName(field.Name), kinds.InputObjectDefinition, kinds.EnumDefinition, kinds.ScalarDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.OperationTypeDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				root := p.Node.(*ast.OperationTypeDefinition)
+				checkPosition(root.Type, "Schema "+root.Operation+" root", kinds.ObjectDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.UnionDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				union := p.Node.(*ast.UnionDefinition)
+				checkList(union.Types, "Union "+sdlName(union.Name)+" member", kinds.ObjectDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.InterfaceDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				definition := p.Node.(*ast.InterfaceDefinition)
+				checkList(definition.Interfaces, "Implemented type of "+sdlName(definition.Name), kinds.InterfaceDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.ObjectDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				definition := p.Node.(*ast.ObjectDefinition)
+				checkList(definition.Interfaces, "Implemented type of "+sdlName(definition.Name), kinds.InterfaceDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+		},
 	}}
+}
+
+func sdlPositionName(allowed []string) string {
+	switch {
+	case len(allowed) == 1 && allowed[0] == kinds.ObjectDefinition:
+		return "an object type"
+	case len(allowed) == 1:
+		return "an interface type"
+	case allowed[0] == kinds.InputObjectDefinition:
+		return "an input type"
+	default:
+		return "an output type"
+	}
 }
 
 func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance {
@@ -333,7 +405,7 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 		if !ok {
 			return reportError(context, fmt.Sprintf(`Unknown directive "@%s".`, name), []ast.Node{directive})
 		}
-		location := getDirectiveLocationForASTPath(p.Ancestors)
+		location := sdlDirectiveLocation(p)
 		if !signature.locations[location] {
 			reportError(context, fmt.Sprintf(`Directive "@%s" may not be used on %s.`, name, location), []ast.Node{directive})
 		}
@@ -370,6 +442,18 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 			}},
 		},
 	}}
+}
+
+func sdlDirectiveLocation(p visitor.VisitFuncParams) string {
+	if len(p.Ancestors) > 0 {
+		if _, ok := p.Ancestors[len(p.Ancestors)-1].(*ast.InputValueDefinition); ok {
+			if len(p.Path) >= 4 && p.Path[len(p.Path)-4] == "Fields" {
+				return DirectiveLocationInputFieldDefinition
+			}
+			return DirectiveLocationArgumentDefinition
+		}
+	}
+	return getDirectiveLocationForASTPath(p.Ancestors)
 }
 
 func sdlTypeName(typ ast.Type) string {

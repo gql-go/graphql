@@ -1,10 +1,13 @@
 package unit_test
 
 import (
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -48,6 +51,9 @@ func TestBuildSchema(t *testing.T) {
 	if schema.Description() != "Root description" || schema.Type("Date").(*graphql.Scalar).SpecifiedByURL() != "https://example.com/date" {
 		t.Fatalf("schema metadata was lost")
 	}
+	if !schema.Directive("tag").IsRepeatable || !schema.IsPossibleType(schema.Type("Media").(*graphql.Union), schema.Type("Film").(*graphql.Object)) {
+		t.Fatal("directive repeatability or union extension was lost")
+	}
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ media { ... on Book { title } } }`})
 	want := &graphql.Result{Data: map[string]interface{}{
 		"media": []interface{}{map[string]interface{}{"title": "default"}},
@@ -74,13 +80,88 @@ func TestBuildSchemaRootExtension(t *testing.T) {
 }
 
 func TestBuildSchemaSpecifiedDirectiveDefinition(t *testing.T) {
-	_, err := graphql.BuildSchema(
+	schema, err := graphql.BuildSchema(
 		`directive @deprecated repeatable on FIELD_DEFINITION
 		type Query { x: Int @deprecated @deprecated }`,
 		graphql.BuildSchemaOptions{},
 	)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !schema.Directive("deprecated").IsRepeatable {
+		t.Fatal("explicit directive definition was lost")
+	}
+}
+
+func TestBuildSchemaDefaultTypeResolver(t *testing.T) {
+	schema, err := graphql.BuildSchema(
+		`type Book { title: String } union Result = Book type Query { result: Result }`,
+		graphql.BuildSchemaOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema: schema, RequestString: `{ result { ... on Book { title } } }`,
+		RootObject: map[string]interface{}{"result": map[string]interface{}{"__typename": "Book", "title": "GraphQL"}},
+	})
+	want := &graphql.Result{Data: map[string]interface{}{"result": map[string]interface{}{"title": "GraphQL"}}}
+	if !testutil.EqualResults(want, result) {
+		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	}
+}
+
+func TestBuildSchemaCustomScalarDefaults(t *testing.T) {
+	schema, err := graphql.BuildSchema(
+		`scalar Decimal type Query { decimal(value: Decimal = 1e309): String }`,
+		graphql.BuildSchemaOptions{
+			Scalars: map[string]graphql.ScalarConfig{"Decimal": {
+				Serialize:  func(value interface{}) interface{} { return value },
+				ParseValue: func(value interface{}) interface{} { return value },
+				ParseLiteral: func(node ast.Value) interface{} {
+					if value, ok := node.(*ast.FloatValue); ok {
+						return value.Value
+					}
+					return nil
+				},
+			}},
+			Fields: map[string]map[string]graphql.SDLFieldResolver{"Query": {
+				"decimal": {Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return p.Args["value"], nil
+				}},
+			}},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ decimal }`})
+	want := &graphql.Result{Data: map[string]interface{}{"decimal": "1e309"}}
+	if !testutil.EqualResults(want, result) {
+		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
+	}
+}
+
+func TestBuildSchemaFallbackScalarSerialization(t *testing.T) {
+	schema, err := graphql.BuildSchema(
+		`scalar Value type Query { compound: Value infinite: Value string: Value }`,
+		graphql.BuildSchemaOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema: schema, RequestString: `{ compound infinite string }`,
+		RootObject: map[string]interface{}{
+			"compound": map[string]interface{}{"a": 1}, "infinite": math.Inf(1), "string": "text",
+		},
+	})
+	if _, err := json.Marshal(result); err != nil {
+		t.Fatal(err)
+	}
+	want := &graphql.Result{Data: map[string]interface{}{"compound": nil, "infinite": nil, "string": "text"}}
+	if !testutil.EqualResults(want, result) {
+		t.Fatalf("unexpected execution result: %v", testutil.Diff(want, result))
 	}
 }
 
@@ -94,6 +175,10 @@ func TestBuildSchemaInvalid(t *testing.T) {
 		{"duplicate directive", `directive @tag on OBJECT directive @tag on FIELD type Query { x: Int }`, "one directive named"},
 		{"duplicate extension field", `type Query { x: Int } extend type Query { x: String }`, "can only be defined once"},
 		{"empty object extension", `type Query { x: Int } extend type Query {}`, "Unexpected empty"},
+		{"empty object", `type Query {}`, "fields"},
+		{"empty interface", `type Query { x: Empty } interface Empty`, "fields"},
+		{"empty input object", `type Query { x(arg: Empty): Int } input Empty`, "fields"},
+		{"empty union", `type Query { x: Empty } union Empty`, "Union"},
 		{"duplicate enum extension value", `type Query { x: E } enum E { A } extend enum E { A }`, "can only be defined once"},
 		{"wrong extension kind", `type Query { x: Int } extend enum Query { A }`, "Cannot extend non-enum"},
 		{"unknown type", `type Query { x: Missing }`, `Unknown type "Missing"`},
@@ -160,6 +245,11 @@ func TestBuildSchemaNullDefaults(t *testing.T) {
 			Fields: map[string]map[string]graphql.SDLFieldResolver{"Query": {
 				"count": {Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					filter := p.Args["filter"].(map[string]interface{})
+					name, namePresent := p.Args["name"]
+					field, fieldPresent := filter["name"]
+					if !namePresent || name != nil || !fieldPresent || field != nil {
+						t.Errorf("explicit null defaults were not preserved: %#v", p.Args)
+					}
 					return len(p.Args) + len(filter), nil
 				}},
 			}},

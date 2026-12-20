@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"reflect"
 	"slices"
 
 	"github.com/gql-go/graphql/language/ast"
@@ -53,12 +55,13 @@ func BuildSchema(sdl string, options BuildSchemaOptions) (Schema, error) {
 }
 
 type sdlSchemaBuilder struct {
-	types        map[string]Type
-	objectFields map[string]Fields
-	inputFields  map[string]InputObjectConfigFieldMap
-	interfaces   map[string][]*Interface
-	unionTypes   map[string][]*Object
-	defaults     map[string]map[string]*sdlInputDefault
+	types           map[string]Type
+	objectFields    map[string]Fields
+	inputFields     map[string]InputObjectConfigFieldMap
+	interfaces      map[string][]*Interface
+	unionTypes      map[string][]*Object
+	defaults        map[string]map[string]*sdlInputDefault
+	oneOfExtensions map[string]bool
 }
 
 type sdlInputDefault struct {
@@ -69,14 +72,7 @@ type sdlInputDefault struct {
 }
 
 func buildSDLSchema(document *ast.Document, options BuildSchemaOptions) (Schema, error) {
-	builder := sdlSchemaBuilder{
-		types: map[string]Type{}, objectFields: map[string]Fields{},
-		inputFields: map[string]InputObjectConfigFieldMap{}, interfaces: map[string][]*Interface{},
-		unionTypes: map[string][]*Object{}, defaults: map[string]map[string]*sdlInputDefault{},
-	}
-	for _, typ := range sdlStandardTypes() {
-		builder.types[typ.Name()] = typ
-	}
+	builder := newSDLSchemaBuilder()
 	var definitions []sdlNamedDefinition
 	byName := map[string]sdlNamedDefinition{}
 	var directives []*ast.DirectiveDefinition
@@ -106,6 +102,22 @@ func buildSDLSchema(document *ast.Document, options BuildSchemaOptions) (Schema,
 	for _, extension := range extensions {
 		mergeSDLTypeExtension(byName[extension.GetName().Value], extension)
 	}
+	return builder.build(definitions, directives, schemaDefinition, schemaExtensions, options)
+}
+
+func newSDLSchemaBuilder() *sdlSchemaBuilder {
+	builder := &sdlSchemaBuilder{
+		types: map[string]Type{}, objectFields: map[string]Fields{},
+		inputFields: map[string]InputObjectConfigFieldMap{}, interfaces: map[string][]*Interface{},
+		unionTypes: map[string][]*Object{}, defaults: map[string]map[string]*sdlInputDefault{},
+	}
+	for _, typ := range sdlStandardTypes() {
+		builder.types[typ.Name()] = typ
+	}
+	return builder
+}
+
+func (builder *sdlSchemaBuilder) build(definitions []sdlNamedDefinition, directives []*ast.DirectiveDefinition, schemaDefinition *ast.SchemaDefinition, schemaExtensions []*ast.SchemaDefinition, options BuildSchemaOptions) (Schema, error) {
 	types := make([]Type, 0, len(definitions))
 	for _, definition := range definitions {
 		name := definition.GetName().Value
@@ -230,12 +242,12 @@ func (b *sdlSchemaBuilder) declare(definition sdlNamedDefinition, options BuildS
 		b.objectFields[name], b.interfaces[name] = fields, interfaces
 		return NewInterface(InterfaceConfig{
 			Name: name, Description: description, Fields: fields,
-			Interfaces: interfaces, ResolveType: options.ResolveTypes[name],
+			Interfaces: interfaces, ResolveType: sdlTypeResolver(name, options.ResolveTypes[name]),
 		})
 	case *ast.UnionDefinition:
 		members := make([]*Object, len(definition.Types))
 		b.unionTypes[name] = members
-		return NewUnion(UnionConfig{Name: name, Description: description, Types: members, ResolveType: options.ResolveTypes[name]})
+		return NewUnion(UnionConfig{Name: name, Description: description, Types: members, ResolveType: sdlTypeResolver(name, options.ResolveTypes[name])})
 	case *ast.EnumDefinition:
 		values := EnumValueConfigMap{}
 		for _, value := range definition.Values {
@@ -257,8 +269,8 @@ func (b *sdlSchemaBuilder) declare(definition sdlNamedDefinition, options BuildS
 	case *ast.ScalarDefinition:
 		config, hasImplementation := options.Scalars[name]
 		if !hasImplementation {
-			config.Serialize = func(value interface{}) interface{} { return value }
-			config.ParseValue = ParseValueFn(config.Serialize)
+			config.Serialize = sdlSerializeScalar
+			config.ParseValue = func(value interface{}) interface{} { return value }
 			config.ParseLiteral = sdlUntypedValue
 		}
 		config.Name = name
@@ -268,6 +280,37 @@ func (b *sdlSchemaBuilder) declare(definition sdlNamedDefinition, options BuildS
 	default:
 		return nil
 	}
+}
+
+func sdlTypeResolver(name string, resolver ResolveTypeFn) ResolveTypeFn {
+	if resolver != nil {
+		return resolver
+	}
+	return func(p ResolveTypeParams) *Object {
+		if source, ok := p.Value.(map[string]interface{}); ok {
+			if typename, ok := source["__typename"].(string); ok {
+				object, _ := p.Info.Schema.Type(typename).(*Object)
+				return object
+			}
+		}
+		abstract, _ := p.Info.Schema.Type(name).(Abstract)
+		return defaultResolveTypeFn(p, abstract)
+	}
+}
+
+func sdlSerializeScalar(value interface{}) interface{} {
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return value
+	case reflect.Float32, reflect.Float64:
+		if number := rv.Float(); !math.IsNaN(number) && !math.IsInf(number, 0) {
+			return value
+		}
+	}
+	return nil
 }
 
 func (b *sdlSchemaBuilder) defineInterfaces(name string, names []*ast.Named) error {
