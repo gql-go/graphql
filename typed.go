@@ -441,7 +441,7 @@ func (d *argDecoder) declaredDefault() bool {
 	if len(d.path) == 1 {
 		for _, arg := range def.Args {
 			if arg.PrivateName == d.path[0] {
-				return arg.DefaultValue != nil
+				return arg.DefaultValue != nil || arg.hasNullDefault
 			}
 		}
 		return false
@@ -457,7 +457,7 @@ func (d *argDecoder) declaredDefault() bool {
 	}
 	name, _ := path[len(path)-1].(string)
 	field := fields[name]
-	return field != nil && field.DefaultValue != nil
+	return field != nil && (field.DefaultValue != nil || field.hasNullDefault)
 }
 
 // givenMark returns the number of paths given so far, which givenReset goes
