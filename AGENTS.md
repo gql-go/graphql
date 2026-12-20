@@ -428,6 +428,20 @@ fix; a suspicion with no such scenario is reported as unverified.
 - Releases follow [semantic versioning](https://semver.org/) within `v0`: a
   release that adds to the exported API is a minor release (`v0.10.0`), even
   when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
+- Create one [milestone](https://github.com/gql-go/graphql/milestones) for
+  each planned release and name it after the stable tag, such as `v0.20.0`.
+  Assign work to it once the target version is agreed. Record implementation
+  order and dependencies in the milestone description when they affect the
+  release. Add a due date once there is an agreed schedule.
+- Before the first release candidate, or before tagging a patch release,
+  review the milestone's open items. Finish the work that belongs in the
+  release and move deferred items to a later milestone or back to the
+  backlog. Verify that the release commit contains the changes in scope and
+  prepare the Upgrading guide. The milestone tracks planned scope. The tagged
+  commit determines what ships.
+- Keep the milestone open through release candidates. After publishing the
+  stable release, link the GitHub Release in the milestone description and
+  close the milestone.
 - Before a release that has behaviour changes, a pull request moves the
   entries of the "Next release" page of the Upgrading guide to a `## vX.Y.Z`
   section, as `###` entries, in the page of its minor version
