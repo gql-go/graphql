@@ -272,7 +272,7 @@ func (eCtx *executionContext) awaitResult(result chan resolved, call *batchCall,
 func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (resolved, error) {
 	done := eCtx.callerContext.Done()
 	if call != nil {
-		ready, r := call.result()
+		ready, r := call.result(eCtx)
 		select {
 		case <-ready:
 			return *r, nil

@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -39,13 +40,10 @@ type batch struct {
 	key        batchKey
 	parent     Composite
 	concurrent bool
-	// alone is set for the batch of one call that was made late, which is
-	// called for whichever execution waits for its result.
-	alone  bool
-	calls  []ResolveParams
-	called bool
-	size   int
-	parts  []batchPart
+	calls      []ResolveParams
+	called     bool
+	size       int
+	parts      []batchPart
 }
 
 // batchPart is one call of a batch resolver: results is what each of its
@@ -129,7 +127,7 @@ func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, err
 		// the field, as from a function it returned, or with parameters
 		// of its own: a batch of its own, called on the goroutine that
 		// waits for its result.
-		b := &batch{exec: eCtx, key: batchKey{field: field}, parent: p.Info.ParentType, alone: true, calls: []ResolveParams{p}}
+		b := &batch{exec: eCtx, key: batchKey{field: field}, parent: p.Info.ParentType, calls: []ResolveParams{p}}
 		return &batchCall{batch: b}, nil
 	}
 	batching := &eCtx.batching
@@ -195,14 +193,15 @@ func (eCtx *executionContext) callBatches(depth int) {
 	}
 	batching.mu.Unlock()
 	for _, b := range batches {
-		b.call(b.concurrent)
+		b.call(b.concurrent, eCtx.callerContext)
 	}
 }
 
 // call calls the batch resolver of b for the calls it has, unless it was
 // called already, in a goroutine for each part when concurrent is set and
-// in the calling goroutine otherwise.
-func (b *batch) call(concurrent bool) {
+// in the calling goroutine otherwise. When ctx, the context of the request
+// that calls it, has ended, the calls fail with its error instead.
+func (b *batch) call(concurrent bool, ctx context.Context) {
 	batching := &b.exec.batching
 	batching.mu.Lock()
 	if b.called {
@@ -229,14 +228,14 @@ func (b *batch) call(concurrent bool) {
 
 	for i := range b.parts {
 		from := i * b.size
-		b.callPart(&b.parts[i], calls[from:min(from+b.size, len(calls))], concurrent)
+		b.callPart(&b.parts[i], calls[from:min(from+b.size, len(calls))], concurrent, ctx)
 	}
 }
 
 // callPart calls the batch resolver of b for calls and closes the part with
-// their results, which are read only once it is closed. When the caller's
-// context has ended, the calls fail with its error instead.
-func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool) {
+// their results, which are read only once it is closed. When ctx has ended,
+// the calls fail with its error instead.
+func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool, ctx context.Context) {
 	eCtx := b.exec
 	fail := func(err error) {
 		for i := range part.results {
@@ -245,9 +244,7 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 		close(part.ready)
 	}
 	if !concurrent {
-		// The context that counts for a call made late is that of the
-		// execution that waits for it, which receive watches.
-		if err := eCtx.callerContext.Err(); err != nil && !b.alone {
+		if err := ctx.Err(); err != nil {
 			fail(err)
 			return
 		}
@@ -285,10 +282,12 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 
 // result returns where the result of call is, once ready is closed. A
 // batch that was not called by then, which is that of a call that field
-// middleware made late or returned from somewhere else, is called here.
-func (call *batchCall) result() (ready chan struct{}, r *resolved) {
+// middleware made late or returned from somewhere else, is called here, for
+// waiter, the execution that waits for it: a call kept from a request that
+// has ended counts for the request that uses it.
+func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r *resolved) {
 	b := call.batch
-	b.call(false)
+	b.call(false, waiter.callerContext)
 	part := &b.parts[call.index/b.size]
 	return part.ready, &part.results[call.index%b.size]
 }

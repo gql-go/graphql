@@ -596,13 +596,13 @@ func TestBatchResolve_ContextEnds(t *testing.T) {
 	}()
 	select {
 	case result := <-finished:
-		if len(result.Errors) == 0 {
-			t.Error("no errors, want the context's")
-		}
-		for _, err := range result.Errors {
-			if err.Message != context.Canceled.Error() {
-				t.Errorf("errors %v, want the context's", result.Errors)
-			}
+		// One error for the request when Do returns as the context ends,
+		// or one for each call when the execution ended first.
+		got := errorList(result)
+		requestError := []string{"context canceled at []"}
+		callErrors := []string{"context canceled at [slow]", "context canceled at [other]"}
+		if !reflect.DeepEqual(got, requestError) && !reflect.DeepEqual(unordered(got), unordered(callErrors)) {
+			t.Errorf("errors %q, want %q or %q", got, requestError, callErrors)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the request did not end with its context")
@@ -1130,5 +1130,35 @@ func TestBatchResolve_KeptParamsInALaterRequest(t *testing.T) {
 			t.Errorf("data %s, errors %v; want %s", got, result.Errors, want)
 		}
 		cancel()
+	}
+}
+
+// A call that field middleware makes late, once the context of the request
+// has ended, does not call the batch resolver: the call fails with the
+// error of the context.
+func TestBatchResolve_LateCallAfterTheContextEnds(t *testing.T) {
+	log := &batchLog{}
+	ctx := &endingContext{Context: context.Background()}
+	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if field.Name != "author" {
+			return next, nil
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			return func() (interface{}, error) {
+				ctx.ended.Store(true)
+				return next(p)
+			}, nil
+		}, nil
+	}
+	schema := batchSchema(t, log, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{middleware}})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ book(title: "a") { author { name } } }`, Context: ctx})
+	if got := log.take(); len(got) != 0 {
+		t.Errorf("batch resolvers called after the context ended: %q", got)
+	}
+	if got, want := dataJSON(t, result), `{"book":{"author":null}}`; got != want {
+		t.Errorf("data %s, want %s", got, want)
+	}
+	if got, want := errorList(result), []string{"context canceled at [book author]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors %q, want %q", got, want)
 	}
 }

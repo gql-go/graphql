@@ -150,7 +150,8 @@ func TestAcquireAfterTheContextEnded(t *testing.T) {
 }
 
 // A result that is there when the context has ended is taken, whichever of
-// the two the wait notices first.
+// the two the wait notices first, and a batch that is not called yet is not
+// called for a request whose context has ended.
 func TestReceiveTakesAResultThatIsThere(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -159,12 +160,16 @@ func TestReceiveTakesAResultThatIsThere(t *testing.T) {
 		return []BatchResult{{Value: "batched"}}
 	}}
 	for range 64 {
-		// The batch of a call made late is called when it is waited for.
 		placeholder, err := enqueueBatchCall(field, ResolveParams{exec: eCtx})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != nil || r.value != "batched" {
+		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != nil || r.err == nil || r.err.Error() != context.Canceled.Error() {
+			t.Fatalf("a call of a batch not called yet resolved to %v, %v, %v; want the error of the context", r.value, r.err, err)
+		}
+		called, _ := enqueueBatchCall(field, ResolveParams{exec: eCtx})
+		called.(*batchCall).batch.call(false, context.Background())
+		if r, err := eCtx.receive(nil, called.(*batchCall)); err != nil || r.value != "batched" {
 			t.Fatalf("a call of a batch resolved to %v, %v; want its value", r.value, err)
 		}
 		result := make(chan resolved, 1)
