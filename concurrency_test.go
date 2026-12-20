@@ -150,22 +150,38 @@ func TestAcquireAfterTheContextEnded(t *testing.T) {
 }
 
 // A result that is there when the context has ended is taken, whichever of
-// the two the wait notices first.
+// the two the wait notices first, and a batch that is not called yet is not
+// called for a request whose context has ended.
 func TestReceiveTakesAResultThatIsThere(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	eCtx := &executionContext{callerContext: ctx}
-	field := &FieldDefinition{Name: "field", BatchResolve: func(calls []ResolveParams) []BatchResult {
+	var calls int
+	field := &FieldDefinition{Name: "field", BatchResolve: func([]ResolveParams) []BatchResult {
+		calls++
 		return []BatchResult{{Value: "batched"}}
 	}}
 	for range 64 {
-		// The batch of a call made late is called when it is waited for.
+		calls = 0
 		placeholder, err := enqueueBatchCall(field, ResolveParams{exec: eCtx})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != nil || r.value != "batched" {
-			t.Fatalf("a call of a batch resolved to %v, %v; want its value", r.value, err)
+		if r, err := eCtx.receive(nil, placeholder.(*batchCall)); err != context.Canceled {
+			t.Fatalf("a call of a batch not called yet resolved to %v, %v, %v; want context.Canceled", r.value, r.err, err)
+		}
+		if calls != 0 {
+			t.Fatalf("BatchResolve was called %d times for a canceled uncalled batch; want 0", calls)
+		}
+		called, _ := enqueueBatchCall(field, ResolveParams{exec: eCtx})
+		if err := called.(*batchCall).batch.call(false, context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := eCtx.receive(nil, called.(*batchCall)); err != nil || r.err != nil || r.value != "batched" {
+			t.Fatalf("a call of a batch resolved to %v, %v, %v; want its value", r.value, r.err, err)
+		}
+		if calls != 1 {
+			t.Fatalf("BatchResolve was called %d times for an already-called batch; want 1", calls)
 		}
 		result := make(chan resolved, 1)
 		result <- resolved{value: "concurrent"}

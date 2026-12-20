@@ -596,13 +596,13 @@ func TestBatchResolve_ContextEnds(t *testing.T) {
 	}()
 	select {
 	case result := <-finished:
-		if len(result.Errors) == 0 {
-			t.Error("no errors, want the context's")
-		}
-		for _, err := range result.Errors {
-			if err.Message != context.Canceled.Error() {
-				t.Errorf("errors %v, want the context's", result.Errors)
-			}
+		// One error for the request when Do returns as the context ends,
+		// or one for each call when the execution ended first.
+		got := errorList(result)
+		requestError := []string{"context canceled at []"}
+		callErrors := []string{"context canceled at [slow]", "context canceled at [other]"}
+		if !reflect.DeepEqual(got, requestError) && !reflect.DeepEqual(unordered(got), unordered(callErrors)) {
+			t.Errorf("errors %q, want %q or %q", got, requestError, callErrors)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the request did not end with its context")
@@ -1130,5 +1130,85 @@ func TestBatchResolve_KeptParamsInALaterRequest(t *testing.T) {
 			t.Errorf("data %s, errors %v; want %s", got, result.Errors, want)
 		}
 		cancel()
+	}
+}
+
+// A call that field middleware makes late, once the context of the request
+// has ended, does not call the batch resolver: the call fails with the
+// error of the context.
+func TestBatchResolve_LateCallAfterTheContextEnds(t *testing.T) {
+	log := &batchLog{}
+	ctx := &endingContext{Context: context.Background()}
+	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if field.Name != "author" {
+			return next, nil
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			return func() (interface{}, error) {
+				ctx.ended.Store(true)
+				return next(p)
+			}, nil
+		}, nil
+	}
+	schema := batchSchema(t, log, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{middleware}})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ book(title: "a") { author { name } } }`, Context: ctx})
+	if got := log.take(); len(got) != 0 {
+		t.Errorf("batch resolvers called after the context ended: %q", got)
+	}
+	if got, want := dataJSON(t, result), `{"book":{"author":null}}`; got != want {
+		t.Errorf("data %s, want %s", got, want)
+	}
+	if got, want := errorList(result), []string{"context canceled at [book author]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors %q, want %q", got, want)
+	}
+}
+
+// When middleware reuses a retained batchCall across requests and a canceled
+// request waits on it first, the batch stays uncalled so a later active
+// request still invokes BatchResolve and receives its result.
+func TestBatchResolve_RetainedCallAfterCanceledWaiter(t *testing.T) {
+	log := &batchLog{}
+	canceled := &endingContext{Context: context.Background()}
+	var saved interface{}
+	var saveErr error
+	middleware := func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		if field.Name != "author" {
+			return next, nil
+		}
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			if saved == nil {
+				// Return a thunk that creates the late batchCall and ends
+				// the first request's context before the executor waits on it.
+				return func() (interface{}, error) {
+					saved, saveErr = next(p)
+					canceled.ended.Store(true)
+					return saved, saveErr
+				}, nil
+			}
+			return saved, saveErr
+		}, nil
+	}
+	schema := batchSchema(t, log, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{middleware}})
+
+	first := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ book(title: "a") { author { name } } }`, Context: canceled})
+	if saved == nil || saveErr != nil {
+		t.Fatalf("saved = %v, %v; want a retained batchCall", saved, saveErr)
+	}
+	if got := log.take(); len(got) != 0 {
+		t.Fatalf("batch resolvers called for canceled waiter: %q", got)
+	}
+	if got, want := errorList(first), []string{"context canceled at [book author]"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("first errors %q, want %q", got, want)
+	}
+
+	second := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ book(title: "a") { author { name } } }`})
+	if got, want := log.take(), []string{"author: a"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("second calls %q, want %q", got, want)
+	}
+	if got, want := dataJSON(t, second), `{"book":{"author":{"name":"author of a"}}}`; got != want {
+		t.Errorf("second data %s, want %s", got, want)
+	}
+	if len(second.Errors) != 0 {
+		t.Errorf("second errors %v, want none", second.Errors)
 	}
 }
