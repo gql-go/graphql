@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -138,6 +139,121 @@ func TestFindSchemaChangesAddedDefault(t *testing.T) {
 	changes := graphql.FindDangerousChanges(old, next)
 	if len(changes) != 1 || !containsSchemaChange(changes, graphql.SchemaArgDefaultValueChange, "set to 10") {
 		t.Errorf("unexpected dangerous changes: %+v", changes)
+	}
+}
+
+func TestFindSchemaChangesEdgeCases(t *testing.T) {
+	// Root rename, non-null input field losing default, explicit null defaults,
+	// field arg kind change, interface changes, and directive arg default ignored.
+	old := buildChangeTestSchema(t, `
+		directive @tag(level: Int = 1) on FIELD
+		interface Base { id: ID! }
+		interface Node implements Base { id: ID! }
+		input Filter { req: Int! = 1, opt: String = null }
+		type Query {
+			a(x: String, y: String = null, filter: Filter): Int
+			node: Node
+		}
+	`)
+	next := buildChangeTestSchema(t, `
+		directive @tag(level: Int = 2) on FIELD
+		schema { query: RootQuery }
+		interface Base { id: ID! }
+		interface Node { id: ID! }
+		input Filter { req: Int!, opt: String = "a" }
+		type RootQuery {
+			a(x: Int, y: String = "b", filter: Filter): Int
+			node: Node
+		}
+	`)
+	breaking := graphql.FindBreakingChanges(old, next)
+	for _, want := range []struct {
+		kind graphql.SchemaChangeKind
+		part string
+	}{
+		{graphql.SchemaRootTypeChanged, "query root changed from Query to RootQuery"},
+		{graphql.SchemaRequiredInputFieldAdded, "Filter.req became required"},
+		{graphql.SchemaImplementedInterfaceRemoved, "Node no longer implements Base"},
+	} {
+		if !containsSchemaChange(breaking, want.kind, want.part) {
+			t.Errorf("missing breaking change %s mentioning %q in %+v", want.kind, want.part, breaking)
+		}
+	}
+	dangerous := graphql.FindDangerousChanges(old, next)
+	if !containsSchemaChange(dangerous, graphql.SchemaInputFieldDefaultValueChange, `Filter.opt changed from null to "a"`) {
+		t.Errorf("missing explicit null input default change in %+v", dangerous)
+	}
+	if containsSchemaChange(dangerous, graphql.SchemaArgDefaultValueChange, "@tag") {
+		t.Errorf("directive arg default change should not emit ARG_DEFAULT_VALUE_CHANGE: %+v", dangerous)
+	}
+
+	// Regular field arg changed kind + programmatic directive duplicate/unsorted locations + NaN fallback default.
+	progOld, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": {
+					Type: graphql.Int,
+					Args: graphql.FieldConfigArgument{
+						"a": {Type: graphql.String},
+						"n": {Type: graphql.Float, DefaultValue: math.NaN()},
+					},
+				},
+			},
+		}),
+		Directives: []*graphql.Directive{
+			graphql.NewDirective(graphql.DirectiveConfig{
+				Name:      "dup",
+				Locations: []string{graphql.DirectiveLocationObject, graphql.DirectiveLocationField, graphql.DirectiveLocationField},
+			}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	progNext, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"f": {
+					Type: graphql.Int,
+					Args: graphql.FieldConfigArgument{
+						"a": {Type: graphql.Int},
+						"n": {Type: graphql.Float, DefaultValue: 1.5},
+					},
+				},
+			},
+		}),
+		Directives: []*graphql.Directive{
+			graphql.NewDirective(graphql.DirectiveConfig{
+				Name:      "dup",
+				Locations: []string{graphql.DirectiveLocationQuery},
+			}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	progBreaking := graphql.FindBreakingChanges(progOld, progNext)
+	if !containsSchemaChange(progBreaking, graphql.SchemaArgChangedKind, "Query.f(a:)") {
+		t.Errorf("missing arg kind change in %+v", progBreaking)
+	}
+	var locDescs []string
+	for _, c := range progBreaking {
+		if c.Kind == graphql.SchemaDirectiveLocationRemoved {
+			locDescs = append(locDescs, c.Description)
+		}
+	}
+	wantLocs := []string{
+		"Location FIELD was removed from directive @dup.",
+		"Location OBJECT was removed from directive @dup.",
+	}
+	if !slices.Equal(locDescs, wantLocs) {
+		t.Fatalf("removed directive locations: got %v, want %v", locDescs, wantLocs)
+	}
+	progDangerous := graphql.FindDangerousChanges(progOld, progNext)
+	if !containsSchemaChange(progDangerous, graphql.SchemaArgDefaultValueChange, "from null to 1.5") {
+		t.Errorf("expected NaN fallback default change in %+v", progDangerous)
 	}
 }
 

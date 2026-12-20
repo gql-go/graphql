@@ -193,9 +193,11 @@ func (c *schemaChanges) compareArguments(coordinate string, oldArgs, newArgs []*
 			c.addBreaking(required, "%s became required.", argCoordinate)
 			continue
 		}
-		c.compareDefaults(SchemaArgDefaultValueChange, argCoordinate,
-			oldArg.DefaultValue, oldArg.hasNullDefault, oldArg.Type,
-			newArg.DefaultValue, newArg.hasNullDefault, newArg.Type)
+		if !directive {
+			c.compareDefaults(SchemaArgDefaultValueChange, argCoordinate,
+				oldArg.DefaultValue, oldArg.hasNullDefault, oldArg.Type,
+				newArg.DefaultValue, newArg.hasNullDefault, newArg.Type)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(newByName)) {
 		if oldByName[name] != nil {
@@ -263,14 +265,17 @@ func (c *schemaChanges) compareDirectives(oldDirectives, newDirectives []*Direct
 		if oldDirective.IsRepeatable && !newDirective.IsRepeatable {
 			c.addBreaking(SchemaDirectiveRepeatableRemoved, "Directive @%s is no longer repeatable.", name)
 		}
+		oldLocations := make(map[string]bool, len(oldDirective.Locations))
+		for _, location := range oldDirective.Locations {
+			oldLocations[location] = true
+		}
 		newLocations := make(map[string]bool, len(newDirective.Locations))
 		for _, location := range newDirective.Locations {
 			newLocations[location] = true
 		}
-		for _, location := range oldDirective.Locations {
-			if !newLocations[location] {
-				c.addBreaking(SchemaDirectiveLocationRemoved, "Location %s was removed from directive @%s.", location, name)
-			}
+		removedLocations, _ := schemaNameDifference(oldLocations, newLocations)
+		for _, location := range removedLocations {
+			c.addBreaking(SchemaDirectiveLocationRemoved, "Location %s was removed from directive @%s.", location, name)
 		}
 	}
 }
