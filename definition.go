@@ -658,6 +658,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			Resolve:           field.Resolve,
 			Subscribe:         field.Subscribe,
 			DeprecationReason: field.DeprecationReason,
+			sdlDeprecation:    field.sdlDeprecation,
 		}
 
 		fieldDef.Args = []*Argument{}
@@ -686,7 +687,9 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				Metadata:           arg.Metadata,
 				Type:               arg.Type,
 				DefaultValue:       arg.DefaultValue,
+				hasNullDefault:     arg.hasNullDefault,
 				DeprecationReason:  arg.DeprecationReason,
+				sdlDeprecation:     arg.sdlDeprecation,
 			}
 			fieldDef.Args = append(fieldDef.Args, fieldArg)
 		}
@@ -825,7 +828,8 @@ type Field struct {
 	Resolve           FieldResolveFn      `json:"-"`
 	Subscribe         FieldResolveFn      `json:"-"`
 	DeprecationReason string              `json:"deprecationReason"`
-	Description       string              `json:"description"`
+	sdlDeprecation    sdlDeprecationKind
+	Description       string `json:"description"`
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -853,9 +857,11 @@ type Field struct {
 type FieldConfigArgument map[string]*ArgumentConfig
 
 type ArgumentConfig struct {
-	Type         Input       `json:"type"`
-	DefaultValue interface{} `json:"defaultValue"`
-	Description  string      `json:"description"`
+	Type           Input       `json:"type"`
+	DefaultValue   interface{} `json:"defaultValue"`
+	Description    string      `json:"description"`
+	hasNullDefault bool
+	sdlDeprecation sdlDeprecationKind
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -876,6 +882,7 @@ type FieldDefinition struct {
 	Resolve           FieldResolveFn `json:"-"`
 	Subscribe         FieldResolveFn `json:"-"`
 	DeprecationReason string         `json:"deprecationReason"`
+	sdlDeprecation    sdlDeprecationKind
 
 	// Metadata is the metadata of the field's Field config.
 	Metadata Metadata `json:"-"`
@@ -899,7 +906,9 @@ type Argument struct {
 	PrivateName        string      `json:"name"`
 	Type               Input       `json:"type"`
 	DefaultValue       interface{} `json:"defaultValue"`
-	PrivateDescription string      `json:"description"`
+	hasNullDefault     bool
+	sdlDeprecation     sdlDeprecationKind
+	PrivateDescription string `json:"description"`
 
 	// Metadata is the metadata of the argument's ArgumentConfig.
 	Metadata Metadata `json:"-"`
@@ -1230,7 +1239,8 @@ type EnumValueConfigMap map[string]*EnumValueConfig
 type EnumValueConfig struct {
 	Value             interface{} `json:"value"`
 	DeprecationReason string      `json:"deprecationReason"`
-	Description       string      `json:"description"`
+	sdlDeprecation    sdlDeprecationKind
+	Description       string `json:"description"`
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -1249,7 +1259,8 @@ type EnumValueDefinition struct {
 	Name              string      `json:"name"`
 	Value             interface{} `json:"value"`
 	DeprecationReason string      `json:"deprecationReason"`
-	Description       string      `json:"description"`
+	sdlDeprecation    sdlDeprecationKind
+	Description       string `json:"description"`
 
 	// Metadata is the metadata of the value's EnumValueConfig.
 	Metadata Metadata `json:"-"`
@@ -1300,6 +1311,7 @@ func (gt *Enum) defineEnumValues(valueMap EnumValueConfigMap) ([]*EnumValueDefin
 			Name:              valueName,
 			Value:             valueConfig.Value,
 			DeprecationReason: valueConfig.DeprecationReason,
+			sdlDeprecation:    valueConfig.sdlDeprecation,
 			Description:       valueConfig.Description,
 			Metadata:          valueConfig.Metadata,
 		}
@@ -1439,9 +1451,11 @@ type InputObject struct {
 	derivedErr error
 }
 type InputObjectFieldConfig struct {
-	Type         Input       `json:"type"`
-	DefaultValue interface{} `json:"defaultValue"`
-	Description  string      `json:"description"`
+	Type           Input       `json:"type"`
+	DefaultValue   interface{} `json:"defaultValue"`
+	hasNullDefault bool
+	sdlDeprecation sdlDeprecationKind
+	Description    string `json:"description"`
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -1456,7 +1470,9 @@ type InputObjectField struct {
 	PrivateName        string      `json:"name"`
 	Type               Input       `json:"type"`
 	DefaultValue       interface{} `json:"defaultValue"`
-	PrivateDescription string      `json:"description"`
+	hasNullDefault     bool
+	sdlDeprecation     sdlDeprecationKind
+	PrivateDescription string `json:"description"`
 
 	// Metadata is the metadata of the field's InputObjectFieldConfig.
 	Metadata Metadata `json:"-"`
@@ -1556,7 +1572,9 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 		field.Type = fieldConfig.Type
 		field.PrivateDescription = fieldConfig.Description
 		field.DefaultValue = fieldConfig.DefaultValue
+		field.hasNullDefault = fieldConfig.hasNullDefault
 		field.DeprecationReason = fieldConfig.DeprecationReason
+		field.sdlDeprecation = fieldConfig.sdlDeprecation
 		field.Metadata = fieldConfig.Metadata
 		resultFieldMap[fieldName] = field
 	}

@@ -80,7 +80,7 @@ func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 // with and of the limit rules, so that onlyLibraryRules can tell them from
 // rules an application added to or replaced in the exported slice. The limit
 // rules are closures, which share the code pointer of their function literal.
-var libraryRules = rulePointers(append(append([]ValidationRuleFn{}, SpecifiedRules...),
+var libraryRules = rulePointers(append(append(append([]ValidationRuleFn{}, SpecifiedRules...), SpecifiedSDLRules...),
 	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule))
 
 func rulePointers(rules []ValidationRuleFn) map[uintptr]bool {
@@ -126,15 +126,23 @@ func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestor
 }
 
 func visitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) []gqlerrors.FormattedError {
-	context := NewValidationContext(schema, astDoc, typeInfo)
+	contextTypeInfo := typeInfo
+	if contextTypeInfo == nil {
+		contextTypeInfo = NewTypeInfo(&TypeInfoConfig{Schema: schema})
+	}
+	context := NewValidationContext(schema, astDoc, contextTypeInfo)
 	context.options = options
+	context.sdl = typeInfo == nil
 	ancestors := &ancestorsCopy{}
 	visitors := ruleVisitors(rules, context, ancestors)
 
 	// Visit the whole document with each instance of all provided rules. The
 	// visitor's stack of ancestors is shared, so that a copy of it, which
 	// costs the depth of the node, is made only for the rules above.
-	opts := visitor.VisitWithTypeInfo(typeInfo, visitor.VisitInParallel(visitors...))
+	opts := visitor.VisitInParallel(visitors...)
+	if typeInfo != nil {
+		opts = visitor.VisitWithTypeInfo(typeInfo, opts)
+	}
 	opts.ShareAncestors = true
 	// Past ValidationOptions.MaxErrors the visit stops.
 	enter, leave := opts.Enter, opts.Leave
@@ -179,6 +187,7 @@ type VariableUsage struct {
 }
 
 type ValidationContext struct {
+	sdl                            bool
 	schema                         *Schema
 	astDoc                         *ast.Document
 	typeInfo                       *TypeInfo

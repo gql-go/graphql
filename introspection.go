@@ -265,6 +265,9 @@ func init() {
 				Resolve: func(p ResolveParams) (interface{}, error) {
 					if inputVal, ok := p.Source.(*Argument); ok {
 						if inputVal.DefaultValue == nil {
+							if inputVal.hasNullDefault {
+								return "null", nil
+							}
 							return nil, nil
 						}
 						if isNullish(inputVal.DefaultValue) {
@@ -275,6 +278,9 @@ func init() {
 					}
 					if inputVal, ok := p.Source.(*InputObjectField); ok {
 						if inputVal.DefaultValue == nil {
+							if inputVal.hasNullDefault {
+								return "null", nil
+							}
 							return nil, nil
 						}
 						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
@@ -286,16 +292,13 @@ func init() {
 			"isDeprecated": &Field{
 				Type: NewNonNull(Boolean),
 				Resolve: func(p ResolveParams) (interface{}, error) {
-					return inputValueDeprecationReason(p.Source) != "", nil
+					return inputValueDeprecationKind(p.Source).isDeprecated(inputValueDeprecationReason(p.Source)), nil
 				},
 			},
 			"deprecationReason": &Field{
 				Type: String,
 				Resolve: func(p ResolveParams) (interface{}, error) {
-					if reason := inputValueDeprecationReason(p.Source); reason != "" {
-						return reason, nil
-					}
-					return nil, nil
+					return inputValueDeprecationKind(p.Source).reason(inputValueDeprecationReason(p.Source)), nil
 				},
 			},
 		},
@@ -329,7 +332,7 @@ func init() {
 				Type: NewNonNull(Boolean),
 				Resolve: func(p ResolveParams) (interface{}, error) {
 					if field, ok := p.Source.(*FieldDefinition); ok {
-						return (field.DeprecationReason != ""), nil
+						return field.sdlDeprecation.isDeprecated(field.DeprecationReason), nil
 					}
 					return false, nil
 				},
@@ -338,9 +341,7 @@ func init() {
 				Type: String,
 				Resolve: func(p ResolveParams) (interface{}, error) {
 					if field, ok := p.Source.(*FieldDefinition); ok {
-						if field.DeprecationReason != "" {
-							return field.DeprecationReason, nil
-						}
+						return field.sdlDeprecation.reason(field.DeprecationReason), nil
 					}
 					return nil, nil
 				},
@@ -542,7 +543,7 @@ func init() {
 				Type: NewNonNull(Boolean),
 				Resolve: func(p ResolveParams) (interface{}, error) {
 					if field, ok := p.Source.(*EnumValueDefinition); ok {
-						return (field.DeprecationReason != ""), nil
+						return field.sdlDeprecation.isDeprecated(field.DeprecationReason), nil
 					}
 					return false, nil
 				},
@@ -551,9 +552,7 @@ func init() {
 				Type: String,
 				Resolve: func(p ResolveParams) (interface{}, error) {
 					if field, ok := p.Source.(*EnumValueDefinition); ok {
-						if field.DeprecationReason != "" {
-							return field.DeprecationReason, nil
-						}
+						return field.sdlDeprecation.reason(field.DeprecationReason), nil
 					}
 					return nil, nil
 				},
@@ -581,7 +580,7 @@ func init() {
 				fields := []*FieldDefinition{}
 				var fieldNames sort.StringSlice
 				for name, field := range ttype.Fields() {
-					if !includeDeprecated && field.DeprecationReason != "" {
+					if !includeDeprecated && field.sdlDeprecation.isDeprecated(field.DeprecationReason) {
 						continue
 					}
 					fieldNames = append(fieldNames, name)
@@ -597,7 +596,7 @@ func init() {
 				}
 				fields := []*FieldDefinition{}
 				for _, field := range ttype.Fields() {
-					if !includeDeprecated && field.DeprecationReason != "" {
+					if !includeDeprecated && field.sdlDeprecation.isDeprecated(field.DeprecationReason) {
 						continue
 					}
 					fields = append(fields, field)
@@ -648,7 +647,7 @@ func init() {
 				}
 				values := []*EnumValueDefinition{}
 				for _, value := range ttype.Values() {
-					if value.DeprecationReason != "" {
+					if value.sdlDeprecation.isDeprecated(value.DeprecationReason) {
 						continue
 					}
 					values = append(values, value)
@@ -666,7 +665,7 @@ func init() {
 				includeDeprecated, _ := p.Args["includeDeprecated"].(bool)
 				fields := []*InputObjectField{}
 				for _, field := range ttype.Fields() {
-					if includeDeprecated || field.DeprecationReason == "" {
+					if includeDeprecated || !field.sdlDeprecation.isDeprecated(field.DeprecationReason) {
 						fields = append(fields, field)
 					}
 				}
@@ -907,7 +906,7 @@ func argumentsShown(args []*Argument, p ResolveParams) []*Argument {
 	}
 	shown := make([]*Argument, 0, len(args))
 	for _, arg := range args {
-		if arg.DeprecationReason == "" {
+		if !arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) {
 			shown = append(shown, arg)
 		}
 	}
@@ -924,4 +923,15 @@ func inputValueDeprecationReason(source interface{}) string {
 		return value.DeprecationReason
 	}
 	return ""
+}
+
+func inputValueDeprecationKind(source interface{}) sdlDeprecationKind {
+	switch value := source.(type) {
+	case *Argument:
+		return value.sdlDeprecation
+	case *InputObjectField:
+		return value.sdlDeprecation
+	default:
+		return sdlNotDeprecated
+	}
 }

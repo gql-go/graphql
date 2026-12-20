@@ -62,6 +62,17 @@ documents yourself when you execute them with
 does not validate, or to check documents ahead of time, for example when you
 register the operations a client may send.
 
+## Validating SDL
+
+`graphql.ValidateSDL` (`v0.19.0`) takes a document from `parser.ParseSDL`. Pass
+a nil schema for a standalone document, or a schema to validate additions
+to it. With a nil or empty rule list it uses `graphql.SpecifiedSDLRules`.
+For example, `UniqueDirectiveNamesRule` reports both repeated directive
+definitions and definitions that conflict with directives of the schema.
+
+`graphql.BuildSchema` uses these rules before it constructs a schema.
+See [Build a schema from SDL]({{< relref "../schema/dynamic-schemas#build-a-schema-from-sdl" >}}).
+
 ## Writing a rule
 
 A rule is a `graphql.ValidationRuleFn`: a function that receives a

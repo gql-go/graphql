@@ -85,3 +85,16 @@ func TestExecutableDefinitionsRule_DefinitionWithoutName(t *testing.T) {
 		t.Errorf("expected the error named by kind, got %v", result.Errors)
 	}
 }
+
+func TestExecutableDefinitionsRule_TypeSystemExtension(t *testing.T) {
+	doc, err := parser.ParseSDL(parser.ParseParams{Source: "{ dog { name } } extend enum DogCommand { ROLL } extend schema { mutation: Query }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.ValidateDocument(testutil.TestSchema, doc, []graphql.ValidationRuleFn{graphql.ExecutableDefinitionsRule})
+	if len(result.Errors) != 2 ||
+		result.Errors[0].Message != `The "DogCommand" definition is not executable.` ||
+		result.Errors[1].Message != `The schema definition is not executable.` {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+}

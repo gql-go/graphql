@@ -54,6 +54,7 @@ const (
 
 	// Types Extensions
 	TypeExtensionDefinition = "TypeExtensionDefinition"
+	TypeSystemExtension     = "TypeSystemExtension"
 
 	// Directive Definitions
 	DirectiveDefinition = "DirectiveDefinition"
