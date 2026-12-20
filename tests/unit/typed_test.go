@@ -2241,3 +2241,60 @@ type OpOrder struct {
 type OpBillingInput struct {
 	Line string `gql:"input"`
 }
+
+func TestArgsAsGiven_SDLNullDefault(t *testing.T) {
+	type filter struct {
+		Note *string `graphql:"note"`
+	}
+	type args struct {
+		Name   *string `graphql:"name"`
+		Filter filter  `graphql:"filter"`
+	}
+	var gotGiven graphql.Given
+	schema, err := graphql.BuildSchema(`
+		input Filter { note: String = null }
+		type Query { update(name: String = null, filter: Filter = {}): Boolean }
+	`, graphql.BuildSchemaOptions{
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+		Fields: map[string]map[string]graphql.SDLFieldResolver{"Query": {
+			"update": {Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				_, given, err := graphql.ArgsAsGiven[args](p)
+				if err != nil {
+					return nil, err
+				}
+				gotGiven = given
+				return true, nil
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Omitted SDL "= null" defaults must not be marked as given.
+	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ update }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+	if gotGiven.Has("Name") || gotGiven.Has("Filter") || gotGiven.Has("Filter.Note") {
+		t.Fatalf("omitted SDL null defaults were marked as given: %+v", gotGiven)
+	}
+
+	// Explicit empty input object must mark Filter as given, but not its omitted "= null" field.
+	res = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ update(filter: {}) }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+	if gotGiven.Has("Name") || !gotGiven.Has("Filter") || gotGiven.Has("Filter.Note") {
+		t.Fatalf("omitted SDL null input field default was marked as given: %+v", gotGiven)
+	}
+
+	// Explicitly supplied null values must be marked as given.
+	res = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ update(name: null, filter: { note: null }) }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", res.Errors)
+	}
+	if !gotGiven.Has("Name") || !gotGiven.Has("Filter") || !gotGiven.Has("Filter.Note") {
+		t.Fatalf("explicitly supplied null values were not marked as given: %+v", gotGiven)
+	}
+}
