@@ -90,9 +90,9 @@ func authorName(ctx context.Context, id string) string {
 
 Create the cache for each request, where the context is built, and guard it with
 a mutex: resolvers of one request can run concurrently. In the example, three
-books by the same author cause one lookup. Batching the loads of a whole level
-of the response (the DataLoader pattern) in the executor is on the roadmap
-([#34](https://github.com/gql-go/graphql/issues/34)).
+books by the same author cause one lookup. To load the authors of a whole
+level of the response together, use a
+[batch resolver]({{< relref "batch-resolvers" >}}) (`v0.19.0`).
 
 ## Deadlines and cancellation
 

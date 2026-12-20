@@ -644,11 +644,16 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 		if err = assertValidName(fieldName); err != nil {
 			return resultFieldMap, err
 		}
+		if field.Resolve != nil && field.BatchResolve != nil {
+			return resultFieldMap, fmt.Errorf("%v.%v has both Resolve and BatchResolve; a field has one or the other", ttype, fieldName)
+		}
 		fieldDef := &FieldDefinition{
 			Name:              fieldName,
 			Description:       field.Description,
 			Metadata:          field.Metadata,
 			Concurrency:       field.Concurrency,
+			BatchResolve:      field.BatchResolve,
+			MaxBatch:          field.MaxBatch,
 			Type:              field.Type,
 			Resolve:           field.Resolve,
 			Subscribe:         field.Subscribe,
@@ -714,6 +719,10 @@ type ResolveParams struct {
 	// exec lets ArgumentState read the variables as sent; it is nil on a
 	// ResolveParams built outside execution.
 	exec *executionContext
+
+	// batch is set for a call of a field with a BatchResolve: where the
+	// call joins its batch.
+	batch *batchTicket
 }
 
 type FieldResolveFn func(p ResolveParams) (interface{}, error)
@@ -826,6 +835,16 @@ type Field struct {
 	// own. The zero value follows SchemaConfig.Concurrency.
 	Concurrency FieldConcurrency `json:"-"`
 
+	// BatchResolve resolves the field in place of Resolve, for every call
+	// of the field at one level of the result at once. A field has one or
+	// the other.
+	BatchResolve BatchResolveFn `json:"-"`
+
+	// MaxBatch is the most calls BatchResolve receives at a time; with
+	// more, it is called again for the rest. Zero and negative values mean
+	// no limit.
+	MaxBatch int `json:"-"`
+
 	// check, set by TypedField, validates the Go types of the field against
 	// its arguments when the field is defined.
 	check func(parent Named, name string, args []*Argument) error
@@ -863,6 +882,10 @@ type FieldDefinition struct {
 
 	// Concurrency is the Concurrency of the field's Field config.
 	Concurrency FieldConcurrency `json:"-"`
+
+	// BatchResolve and MaxBatch are those of the field's Field config.
+	BatchResolve BatchResolveFn `json:"-"`
+	MaxBatch     int            `json:"-"`
 }
 
 type FieldArgument struct {

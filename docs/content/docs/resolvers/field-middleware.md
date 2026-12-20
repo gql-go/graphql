@@ -1,7 +1,7 @@
 ---
 title: Field middleware
 description: "Wrap GraphQL resolvers in Go with field middleware registered on the schema: authorization that fails closed, argument rewriting and logging."
-weight: 5
+weight: 6
 next: /docs/execution
 ---
 
@@ -153,6 +153,10 @@ func Log(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.Fi
   [validation rule]({{< relref "../execution/validation#writing-a-rule" >}}).
 - **For a subscription, `Resolve`,** which runs once for each event. The
   `Subscribe` function, which opens the stream, is not wrapped.
+- **For a field with a [batch resolver]({{< relref "batch-resolvers#middleware-and-extensions" >}})**
+  (`v0.19.0`), each call before it joins its batch. There `next` returns a
+  value that stands for the result and never an error, so a middleware such
+  as `Log` above sees neither the value nor the error of the field.
 
 The [extension]({{< relref "../execution/extensions" >}}) hook `ResolveFieldDidStart` runs
 before the middleware, and the function it returns after it. A panic in the
