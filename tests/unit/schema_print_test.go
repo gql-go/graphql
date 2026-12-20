@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -118,5 +119,75 @@ type Query {
 }`
 	if got := graphql.PrintSchema(schema); got != want {
 		t.Fatalf("printed schema:\n%s\n\nwant:\n%s", got, want)
+	}
+}
+
+func TestPrintSchemaEdgeCasesAndRoundTrip(t *testing.T) {
+	customScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "JSON",
+		Serialize: func(v interface{}) interface{} {
+			if v == "nan" {
+				return math.NaN()
+			}
+			return v
+		},
+	})
+	floatVal := 2.0
+	ptrMap := map[string]interface{}{"k": "v"}
+	cyclic := map[string]interface{}{}
+	cyclic["self"] = cyclic
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"items": {
+					Type:              graphql.NewList(graphql.String),
+					DeprecationReason: "bad\vreason\x00",
+					Args: graphql.FieldConfigArgument{
+						"id":     {Type: graphql.ID, DefaultValue: float64(1.0)},
+						"text":   {Type: graphql.String, DefaultValue: "bell\a\x01"},
+						"top":    {Type: customScalar, DefaultValue: float64(1.0)},
+						"ptrF":   {Type: customScalar, DefaultValue: &floatVal},
+						"ptrNaN": {Type: customScalar, DefaultValue: "nan"},
+						"inf":    {Type: customScalar, DefaultValue: math.Inf(1)},
+						"ptrMap": {Type: customScalar, DefaultValue: &ptrMap},
+						"cycle":  {Type: customScalar, DefaultValue: cyclic},
+						"intMap": {Type: customScalar, DefaultValue: map[int]string{1: "a"}},
+						"badKey": {Type: customScalar, DefaultValue: map[string]int{"bad-key": 1}},
+					},
+				},
+			},
+		}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Mutation",
+			Fields: graphql.Fields{"ok": {Type: graphql.Boolean}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Subscription",
+			Fields: graphql.Fields{"tick": {Type: graphql.Int}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdl := graphql.PrintSchema(schema)
+	for _, want := range []string{
+		`items(`,
+		`id: ID = 1`,
+		`text: String = "bell\u0007\u0001"`,
+		`top: JSON = 1.0`,
+		`ptrF: JSON = 2.0`,
+		`ptrNaN: JSON = null`,
+		`inf: JSON = null`,
+		`ptrMap: JSON = {k: "v"}`,
+		`cycle: JSON = {self: null}`,
+		`): [String] @deprecated(reason: "bad\u000Breason\u0000")`,
+	} {
+		if !strings.Contains(sdl, want) {
+			t.Fatalf("expected SDL to contain %q, got:\n%s", want, sdl)
+		}
+	}
+	if _, err := graphql.BuildSchema(sdl, graphql.BuildSchemaOptions{}); err != nil {
+		t.Fatalf("printed SDL failed to reparse: %v\n%s", err, sdl)
 	}
 }

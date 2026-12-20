@@ -841,7 +841,7 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 	}
 
 	if compoundScalars {
-		if scalar, isScalar := ttype.(*Scalar); isScalar && scalar != Float {
+		if scalar, isScalar := ttype.(*Scalar); isScalar && !isSpecifiedScalarName(scalar.Name()) {
 			if node := schemaASTCompoundScalar(reflect.ValueOf(value), nil); node != nil {
 				return node
 			}

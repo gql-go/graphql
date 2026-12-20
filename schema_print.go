@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -12,8 +13,8 @@ import (
 )
 
 // PrintSchema returns a schema as SDL. It includes user-defined types and
-// directive definitions and omits introspection types and specified scalars
-// and directives. Types and fields are ordered by name.
+// directive definitions and omits introspection types, specified scalars,
+// and unchanged specified directives. Types and fields are ordered by name.
 func PrintSchema(schema Schema) string {
 	definitions := make([]ast.Node, 0, len(schema.TypeMap()))
 	if root := printSchemaRootDefinition(schema); root != nil {
@@ -36,11 +37,7 @@ func PrintSchema(schema Schema) string {
 	}
 	types := schema.TypeMap()
 	for _, name := range slices.Sorted(maps.Keys(types)) {
-		if strings.HasPrefix(name, "__") {
-			continue
-		}
-		switch name {
-		case "String", "Boolean", "Int", "Float", "ID":
+		if strings.HasPrefix(name, "__") || isSpecifiedScalarName(name) {
 			continue
 		}
 		if definition := printSchemaType(types[name]); definition != nil {
@@ -286,13 +283,16 @@ func schemaASTScalarItem(value interface{}, path map[schemaScalarVisit]bool) ast
 }
 
 func schemaASTScalarFloat(value reflect.Value) ast.Value {
+	if value.IsValid() && value.Kind() == reflect.Pointer && !value.IsNil() {
+		value = value.Elem()
+	}
 	if value.Kind() != reflect.Float32 && value.Kind() != reflect.Float64 {
 		return nil
 	}
-	text := strconv.FormatFloat(value.Float(), 'g', -1, value.Type().Bits())
-	if text == "NaN" || strings.HasSuffix(text, "Inf") {
+	if math.IsNaN(value.Float()) || math.IsInf(value.Float(), 0) {
 		return ast.NewNullValue(nil)
 	}
+	text := strconv.FormatFloat(value.Float(), 'g', -1, value.Type().Bits())
 	if !strings.ContainsAny(text, ".eE") {
 		text += ".0"
 	}
