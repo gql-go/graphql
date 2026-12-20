@@ -20,8 +20,10 @@ ready for implementation.
   eligible issues. The maintainer acts on the result in the Roadmap.
 - **Before merge.** The workflow checks PRs against the plan on
   `master`. Put `Scope: #123` or `Fixes #123` on its own line in the PR
-  body. Feature PRs use the conventional `feat` title or the `feature`
-  label. Changes to PRs, issues and the plan trigger rechecks, with an
+  body. Feature and fix PRs use the conventional `feat` and `fix` titles
+  or the corresponding `feature` and `bug` labels. Plan-only PRs must
+  contain the latest approved plan commit and use the open matching
+  milestone for all admitted issues. Changes to PRs, issues and the plan trigger rechecks, with an
   hourly reconciliation for changes that lack a workflow event. The status
   belongs to the head commit, so PRs that share a head must all pass.
 - **Before release.** The existing **Release** workflow reports findings
@@ -46,9 +48,14 @@ The v0.20.0 pilot starts with `"mode": "report"`. Findings appear in
 the workflow summary, and the PR status links to that run. Check both
 eligible and out-of-scope work and preview the release before switching.
 
-After the reports are verified and v0.19.0 has been cut, change `mode` to
-`enforce` in a reviewed plan-only PR. This makes findings fail the
-preflight and the **Release scope** commit status. Let reconciliation run
-and verify the resulting statuses before adding the check to the
-`master` ruleset. Keep the manual start check before setting **In
+After the reports are verified and v0.19.0 has been cut, a reviewed
+plan-only PR can change `mode` to `enforce` for the manual start check
+and release preflight. Keep the manual start check before setting **In
 Progress**.
+
+**Release scope report** is an advisory commit status in both modes.
+It is tied to the head SHA, while issue metadata and the plan can change
+without a new head commit. An old successful status can remain visible
+until reconciliation completes. Before requiring a merge check,
+implement a separate gate that validates the live plan and issue data
+for the merge candidate and fails if it cannot complete that validation.

@@ -14,8 +14,9 @@ import sys
 from pathlib import Path
 
 PLAN_PATH = ".github/release-plan.json"
-CHECK = "Release scope"
+CHECK = "Release scope report"
 FEATURE = re.compile(r"^feat(?:\([^)\n]+\))?!?:")
+FIX = re.compile(r"^fix(?:\([^)\n]+\))?!?:")
 VERSION = re.compile(r"v0\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 ISSUE_LINK = re.compile(
     r"(?im)^(?:scope:|fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?)"
@@ -48,13 +49,19 @@ def load_plan(raw):
             admitted.add(number)
     if not admitted:
         raise ValueError("the release plan must admit at least one issue")
+    if not isinstance(plan["dependencies"], dict) or any(
+        not isinstance(values, list) for values in plan["dependencies"].values()
+    ):
+        raise ValueError("dependencies must map issue numbers to lists of blockers")
     dependencies = {int(key): values for key, values in plan["dependencies"].items()}
     if set(dependencies) - admitted or any(
         type(n) is not int or n not in admitted for values in dependencies.values() for n in values
     ):
         raise ValueError("versioned dependencies must point to admitted issues")
     graphlib.TopologicalSorter(dependencies).prepare()
-    if set(plan["stabilization"]) - admitted:
+    if not isinstance(plan["stabilization"], list) or any(
+        type(n) is not int or n not in admitted for n in plan["stabilization"]
+    ):
         raise ValueError("stabilization work must be admitted to the release")
     plan["dependencies"] = dependencies
     plan["admitted"] = admitted
@@ -62,7 +69,10 @@ def load_plan(raw):
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True, encoding="utf-8").strip()
+    # Git and gh receive an argument vector. Repository metadata never enters a shell.
+    return subprocess.run(
+        args, capture_output=True, check=True, shell=False, text=True, encoding="utf-8"
+    ).stdout.strip()
 
 
 class GitHub:
@@ -105,6 +115,13 @@ class GitHub:
         ))
         return base64.b64decode(data["content"])
 
+    def includes_current_plan(self, pull):
+        entries = self.request(f"commits?sha=master&path={PLAN_PATH}&per_page=1")
+        if not entries:
+            raise ValueError("could not find the current release plan commit")
+        comparison = self.request(f"compare/{entries[0]['sha']}...{pull['head']['sha']}")
+        return comparison["status"] in ("ahead", "identical")
+
     def open_pulls(self):
         return self.pages("pulls?base=master&state=open&per_page=100")
 
@@ -129,6 +146,10 @@ def labels(item):
 
 def is_feature(pull):
     return bool(FEATURE.match(pull["title"]) or "feature" in labels(pull))
+
+
+def changes_behavior(pull):
+    return is_feature(pull) or bool(FIX.match(pull["title"]) or "bug" in labels(pull))
 
 
 def linked_issues(pull):
@@ -182,14 +203,19 @@ def pull_findings(plan, github, pull):
     feature = is_feature(pull)
     files = github.pull_files(pull["number"])
     if any(file["filename"] == PLAN_PATH or file.get("previous_filename") == PLAN_PATH for file in files):
-        if len(files) != 1 or feature or files[0]["filename"] != PLAN_PATH or files[0]["status"] != "modified":
+        if len(files) != 1 or changes_behavior(pull) or files[0]["filename"] != PLAN_PATH or files[0]["status"] != "modified":
             return ["Change the release plan in a separate plan-only pull request."]
+        if not github.includes_current_plan(pull):
+            return ["Update this PR with the current release plan from master before changing it."]
         try:
-            load_plan(github.proposed_plan(pull))
+            proposed = load_plan(github.proposed_plan(pull))
         except (ValueError, KeyError, TypeError) as error:
             return [f"Proposed release plan is invalid: {error}."]
-        return []
-    if not feature and not admitted and plan["phase"] != "frozen":
+        findings = milestone_findings(proposed, github)
+        for number in sorted(proposed["admitted"]):
+            findings.extend(membership_findings(proposed, github.issue(number), number))
+        return findings
+    if not changes_behavior(pull) and not admitted and plan["phase"] != "frozen":
         return []
     if feature and plan["phase"] == "frozen":
         return ["The release is frozen. Move new features to a later plan."]
@@ -202,8 +228,8 @@ def pull_findings(plan, github, pull):
 
 
 def candidate_changes(previous, candidate, github, branch):
-    old = command("git", "rev-parse", f"refs/tags/{previous}^{{commit}}")
-    new = command("git", "rev-parse", f"{candidate}^{{commit}}")
+    old = command("git", "rev-parse", "--verify", "--end-of-options", f"refs/tags/{previous}^{{commit}}")
+    new = command("git", "rev-parse", "--verify", "--end-of-options", f"{candidate}^{{commit}}")
     command("git", "merge-base", "--is-ancestor", old, new)
     commits = command("git", "log", "--first-parent", "--format=%H%x09%s", f"{old}..{new}")
     pulls, unmatched = {}, []
@@ -213,12 +239,13 @@ def candidate_changes(previous, candidate, github, branch):
             pull for pull in github.commit_pulls(sha)
             if pull["merged_at"] and pull["base"]["ref"] == branch
         ]
-        if FEATURE.match(subject) and not associated:
+        scoped_commit = bool(FEATURE.match(subject) or FIX.match(subject))
+        if scoped_commit and not associated:
             unmatched.append(sha)
         for pull in associated:
             number = pull["number"]
-            feature_commit = bool(FEATURE.match(subject) or pulls.get(number, {}).get("feature_commit"))
-            pulls[number] = {**pull, "feature_commit": feature_commit}
+            scoped = scoped_commit or pulls.get(number, {}).get("scoped_commit", False)
+            pulls[number] = {**pull, "scoped_commit": scoped}
     return new, list(pulls.values()), unmatched
 
 
@@ -238,14 +265,14 @@ def release_findings(plan, github, version, previous, candidate, branch):
     if plan["phase"] != "frozen":
         findings.append("Freeze the approved release plan before cutting a candidate.")
     head, pulls, unmatched = candidate_changes(previous, candidate, github, branch)
-    findings.extend(f"Feature commit {sha} has no merged PR for {branch}." for sha in unmatched)
+    findings.extend(f"Feature or fix commit {sha} has no merged PR for {branch}." for sha in unmatched)
     present = set()
     for pull in pulls:
         references = linked_issues(pull)
         admitted = references & plan["admitted"]
         present.update(admitted)
-        if (pull.get("feature_commit") or is_feature(pull)) and (not admitted or references - admitted):
-            findings.append(f"Feature PR #{pull['number']} has work outside the approved release scope.")
+        if (pull.get("scoped_commit") or changes_behavior(pull)) and (not admitted or references - admitted):
+            findings.append(f"Feature or fix PR #{pull['number']} has work outside the approved release scope.")
     for group in plan["deliverables"]:
         for number in group["issues"]:
             issue = github.issue(number)
@@ -287,17 +314,22 @@ def reconcile_pulls(plan, github):
         by_head.setdefault(pull["head"]["sha"], []).extend(f"#{number}: {m}" for m in findings)
     # GitHub statuses belong to a commit. If two PRs share a head, require
     # both to pass so one successful PR cannot mask findings on the other.
+    failures = []
     for sha, findings in by_head.items():
-        blocked = bool(findings) and plan["mode"] == "enforce"
-        if blocked:
-            description = "Outside release scope; see the run summary"
-        else:
-            description = "Report only: findings in the run summary" if findings else "Release scope verified"
+        description = "Report only: findings in the run summary" if findings else "Report only: release scope clear"
         if findings:
             # Refresh the summary link when findings change without changing the status.
             digest = hashlib.sha256("\n".join(findings).encode()).hexdigest()[:8]
             description += f" ({digest})"
-        github.status(sha, "failure" if blocked else "success", description)
+        try:
+            # Issue and plan metadata can change without changing the head SHA.
+            # Reserve a different context for a future merge-time gate.
+            github.status(sha, "success", description)
+        except (ValueError, subprocess.CalledProcessError):
+            failures.append(f"Could not publish the advisory status for {sha}.")
+    if failures:
+        report(plan, "Status publication", failures)
+    return bool(failures)
 
 
 def report_release(plan, github, version, previous, candidate, branch):
@@ -318,7 +350,7 @@ def report_start(plan, github, number):
 
 def workflow(plan, github, event_name, event):
     if event_name == "workflow_dispatch":
-        inputs = event.get("inputs", {})
+        inputs = event.get("inputs") or {}
         if inputs.get("version") or inputs.get("previous_tag"):
             if inputs.get("issue"):
                 raise ValueError("choose either an issue or a release preview")
@@ -331,8 +363,7 @@ def workflow(plan, github, event_name, event):
         number = issue["number"]
         if issue["state"] == "open" and (number in plan["admitted"] or "feature" in labels(issue)):
             report_start(plan, github, number)
-    reconcile_pulls(plan, github)
-    return False
+    return reconcile_pulls(plan, github)
 
 
 def main():
