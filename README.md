@@ -288,6 +288,7 @@ September 2025 edition:
 - Schema coordinates. In the next release. ([#29](https://github.com/gql-go/graphql/issues/29))
 - Descriptions on executable documents. In the next release. ([#30](https://github.com/gql-go/graphql/issues/30))
 - Full Unicode support in the lexer. In the next release. ([#31](https://github.com/gql-go/graphql/issues/31))
+- No `@skip` or `@include` on the root fields of a subscription. In the next release. ([#438](https://github.com/gql-go/graphql/issues/438))
 
 September 2026 edition:
 
@@ -307,7 +308,7 @@ Divergences from the specification:
 - Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
-- Validation of the single root field rule for subscriptions. ([#150](https://github.com/gql-go/graphql/issues/150))
+- Validation of the single root field rule for subscriptions. In the next release. ([#150](https://github.com/gql-go/graphql/issues/150))
 - Validation of the executable definitions rule. ([#155](https://github.com/gql-go/graphql/issues/155))
 - `Int` literals outside the signed 32-bit range are rejected. In the next release. ([#288](https://github.com/gql-go/graphql/issues/288))
 - Decide which opt-in behaviours, such as the specification's coercion of
