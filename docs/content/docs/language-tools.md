@@ -82,8 +82,10 @@ syntax error.
 
 The parser also reads the type system language (SDL): `type`, `interface`,
 `schema` and the other definitions parse into their own nodes, and print back.
-Building a schema from SDL, or printing a schema as SDL, is on the roadmap
-([#40](https://github.com/gql-go/graphql/issues/40)).
+To validate SDL, build a schema from it or print a schema as SDL (`v0.19.0`),
+see [Validating SDL]({{< relref "execution/validation#validating-sdl" >}}),
+[Build a schema from SDL]({{< relref "schema/dynamic-schemas#build-a-schema-from-sdl" >}})
+and [Print the schema as SDL]({{< relref "schema/inspecting-a-schema#print-the-schema-as-sdl" >}}).
 
 ## Tokens and locations
 

@@ -226,6 +226,27 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   [`@specifiedBy`](https://gql-go.github.io/graphql/docs/schema/custom-scalars/#defining-a-scalar),
   a [description on the schema](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#the-schema)
   and [directives on variable definitions](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive).
+- The [September 2025](https://spec.graphql.org/September2025/) edition of the
+  specification: [`@oneOf` input objects](https://gql-go.github.io/graphql/docs/schema/input-objects/#oneof-input-objects)
+  (including rejecting recursive ones with no finite value),
+  [`@deprecated` on arguments and input fields](https://gql-go.github.io/graphql/docs/schema/directives/#built-in-directives),
+  [schema coordinates](https://gql-go.github.io/graphql/docs/language-tools/#schema-coordinates),
+  [descriptions on executable documents](https://gql-go.github.io/graphql/docs/upgrading/v0.19/#operations-fragments-and-variable-definitions-take-descriptions),
+  [full Unicode support in the lexer](https://gql-go.github.io/graphql/docs/upgrading/v0.19/#unicode-escapes-in-strings-follow-the-specification),
+  and [single root field validation for subscriptions](https://gql-go.github.io/graphql/docs/validation/#the-specified-rules)
+  (without `@skip` or `@include`).
+- [Concurrent resolvers](https://gql-go.github.io/graphql/docs/resolvers/concurrent-resolvers/):
+  opt-in parallel execution of sibling fields through `SchemaConfig.Concurrency`
+  and `Field.Concurrency`, with concurrency limits.
+- [Batch resolvers](https://gql-go.github.io/graphql/docs/resolvers/batch-resolvers/):
+  `Field.BatchResolve`, to resolve a field across sibling items in one call.
+- [Custom root values](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#root-value):
+  `Params.Root`, to pass any Go value as the root in `Do` and `Subscribe`.
+- Schema utilities: [validate SDL](https://gql-go.github.io/graphql/docs/validation/#validating-sdl)
+  (`ValidateSDL`), [build a schema from SDL](https://gql-go.github.io/graphql/docs/schema/dynamic-schemas/#build-a-schema-from-sdl)
+  (`BuildSchema`), [print a schema as SDL](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/#print-the-schema-as-sdl)
+  (`PrintSchema`) and [detect breaking and dangerous changes](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/#compare-schemas-for-compatibility)
+  (`FindBreakingChanges`, `FindDangerousChanges`).
 
 ## Roadmap
 
@@ -249,8 +270,6 @@ any other item leaves the list.
 - Coercion of variables and default values aligned with the current
   specification, including a single value passed to a list argument through
   a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
-- Mutation fields whose resolvers return a function run serially, in
-  document order, as the specification requires. In the next release. ([#102](https://github.com/gql-go/graphql/issues/102))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))
@@ -281,25 +300,14 @@ any other item leaves the list.
 
 ### 4. Specification catch-up
 
-September 2025 edition:
-
-- `@oneOf` input objects. In the next release. ([#27](https://github.com/gql-go/graphql/issues/27))
-- `@deprecated` on arguments and input fields. In the next release. ([#28](https://github.com/gql-go/graphql/issues/28))
-- Schema coordinates. In the next release. ([#29](https://github.com/gql-go/graphql/issues/29))
-- Descriptions on executable documents. In the next release. ([#30](https://github.com/gql-go/graphql/issues/30))
-- Full Unicode support in the lexer. In the next release. ([#31](https://github.com/gql-go/graphql/issues/31))
-- No `@skip` or `@include` on the root fields of a subscription. In the next release. ([#438](https://github.com/gql-go/graphql/issues/438))
-
 September 2026 edition:
 
 - Directives on directive definitions, including `@deprecated`, and directive
   extensions. ([#328](https://github.com/gql-go/graphql/issues/328))
 - Empty selection sets. ([#329](https://github.com/gql-go/graphql/issues/329))
-- Reject recursive `@oneOf` input objects that have no finite value. In the next release. ([#330](https://github.com/gql-go/graphql/issues/330))
 
-Introspection for these features includes `isOneOf`, `includeDeprecated` on
-arguments, input fields and directives, and `isDeprecated` and
-`deprecationReason` on directives.
+Introspection for these features includes `includeDeprecated`, `isDeprecated`
+and `deprecationReason` on directives.
 
 Divergences from the specification:
 
@@ -308,9 +316,6 @@ Divergences from the specification:
 - Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
-- Validation of the single root field rule for subscriptions. In the next release. ([#150](https://github.com/gql-go/graphql/issues/150))
-- Validation of the executable definitions rule. In the next release. ([#155](https://github.com/gql-go/graphql/issues/155))
-- `Int` literals outside the signed 32-bit range are rejected. In the next release. ([#288](https://github.com/gql-go/graphql/issues/288))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
@@ -320,7 +325,6 @@ Divergences from the specification:
 ### 5. Performance
 
 - Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
-- Opt-in parallel execution of sibling fields. In the next release. ([#35](https://github.com/gql-go/graphql/issues/35))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 
@@ -330,7 +334,6 @@ Divergences from the specification:
   ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
 - An option to serialize values that implement `encoding.TextMarshaler`
   through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
-- Any value as the root in `Do`, not only a map. In the next release. ([#70](https://github.com/gql-go/graphql/issues/70))
 - Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 - A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
 - Text decoded into the value of a database null type whose `Scan` rejects
@@ -338,8 +341,6 @@ Divergences from the specification:
 
 ### 7. Ecosystem
 
-- Schema utilities: print a schema as SDL, build a schema from SDL, and
-  detect breaking changes between two schemas. In the next release. ([#40](https://github.com/gql-go/graphql/issues/40))
 - HTTP transport, in [`gql-go/handler`](https://github.com/gql-go/handler):
   the GraphQL over HTTP specification (`application/graphql-response+json`
   and status codes), `graphql-transport-ws`, server-sent events and
