@@ -2,12 +2,14 @@ package unit_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/location"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -1914,6 +1916,594 @@ func TestIntrospection_DeprecatedArgumentsAndInputFields(t *testing.T) {
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query})
 		if got := fmt.Sprint(result.Data); got != tc.want || len(result.Errors) > 0 {
 			t.Errorf("%s:\ngot  %s (errors %v)\nwant %s", tc.query, got, result.Errors, tc.want)
+		}
+	}
+}
+
+func TestIntrospectionAndPrintSchema_StructAndCompositeDefaults(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	intPtr := func(n int) *int { return &n }
+
+	type Embedded struct {
+		Promoted string `json:"promoted"`
+	}
+	type Nested struct {
+		Label string `gql:"name:label"`
+	}
+	type Options struct {
+		Embedded
+		Name       string                    `json:"name"`
+		Count      *int                      `graphql:"count"`
+		Tags       []string                  `json:"tags"`
+		Nested     *Nested                   `json:"nested"`
+		OptSet     graphql.Optional[string]  `json:"optSet"`
+		OptNull    graphql.Optional[string]  `json:"optNull"`
+		OptOmit    graphql.Optional[string]  `json:"optOmit"`
+		OptPtrSet  *graphql.Optional[string] `json:"optPtrSet"`
+		OptPtrNull *graphql.Optional[string] `json:"optPtrNull"`
+		OptPtrOmit *graphql.Optional[string] `json:"optPtrOmit"`
+		OptPtrNil  *graphql.Optional[string] `json:"optPtrNil"`
+		ignored    string
+	}
+	type OneOfFilter struct {
+		ID   *string  `json:"id"`
+		Name *string  `json:"name"`
+		Tags []string `json:"tags"`
+	}
+	type CyclicNode struct {
+		Name string      `json:"name"`
+		Next *CyclicNode `json:"next"`
+	}
+
+	nestedInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "Nested",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"label": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		},
+	})
+	var nilNested *Nested
+	optionsInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "Options",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"promoted": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"name":     &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"count":    &graphql.InputObjectFieldConfig{Type: graphql.Int},
+			"tags":     &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.String)},
+			"nested": &graphql.InputObjectFieldConfig{
+				Type:         nestedInput,
+				DefaultValue: nilNested,
+			},
+			"optSet":     &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optNull":    &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optOmit":    &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optPtrSet":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optPtrNull": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optPtrOmit": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optPtrNil":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+		},
+	})
+	oneOfInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:    "OneOfFilter",
+		IsOneOf: true,
+		Fields: graphql.InputObjectConfigFieldMap{
+			"id":   &graphql.InputObjectFieldConfig{Type: graphql.ID},
+			"name": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"tags": &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.String)},
+		},
+	})
+	cyclicInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "CyclicNode",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"name": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		},
+	})
+	cyclicInput.AddFieldConfig("next", &graphql.InputObjectFieldConfig{Type: cyclicInput})
+
+	simpleStruct := struct{ Name string }{Name: "demo"}
+	optPtrSet := graphql.OptionalOf("ptr-set")
+	optPtrNull := graphql.OptionalNull[string]()
+	optPtrOmit := graphql.Optional[string]{}
+	opts := &Options{
+		Embedded:   Embedded{Promoted: "from-embed"},
+		Name:       "demo",
+		Count:      intPtr(3),
+		Nested:     &Nested{Label: "inner"},
+		OptSet:     graphql.OptionalOf("set"),
+		OptNull:    graphql.OptionalNull[string](),
+		OptPtrSet:  &optPtrSet,
+		OptPtrNull: &optPtrNull,
+		OptPtrOmit: &optPtrOmit,
+		ignored:    "secret",
+	}
+	optsPtr := &opts
+	var anyStruct interface{} = simpleStruct
+	var anyNil interface{}
+	cycle := &CyclicNode{Name: "root"}
+	cycle.Next = cycle
+
+	queryType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{
+			"simple": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"options": &graphql.ArgumentConfig{
+						Type:         optionsInput,
+						DefaultValue: simpleStruct,
+					},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return p.Args["options"].(struct{ Name string }).Name, nil
+				},
+			},
+			"full": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"options": &graphql.ArgumentConfig{
+						Type:         graphql.NewNonNull(optionsInput),
+						DefaultValue: optsPtr,
+					},
+				},
+			},
+			"listOfOne": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"items": &graphql.ArgumentConfig{
+						Type:         graphql.NewList(nestedInput),
+						DefaultValue: &Nested{Label: "single"},
+					},
+				},
+			},
+			"arrayArg": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"tags": &graphql.ArgumentConfig{
+						Type:         graphql.NewList(graphql.String),
+						DefaultValue: [2]string{"a", "b"},
+					},
+					"nodes": &graphql.ArgumentConfig{
+						Type:         graphql.NewList(nestedInput),
+						DefaultValue: [2]Nested{{Label: "first"}, {Label: "second"}},
+					},
+				},
+			},
+			"oneOfArg": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"filter": &graphql.ArgumentConfig{
+						Type:         oneOfInput,
+						DefaultValue: OneOfFilter{ID: strPtr("123")},
+					},
+				},
+			},
+			"idPtrArg": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"id": &graphql.ArgumentConfig{
+						Type:         graphql.ID,
+						DefaultValue: strPtr("abc"),
+					},
+					"numId": &graphql.ArgumentConfig{
+						Type:         graphql.ID,
+						DefaultValue: intPtr(42),
+					},
+				},
+			},
+			"cyclicArg": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"node": &graphql.ArgumentConfig{
+						Type:         cyclicInput,
+						DefaultValue: cycle,
+					},
+				},
+			},
+			"anyPtrArg": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{
+					"val": &graphql.ArgumentConfig{
+						Type:         optionsInput,
+						DefaultValue: &anyStruct,
+					},
+					"empty": &graphql.ArgumentConfig{
+						Type:         optionsInput,
+						DefaultValue: &anyNil,
+					},
+				},
+			},
+		},
+	})
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
+	if err != nil {
+		t.Fatalf("NewSchema: %v", err)
+	}
+
+	// Execution still receives the original struct default.
+	execRes := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ simple }`})
+	if len(execRes.Errors) > 0 {
+		t.Fatalf("execution errors: %v", execRes.Errors)
+	}
+	if got := execRes.Data.(map[string]interface{})["simple"]; got != "demo" {
+		t.Fatalf("simple = %v, want demo", got)
+	}
+
+	// PrintSchema must emit valid SDL that ValidateSDL accepts.
+	sdl := graphql.PrintSchema(schema)
+	doc, err := parser.ParseSDL(parser.ParseParams{Source: sdl})
+	if err != nil {
+		t.Fatalf("ParseSDL failed: %v\nSDL:\n%s", err, sdl)
+	}
+	if val := graphql.ValidateSDL(nil, doc, nil); len(val.Errors) > 0 {
+		t.Fatalf("ValidateSDL failed: %v\nSDL:\n%s", val.Errors, sdl)
+	}
+
+	wantSDLSubstrings := []string{
+		`simple(options: Options = {name: "demo"}): String`,
+		`full(options: Options! = {count: 3, name: "demo", nested: {label: "inner"}, optNull: null, optPtrNull: null, optPtrSet: "ptr-set", optSet: "set", promoted: "from-embed"}): String`,
+		`listOfOne(items: [Nested] = {label: "single"}): String`,
+		`arrayArg(nodes: [Nested] = [{label: "first"}, {label: "second"}], tags: [String] = ["a", "b"]): String`,
+		`oneOfArg(filter: OneOfFilter = {id: "123"}): String`,
+		`idPtrArg(id: ID = "abc", numId: ID = 42): String`,
+		`cyclicArg(node: CyclicNode = {name: "root"}): String`,
+		`anyPtrArg(empty: Options, val: Options = {name: "demo"}): String`,
+	}
+	for _, want := range wantSDLSubstrings {
+		if !strings.Contains(sdl, want) {
+			t.Errorf("PrintSchema missing %q\nSDL:\n%s", want, sdl)
+		}
+	}
+
+	// Introspection reports matching defaultValue literals, and nil for typed-nil InputObjectField default.
+	introRes := graphql.Do(graphql.Params{
+		Schema: schema,
+		RequestString: `{
+			q: __type(name: "Query") { fields { name args { name defaultValue } } }
+			o: __type(name: "Options") { inputFields { name defaultValue } }
+		}`,
+	})
+	if len(introRes.Errors) > 0 {
+		t.Fatalf("introspection errors: %v", introRes.Errors)
+	}
+	data := introRes.Data.(map[string]interface{})
+	qFields := data["q"].(map[string]interface{})["fields"].([]interface{})
+	argDefaults := map[string]interface{}{}
+	for _, rawField := range qFields {
+		f := rawField.(map[string]interface{})
+		fname := f["name"].(string)
+		for _, rawArg := range f["args"].([]interface{}) {
+			a := rawArg.(map[string]interface{})
+			argDefaults[fname+"."+a["name"].(string)] = a["defaultValue"]
+		}
+	}
+	wantIntro := map[string]interface{}{
+		"simple.options":  `{name: "demo"}`,
+		"full.options":    `{count: 3, name: "demo", nested: {label: "inner"}, optNull: null, optPtrNull: null, optPtrSet: "ptr-set", optSet: "set", promoted: "from-embed"}`,
+		"listOfOne.items": `{label: "single"}`,
+		"arrayArg.tags":   `["a", "b"]`,
+		"arrayArg.nodes":  `[{label: "first"}, {label: "second"}]`,
+		"oneOfArg.filter": `{id: "123"}`,
+		"idPtrArg.id":     `"abc"`,
+		"idPtrArg.numId":  `42`,
+		"cyclicArg.node":  `{name: "root"}`,
+		"anyPtrArg.val":   `{name: "demo"}`,
+		"anyPtrArg.empty": nil,
+	}
+	for k, want := range wantIntro {
+		if got := argDefaults[k]; got != want {
+			t.Errorf("introspection %s defaultValue = %#v, want %#v", k, got, want)
+		}
+	}
+	oFields := data["o"].(map[string]interface{})["inputFields"].([]interface{})
+	for _, rawField := range oFields {
+		f := rawField.(map[string]interface{})
+		if f["name"] == "nested" && f["defaultValue"] != nil {
+			t.Errorf("Options.nested defaultValue = %#v, want nil", f["defaultValue"])
+		}
+	}
+
+	// FindDangerousChanges treats equivalent struct and map defaults as equal.
+	mapSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"simple": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"options": &graphql.ArgumentConfig{
+							Type:         optionsInput,
+							DefaultValue: map[string]interface{}{"name": "demo"},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema(map): %v", err)
+	}
+	structOnlySchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"simple": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"options": &graphql.ArgumentConfig{
+							Type:         optionsInput,
+							DefaultValue: simpleStruct,
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema(struct): %v", err)
+	}
+	if changes := graphql.FindDangerousChanges(mapSchema, structOnlySchema); len(changes) != 0 {
+		t.Errorf("FindDangerousChanges(map, struct) = %v, want empty", changes)
+	}
+	differentStructSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"simple": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"options": &graphql.ArgumentConfig{
+							Type:         optionsInput,
+							DefaultValue: struct{ Name string }{Name: "other"},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema(different struct): %v", err)
+	}
+	if changes := graphql.FindDangerousChanges(mapSchema, differentStructSchema); len(changes) != 1 {
+		t.Errorf("FindDangerousChanges(map, different struct) = %v, want 1 change", changes)
+	}
+
+	// Regression checks for Copilot findings: [16]byte Stringer in [String],
+	// **string in String, tag precedence + nooutput, anonymous embedded nested field,
+	// and nil field overriding an InputObjectField default.
+	s := "demo"
+	sPtr := &s
+	var anyStr interface{} = "any-demo"
+	type TagPrecedence struct {
+		Name   string `json:"alias"`
+		Alias  string `json:"name"`
+		Secret string `gql:"name:token;nooutput"`
+	}
+	type NestedEmbed struct {
+		Nested
+		WithDefault *string `json:"withDefault"`
+	}
+	tagInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "TagPrecedence",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"name":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"alias": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"token": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+		},
+	})
+	nestedEmbedInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "NestedEmbed",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"nested": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(nestedInput)},
+			"withDefault": &graphql.InputObjectFieldConfig{
+				Type:         graphql.String,
+				DefaultValue: "fallback",
+			},
+		},
+	})
+	edgeSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"uuidList": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"ids": &graphql.ArgumentConfig{
+							Type:         graphql.NewList(graphql.String),
+							DefaultValue: testUUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+						},
+					},
+				},
+				"ptrStr": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"dbl": &graphql.ArgumentConfig{
+							Type:         graphql.String,
+							DefaultValue: &sPtr,
+						},
+						"iface": &graphql.ArgumentConfig{
+							Type:         graphql.String,
+							DefaultValue: &anyStr,
+						},
+					},
+				},
+				"tags": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"in": &graphql.ArgumentConfig{
+							Type:         tagInput,
+							DefaultValue: TagPrecedence{Name: "from-name", Alias: "from-alias", Secret: "tok"},
+						},
+					},
+				},
+				"embed": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"in": &graphql.ArgumentConfig{
+							Type:         nestedEmbedInput,
+							DefaultValue: NestedEmbed{Nested: Nested{Label: "inner"}},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema(edge): %v", err)
+	}
+	edgeSDL := graphql.PrintSchema(edgeSchema)
+	edgeDoc, err := parser.ParseSDL(parser.ParseParams{Source: edgeSDL})
+	if err != nil {
+		t.Fatalf("ParseSDL(edge): %v\n%s", err, edgeSDL)
+	}
+	if val := graphql.ValidateSDL(nil, edgeDoc, nil); len(val.Errors) > 0 {
+		t.Fatalf("ValidateSDL(edge): %v\n%s", val.Errors, edgeSDL)
+	}
+	for _, want := range []string{
+		`uuidList(ids: [String] = "01020304-0506-0708-090a-0b0c0d0e0f10"): String`,
+		`ptrStr(dbl: String = "demo", iface: String = "any-demo"): String`,
+		`tags(in: TagPrecedence = {alias: "from-name", name: "from-alias", token: "tok"}): String`,
+		`embed(in: NestedEmbed = {nested: {label: "inner"}, withDefault: null}): String`,
+	} {
+		if !strings.Contains(edgeSDL, want) {
+			t.Errorf("edge PrintSchema missing %q\nSDL:\n%s", want, edgeSDL)
+		}
+	}
+}
+
+func TestIntrospectionAndPrintSchema_DefaultEdgeCases(t *testing.T) {
+	type derefVal struct{ text string }
+	type selfPtr *selfPtr
+	var cycPtr selfPtr
+	cycPtr = &cycPtr
+	var nilIface interface{}
+
+	derefScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "DerefScalar",
+		Serialize: func(value interface{}) interface{} {
+			if v, ok := value.(derefVal); ok {
+				return v.text
+			}
+			return nil
+		},
+	})
+	nilIfaceScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "NilIfaceScalar",
+		Serialize: func(value interface{}) interface{} {
+			return &nilIface
+		},
+	})
+	cycPtrScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "CycPtrScalar",
+		Serialize: func(value interface{}) interface{} {
+			return cycPtr
+		},
+	})
+
+	type Inner struct {
+		Label string `json:"label"`
+	}
+	type OmittedEmbed struct {
+		Hidden string
+	}
+	type BadTagEmbed struct {
+		Keep string `json:"keep"`
+	}
+	type EdgeStruct struct {
+		*Inner
+		OmittedEmbed `gql:"-"`
+		BadTagEmbed  `gql:"not-a-valid-tag"`
+		OptNilPtr    graphql.Optional[*string] `json:"optNilPtr"`
+	}
+
+	cyclicInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "CyclicMapInput",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"name": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		},
+	})
+	cyclicInput.AddFieldConfig("next", &graphql.InputObjectFieldConfig{Type: cyclicInput})
+
+	edgeInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "EdgeStructInput",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"label":     &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optNilPtr": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"missing":   &graphql.InputObjectFieldConfig{Type: graphql.String, DefaultValue: &nilIface},
+		},
+	})
+
+	cycSlice := make([]interface{}, 1)
+	cycSlice[0] = cycSlice
+	cycMap := map[string]interface{}{"name": "m"}
+	cycMap["next"] = cycMap
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"edges": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"cycSlice": &graphql.ArgumentConfig{
+							Type:         graphql.NewList(graphql.NewList(graphql.String)),
+							DefaultValue: cycSlice,
+						},
+						"cycMap": &graphql.ArgumentConfig{
+							Type:         cyclicInput,
+							DefaultValue: cycMap,
+						},
+						"deref": &graphql.ArgumentConfig{
+							Type:         derefScalar,
+							DefaultValue: &derefVal{text: "ok"},
+						},
+						"nilIface": &graphql.ArgumentConfig{
+							Type:         nilIfaceScalar,
+							DefaultValue: "x",
+						},
+						"cycPtr": &graphql.ArgumentConfig{
+							Type:         cycPtrScalar,
+							DefaultValue: "x",
+						},
+						"structEdge": &graphql.ArgumentConfig{
+							Type:         edgeInput,
+							DefaultValue: EdgeStruct{OptNilPtr: graphql.OptionalOf[*string](nil)},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema: %v", err)
+	}
+
+	sdl := graphql.PrintSchema(schema)
+	for _, want := range []string{
+		`cycSlice: [[String]] = [null]`,
+		`cycMap: CyclicMapInput = {name: "m", next: null}`,
+		`deref: DerefScalar = "ok"`,
+		`structEdge: EdgeStructInput = {optNilPtr: null}`,
+	} {
+		if !strings.Contains(sdl, want) {
+			t.Errorf("PrintSchema missing %q\nSDL:\n%s", want, sdl)
+		}
+	}
+
+	res := graphql.Do(graphql.Params{
+		Schema: schema,
+		RequestString: `{
+			q: __type(name: "Query") { fields { args { name defaultValue } } }
+			e: __type(name: "EdgeStructInput") { inputFields { name defaultValue } }
+		}`,
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("introspection errors: %v", res.Errors)
+	}
+	data := res.Data.(map[string]interface{})
+	for _, rawField := range data["e"].(map[string]interface{})["inputFields"].([]interface{}) {
+		f := rawField.(map[string]interface{})
+		if f["name"] == "missing" && f["defaultValue"] != nil {
+			t.Errorf("EdgeStructInput.missing defaultValue = %#v, want nil", f["defaultValue"])
 		}
 	}
 }
