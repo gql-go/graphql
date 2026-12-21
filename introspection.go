@@ -1086,11 +1086,7 @@ func inputStructFieldValue(v reflect.Value, fields []structField, name string) (
 		if !inputStructFieldMatches(sf, options, name) {
 			continue
 		}
-		field := v.Field(i)
-		if !field.CanInterface() {
-			return reflect.Value{}, false
-		}
-		return field, true
+		return v.Field(i), true
 	}
 	return reflect.Value{}, false
 }
