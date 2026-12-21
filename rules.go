@@ -1223,7 +1223,10 @@ func PossibleFragmentSpreadsRule(context *ValidationContext) *ValidationRuleInst
 			kinds.InlineFragment: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 					if node, ok := p.Node.(*ast.InlineFragment); ok && node != nil {
-						fragType := context.Type()
+						var fragType Type = context.Type()
+						if node.TypeCondition == nil {
+							fragType, _ = GetNamed(fragType).(Type)
+						}
 						parentType, _ := context.ParentType().(Type)
 
 						if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
