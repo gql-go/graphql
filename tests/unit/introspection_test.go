@@ -2369,3 +2369,141 @@ func TestIntrospectionAndPrintSchema_StructAndCompositeDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestIntrospectionAndPrintSchema_DefaultEdgeCases(t *testing.T) {
+	type derefVal struct{ text string }
+	type selfPtr *selfPtr
+	var cycPtr selfPtr
+	cycPtr = &cycPtr
+	var nilIface interface{}
+
+	derefScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "DerefScalar",
+		Serialize: func(value interface{}) interface{} {
+			if v, ok := value.(derefVal); ok {
+				return v.text
+			}
+			return nil
+		},
+	})
+	nilIfaceScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "NilIfaceScalar",
+		Serialize: func(value interface{}) interface{} {
+			return &nilIface
+		},
+	})
+	cycPtrScalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name: "CycPtrScalar",
+		Serialize: func(value interface{}) interface{} {
+			return cycPtr
+		},
+	})
+
+	type Inner struct {
+		Label string `json:"label"`
+	}
+	type OmittedEmbed struct {
+		Hidden string
+	}
+	type BadTagEmbed struct {
+		Keep string `json:"keep"`
+	}
+	type EdgeStruct struct {
+		*Inner
+		OmittedEmbed `gql:"-"`
+		BadTagEmbed  `gql:"not-a-valid-tag"`
+		OptNilPtr    graphql.Optional[*string] `json:"optNilPtr"`
+	}
+
+	cyclicInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "CyclicMapInput",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"name": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		},
+	})
+	cyclicInput.AddFieldConfig("next", &graphql.InputObjectFieldConfig{Type: cyclicInput})
+
+	edgeInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "EdgeStructInput",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"label":     &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"optNilPtr": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"missing":   &graphql.InputObjectFieldConfig{Type: graphql.String, DefaultValue: &nilIface},
+		},
+	})
+
+	cycSlice := make([]interface{}, 1)
+	cycSlice[0] = cycSlice
+	cycMap := map[string]interface{}{"name": "m"}
+	cycMap["next"] = cycMap
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"edges": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"cycSlice": &graphql.ArgumentConfig{
+							Type:         graphql.NewList(graphql.NewList(graphql.String)),
+							DefaultValue: cycSlice,
+						},
+						"cycMap": &graphql.ArgumentConfig{
+							Type:         cyclicInput,
+							DefaultValue: cycMap,
+						},
+						"deref": &graphql.ArgumentConfig{
+							Type:         derefScalar,
+							DefaultValue: &derefVal{text: "ok"},
+						},
+						"nilIface": &graphql.ArgumentConfig{
+							Type:         nilIfaceScalar,
+							DefaultValue: "x",
+						},
+						"cycPtr": &graphql.ArgumentConfig{
+							Type:         cycPtrScalar,
+							DefaultValue: "x",
+						},
+						"structEdge": &graphql.ArgumentConfig{
+							Type:         edgeInput,
+							DefaultValue: EdgeStruct{OptNilPtr: graphql.OptionalOf[*string](nil)},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema: %v", err)
+	}
+
+	sdl := graphql.PrintSchema(schema)
+	for _, want := range []string{
+		`cycSlice: [[String]] = [null]`,
+		`cycMap: CyclicMapInput = {name: "m", next: null}`,
+		`deref: DerefScalar = "ok"`,
+		`structEdge: EdgeStructInput = {optNilPtr: null}`,
+	} {
+		if !strings.Contains(sdl, want) {
+			t.Errorf("PrintSchema missing %q\nSDL:\n%s", want, sdl)
+		}
+	}
+
+	res := graphql.Do(graphql.Params{
+		Schema: schema,
+		RequestString: `{
+			q: __type(name: "Query") { fields { args { name defaultValue } } }
+			e: __type(name: "EdgeStructInput") { inputFields { name defaultValue } }
+		}`,
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("introspection errors: %v", res.Errors)
+	}
+	data := res.Data.(map[string]interface{})
+	for _, rawField := range data["e"].(map[string]interface{})["inputFields"].([]interface{}) {
+		f := rawField.(map[string]interface{})
+		if f["name"] == "missing" && f["defaultValue"] != nil {
+			t.Errorf("EdgeStructInput.missing defaultValue = %#v, want nil", f["defaultValue"])
+		}
+	}
+}

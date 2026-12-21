@@ -829,7 +829,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			!reflect.PointerTo(valueVal.Type()).Implements(reflect.TypeFor[fmt.Stringer]())
 		if valueVal.Kind() == reflect.Slice || isArrayList {
 			if valueVal.Kind() == reflect.Slice && valueVal.Len() > 0 {
-				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len(), gqlType: ttype}
+				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len()}
 				if seen[key] {
 					return nil
 				}
