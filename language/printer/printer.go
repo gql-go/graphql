@@ -483,7 +483,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 	"StringValue": func(p visitor.VisitFuncParams) (string, interface{}) {
 		switch node := p.Node.(type) {
 		case *ast.StringValue:
-			return visitor.ActionUpdate, strconv.Quote(node.Value)
+			return visitor.ActionUpdate, printString(node.Value)
 		case map[string]interface{}:
 			return visitor.ActionUpdate, `"` + getMapValueString(node, "Value") + `"`
 		}
@@ -1055,6 +1055,12 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 		}
 		return visitor.ActionNoChange, nil
 	},
+	"TypeSystemExtension": func(p visitor.VisitFuncParams) (string, interface{}) {
+		if node, ok := p.Node.(map[string]interface{}); ok {
+			return visitor.ActionUpdate, "extend " + strings.TrimSuffix(getMapValueString(node, "TypeSystemDefinition"), " {}")
+		}
+		return visitor.ActionNoChange, nil
+	},
 	"DirectiveDefinition": func(p visitor.VisitFuncParams) (string, interface{}) {
 		switch node := p.Node.(type) {
 		case *ast.DirectiveDefinition:
@@ -1179,7 +1185,7 @@ func writeValue(b *strings.Builder, value ast.Value) bool {
 	case *ast.FloatValue:
 		b.WriteString(v.Value)
 	case *ast.StringValue:
-		b.WriteString(strconv.Quote(v.Value))
+		b.WriteString(printString(v.Value))
 	case *ast.BooleanValue:
 		b.WriteString(strconv.FormatBool(v.Value))
 	case *ast.NullValue:

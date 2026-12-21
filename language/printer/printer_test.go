@@ -11,6 +11,33 @@ import (
 	"github.com/gql-go/graphql/testutil"
 )
 
+func TestPrintTypeSystemExtensions(t *testing.T) {
+	const input = `extend schema @tag
+extend type Query @tag
+extend scalar Date @specifiedBy(url: "https://example.com/date")
+extend interface Node { name: String }
+extend union Media = | Book | Film
+extend enum Color { BLUE }
+extend input Filter { limit: Int }`
+	parseSDL := func(sdl string) *ast.Document {
+		t.Helper()
+		doc, err := parser.ParseSDL(parser.ParseParams{Source: sdl, Options: parser.ParseOptions{NoLocation: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	doc := parseSDL(input)
+	printed, ok := printer.Print(doc).(string)
+	if !ok {
+		t.Fatalf("expected SDL string")
+	}
+	roundTrip := parseSDL(printed)
+	if !reflect.DeepEqual(doc, roundTrip) {
+		t.Fatalf("type system extensions did not round trip:\n%s", printed)
+	}
+}
+
 func parse(t *testing.T, query string) *ast.Document {
 	astDoc, err := parser.Parse(parser.ParseParams{
 		Source: query,
@@ -217,6 +244,41 @@ func TestPrinter_CorrectlyPrintsStringArgumentsWithProperQuoting(t *testing.T) {
 
 	if !reflect.DeepEqual(expected, results) {
 		t.Fatalf("Unexpected result, Diff: %v", testutil.Diff(expected, results))
+	}
+}
+
+func TestPrinter_TypeSystemExtensionNilDefinition(t *testing.T) {
+	node := ast.NewTypeSystemExtension(nil, nil)
+	if got := printer.Print(node); got != nil {
+		t.Fatalf("expected nil result, got %#v", got)
+	}
+}
+
+func TestPrinter_StringValueEscapes(t *testing.T) {
+	raw := "a\ab\vc\bd\x00"
+	want := `"a\u0007b\u000Bc\bd\u0000"`
+	val := ast.NewStringValue(&ast.StringValue{Value: raw})
+	if got := printer.Print(val); got != want {
+		t.Fatalf("standalone StringValue: got %v, want %v", got, want)
+	}
+	doc := ast.NewDocument(&ast.Document{
+		Definitions: []ast.Node{
+			ast.NewScalarDefinition(&ast.ScalarDefinition{
+				Name: ast.NewName(&ast.Name{Value: "S"}),
+				Directives: []*ast.Directive{
+					ast.NewDirective(&ast.Directive{
+						Name: ast.NewName(&ast.Name{Value: "d"}),
+						Arguments: []*ast.Argument{
+							ast.NewArgument(&ast.Argument{Name: ast.NewName(&ast.Name{Value: "x"}), Value: val}),
+						},
+					}),
+				},
+			}),
+		},
+	})
+	wantDoc := "scalar S @d(x: " + want + ")\n"
+	if got := printer.Print(doc); got != wantDoc {
+		t.Fatalf("document StringValue: got %q, want %q", got, wantDoc)
 	}
 }
 

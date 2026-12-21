@@ -17,7 +17,9 @@ import (
 // error, or a panic, makes NewSchema or AppendType fail with it. The function
 // it returns runs for every resolution of the field, with the same
 // ResolveParams as the resolver; it may change them, such as Args, before it
-// calls next, or return without calling it.
+// calls next, or return without calling it. For a field with a BatchResolve,
+// next adds the call to its batch and returns a value that stands for its
+// result, to be returned as it is, and never an error.
 type FieldMiddleware func(parent *Object, field *FieldDefinition, next FieldResolveFn) (FieldResolveFn, error)
 
 // fieldMiddleware holds the middleware chain of a schema and the resolvers it
@@ -84,6 +86,9 @@ func (gq *Schema) wrap(parent *Object, field *FieldDefinition) (resolve FieldRes
 	resolve = field.Resolve
 	if resolve == nil {
 		resolve = gq.defaultResolveFn(parent)
+	}
+	if field.BatchResolve != nil {
+		resolve = batchResolver(field)
 	}
 	defer func() {
 		if r := recover(); r != nil {

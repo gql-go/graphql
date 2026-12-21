@@ -50,7 +50,7 @@ unless `Name` gives another name:
 | Go type | Values |
 |---------|--------|
 | a type with `MarshalText` and `UnmarshalText`, such as `Point` | strings, through those methods |
-| a type defined from a string, boolean, integer or float type, such as `type Money int64` | those of that type, converted to the Go type |
+| a type defined from a string, boolean, integer or float type, such as `type Money int64` | those of the built-in scalar of its kind, converted to the Go type: an integer type takes the signed 32-bit values of `Int` |
 
 A value that does not fit, such as `300` for a type defined from `int8`, or a
 string that `UnmarshalText` rejects, is an error in the operation, and a value

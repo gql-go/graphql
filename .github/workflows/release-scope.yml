@@ -1,0 +1,51 @@
+name: Release scope
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled, milestoned, demilestoned, closed]
+  issues:
+    types: [assigned, edited, labeled, unlabeled, milestoned, demilestoned, closed, reopened, deleted]
+  push:
+    branches: [master]
+    paths:
+      - .github/release-plan.json
+      - .github/scripts/release_scope.py
+      - .github/workflows/release-scope.yml
+  schedule:
+    # Reconcile dependency changes that do not emit an Actions event.
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to check before starting work
+      version:
+        description: Version to preview without tagging or publishing
+      previous_tag:
+        description: Previous stable tag for a release preview
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  # Every status-writing run reconciles all open master PRs. An issue-only
+  # check or release preview cannot replace a pending reconciliation.
+  group: release-scope-${{ github.event_name == 'workflow_dispatch' && (inputs.issue != '' || inputs.version != '' || inputs.previous_tag != '') && github.run_id || 'reconcile' }}
+  cancel-in-progress: false
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      # Check only repository metadata. Never check out or run PR code here.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/master
+          fetch-depth: ${{ inputs.version != '' && '0' || '1' }}
+          persist-credentials: false
+      - run: python3 .github/scripts/release_scope.py workflow
+        env:
+          GH_TOKEN: ${{ github.token }}

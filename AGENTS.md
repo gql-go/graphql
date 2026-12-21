@@ -428,6 +428,32 @@ fix; a suspicion with no such scenario is reported as unverified.
 - Releases follow [semantic versioning](https://semver.org/) within `v0`: a
   release that adds to the exported API is a minor release (`v0.10.0`), even
   when the addition exists to support a fix; fixes only are a patch (`v0.9.1`).
+- Create one [milestone](https://github.com/gql-go/graphql/milestones) for
+  each planned release and name it after the stable tag, such as `v0.20.0`.
+  Assign work to it once the target version is agreed. Record implementation
+  order and dependencies in the milestone description when they affect the
+  release. Add a due date once there is an agreed schedule.
+- Before the first release candidate, or before tagging a patch release,
+  review the milestone's open items. Finish the work that belongs in the
+  release and move deferred items to a later milestone or back to the
+  backlog. Verify that the release commit contains the changes in scope and
+  prepare the Upgrading guide. The milestone tracks planned scope. The tagged
+  commit determines what ships.
+- Keep the milestone open through release candidates. After publishing the
+  stable release, link the GitHub Release in the milestone description and
+  close the milestone.
+- Follow the [release plan](.github/release-plan.json) before implementing a
+  feature. The issue must be admitted to the plan, belong to its milestone,
+  have an accepted design and have its blocking dependencies completed.
+  Run **Release scope** with the issue number before assigning it for work
+  or moving it to **In Progress**. A finding in the pilot report still
+  requires a maintainer decision before work starts.
+- Track multi-issue deliverables together in the plan and use the same
+  milestone for their implementation issues. Approve scope changes through
+  a separate, plan-only pull request targeting `master`. Once the plan is
+  frozen, admit stabilization work explicitly and keep other features for a
+  later version. See the [pilot instructions](.github/release-scope.md) for
+  reporting, the merge check and release preflight.
 - Before a release that has behaviour changes, a pull request moves the
   entries of the "Next release" page of the Upgrading guide to a `## vX.Y.Z`
   section, as `###` entries, in the page of its minor version

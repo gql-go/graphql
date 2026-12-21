@@ -806,6 +806,13 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 			rawVariables:   p.Args,
 			callerContext:  ctx,
 		}
+		eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
+		// Before out is sent, so that the errors of the hooks are in it.
+		defer func() {
+			reported := len(eCtx.Errors)
+			eCtx.finishDiscarded()
+			out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
+		}()
 
 		root, err := plan.rootFor(variableValues)
 		if err != nil {
@@ -862,7 +869,7 @@ func executePlannedFields(eCtx *executionContext, sp *selectionPlan, source inte
 		}
 		fieldPath := paths.next(len(sp.fields)-i, path, fp.pathKey)
 		noted := eCtx.noted
-		resolved, ok := resolvePlannedField(eCtx, parentType, source, fp, fieldPath)
+		resolved, ok := resolvePlannedField(eCtx, parentType, source, fp, fieldPath, serial)
 		if !ok {
 			continue
 		}
@@ -979,6 +986,7 @@ func (eCtx *executionContext) forgetNotedSince(mark int) {
 func (eCtx *executionContext) callPending() {
 	eCtx.bringing = nil
 	for depth := 0; depth < len(eCtx.pending); depth++ {
+		eCtx.callBatches(depth)
 		// The functions of this depth were noted in two orders: those found
 		// while the fields were resolved, then those the functions of the
 		// depths above brought.
@@ -1140,7 +1148,7 @@ func (eCtx *executionContext) stopIfCallerDone() {
 // returnType. Pure-literal arguments skip getArgumentValues entirely;
 // variable-bearing args fall through to the existing per-request
 // coercion.
-func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath) (result interface{}, ok bool) {
+func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath, serial bool) (result interface{}, ok bool) {
 	var returnType Output
 	noted := eCtx.noted
 	defer func() {
@@ -1152,8 +1160,9 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	}()
 	returnType = fp.returnType
 	eCtx.stopIfCallerDone()
+	batched := fp.fieldDef.BatchResolve != nil
 	resolveFn := fp.resolve
-	if resolveFn == nil {
+	if resolveFn == nil && !batched {
 		resolveFn = fp.fieldDef.Resolve
 		if resolveFn == nil {
 			resolveFn = eCtx.Schema.defaultResolveFn(parentType)
@@ -1221,6 +1230,46 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// Again after the hooks, which may take long enough for the context to
 	// end, or end it.
 	eCtx.stopIfCallerDone()
+
+	if batched {
+		// The call joins the batch of its level, unless field middleware
+		// answers in its place.
+		params := ResolveParams{
+			Source:  source,
+			Args:    args,
+			Info:    info,
+			Context: eCtx.Context,
+			exec:    eCtx,
+		}
+		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef)
+		var resolveFnError error
+		result, resolveFnError = callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
+		if call, ok := result.(*batchCall); ok && resolveFnError == nil {
+			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+		}
+		if resolveFieldFinishFn != nil {
+			extErrs := resolveFieldFinishFn(result, resolveFnError)
+			info = *extInfo
+			if len(extErrs) != 0 {
+				eCtx.Errors = append(eCtx.Errors, extErrs...)
+			}
+		}
+		if resolveFnError != nil {
+			panic(resolveFnError)
+		}
+		return completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result), true
+	}
+
+	// The root fields of a mutation run one after the other.
+	if !serial && eCtx.runsConcurrently(parentType, fp.fieldDef) {
+		return eCtx.resolveConcurrently(resolveFn, ResolveParams{
+			Source:  source,
+			Args:    args,
+			Info:    info,
+			Context: eCtx.Context,
+			exec:    eCtx,
+		}, fp, path, extInfo, resolveFieldFinishFn), true
+	}
 
 	var resolveFnError error
 	result, resolveFnError = resolveFn(ResolveParams{
@@ -1423,7 +1472,16 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 	// A function may return another function, as a resolver that wraps a
 	// concurrent one does; call them until a value comes back, as graphql-js
 	// flattens a promise that resolves to a promise.
-	for resultVal := reflect.ValueOf(result); resultVal.IsValid() && resultVal.Kind() == reflect.Func; resultVal = reflect.ValueOf(result) {
+	for {
+		// Field middleware may return, from a function, what the resolver
+		// of a batch field gave it: the value is the result of that call.
+		if call, ok := result.(*batchCall); ok {
+			result = eCtx.batchCallValue(call)
+			continue
+		}
+		if resultVal := reflect.ValueOf(result); !resultVal.IsValid() || resultVal.Kind() != reflect.Func {
+			break
+		}
 		propertyFn, ok := result.(func() (interface{}, error))
 		if !ok {
 			err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")

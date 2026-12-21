@@ -502,6 +502,8 @@ func doCached(p *Params, c *PlanCache) *Result {
 		OperationName: p.OperationName,
 		Args:          args,
 		Context:       p.Context,
+
+		MaxConcurrency: p.MaxConcurrency,
 	})
 }
 

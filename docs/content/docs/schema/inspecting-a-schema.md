@@ -8,6 +8,16 @@ To check a schema at startup or generate a list of operations, read the
 `graphql.Schema` you built. You can inspect a field's type and arguments
 without executing a query or calling a field resolver.
 
+## Print the schema as SDL
+
+`graphql.PrintSchema` (`v0.19.0`) returns a schema's SDL with its descriptions,
+default values, and directive definitions. It orders types and fields by name
+so the output can go in version control or a CI snapshot. For example,
+`fmt.Println(graphql.PrintSchema(schema))` prints the schema to standard output.
+
+Use [`BuildSchema`]({{< relref "dynamic-schemas#build-a-schema-from-sdl" >}})
+to read the SDL back and attach Go resolvers.
+
 ## Start at a root or look up a name
 
 `QueryType()` returns the object where queries start. Check `MutationType()`
@@ -109,3 +119,15 @@ names so that a reference from `Book` to `Author` and back terminates.
 The [Schema API](https://pkg.go.dev/github.com/gql-go/graphql#Schema)
 also exposes `Directives()` and `Directive(name)` for inspecting the
 directives available to operations.
+
+## Compare schemas for compatibility
+
+`graphql.FindBreakingChanges` and `graphql.FindDangerousChanges`
+(`v0.19.0`) compare an old and a new schema in deterministic order. Each
+result has a machine-readable `Kind` and a human-readable `Description`.
+For example, removing `Book.title` produces a breaking
+`FIELD_REMOVED` change, while adding an enum value produces a dangerous
+`VALUE_ADDED_TO_ENUM` change because clients may assume an exhaustive list.
+
+In CI, call `graphql.FindBreakingChanges(previous, current)` to check
+whether the new schema can invalidate existing operations.

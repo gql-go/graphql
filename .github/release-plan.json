@@ -1,0 +1,15 @@
+{
+  "version": "v0.20.0",
+  "milestone": 1,
+  "mode": "report",
+  "phase": "development",
+  "review_date": null,
+  "deliverables": [
+    {"name": "Release scope tooling", "required": false, "issues": [457]},
+    {"name": "Model queries, mutations, and pages", "required": true, "issues": [450, 449, 451]},
+    {"name": "Argument composition", "required": false, "issues": [453]},
+    {"name": "NullIf resolver helper", "required": false, "issues": [454]}
+  ],
+  "dependencies": {"449": [450], "451": [450]},
+  "stabilization": []
+}

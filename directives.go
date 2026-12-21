@@ -109,8 +109,10 @@ func NewDirective(config DirectiveConfig) *Directive {
 			PrivateDescription: argConfig.Description,
 			Type:               argConfig.Type,
 			DefaultValue:       argConfig.DefaultValue,
+			hasNullDefault:     argConfig.hasNullDefault,
 			Metadata:           argConfig.Metadata,
 			DeprecationReason:  argConfig.DeprecationReason,
+			sdlDeprecation:     argConfig.sdlDeprecation,
 		})
 	}
 

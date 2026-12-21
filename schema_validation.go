@@ -34,7 +34,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 				if field.Type != nil && !IsInputType(field.Type) {
 					return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, name, fieldName, field.Type)
 				}
-				if field.DeprecationReason != "" && isRequiredInput(field.Type, field.DefaultValue) {
+				if field.sdlDeprecation.isDeprecated(field.DeprecationReason) && isRequiredInput(field.Type, field.DefaultValue) {
 					return invariantf(false, `Required input field %v.%v cannot be deprecated.`, name, fieldName)
 				}
 				if !ttype.IsOneOf() {
@@ -61,7 +61,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 			if !IsInputType(arg.Type) {
 				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 			}
-			if arg.DeprecationReason != "" && isRequiredInput(arg.Type, arg.DefaultValue) {
+			if arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) && isRequiredInput(arg.Type, arg.DefaultValue) {
 				return invariantf(false, `Required argument @%v(%v:) cannot be deprecated.`, directive.Name, arg.Name())
 			}
 		}
@@ -79,7 +79,7 @@ func assertFieldPositions(typeName string, fields FieldDefinitionMap) error {
 			if arg.Type != nil && !IsInputType(arg.Type) {
 				return invariantf(false, `The type of %v.%v(%v:) must be Input Type but got: %v.`, typeName, fieldName, arg.Name(), arg.Type)
 			}
-			if arg.DeprecationReason != "" && isRequiredInput(arg.Type, arg.DefaultValue) {
+			if arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) && isRequiredInput(arg.Type, arg.DefaultValue) {
 				return invariantf(false, `Required argument %v.%v(%v:) cannot be deprecated.`, typeName, fieldName, arg.Name())
 			}
 		}

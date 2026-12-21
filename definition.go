@@ -323,41 +323,8 @@ func (st *Scalar) Error() error {
 	return st.err
 }
 
-// Object Type Definition
-//
-// Almost all of the GraphQL types you define will be object  Object types
-// have a name, but most importantly describe their fields.
-// Example:
-//
-//	var AddressType = new Object({
-//	  name: 'Address',
-//	  fields: {
-//	    street: { type: String },
-//	    number: { type: Int },
-//	    formatted: {
-//	      type: String,
-//	      resolve(obj) {
-//	        return obj.number + ' ' + obj.street
-//	      }
-//	    }
-//	  }
-//	});
-//
-// When two types need to refer to each other, or a type needs to refer to
-// itself in a field, you can use a function expression (aka a closure or a
-// thunk) to supply the fields lazily.
-//
-// Example:
-//
-//	var PersonType = new Object({
-//	  name: 'Person',
-//	  fields: () => ({
-//	    name: { type: String },
-//	    bestFriend: { type: PersonType },
-//	  })
-//	});
-//
-// /
+// Object is a named GraphQL type with fields. A [FieldsThunk] lets a field
+// refer back to the same object or to a mutually recursive object.
 type Object struct {
 	PrivateName        string `json:"name"`
 	PrivateDescription string `json:"description"`
@@ -677,14 +644,21 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 		if err = assertValidName(fieldName); err != nil {
 			return resultFieldMap, err
 		}
+		if field.Resolve != nil && field.BatchResolve != nil {
+			return resultFieldMap, fmt.Errorf("%v.%v has both Resolve and BatchResolve; a field has one or the other", ttype, fieldName)
+		}
 		fieldDef := &FieldDefinition{
 			Name:              fieldName,
 			Description:       field.Description,
 			Metadata:          field.Metadata,
+			Concurrency:       field.Concurrency,
+			BatchResolve:      field.BatchResolve,
+			MaxBatch:          field.MaxBatch,
 			Type:              field.Type,
 			Resolve:           field.Resolve,
 			Subscribe:         field.Subscribe,
 			DeprecationReason: field.DeprecationReason,
+			sdlDeprecation:    field.sdlDeprecation,
 		}
 
 		fieldDef.Args = []*Argument{}
@@ -713,7 +687,9 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				Metadata:           arg.Metadata,
 				Type:               arg.Type,
 				DefaultValue:       arg.DefaultValue,
+				hasNullDefault:     arg.hasNullDefault,
 				DeprecationReason:  arg.DeprecationReason,
+				sdlDeprecation:     arg.sdlDeprecation,
 			}
 			fieldDef.Args = append(fieldDef.Args, fieldArg)
 		}
@@ -746,6 +722,10 @@ type ResolveParams struct {
 	// exec lets ArgumentState read the variables as sent; it is nil on a
 	// ResolveParams built outside execution.
 	exec *executionContext
+
+	// batch is set for a call of a field with a BatchResolve: where the
+	// call joins its batch.
+	batch *batchTicket
 }
 
 type FieldResolveFn func(p ResolveParams) (interface{}, error)
@@ -848,11 +828,26 @@ type Field struct {
 	Resolve           FieldResolveFn      `json:"-"`
 	Subscribe         FieldResolveFn      `json:"-"`
 	DeprecationReason string              `json:"deprecationReason"`
-	Description       string              `json:"description"`
+	sdlDeprecation    sdlDeprecationKind
+	Description       string `json:"description"`
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// Concurrency tells whether the resolver runs in a goroutine of its
+	// own. The zero value follows SchemaConfig.Concurrency.
+	Concurrency FieldConcurrency `json:"-"`
+
+	// BatchResolve resolves the field in place of Resolve, for every call
+	// of the field at one level of the result at once. A field has one or
+	// the other.
+	BatchResolve BatchResolveFn `json:"-"`
+
+	// MaxBatch is the most calls BatchResolve receives at a time; with
+	// more, it is called again for the rest. Zero and negative values mean
+	// no limit.
+	MaxBatch int `json:"-"`
 
 	// check, set by TypedField, validates the Go types of the field against
 	// its arguments when the field is defined.
@@ -862,9 +857,11 @@ type Field struct {
 type FieldConfigArgument map[string]*ArgumentConfig
 
 type ArgumentConfig struct {
-	Type         Input       `json:"type"`
-	DefaultValue interface{} `json:"defaultValue"`
-	Description  string      `json:"description"`
+	Type           Input       `json:"type"`
+	DefaultValue   interface{} `json:"defaultValue"`
+	Description    string      `json:"description"`
+	hasNullDefault bool
+	sdlDeprecation sdlDeprecationKind
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -885,9 +882,17 @@ type FieldDefinition struct {
 	Resolve           FieldResolveFn `json:"-"`
 	Subscribe         FieldResolveFn `json:"-"`
 	DeprecationReason string         `json:"deprecationReason"`
+	sdlDeprecation    sdlDeprecationKind
 
 	// Metadata is the metadata of the field's Field config.
 	Metadata Metadata `json:"-"`
+
+	// Concurrency is the Concurrency of the field's Field config.
+	Concurrency FieldConcurrency `json:"-"`
+
+	// BatchResolve and MaxBatch are those of the field's Field config.
+	BatchResolve BatchResolveFn `json:"-"`
+	MaxBatch     int            `json:"-"`
 }
 
 type FieldArgument struct {
@@ -901,7 +906,9 @@ type Argument struct {
 	PrivateName        string      `json:"name"`
 	Type               Input       `json:"type"`
 	DefaultValue       interface{} `json:"defaultValue"`
-	PrivateDescription string      `json:"description"`
+	hasNullDefault     bool
+	sdlDeprecation     sdlDeprecationKind
+	PrivateDescription string `json:"description"`
 
 	// Metadata is the metadata of the argument's ArgumentConfig.
 	Metadata Metadata `json:"-"`
@@ -1071,26 +1078,8 @@ func (it *Interface) Error() error {
 	return it.fields.readError(&it.err)
 }
 
-// Union Type Definition
-//
-// When a field can return one of a heterogeneous set of types, a Union type
-// is used to describe what types are possible as well as providing a function
-// to determine which type is actually used when the field is resolved.
-//
-// Example:
-//
-//	var PetType = new Union({
-//	  name: 'Pet',
-//	  types: [ DogType, CatType ],
-//	  resolveType(value) {
-//	    if (value instanceof Dog) {
-//	      return DogType;
-//	    }
-//	    if (value instanceof Cat) {
-//	      return CatType;
-//	    }
-//	  }
-//	});
+// Union is a named GraphQL type whose members are object types. A
+// [UnionConfig.ResolveType] callback can select the concrete type for a value.
 type Union struct {
 	PrivateName        string `json:"name"`
 	PrivateDescription string `json:"description"`
@@ -1250,7 +1239,8 @@ type EnumValueConfigMap map[string]*EnumValueConfig
 type EnumValueConfig struct {
 	Value             interface{} `json:"value"`
 	DeprecationReason string      `json:"deprecationReason"`
-	Description       string      `json:"description"`
+	sdlDeprecation    sdlDeprecationKind
+	Description       string `json:"description"`
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -1269,7 +1259,8 @@ type EnumValueDefinition struct {
 	Name              string      `json:"name"`
 	Value             interface{} `json:"value"`
 	DeprecationReason string      `json:"deprecationReason"`
-	Description       string      `json:"description"`
+	sdlDeprecation    sdlDeprecationKind
+	Description       string `json:"description"`
 
 	// Metadata is the metadata of the value's EnumValueConfig.
 	Metadata Metadata `json:"-"`
@@ -1320,6 +1311,7 @@ func (gt *Enum) defineEnumValues(valueMap EnumValueConfigMap) ([]*EnumValueDefin
 			Name:              valueName,
 			Value:             valueConfig.Value,
 			DeprecationReason: valueConfig.DeprecationReason,
+			sdlDeprecation:    valueConfig.sdlDeprecation,
 			Description:       valueConfig.Description,
 			Metadata:          valueConfig.Metadata,
 		}
@@ -1459,9 +1451,11 @@ type InputObject struct {
 	derivedErr error
 }
 type InputObjectFieldConfig struct {
-	Type         Input       `json:"type"`
-	DefaultValue interface{} `json:"defaultValue"`
-	Description  string      `json:"description"`
+	Type           Input       `json:"type"`
+	DefaultValue   interface{} `json:"defaultValue"`
+	hasNullDefault bool
+	sdlDeprecation sdlDeprecationKind
+	Description    string `json:"description"`
 
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
@@ -1476,7 +1470,9 @@ type InputObjectField struct {
 	PrivateName        string      `json:"name"`
 	Type               Input       `json:"type"`
 	DefaultValue       interface{} `json:"defaultValue"`
-	PrivateDescription string      `json:"description"`
+	hasNullDefault     bool
+	sdlDeprecation     sdlDeprecationKind
+	PrivateDescription string `json:"description"`
 
 	// Metadata is the metadata of the field's InputObjectFieldConfig.
 	Metadata Metadata `json:"-"`
@@ -1576,7 +1572,9 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 		field.Type = fieldConfig.Type
 		field.PrivateDescription = fieldConfig.Description
 		field.DefaultValue = fieldConfig.DefaultValue
+		field.hasNullDefault = fieldConfig.hasNullDefault
 		field.DeprecationReason = fieldConfig.DeprecationReason
+		field.sdlDeprecation = fieldConfig.sdlDeprecation
 		field.Metadata = fieldConfig.Metadata
 		resultFieldMap[fieldName] = field
 	}
