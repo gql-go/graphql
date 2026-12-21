@@ -274,6 +274,9 @@ func init() {
 							return nil, nil
 						}
 						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
+						if astVal == nil {
+							return nil, nil
+						}
 						return printer.Print(astVal), nil
 					}
 					if inputVal, ok := p.Source.(*InputObjectField); ok {
@@ -283,7 +286,13 @@ func init() {
 							}
 							return nil, nil
 						}
+						if isNullish(inputVal.DefaultValue) {
+							return nil, nil
+						}
 						astVal := astFromValue(inputVal.DefaultValue, inputVal.Type)
+						if astVal == nil {
+							return nil, nil
+						}
 						return printer.Print(astVal), nil
 					}
 					return nil, nil
@@ -759,35 +768,76 @@ func init() {
 // | String        | String / Enum Value  |
 // | Number        | Int / Float          |
 
+type astValueVisit struct {
+	ptr uintptr
+	typ reflect.Type
+}
+
 func astFromValue(value interface{}, ttype Type) ast.Value {
 	return astFromValueWithCompoundScalars(value, ttype, false)
 }
 
 func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScalars bool) ast.Value {
+	return astFromValueSeen(value, ttype, compoundScalars, nil)
+}
 
+func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen map[astValueVisit]bool) ast.Value {
 	if ttype, ok := ttype.(*NonNull); ok {
 		// Note: we're not checking that the result is non-null.
 		// This function is not responsible for validating the input value.
-		val := astFromValueWithCompoundScalars(value, ttype.OfType, compoundScalars)
+		val := astFromValueSeen(value, ttype.OfType, compoundScalars, seen)
 		return val
 	}
 	if isNullish(value) {
 		return nil
 	}
 	valueVal := reflect.ValueOf(value)
-	if valueVal.Type().Kind() == reflect.Ptr {
+	var pushed []astValueVisit
+	for valueVal.Kind() == reflect.Ptr || valueVal.Kind() == reflect.Interface {
+		if valueVal.IsNil() {
+			return nil
+		}
+		if valueVal.Kind() == reflect.Ptr {
+			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+			if seen[key] {
+				return nil
+			}
+			if seen == nil {
+				seen = map[astValueVisit]bool{}
+			}
+			seen[key] = true
+			pushed = append(pushed, key)
+		}
 		valueVal = valueVal.Elem()
 	}
+	if len(pushed) > 0 {
+		defer func() {
+			for _, key := range pushed {
+				delete(seen, key)
+			}
+		}()
+	}
 
-	// Convert Golang slice to GraphQL list. If the Type is a list, but
-	// the value is not an array, convert the value using the list's item type.
+	// Convert Golang slice or array to GraphQL list. If the Type is a list, but
+	// the value is not a slice or array, convert the value using the list's item type.
 	if ttype, ok := ttype.(*List); ok {
-		if valueVal.Type().Kind() == reflect.Slice {
+		if valueVal.Kind() == reflect.Slice || valueVal.Kind() == reflect.Array {
+			if valueVal.Kind() == reflect.Slice && valueVal.Len() > 0 {
+				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+				if seen[key] {
+					return nil
+				}
+				if seen == nil {
+					seen = map[astValueVisit]bool{}
+				}
+				seen[key] = true
+				defer delete(seen, key)
+			}
 			itemType := ttype.OfType
 			values := []ast.Value{}
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
-				itemAST := astFromValueWithCompoundScalars(item, itemType, compoundScalars)
+				itemAST := astFromValueSeen(item, itemType, compoundScalars, seen)
 				if itemAST == nil {
 					// Keeps the position of a nil item.
 					itemAST = ast.NewNullValue(&ast.NullValue{})
@@ -801,11 +851,22 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 		// Because GraphQL will accept single values as a "list of one" when
 		// expecting a list, if there's a non-array value and an expected list type,
 		// create an AST using the list's item type.
-		val := astFromValueWithCompoundScalars(value, ttype.OfType, compoundScalars)
+		val := astFromValueSeen(valueVal.Interface(), ttype.OfType, compoundScalars, seen)
 		return val
 	}
 
 	if ttype, ok := ttype.(*InputObject); ok && valueVal.Kind() == reflect.Map && valueVal.Type().Key().Kind() == reflect.String {
+		if valueVal.Len() > 0 {
+			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+			if seen[key] {
+				return nil
+			}
+			if seen == nil {
+				seen = map[astValueVisit]bool{}
+			}
+			seen[key] = true
+			defer delete(seen, key)
+		}
 		fields := ttype.Fields()
 		var objectFields []*ast.ObjectField
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
@@ -813,11 +874,31 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 			if !fieldValue.IsValid() {
 				continue
 			}
-			fieldAST := astFromValueWithCompoundScalars(fieldValue.Interface(), fields[name].Type, compoundScalars)
+			fieldAST := astFromValueSeen(fieldValue.Interface(), fields[name].Type, compoundScalars, seen)
 			if fieldAST == nil {
 				// A key present with a nil value is an explicit null, unlike
 				// a missing key.
 				fieldAST = ast.NewNullValue(&ast.NullValue{})
+			}
+			objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
+				Name:  ast.NewName(&ast.Name{Value: name}),
+				Value: fieldAST,
+			}))
+		}
+		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
+	}
+
+	if ttype, ok := ttype.(*InputObject); ok && valueVal.Kind() == reflect.Struct {
+		fields := ttype.Fields()
+		var objectFields []*ast.ObjectField
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			fieldValue, ok := inputStructFieldValue(valueVal, name)
+			if !ok {
+				continue
+			}
+			fieldAST, emit := astFromStructField(fieldValue, fields[name].Type, compoundScalars, seen)
+			if !emit {
+				continue
 			}
 			objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
 				Name:  ast.NewName(&ast.Name{Value: name}),
@@ -837,6 +918,10 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 				}
 			}
 			value = serialized
+			valueVal = reflect.ValueOf(value)
+			for valueVal.IsValid() && valueVal.Kind() == reflect.Ptr && !valueVal.IsNil() {
+				valueVal = valueVal.Elem()
+			}
 		}
 	}
 
@@ -849,6 +934,11 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 				return node
 			}
 		}
+	}
+
+	// Dereference pointers for primitive checks (for example *string or *int on ID).
+	if valueVal.IsValid() {
+		value = valueVal.Interface()
 	}
 
 	if value, ok := value.(bool); ok {
@@ -900,6 +990,64 @@ func serializeDefault(t Leaf, value interface{}) (serialized interface{}) {
 		return nil
 	}
 	return serialized
+}
+
+func inputStructFieldValue(v reflect.Value, name string) (reflect.Value, bool) {
+	if i := directFieldIndex(v.Type(), name, nil); i >= 0 {
+		return v.Field(i), true
+	}
+	key := promotedKey{t: v.Type(), name: name}
+	cached, ok := promotedPaths.Load(key)
+	if !ok {
+		cached, _ = promotedPaths.LoadOrStore(key, findPromoted(v.Type(), name))
+	}
+	path := cached.([]int)
+	if path == nil {
+		return reflect.Value{}, false
+	}
+	field, err := v.FieldByIndexErr(path)
+	if err != nil {
+		return reflect.Value{}, false
+	}
+	return field, true
+}
+
+func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars bool, seen map[astValueVisit]bool) (ast.Value, bool) {
+	if fieldValue.Kind() == reflect.Ptr && isOptionalType(fieldValue.Type().Elem()) {
+		if fieldValue.IsNil() {
+			return nil, false
+		}
+		fieldValue = fieldValue.Elem()
+	}
+	if isOptionalType(fieldValue.Type()) {
+		ptr := reflect.New(fieldValue.Type())
+		ptr.Elem().Set(fieldValue)
+		state := ptr.Interface().(interface{ State() ArgumentState }).State()
+		switch state {
+		case ArgumentOmitted:
+			return nil, false
+		case ArgumentNull:
+			return ast.NewNullValue(&ast.NullValue{}), true
+		default:
+			inner := ptr.Interface().(optionalTarget).optionalValue().Interface()
+			fieldAST := astFromValueSeen(inner, fieldType, compoundScalars, seen)
+			if fieldAST == nil {
+				fieldAST = ast.NewNullValue(&ast.NullValue{})
+			}
+			return fieldAST, true
+		}
+	}
+	switch fieldValue.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Slice, reflect.Map:
+		if fieldValue.IsNil() {
+			return nil, false
+		}
+	}
+	fieldAST := astFromValueSeen(fieldValue.Interface(), fieldType, compoundScalars, seen)
+	if fieldAST == nil {
+		return nil, false
+	}
+	return fieldAST, true
 }
 
 // includeDeprecatedArgs returns the includeDeprecated argument of the
