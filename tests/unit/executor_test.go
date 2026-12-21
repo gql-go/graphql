@@ -2899,7 +2899,11 @@ func TestDefaultResolveFn_NamedMapWithInterfaceValue(t *testing.T) {
 
 func TestDefaultResolveFn_NamedMapPreservesOtherFunctions(t *testing.T) {
 	type namedMap map[string]interface{}
-	fn := func() (interface{}, error) { return "called", nil }
+	calls := 0
+	fn := func() (interface{}, error) {
+		calls++
+		return "called", nil
+	}
 	got, err := graphql.DefaultResolveFn(graphql.ResolveParams{
 		Source: namedMap{"f": fn},
 		Info:   graphql.ResolveInfo{FieldName: "f"},
@@ -2907,8 +2911,16 @@ func TestDefaultResolveFn_NamedMapPreservesOtherFunctions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got.(func() (interface{}, error)); !ok {
+	resolved, ok := got.(func() (interface{}, error))
+	if !ok {
 		t.Fatalf("DefaultResolveFn returned %T, want func() (interface{}, error)", got)
+	}
+	if calls != 0 {
+		t.Fatalf("DefaultResolveFn called function %d times", calls)
+	}
+	value, err := resolved()
+	if err != nil || value != "called" || calls != 1 {
+		t.Fatalf("function returned %v, %v after %d calls", value, err, calls)
 	}
 }
 
