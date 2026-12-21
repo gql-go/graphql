@@ -2244,4 +2244,26 @@ func TestIntrospectionAndPrintSchema_StructAndCompositeDefaults(t *testing.T) {
 	if changes := graphql.FindDangerousChanges(mapSchema, structOnlySchema); len(changes) != 0 {
 		t.Errorf("FindDangerousChanges(map, struct) = %v, want empty", changes)
 	}
+	differentStructSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"simple": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"options": &graphql.ArgumentConfig{
+							Type:         optionsInput,
+							DefaultValue: struct{ Name string }{Name: "other"},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema(different struct): %v", err)
+	}
+	if changes := graphql.FindDangerousChanges(mapSchema, differentStructSchema); len(changes) != 1 {
+		t.Errorf("FindDangerousChanges(map, different struct) = %v, want 1 change", changes)
+	}
 }

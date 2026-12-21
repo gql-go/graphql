@@ -793,11 +793,16 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	}
 	valueVal := reflect.ValueOf(value)
 	var pushed []astValueVisit
-	for valueVal.Kind() == reflect.Ptr || valueVal.Kind() == reflect.Interface {
+	defer func() {
+		for _, key := range pushed {
+			delete(seen, key)
+		}
+	}()
+	for valueVal.Kind() == reflect.Pointer || valueVal.Kind() == reflect.Interface {
 		if valueVal.IsNil() {
 			return nil
 		}
-		if valueVal.Kind() == reflect.Ptr {
+		if valueVal.Kind() == reflect.Pointer {
 			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
 			if seen[key] {
 				return nil
@@ -809,13 +814,6 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			pushed = append(pushed, key)
 		}
 		valueVal = valueVal.Elem()
-	}
-	if len(pushed) > 0 {
-		defer func() {
-			for _, key := range pushed {
-				delete(seen, key)
-			}
-		}()
 	}
 
 	// Convert Golang slice or array to GraphQL list. If the Type is a list, but
@@ -889,10 +887,11 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	}
 
 	if ttype, ok := ttype.(*InputObject); ok && valueVal.Kind() == reflect.Struct {
+		structFields, _ := promotedFields(valueVal.Type(), true, true)
 		fields := ttype.Fields()
 		var objectFields []*ast.ObjectField
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
-			fieldValue, ok := inputStructFieldValue(valueVal, name)
+			fieldValue, ok := inputStructFieldValue(valueVal, structFields, name)
 			if !ok {
 				continue
 			}
@@ -911,7 +910,11 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	// ID is printed as given: its Serialize turns an int into a string, and
 	// both 123 and "123" are valid ID literals that were printed as such.
 	if ttype, ok := ttype.(Leaf); ok && ttype != ID {
-		if serialized := serializeDefault(ttype, value); serialized != nil {
+		serialized := serializeDefault(ttype, value)
+		if serialized == nil && valueVal.IsValid() && len(pushed) > 0 {
+			serialized = serializeDefault(ttype, valueVal.Interface())
+		}
+		if serialized != nil {
 			if _, isEnum := ttype.(*Enum); isEnum {
 				if name, ok := serialized.(string); ok {
 					return ast.NewEnumValue(&ast.EnumValue{Value: name})
@@ -919,7 +922,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			}
 			value = serialized
 			valueVal = reflect.ValueOf(value)
-			for valueVal.IsValid() && valueVal.Kind() == reflect.Ptr && !valueVal.IsNil() {
+			for valueVal.IsValid() && valueVal.Kind() == reflect.Pointer && !valueVal.IsNil() {
 				valueVal = valueVal.Elem()
 			}
 		}
@@ -927,10 +930,10 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 
 	if compoundScalars {
 		if scalar, isScalar := ttype.(*Scalar); isScalar && !isSpecifiedScalarName(scalar.Name()) {
-			if node := schemaASTCompoundScalar(reflect.ValueOf(value), nil); node != nil {
+			if node := schemaASTCompoundScalar(valueVal, nil); node != nil {
 				return node
 			}
-			if node := schemaASTScalarFloat(reflect.ValueOf(value)); node != nil {
+			if node := schemaASTScalarFloat(valueVal); node != nil {
 				return node
 			}
 		}
@@ -992,28 +995,22 @@ func serializeDefault(t Leaf, value interface{}) (serialized interface{}) {
 	return serialized
 }
 
-func inputStructFieldValue(v reflect.Value, name string) (reflect.Value, bool) {
-	if i := directFieldIndex(v.Type(), name, nil); i >= 0 {
-		return v.Field(i), true
+func inputStructFieldValue(v reflect.Value, fields []structField, name string) (reflect.Value, bool) {
+	for _, f := range fields {
+		if !fieldMatches(f.field, name) {
+			continue
+		}
+		field, err := v.FieldByIndexErr(f.index)
+		if err != nil || !field.CanInterface() {
+			return reflect.Value{}, false
+		}
+		return field, true
 	}
-	key := promotedKey{t: v.Type(), name: name}
-	cached, ok := promotedPaths.Load(key)
-	if !ok {
-		cached, _ = promotedPaths.LoadOrStore(key, findPromoted(v.Type(), name))
-	}
-	path := cached.([]int)
-	if path == nil {
-		return reflect.Value{}, false
-	}
-	field, err := v.FieldByIndexErr(path)
-	if err != nil {
-		return reflect.Value{}, false
-	}
-	return field, true
+	return reflect.Value{}, false
 }
 
 func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars bool, seen map[astValueVisit]bool) (ast.Value, bool) {
-	if fieldValue.Kind() == reflect.Ptr && isOptionalType(fieldValue.Type().Elem()) {
+	if fieldValue.Kind() == reflect.Pointer && isOptionalType(fieldValue.Type().Elem()) {
 		if fieldValue.IsNil() {
 			return nil, false
 		}
@@ -1038,7 +1035,7 @@ func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalar
 		}
 	}
 	switch fieldValue.Kind() {
-	case reflect.Ptr, reflect.Interface, reflect.Slice, reflect.Map:
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if fieldValue.IsNil() {
 			return nil, false
 		}
