@@ -769,8 +769,9 @@ func init() {
 // | Number        | Int / Float          |
 
 type astValueVisit struct {
-	ptr uintptr
-	typ reflect.Type
+	ptr    uintptr
+	typ    reflect.Type
+	length int
 }
 
 func astFromValue(value interface{}, ttype Type) ast.Value {
@@ -821,7 +822,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	if ttype, ok := ttype.(*List); ok {
 		if valueVal.Kind() == reflect.Slice || valueVal.Kind() == reflect.Array {
 			if valueVal.Kind() == reflect.Slice && valueVal.Len() > 0 {
-				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len()}
 				if seen[key] {
 					return nil
 				}
@@ -848,8 +849,14 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 		}
 		// Because GraphQL will accept single values as a "list of one" when
 		// expecting a list, if there's a non-array value and an expected list type,
-		// create an AST using the list's item type.
-		val := astFromValueSeen(valueVal.Interface(), ttype.OfType, compoundScalars, seen)
+		// create an AST using the list's item type. Release the pointer visits
+		// added for this wrapper so the recursive call sees the original value
+		// (preserving pointer-receiver Serialize methods) without false cycles.
+		for _, key := range pushed {
+			delete(seen, key)
+		}
+		pushed = nil
+		val := astFromValueSeen(value, ttype.OfType, compoundScalars, seen)
 		return val
 	}
 
@@ -939,9 +946,17 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 		}
 	}
 
-	// Dereference pointers for primitive checks (for example *string or *int on ID).
+	// Dereference pointers to primitive values (for example *string or *int on
+	// ID) while keeping pointer receivers (such as *big.Int) intact for fmt.Stringer.
 	if valueVal.IsValid() {
-		value = valueVal.Interface()
+		switch valueVal.Kind() {
+		case reflect.Bool,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+			reflect.Float32, reflect.Float64,
+			reflect.String:
+			value = valueVal.Interface()
+		}
 	}
 
 	if value, ok := value.(bool); ok {
