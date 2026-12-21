@@ -7,6 +7,19 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+## Functions in named map sources are called
+
+**Who is affected:** code that calls `DefaultResolveFn` with a named map, or
+a map with named string keys, whose interface-valued field holds a
+`func() interface{}`.
+
+**What changed:** the resolver calls the function and returns its result, as
+it does for `map[string]interface{}`. It previously returned the function
+itself ([#368](https://github.com/gql-go/graphql/issues/368)).
+
+**How to adjust:** callers that used the returned function directly should use
+the returned value instead.
+
 ## Parsing leaves the source unchanged
 
 **Who is affected:** code that reads `Source.Body`, or `Loc.Source`, after

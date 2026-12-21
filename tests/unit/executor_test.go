@@ -2868,6 +2868,50 @@ func TestDefaultResolveFn_ReflectMapWithFunc(t *testing.T) {
 	}
 }
 
+func TestDefaultResolveFn_NamedMapWithInterfaceValue(t *testing.T) {
+	type namedMap map[string]interface{}
+	type namedKey string
+	type namedKeyMap map[namedKey]interface{}
+
+	for _, tt := range []struct {
+		name   string
+		source interface{}
+		want   interface{}
+	}{
+		{"plain map", map[string]interface{}{"f": func() interface{} { return "called" }}, "called"},
+		{"named map", namedMap{"f": func() interface{} { return "called" }}, "called"},
+		{"named key", namedKeyMap{"f": func() interface{} { return "called" }}, "called"},
+		{"ordinary value", namedMap{"f": "value"}, "value"},
+		{"nil value", namedMap{"f": nil}, nil},
+		{"missing key", namedMap{}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := graphql.DefaultResolveFn(graphql.ResolveParams{
+				Source: tt.source,
+				Info:   graphql.ResolveInfo{FieldName: "f"},
+			})
+			if err != nil || got != tt.want {
+				t.Fatalf("DefaultResolveFn = %v, %v; want %v, nil", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDefaultResolveFn_NamedMapPreservesOtherFunctions(t *testing.T) {
+	type namedMap map[string]interface{}
+	fn := func() (interface{}, error) { return "called", nil }
+	got, err := graphql.DefaultResolveFn(graphql.ResolveParams{
+		Source: namedMap{"f": fn},
+		Info:   graphql.ResolveInfo{FieldName: "f"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.(func() (interface{}, error)); !ok {
+		t.Fatalf("DefaultResolveFn returned %T, want func() (interface{}, error)", got)
+	}
+}
+
 func TestDefaultResolveFn_InvalidSource(t *testing.T) {
 	// DefaultResolveFn with a nil/zero source should return nil without error.
 	queryType := graphql.NewObject(graphql.ObjectConfig{

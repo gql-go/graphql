@@ -541,12 +541,10 @@ func DefaultResolveFn(p ResolveParams) (interface{}, error) {
 		val := r.MapIndex(reflect.ValueOf(p.Info.FieldName).Convert(r.Type().Key()))
 		if val.IsValid() {
 			property := val.Interface()
-			if val.Type().Kind() == reflect.Func {
-				// try type casting the func to the most basic func signature
-				// for more complex signatures, user have to define ResolveFn
-				if propertyFn, ok := property.(func() interface{}); ok {
-					return propertyFn(), nil
-				}
+			// try type casting the func to the most basic func signature
+			// for more complex signatures, user have to define ResolveFn
+			if propertyFn, ok := property.(func() interface{}); ok {
+				return propertyFn(), nil
 			}
 			return property, nil
 		}

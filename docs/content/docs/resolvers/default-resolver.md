@@ -221,6 +221,8 @@ used. A value that is a function is treated specially:
 Maps with other value types, such as `map[string]string`, are read through
 reflection, as are maps whose key is a named string type, such as
 `map[Key]string` (`v0.15.0`; before, such a map failed with a field error).
+For these maps too, `DefaultResolveFn` calls a value of type
+`func() interface{}` before returning it.
 
 ## FieldResolver
 
