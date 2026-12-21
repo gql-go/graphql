@@ -769,9 +769,10 @@ func init() {
 // | Number        | Int / Float          |
 
 type astValueVisit struct {
-	ptr    uintptr
-	typ    reflect.Type
-	length int
+	ptr     uintptr
+	typ     reflect.Type
+	length  int
+	gqlType Type
 }
 
 func astFromValue(value interface{}, ttype Type) ast.Value {
@@ -804,7 +805,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			return nil
 		}
 		if valueVal.Kind() == reflect.Pointer {
-			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), gqlType: ttype}
 			if seen[key] {
 				return nil
 			}
@@ -822,7 +823,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	if ttype, ok := ttype.(*List); ok {
 		if valueVal.Kind() == reflect.Slice || valueVal.Kind() == reflect.Array {
 			if valueVal.Kind() == reflect.Slice && valueVal.Len() > 0 {
-				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len()}
+				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len(), gqlType: ttype}
 				if seen[key] {
 					return nil
 				}
@@ -862,7 +863,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 
 	if ttype, ok := ttype.(*InputObject); ok && valueVal.Kind() == reflect.Map && valueVal.Type().Key().Kind() == reflect.String {
 		if valueVal.Len() > 0 {
-			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+			key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), gqlType: ttype}
 			if seen[key] {
 				return nil
 			}
