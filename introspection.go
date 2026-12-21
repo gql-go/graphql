@@ -819,9 +819,15 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	}
 
 	// Convert Golang slice or array to GraphQL list. If the Type is a list, but
-	// the value is not a slice or array, convert the value using the list's item type.
+	// the value is not a list-like sequence (or is a scalar-like array such as a
+	// [16]byte UUID implementing fmt.Stringer), convert the value using the list's
+	// item type.
 	if ttype, ok := ttype.(*List); ok {
-		if valueVal.Kind() == reflect.Slice || valueVal.Kind() == reflect.Array {
+		isArrayList := valueVal.Kind() == reflect.Array &&
+			valueVal.Type().Elem().Kind() != reflect.Uint8 &&
+			!valueVal.Type().Implements(reflect.TypeFor[fmt.Stringer]()) &&
+			!reflect.PointerTo(valueVal.Type()).Implements(reflect.TypeFor[fmt.Stringer]())
+		if valueVal.Kind() == reflect.Slice || isArrayList {
 			if valueVal.Kind() == reflect.Slice && valueVal.Len() > 0 {
 				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len(), gqlType: ttype}
 				if seen[key] {
@@ -903,7 +909,10 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			if !ok {
 				continue
 			}
-			fieldAST, emit := astFromStructField(fieldValue, fields[name].Type, compoundScalars, seen)
+			fieldDef := fields[name]
+			_, isNonNull := fieldDef.Type.(*NonNull)
+			emitNullForNil := !ttype.IsOneOf() && !isNonNull && (fieldDef.DefaultValue != nil || fieldDef.hasNullDefault)
+			fieldAST, emit := astFromStructField(fieldValue, fieldDef.Type, compoundScalars, emitNullForNil, seen)
 			if !emit {
 				continue
 			}
@@ -918,8 +927,19 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	// ID is printed as given: its Serialize turns an int into a string, and
 	// both 123 and "123" are valid ID literals that were printed as such.
 	if ttype, ok := ttype.(Leaf); ok && ttype != ID {
-		serialized := serializeDefault(ttype, value)
-		if serialized == nil && valueVal.IsValid() && len(pushed) > 0 {
+		serializeInput := value
+		if scalar, isScalar := ttype.(*Scalar); isScalar && isSpecifiedScalarName(scalar.Name()) && valueVal.IsValid() && len(pushed) > 0 {
+			switch valueVal.Kind() {
+			case reflect.Bool,
+				reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+				reflect.Float32, reflect.Float64,
+				reflect.String:
+				serializeInput = valueVal.Interface()
+			}
+		}
+		serialized := serializeDefault(ttype, serializeInput)
+		if serialized == nil && valueVal.IsValid() && len(pushed) > 0 && serializeInput == value {
 			serialized = serializeDefault(ttype, valueVal.Interface())
 		}
 		if serialized != nil {
@@ -930,7 +950,21 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			}
 			value = serialized
 			valueVal = reflect.ValueOf(value)
-			for valueVal.IsValid() && valueVal.Kind() == reflect.Pointer && !valueVal.IsNil() {
+			var serSeen map[astValueVisit]bool
+			for valueVal.IsValid() && (valueVal.Kind() == reflect.Pointer || valueVal.Kind() == reflect.Interface) {
+				if valueVal.IsNil() {
+					return nil
+				}
+				if valueVal.Kind() == reflect.Pointer {
+					key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type()}
+					if serSeen[key] {
+						return nil
+					}
+					if serSeen == nil {
+						serSeen = map[astValueVisit]bool{}
+					}
+					serSeen[key] = true
+				}
 				valueVal = valueVal.Elem()
 			}
 		}
@@ -1011,9 +1045,22 @@ func serializeDefault(t Leaf, value interface{}) (serialized interface{}) {
 	return serialized
 }
 
+func inputStructFieldMatches(field reflect.StructField, options gqlTag, name string) bool {
+	if options.name != "" {
+		return options.name == name
+	}
+	if n := tagName(field, "graphql"); n != "" && n != "-" {
+		return n == name
+	}
+	if n := tagName(field, "json"); n != "" && n != "-" {
+		return n == name
+	}
+	return strings.EqualFold(field.Name, name)
+}
+
 func inputStructFieldValue(v reflect.Value, fields []structField, name string) (reflect.Value, bool) {
 	for _, f := range fields {
-		if !fieldMatches(f.field, name) {
+		if !inputStructFieldMatches(f.field, f.options, name) {
 			continue
 		}
 		field, err := v.FieldByIndexErr(f.index)
@@ -1022,10 +1069,33 @@ func inputStructFieldValue(v reflect.Value, fields []structField, name string) (
 		}
 		return field, true
 	}
+	// Fallback for an anonymous embedded struct modeled as a nested input field.
+	t := v.Type()
+	for i := 0; i < t.NumField(); i++ {
+		sf := t.Field(i)
+		if !sf.Anonymous || !sf.IsExported() {
+			continue
+		}
+		options, err := parseGQLTag(sf.Tag.Get("gql"))
+		if err != nil {
+			options = gqlTag{}
+		}
+		if options.omitted(sf, true) {
+			continue
+		}
+		if !inputStructFieldMatches(sf, options, name) {
+			continue
+		}
+		field := v.Field(i)
+		if !field.CanInterface() {
+			return reflect.Value{}, false
+		}
+		return field, true
+	}
 	return reflect.Value{}, false
 }
 
-func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars bool, seen map[astValueVisit]bool) (ast.Value, bool) {
+func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {
 	if fieldValue.Kind() == reflect.Pointer && isOptionalType(fieldValue.Type().Elem()) {
 		if fieldValue.IsNil() {
 			return nil, false
@@ -1053,6 +1123,9 @@ func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalar
 	switch fieldValue.Kind() {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if fieldValue.IsNil() {
+			if emitNullForNil {
+				return ast.NewNullValue(&ast.NullValue{}), true
+			}
 			return nil, false
 		}
 	}

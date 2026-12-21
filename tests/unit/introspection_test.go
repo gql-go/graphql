@@ -2266,4 +2266,106 @@ func TestIntrospectionAndPrintSchema_StructAndCompositeDefaults(t *testing.T) {
 	if changes := graphql.FindDangerousChanges(mapSchema, differentStructSchema); len(changes) != 1 {
 		t.Errorf("FindDangerousChanges(map, different struct) = %v, want 1 change", changes)
 	}
+
+	// Regression checks for Copilot findings: [16]byte Stringer in [String],
+	// **string in String, tag precedence + nooutput, anonymous embedded nested field,
+	// and nil field overriding an InputObjectField default.
+	s := "demo"
+	sPtr := &s
+	var anyStr interface{} = "any-demo"
+	type TagPrecedence struct {
+		Name   string `json:"alias"`
+		Alias  string `json:"name"`
+		Secret string `gql:"name:token;nooutput"`
+	}
+	type NestedEmbed struct {
+		Nested
+		WithDefault *string `json:"withDefault"`
+	}
+	tagInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "TagPrecedence",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"name":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"alias": &graphql.InputObjectFieldConfig{Type: graphql.String},
+			"token": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+		},
+	})
+	nestedEmbedInput := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "NestedEmbed",
+		Fields: graphql.InputObjectConfigFieldMap{
+			"nested": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(nestedInput)},
+			"withDefault": &graphql.InputObjectFieldConfig{
+				Type:         graphql.String,
+				DefaultValue: "fallback",
+			},
+		},
+	})
+	edgeSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{
+				"uuidList": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"ids": &graphql.ArgumentConfig{
+							Type:         graphql.NewList(graphql.String),
+							DefaultValue: testUUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+						},
+					},
+				},
+				"ptrStr": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"dbl": &graphql.ArgumentConfig{
+							Type:         graphql.String,
+							DefaultValue: &sPtr,
+						},
+						"iface": &graphql.ArgumentConfig{
+							Type:         graphql.String,
+							DefaultValue: &anyStr,
+						},
+					},
+				},
+				"tags": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"in": &graphql.ArgumentConfig{
+							Type:         tagInput,
+							DefaultValue: TagPrecedence{Name: "from-name", Alias: "from-alias", Secret: "tok"},
+						},
+					},
+				},
+				"embed": &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{
+						"in": &graphql.ArgumentConfig{
+							Type:         nestedEmbedInput,
+							DefaultValue: NestedEmbed{Nested: Nested{Label: "inner"}},
+						},
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSchema(edge): %v", err)
+	}
+	edgeSDL := graphql.PrintSchema(edgeSchema)
+	edgeDoc, err := parser.ParseSDL(parser.ParseParams{Source: edgeSDL})
+	if err != nil {
+		t.Fatalf("ParseSDL(edge): %v\n%s", err, edgeSDL)
+	}
+	if val := graphql.ValidateSDL(nil, edgeDoc, nil); len(val.Errors) > 0 {
+		t.Fatalf("ValidateSDL(edge): %v\n%s", val.Errors, edgeSDL)
+	}
+	for _, want := range []string{
+		`uuidList(ids: [String] = "01020304-0506-0708-090a-0b0c0d0e0f10"): String`,
+		`ptrStr(dbl: String = "demo", iface: String = "any-demo"): String`,
+		`tags(in: TagPrecedence = {alias: "from-name", name: "from-alias", token: "tok"}): String`,
+		`embed(in: NestedEmbed = {nested: {label: "inner"}, withDefault: null}): String`,
+	} {
+		if !strings.Contains(edgeSDL, want) {
+			t.Errorf("edge PrintSchema missing %q\nSDL:\n%s", want, edgeSDL)
+		}
+	}
 }
