@@ -231,8 +231,9 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   (including rejecting recursive ones with no finite value),
   [`@deprecated` on arguments and input fields](https://gql-go.github.io/graphql/docs/schema/directives/#built-in-directives),
   [schema coordinates](https://gql-go.github.io/graphql/docs/language-tools/#schema-coordinates),
-  descriptions on executable documents, full Unicode support in the lexer, and
-  [single root field validation for subscriptions](https://gql-go.github.io/graphql/docs/execution/validation/#the-specified-rules)
+  [descriptions on executable documents](https://gql-go.github.io/graphql/docs/upgrading/v0.19/#operations-fragments-and-variable-definitions-take-descriptions),
+  [full Unicode support in the lexer](https://gql-go.github.io/graphql/docs/upgrading/v0.19/#unicode-escapes-in-strings-follow-the-specification),
+  and [single root field validation for subscriptions](https://gql-go.github.io/graphql/docs/validation/#the-specified-rules)
   (without `@skip` or `@include`).
 - [Concurrent resolvers](https://gql-go.github.io/graphql/docs/resolvers/concurrent-resolvers/):
   opt-in parallel execution of sibling fields through `SchemaConfig.Concurrency`
@@ -241,7 +242,7 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   `Field.BatchResolve`, to resolve a field across sibling items in one call.
 - [Custom root values](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#root-value):
   `Params.Root`, to pass any Go value as the root in `Do` and `Subscribe`.
-- Schema utilities: [validate SDL](https://gql-go.github.io/graphql/docs/execution/validation/#validating-sdl)
+- Schema utilities: [validate SDL](https://gql-go.github.io/graphql/docs/validation/#validating-sdl)
   (`ValidateSDL`), [build a schema from SDL](https://gql-go.github.io/graphql/docs/schema/dynamic-schemas/#build-a-schema-from-sdl)
   (`BuildSchema`), [print a schema as SDL](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/#print-the-schema-as-sdl)
   (`PrintSchema`) and [detect breaking and dangerous changes](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/#compare-schemas-for-compatibility)
