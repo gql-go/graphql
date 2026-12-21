@@ -30,6 +30,9 @@ jobs:
           go-version-file: ${{ matrix.go-version-file }}
       - run: go vet ./...
       - run: go test ./...
+      - name: Test release scope
+        if: matrix.name == 'stable'
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_release_scope.py'
 
   race-coverage:
     name: Race detector and coverage
