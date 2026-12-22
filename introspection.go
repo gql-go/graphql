@@ -780,10 +780,42 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 }
 
 func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScalars bool) ast.Value {
-	return astFromValueSeen(value, ttype, compoundScalars, nil)
+	node := astFromValueSeen(value, ttype, compoundScalars, nil)
+	if node == unrepresentableValue {
+		return nil
+	}
+	return node
 }
 
+// unrepresentableValue marks a value that has no valid literal of its type,
+// such as a Go value that is not one of an enum's values. The field or list
+// holding it is left out, and a default made of it is not printed.
+var unrepresentableValue ast.Value = &ast.NullValue{}
+
+// astFromValueSeen returns unrepresentableValue when the literal built for an
+// enum or a specified scalar other than ID is not valid for that type.
 func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen map[astValueVisit]bool) ast.Value {
+	node := astFromValueUnchecked(value, ttype, compoundScalars, seen)
+	if node == nil || node == unrepresentableValue {
+		return node
+	}
+	switch leaf := ttype.(type) {
+	case *Enum:
+		// By name, since an enum value may hold a nil internal value.
+		if name, ok := node.(*ast.EnumValue); !ok || leaf.getNameLookup()[name.Value] == nil {
+			return unrepresentableValue
+		}
+	case *Scalar:
+		if leaf != ID && isSpecifiedScalarName(leaf.Name()) {
+			if valid, _ := isValidLiteralValue(leaf, node); !valid {
+				return unrepresentableValue
+			}
+		}
+	}
+	return node
+}
+
+func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars bool, seen map[astValueVisit]bool) ast.Value {
 	if ttype, ok := ttype.(*NonNull); ok {
 		// Note: we're not checking that the result is non-null.
 		// This function is not responsible for validating the input value.
@@ -844,6 +876,10 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
 				itemAST := astFromValueSeen(item, itemType, compoundScalars, seen)
+				if itemAST == unrepresentableValue {
+					// Dropping the item would print a different list.
+					return unrepresentableValue
+				}
 				if itemAST == nil {
 					// Keeps the position of a nil item.
 					itemAST = ast.NewNullValue(&ast.NullValue{})
@@ -887,6 +923,12 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 				continue
 			}
 			fieldAST := astFromValueSeen(fieldValue.Interface(), fields[name].Type, compoundScalars, seen)
+			if fieldAST == unrepresentableValue {
+				if !inputFieldOmittable(ttype, fields[name]) {
+					return unrepresentableValue
+				}
+				continue
+			}
 			if fieldAST == nil {
 				// A key present with a nil value is an explicit null, unlike
 				// a missing key.
@@ -914,6 +956,12 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 			emitNullForNil := !ttype.IsOneOf() && !isNonNull && (fieldDef.DefaultValue != nil || fieldDef.hasNullDefault)
 			fieldAST, emit := astFromStructField(fieldValue, fieldDef.Type, compoundScalars, emitNullForNil, seen)
 			if !emit {
+				continue
+			}
+			if fieldAST == unrepresentableValue {
+				if !inputFieldOmittable(ttype, fieldDef) {
+					return unrepresentableValue
+				}
 				continue
 			}
 			objectFields = append(objectFields, ast.NewObjectField(&ast.ObjectField{
@@ -1089,6 +1137,17 @@ func inputStructFieldValue(v reflect.Value, fields []structField, name string) (
 		return v.Field(i), true
 	}
 	return reflect.Value{}, false
+}
+
+// inputFieldOmittable reports whether an input object literal stays valid
+// without field: the object is not a OneOf and the field is nullable or has a
+// default.
+func inputFieldOmittable(object *InputObject, field *InputObjectField) bool {
+	if object.IsOneOf() {
+		return false
+	}
+	_, isNonNull := field.Type.(*NonNull)
+	return !isNonNull || field.DefaultValue != nil || field.hasNullDefault
 }
 
 func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {

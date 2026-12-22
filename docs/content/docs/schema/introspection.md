@@ -60,7 +60,10 @@ selection with `args(includeDeprecated: true) { name defaultValue isDeprecated d
 Keep the original selection on `v0.18.0`.
 
 For an argument, `defaultValue` is a string
-containing a GraphQL literal, or `null` if there is no default.
+containing a GraphQL literal, or `null` if there is no default. A default
+that its type cannot represent, such as a Go value that is not one of an
+enum's values, is `null` too, and a field of an input object that holds one
+is left out of the literal (`v0.19.0`).
 
 For a field of type `[Book]!`, read `kind` from the outside in. The first
 level is `NON_NULL`, the next is `LIST` and the last is `OBJECT` with

@@ -1721,7 +1721,6 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 		{"enumInternalValue", color, 1, "RED"},
 		{"enumName", color, "BLUE", "BLUE"},
 		{"enumWithoutValues", size, "LARGE", "LARGE"},
-		{"enumUnknownValueKept", color, 99, "99"},
 		{"customScalar", date, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), `"2026-12-07"`},
 		{"list", graphql.NewList(graphql.Int), []int{1, 2}, "[1, 2]"},
 		{"listOfEnum", graphql.NewList(color), []interface{}{1, 2}, "[RED, BLUE]"},
@@ -1735,7 +1734,6 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 		{"inputObjectTypedMap", inner, map[string]int{"n": 4}, "{n: 4}"},
 		{"inputObjectExplicitNull", filter, map[string]interface{}{"name": nil}, "{name: null}"},
 		{"listWithNull", graphql.NewList(graphql.Int), []interface{}{1, nil, 2}, "[1, null, 2]"},
-		{"enumUnknownNameQuoted", color, "not a color", `"not a color"`},
 		{"namedIntWithStringer", graphql.Int, stringerInt(5), "5"},
 	}
 
@@ -2504,6 +2502,136 @@ func TestIntrospectionAndPrintSchema_DefaultEdgeCases(t *testing.T) {
 		f := rawField.(map[string]interface{})
 		if f["name"] == "missing" && f["defaultValue"] != nil {
 			t.Errorf("EdgeStructInput.missing defaultValue = %#v, want nil", f["defaultValue"])
+		}
+	}
+}
+
+// A default that holds a value its type cannot represent, such as the zero
+// value of a string-based enum, is left out of PrintSchema and introspection
+// instead of being printed as a literal that ValidateSDL rejects.
+func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
+	type Dialect string
+	const postgres Dialect = "postgres"
+	type Clause struct {
+		Dialect Dialect `json:"dialect,omitempty"`
+	}
+	type ClauseNoOmit struct {
+		Dialect Dialect `json:"dialect"`
+	}
+	type OptionalClause struct {
+		Dialect graphql.Optional[Dialect] `json:"dialect"`
+	}
+	type Order struct {
+		Column string  `json:"column"`
+		Sort   Dialect `json:"sort"`
+	}
+	type Strict struct {
+		Dialect Dialect `json:"dialect"`
+		Name    string  `json:"name"`
+	}
+	type Pick struct {
+		Dialect *Dialect `json:"dialect"`
+		Name    *string  `json:"name"`
+	}
+
+	dialect := graphql.NewEnum(graphql.EnumConfig{Name: "Dialect", Values: graphql.EnumValueConfigMap{
+		"POSTGRES": {Value: postgres},
+	}})
+	color := graphql.NewEnum(graphql.EnumConfig{Name: "Color", Values: graphql.EnumValueConfigMap{
+		"RED":  {Value: 1},
+		"BLUE": {Value: 2},
+	}})
+	clause := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Clause", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: dialect, DefaultValue: postgres},
+	}})
+	order := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Order", Fields: graphql.InputObjectConfigFieldMap{
+		"column": {Type: graphql.String},
+		"sort":   {Type: dialect},
+	}})
+	required := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Required", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect)},
+		"name":    {Type: graphql.String},
+	}})
+	requiredWithDefault := graphql.NewInputObject(graphql.InputObjectConfig{Name: "RequiredWithDefault", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect), DefaultValue: postgres},
+		"name":    {Type: graphql.String},
+	}})
+	pick := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Pick", IsOneOf: true, Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: dialect},
+		"name":    {Type: graphql.String},
+	}})
+	empty := Dialect("")
+
+	tests := []struct {
+		name  string
+		typ   graphql.Input
+		value interface{}
+		want  interface{}
+	}{
+		{"structOmitEmpty", clause, Clause{}, "{}"},
+		{"structZero", clause, ClauseNoOmit{}, "{}"},
+		{"structValid", clause, Clause{Dialect: postgres}, "{dialect: POSTGRES}"},
+		{"structOptional", clause, OptionalClause{Dialect: graphql.OptionalOf(empty)}, "{}"},
+		{"mapZero", clause, map[string]interface{}{"dialect": empty}, "{}"},
+		{"enumZero", dialect, empty, nil},
+		{"enumUnknownValue", color, 99, nil},
+		{"enumUnknownName", color, "not a color", nil},
+		{"listWithUnknownEnum", graphql.NewList(color), []interface{}{1, 99}, nil},
+		{"listOfObjects", graphql.NewList(order), []Order{{Column: "id"}}, `[{column: "id"}]`},
+		{"requiredField", required, Strict{Name: "x"}, nil},
+		{"requiredMapField", required, map[string]interface{}{"dialect": empty, "name": "x"}, nil},
+		{"requiredFieldWithDefault", requiredWithDefault, Strict{Name: "x"}, `{name: "x"}`},
+		{"oneOf", pick, Pick{Dialect: &empty}, nil},
+		{"nonNullEnum", graphql.NewNonNull(dialect), empty, nil},
+		{"intFromString", graphql.Int, "abc", nil},
+		{"intOutOfRange", graphql.Int, int64(1) << 40, nil},
+		{"floatFromString", graphql.Float, "abc", nil},
+	}
+
+	args := graphql.FieldConfigArgument{}
+	for _, tc := range tests {
+		args[tc.name] = &graphql.ArgumentConfig{Type: tc.typ, DefaultValue: tc.value}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Query",
+		Fields: graphql.Fields{"f": {Type: graphql.String, Args: args}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		__type(name: "Query") { fields { args { name defaultValue } } }
+	}`})
+	if len(result.Errors) != 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	got := map[string]interface{}{}
+	fields := result.Data.(map[string]interface{})["__type"].(map[string]interface{})["fields"].([]interface{})
+	for _, a := range fields[0].(map[string]interface{})["args"].([]interface{}) {
+		arg := a.(map[string]interface{})
+		got[arg["name"].(string)] = arg["defaultValue"]
+	}
+
+	sdl := graphql.PrintSchema(schema)
+	doc, err := parser.ParseSDL(parser.ParseParams{Source: sdl})
+	if err != nil {
+		t.Fatalf("ParseSDL: %v\n%s", err, sdl)
+	}
+	if val := graphql.ValidateSDL(nil, doc, nil); len(val.Errors) > 0 {
+		t.Fatalf("ValidateSDL: %v\n%s", val.Errors, sdl)
+	}
+
+	for _, tc := range tests {
+		if got[tc.name] != tc.want {
+			t.Errorf("%s: defaultValue = %v, want %v", tc.name, got[tc.name], tc.want)
+		}
+		printed := fmt.Sprintf("%s: %s", tc.name, tc.typ)
+		if tc.want != nil {
+			printed += fmt.Sprintf(" = %s", tc.want)
+		}
+		if !strings.Contains(sdl, printed+", ") && !strings.Contains(sdl, printed+")") {
+			t.Errorf("%s: PrintSchema has no line %q\nSDL:\n%s", tc.name, printed, sdl)
 		}
 	}
 }
