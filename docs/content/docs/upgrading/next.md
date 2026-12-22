@@ -25,7 +25,9 @@ different list. Inside an input object, the field holding the value is left
 out, so `Clause{}` with an empty `Dialect` prints as `{}`. When leaving the
 field out would make the object invalid (a non-null field without a printed
 default, or a OneOf input object), the whole default is not printed, and
-introspection returns `null` for it.
+introspection returns `null` for it. A default that does not set a non-null
+field relies on that field's default, so it is not printed either when that
+field's default is left out.
 `FindDangerousChanges` compares and shows such a default as before, as in
 `changed from {dialect: ""} to {dialect: "mysql"}`, since execution still
 uses it. Resolver execution is unaffected:
