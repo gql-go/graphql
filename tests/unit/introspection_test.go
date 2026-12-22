@@ -2596,6 +2596,30 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		Type:         graphql.NewNonNull(graphql.NewList(structLoop)),
 		DefaultValue: structLoopDefault,
 	})
+	// R.dialect relies on its default, which is not printed, so a default
+	// that does not set it is not printed either.
+	relies := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Relies", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect), DefaultValue: Dialect("bad")},
+		"name":    {Type: graphql.String},
+	}})
+	type NameOnly struct {
+		Name string `json:"name"`
+	}
+	// A.g and B.f default to values that leave each other out: once the
+	// unprinted parts are dropped, neither can be printed without a cycle.
+	cycleA := graphql.NewInputObject(graphql.InputObjectConfig{Name: "CycleA", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect)},
+	}})
+	cycleB := graphql.NewInputObject(graphql.InputObjectConfig{Name: "CycleB", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect)},
+	}})
+	badA := map[string]interface{}{"dialect": "bad"}
+	badB := map[string]interface{}{"dialect": "bad"}
+	cycleADefault := map[string]interface{}{"dialect": postgres, "f": []interface{}{badA}}
+	cycleBDefault := map[string]interface{}{"dialect": postgres, "h": map[string]interface{}{"dialect": postgres, "g": badB}}
+	cycleA.AddFieldConfig("g", &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(cycleB), DefaultValue: cycleADefault})
+	cycleA.AddFieldConfig("h", &graphql.InputObjectFieldConfig{Type: cycleA})
+	cycleB.AddFieldConfig("f", &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.NewList(cycleA)), DefaultValue: cycleBDefault})
 	empty := Dialect("")
 
 	tests := []struct {
@@ -2631,6 +2655,10 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		{"listFieldWithUnknownItem", withList, WithList{Dialects: []Dialect{postgres, empty}, Name: "x"}, `{name: "x"}`},
 		{"circularDefault", loop, Loop{Dialect: postgres, Self: []Loop{{}}}, nil},
 		{"circularStructDefault", structLoop, structLoopDefault, nil},
+		{"absentMapField", relies, map[string]interface{}{"name": "x"}, nil},
+		{"absentStructField", relies, NameOnly{Name: "x"}, nil},
+		{"mutualCycleA", cycleA, cycleBDefault, nil},
+		{"mutualCycleB", cycleB, cycleADefault, nil},
 	}
 
 	args := graphql.FieldConfigArgument{}

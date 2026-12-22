@@ -946,6 +946,9 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			fieldValue := valueVal.MapIndex(reflect.ValueOf(name).Convert(valueVal.Type().Key()))
 			if !fieldValue.IsValid() {
+				if !absentFieldValid(ttype, fields[name], compoundScalars, check, seen) {
+					return unrepresentableValue
+				}
 				continue
 			}
 			fieldAST := astFromValueSeen(fieldValue.Interface(), fields[name].Type, compoundScalars, check, seen)
@@ -975,6 +978,9 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			fieldValue, ok := inputStructFieldValue(valueVal, structFields, name)
 			if !ok {
+				if !absentFieldValid(ttype, fields[name], compoundScalars, check, seen) {
+					return unrepresentableValue
+				}
 				continue
 			}
 			fieldDef := fields[name]
@@ -982,6 +988,9 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 			emitNullForNil := !ttype.IsOneOf() && !isNonNull && (fieldDef.DefaultValue != nil || fieldDef.hasNullDefault)
 			fieldAST, emit := astFromStructField(fieldValue, fieldDef.Type, compoundScalars, check, emitNullForNil, seen)
 			if !emit {
+				if !absentFieldValid(ttype, fieldDef, compoundScalars, check, seen) {
+					return unrepresentableValue
+				}
 				continue
 			}
 			if fieldAST == unrepresentableValue {
@@ -1192,6 +1201,17 @@ func inputFieldOmittable(object *InputObject, field *InputObjectField, compoundS
 		seen[astValueVisit{field: field, omittable: true}] = true
 	}
 	return omittable
+}
+
+// absentFieldValid reports whether an input object literal that does not
+// set field is still valid. A non-null field with a Go default relies on that
+// default, which is valid only if it is printed; other fields keep the
+// output they always had.
+func absentFieldValid(object *InputObject, field *InputObjectField, compoundScalars, check bool, seen map[astValueVisit]bool) bool {
+	if _, isNonNull := field.Type.(*NonNull); !check || !isNonNull || field.DefaultValue == nil || object.IsOneOf() {
+		return true
+	}
+	return inputFieldOmittable(object, field, compoundScalars, seen)
 }
 
 func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, check, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {
