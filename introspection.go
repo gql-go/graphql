@@ -3,6 +3,7 @@ package graphql
 import (
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -793,8 +794,7 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 var unrepresentableValue ast.Value = &ast.NullValue{}
 
 // astFromValueSeen returns unrepresentableValue when check is set and the
-// literal built for an enum or a specified scalar other than ID is not valid
-// for that type.
+// literal built for an enum or a specified scalar is not valid for that type.
 func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
 	node := astFromValueUnchecked(value, ttype, compoundScalars, check, seen)
 	if !check || node == nil || node == unrepresentableValue {
@@ -807,9 +807,28 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool
 			return unrepresentableValue
 		}
 	case *Scalar:
-		if leaf != ID && isSpecifiedScalarName(leaf.Name()) {
+		if leaf == ID {
+			// ID prints numbers as given, and a whole float such as 1.0
+			// prints as 1, a valid ID; only other texts have no ID literal.
+			switch node := node.(type) {
+			case *ast.BooleanValue:
+				return unrepresentableValue
+			case *ast.FloatValue:
+				if strings.ContainsAny(node.Value, ".eEIN") {
+					return unrepresentableValue
+				}
+			}
+			return node
+		}
+		if isSpecifiedScalarName(leaf.Name()) {
 			if valid, _ := isValidLiteralValue(leaf, node); !valid {
 				return unrepresentableValue
+			}
+			// Float.ParseLiteral accepts "+Inf", which is not a GraphQL token.
+			if float, ok := node.(*ast.FloatValue); ok {
+				if f, err := strconv.ParseFloat(float.Value, 64); err != nil || math.IsInf(f, 0) {
+					return unrepresentableValue
+				}
 			}
 		}
 	}
@@ -925,7 +944,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 			}
 			fieldAST := astFromValueSeen(fieldValue.Interface(), fields[name].Type, compoundScalars, check, seen)
 			if fieldAST == unrepresentableValue {
-				if !inputFieldOmittable(ttype, fields[name]) {
+				if !inputFieldOmittable(ttype, fields[name], compoundScalars, seen) {
 					return unrepresentableValue
 				}
 				continue
@@ -960,7 +979,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 				continue
 			}
 			if fieldAST == unrepresentableValue {
-				if !inputFieldOmittable(ttype, fieldDef) {
+				if !inputFieldOmittable(ttype, fieldDef, compoundScalars, seen) {
 					return unrepresentableValue
 				}
 				continue
@@ -1142,13 +1161,21 @@ func inputStructFieldValue(v reflect.Value, fields []structField, name string) (
 
 // inputFieldOmittable reports whether an input object literal stays valid
 // without field: the object is not a OneOf and the field is nullable or has a
-// default.
-func inputFieldOmittable(object *InputObject, field *InputObjectField) bool {
+// default that is printed.
+func inputFieldOmittable(object *InputObject, field *InputObjectField, compoundScalars bool, seen map[astValueVisit]bool) bool {
 	if object.IsOneOf() {
 		return false
 	}
-	_, isNonNull := field.Type.(*NonNull)
-	return !isNonNull || field.DefaultValue != nil || field.hasNullDefault
+	if _, isNonNull := field.Type.(*NonNull); !isNonNull {
+		return true
+	}
+	if field.DefaultValue == nil {
+		return field.hasNullDefault
+	}
+	// seen stops a default that leads back to itself through a slice, map
+	// or pointer, the only way a Go value can.
+	node := astFromValueSeen(field.DefaultValue, field.Type, compoundScalars, true, seen)
+	return node != nil && node != unrepresentableValue
 }
 
 func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, check, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {

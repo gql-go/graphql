@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -2533,6 +2534,14 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		Dialect *Dialect `json:"dialect"`
 		Name    *string  `json:"name"`
 	}
+	type WithList struct {
+		Dialects []Dialect `json:"dialects"`
+		Name     string    `json:"name"`
+	}
+	type Loop struct {
+		Dialect Dialect `json:"dialect"`
+		Self    []Loop  `json:"self"`
+	}
 
 	dialect := graphql.NewEnum(graphql.EnumConfig{Name: "Dialect", Values: graphql.EnumValueConfigMap{
 		"POSTGRES": {Value: postgres},
@@ -2560,6 +2569,23 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		"dialect": {Type: dialect},
 		"name":    {Type: graphql.String},
 	}})
+	requiredBadDefault := graphql.NewInputObject(graphql.InputObjectConfig{Name: "RequiredBadDefault", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect), DefaultValue: Dialect("")},
+		"name":    {Type: graphql.String},
+	}})
+	withList := graphql.NewInputObject(graphql.InputObjectConfig{Name: "WithList", Fields: graphql.InputObjectConfigFieldMap{
+		"dialects": {Type: graphql.NewList(dialect)},
+		"name":     {Type: graphql.String},
+	}})
+	// Loop.self defaults to a value whose own self is unrepresentable, so
+	// deciding whether self can be left out leads back to that default.
+	loop := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Loop", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect)},
+	}})
+	loop.AddFieldConfig("self", &graphql.InputObjectFieldConfig{
+		Type:         graphql.NewNonNull(graphql.NewList(loop)),
+		DefaultValue: []Loop{{Dialect: postgres, Self: []Loop{{}}}},
+	})
 	empty := Dialect("")
 
 	tests := []struct {
@@ -2586,6 +2612,14 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		{"intFromString", graphql.Int, "abc", nil},
 		{"intOutOfRange", graphql.Int, int64(1) << 40, nil},
 		{"floatFromString", graphql.Float, "abc", nil},
+		{"floatInfinite", graphql.Float, math.Inf(1), nil},
+		{"idFromBool", graphql.ID, true, nil},
+		{"idFromInt", graphql.ID, 7, "7"},
+		{"idFromWholeFloat", graphql.ID, 2.0, "2"},
+		{"idFromFloat", graphql.ID, 2.5, nil},
+		{"requiredFieldWithUnprintedDefault", requiredBadDefault, Strict{Name: "x"}, nil},
+		{"listFieldWithUnknownItem", withList, WithList{Dialects: []Dialect{postgres, empty}, Name: "x"}, `{name: "x"}`},
+		{"circularDefault", loop, Loop{Dialect: postgres, Self: []Loop{{}}}, nil},
 	}
 
 	args := graphql.FieldConfigArgument{}
@@ -2623,6 +2657,9 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 	}
 
 	for _, tc := range tests {
+		if _, ok := got[tc.name]; !ok {
+			t.Errorf("%s: argument missing from introspection", tc.name)
+		}
 		if got[tc.name] != tc.want {
 			t.Errorf("%s: defaultValue = %v, want %v", tc.name, got[tc.name], tc.want)
 		}
