@@ -271,3 +271,71 @@ func containsSchemaChange(changes []graphql.SchemaChange, kind graphql.SchemaCha
 		return change.Kind == kind && strings.Contains(change.Description, part)
 	})
 }
+
+// A default that PrintSchema leaves out because its type cannot represent it
+// is still compared and shown as before, since execution uses it.
+func TestFindDangerousChangesUnrepresentableDefault(t *testing.T) {
+	type Dialect string
+	type Clause struct {
+		Dialect Dialect `json:"dialect,omitempty"`
+	}
+	type Required struct {
+		Dialect Dialect `json:"dialect"`
+		Name    *string `json:"name"`
+	}
+	color := graphql.NewEnum(graphql.EnumConfig{Name: "Color", Values: graphql.EnumValueConfigMap{
+		"RED": {Value: 1},
+	}})
+	dialect := graphql.NewEnum(graphql.EnumConfig{Name: "Dialect", Values: graphql.EnumValueConfigMap{
+		"POSTGRES": {Value: Dialect("postgres")},
+	}})
+	clause := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Clause", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: dialect},
+	}})
+	required := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Required", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect)},
+		"name":    {Type: graphql.String},
+	}})
+	schema := func(typ graphql.Input, value interface{}) graphql.Schema {
+		t.Helper()
+		s, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"a": {Type: typ, DefaultValue: value}},
+			}},
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	name := func() *string { s := "x"; return &s }
+
+	for _, tc := range []struct {
+		name      string
+		typ       graphql.Input
+		old, next interface{}
+		want      string
+	}{
+		{"enumToEnum", color, 99, 98, "changed from 99 to 98"},
+		{"validToUnknown", color, 1, 99, "changed from RED to 99"},
+		{"unknownToValid", color, 99, 1, "changed from 99 to RED"},
+		{"emptyString", dialect, Dialect(""), Dialect("mysql"), `changed from "" to "mysql"`},
+		{"nestedField", clause, Clause{}, Clause{Dialect: "mysql"}, `changed from {dialect: ""} to {dialect: "mysql"}`},
+		{"structWithPointer", required, Required{Name: name()}, Required{Name: name()}, ""},
+		{"map", required, map[string]interface{}{"dialect": Dialect(""), "name": name()}, map[string]interface{}{"dialect": Dialect(""), "name": name()}, ""},
+		{"unchanged", color, 99, 99, ""},
+	} {
+		changes := graphql.FindDangerousChanges(schema(tc.typ, tc.old), schema(tc.typ, tc.next))
+		if tc.want == "" {
+			if len(changes) != 0 {
+				t.Errorf("%s: changes = %+v, want none", tc.name, changes)
+			}
+			continue
+		}
+		if len(changes) != 1 || !containsSchemaChange(changes, graphql.SchemaArgDefaultValueChange, tc.want) {
+			t.Errorf("%s: changes = %+v, want %q", tc.name, changes, tc.want)
+		}
+	}
+}

@@ -373,7 +373,9 @@ func schemaDefaultText(value interface{}, explicitNull bool, typ Input) string {
 	if explicitNull && value == nil {
 		return "null"
 	}
-	if node := astFromValue(value, typ); node != nil {
+	// Without the check, a default that PrintSchema leaves out is still
+	// compared, since execution uses it.
+	if node := astFromValueSeen(value, typ, false, false, nil); node != nil {
 		if text, ok := printer.Print(node).(string); ok {
 			return text
 		}
