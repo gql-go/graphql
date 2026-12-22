@@ -780,7 +780,7 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 }
 
 func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScalars bool) ast.Value {
-	node := astFromValueSeen(value, ttype, compoundScalars, nil)
+	node := astFromValueSeen(value, ttype, compoundScalars, true, nil)
 	if node == unrepresentableValue {
 		return nil
 	}
@@ -792,11 +792,12 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 // holding it is left out, and a default made of it is not printed.
 var unrepresentableValue ast.Value = &ast.NullValue{}
 
-// astFromValueSeen returns unrepresentableValue when the literal built for an
-// enum or a specified scalar other than ID is not valid for that type.
-func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen map[astValueVisit]bool) ast.Value {
-	node := astFromValueUnchecked(value, ttype, compoundScalars, seen)
-	if node == nil || node == unrepresentableValue {
+// astFromValueSeen returns unrepresentableValue when check is set and the
+// literal built for an enum or a specified scalar other than ID is not valid
+// for that type.
+func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
+	node := astFromValueUnchecked(value, ttype, compoundScalars, check, seen)
+	if !check || node == nil || node == unrepresentableValue {
 		return node
 	}
 	switch leaf := ttype.(type) {
@@ -815,11 +816,11 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars bool, seen 
 	return node
 }
 
-func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars bool, seen map[astValueVisit]bool) ast.Value {
+func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
 	if ttype, ok := ttype.(*NonNull); ok {
 		// Note: we're not checking that the result is non-null.
 		// This function is not responsible for validating the input value.
-		val := astFromValueSeen(value, ttype.OfType, compoundScalars, seen)
+		val := astFromValueSeen(value, ttype.OfType, compoundScalars, check, seen)
 		return val
 	}
 	if isNullish(value) {
@@ -875,7 +876,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars bool, 
 			values := []ast.Value{}
 			for i := 0; i < valueVal.Len(); i++ {
 				item := valueVal.Index(i).Interface()
-				itemAST := astFromValueSeen(item, itemType, compoundScalars, seen)
+				itemAST := astFromValueSeen(item, itemType, compoundScalars, check, seen)
 				if itemAST == unrepresentableValue {
 					// Dropping the item would print a different list.
 					return unrepresentableValue
@@ -899,7 +900,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars bool, 
 			delete(seen, key)
 		}
 		pushed = nil
-		val := astFromValueSeen(value, ttype.OfType, compoundScalars, seen)
+		val := astFromValueSeen(value, ttype.OfType, compoundScalars, check, seen)
 		return val
 	}
 
@@ -922,7 +923,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars bool, 
 			if !fieldValue.IsValid() {
 				continue
 			}
-			fieldAST := astFromValueSeen(fieldValue.Interface(), fields[name].Type, compoundScalars, seen)
+			fieldAST := astFromValueSeen(fieldValue.Interface(), fields[name].Type, compoundScalars, check, seen)
 			if fieldAST == unrepresentableValue {
 				if !inputFieldOmittable(ttype, fields[name]) {
 					return unrepresentableValue
@@ -954,7 +955,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars bool, 
 			fieldDef := fields[name]
 			_, isNonNull := fieldDef.Type.(*NonNull)
 			emitNullForNil := !ttype.IsOneOf() && !isNonNull && (fieldDef.DefaultValue != nil || fieldDef.hasNullDefault)
-			fieldAST, emit := astFromStructField(fieldValue, fieldDef.Type, compoundScalars, emitNullForNil, seen)
+			fieldAST, emit := astFromStructField(fieldValue, fieldDef.Type, compoundScalars, check, emitNullForNil, seen)
 			if !emit {
 				continue
 			}
@@ -1150,7 +1151,7 @@ func inputFieldOmittable(object *InputObject, field *InputObjectField) bool {
 	return !isNonNull || field.DefaultValue != nil || field.hasNullDefault
 }
 
-func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {
+func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, check, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {
 	if fieldValue.Kind() == reflect.Pointer && isOptionalType(fieldValue.Type().Elem()) {
 		if fieldValue.IsNil() {
 			return nil, false
@@ -1168,7 +1169,7 @@ func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalar
 			return ast.NewNullValue(&ast.NullValue{}), true
 		default:
 			inner := ptr.Interface().(optionalTarget).optionalValue().Interface()
-			fieldAST := astFromValueSeen(inner, fieldType, compoundScalars, seen)
+			fieldAST := astFromValueSeen(inner, fieldType, compoundScalars, check, seen)
 			if fieldAST == nil {
 				fieldAST = ast.NewNullValue(&ast.NullValue{})
 			}
@@ -1184,7 +1185,7 @@ func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalar
 			return nil, false
 		}
 	}
-	fieldAST := astFromValueSeen(fieldValue.Interface(), fieldType, compoundScalars, seen)
+	fieldAST := astFromValueSeen(fieldValue.Interface(), fieldType, compoundScalars, check, seen)
 	if fieldAST == nil {
 		return nil, false
 	}

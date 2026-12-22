@@ -23,8 +23,9 @@ object, the field is left out, so `Clause{}` with an empty `Dialect` prints as
 `{}`; when leaving the field out would make the object invalid (a non-null
 field without a default, or a OneOf input object) or the value is a list item,
 the whole default is not printed, and introspection returns `null` for it.
-`FindDangerousChanges` still reports a change to such a default, showing the
-Go value, as in `changed from 99 to RED`. Resolver execution is unaffected:
+`FindDangerousChanges` compares and shows such a default as before, as in
+`changed from {dialect: ""} to {dialect: "mysql"}`, since execution still
+uses it. Resolver execution is unaffected:
 resolvers receive the configured Go `DefaultValue` as before.
 
 **How to adjust:** update affected snapshots once. To have the default
