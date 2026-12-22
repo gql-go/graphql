@@ -2586,6 +2586,16 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		Type:         graphql.NewNonNull(graphql.NewList(loop)),
 		DefaultValue: []Loop{{Dialect: postgres, Self: []Loop{{}}}},
 	})
+	// The same, with a struct default that reaches itself through the list
+	// of one, so no slice or pointer of it is ever visited twice.
+	structLoop := graphql.NewInputObject(graphql.InputObjectConfig{Name: "StructLoop", Fields: graphql.InputObjectConfigFieldMap{
+		"dialect": {Type: graphql.NewNonNull(dialect)},
+	}})
+	structLoopDefault := Loop{Dialect: postgres, Self: []Loop{{Dialect: "bad"}}}
+	structLoop.AddFieldConfig("self", &graphql.InputObjectFieldConfig{
+		Type:         graphql.NewNonNull(graphql.NewList(structLoop)),
+		DefaultValue: structLoopDefault,
+	})
 	empty := Dialect("")
 
 	tests := []struct {
@@ -2620,6 +2630,7 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		{"requiredFieldWithUnprintedDefault", requiredBadDefault, Strict{Name: "x"}, nil},
 		{"listFieldWithUnknownItem", withList, WithList{Dialects: []Dialect{postgres, empty}, Name: "x"}, `{name: "x"}`},
 		{"circularDefault", loop, Loop{Dialect: postgres, Self: []Loop{{}}}, nil},
+		{"circularStructDefault", structLoop, structLoopDefault, nil},
 	}
 
 	args := graphql.FieldConfigArgument{}
@@ -2671,4 +2682,46 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 			t.Errorf("%s: PrintSchema has no line %q\nSDL:\n%s", tc.name, printed, sdl)
 		}
 	}
+}
+
+// Deciding whether a required field can be left out prints its default,
+// which may hold required fields of its own; each field is decided once, so
+// a chain of them costs linear time instead of doubling at each level.
+func TestIntrospection_RequiredDefaultChainCostIsLinear(t *testing.T) {
+	color := graphql.NewEnum(graphql.EnumConfig{Name: "Color", Values: graphql.EnumValueConfigMap{
+		"RED": {Value: "red"},
+	}})
+	testutil.ExpectLinearCost(t, 16, func(n int) func() {
+		bad := map[string]interface{}{"e": "bad"}
+		types := make([]*graphql.InputObject, n+1)
+		types[n] = graphql.NewInputObject(graphql.InputObjectConfig{
+			Name:   fmt.Sprintf("T%d", n),
+			Fields: graphql.InputObjectConfigFieldMap{"e": {Type: graphql.NewNonNull(color)}},
+		})
+		value := map[string]interface{}{"e": "red", "a": bad, "b": bad}
+		for i := n - 1; i >= 0; i-- {
+			next := types[i+1]
+			fields := graphql.InputObjectConfigFieldMap{"e": {Type: graphql.NewNonNull(color)}}
+			for _, name := range []string{"a", "b"} {
+				fields[name] = &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(next), DefaultValue: value}
+			}
+			types[i] = graphql.NewInputObject(graphql.InputObjectConfig{Name: fmt.Sprintf("T%d", i), Fields: fields})
+		}
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"x": {Type: types[0], DefaultValue: value}},
+			}},
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ __type(name: "Query") { fields { args { defaultValue } } } }`})
+			if len(result.Errors) != 0 {
+				t.Fatal(result.Errors)
+			}
+		}
+	})
 }

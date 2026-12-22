@@ -774,6 +774,10 @@ type astValueVisit struct {
 	typ     reflect.Type
 	length  int
 	gqlType Type
+	// field and omittable record inputFieldOmittable's decision for a field
+	// for the rest of one top-level call.
+	field     *InputObjectField
+	omittable bool
 }
 
 func astFromValue(value interface{}, ttype Type) ast.Value {
@@ -781,7 +785,9 @@ func astFromValue(value interface{}, ttype Type) ast.Value {
 }
 
 func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScalars bool) ast.Value {
-	node := astFromValueSeen(value, ttype, compoundScalars, true, nil)
+	// Created here so that every nested call shares the decisions recorded
+	// by inputFieldOmittable.
+	node := astFromValueSeen(value, ttype, compoundScalars, true, map[astValueVisit]bool{})
 	if node == unrepresentableValue {
 		return nil
 	}
@@ -1172,10 +1178,20 @@ func inputFieldOmittable(object *InputObject, field *InputObjectField, compoundS
 	if field.DefaultValue == nil {
 		return field.hasNullDefault
 	}
-	// seen stops a default that leads back to itself through a slice, map
-	// or pointer, the only way a Go value can.
+	// Each field is decided once per call, which keeps a chain of such
+	// defaults linear; a field met again while being decided, through a
+	// default that leads back to itself, is not omittable.
+	visit := astValueVisit{field: field}
+	if seen[visit] {
+		return seen[astValueVisit{field: field, omittable: true}]
+	}
+	seen[visit] = true
 	node := astFromValueSeen(field.DefaultValue, field.Type, compoundScalars, true, seen)
-	return node != nil && node != unrepresentableValue
+	omittable := node != nil && node != unrepresentableValue
+	if omittable {
+		seen[astValueVisit{field: field, omittable: true}] = true
+	}
+	return omittable
 }
 
 func astFromStructField(fieldValue reflect.Value, fieldType Type, compoundScalars, check, emitNullForNil bool, seen map[astValueVisit]bool) (ast.Value, bool) {
