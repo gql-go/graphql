@@ -373,7 +373,14 @@ func schemaDefaultText(value interface{}, explicitNull bool, typ Input) string {
 	if explicitNull && value == nil {
 		return "null"
 	}
-	if node := astFromValue(value, typ); node != nil {
+	node := astFromValueSeen(value, typ, false, nil)
+	if node == unrepresentableValue {
+		// Not printed, but still a default that execution uses, so a
+		// change between two such values is reported. %#v quotes strings,
+		// so an empty one stays visible.
+		return fmt.Sprintf("%#v", value)
+	}
+	if node != nil {
 		if text, ok := printer.Print(node).(string); ok {
 			return text
 		}

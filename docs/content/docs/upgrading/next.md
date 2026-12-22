@@ -10,7 +10,7 @@ of its minor version.
 ## Defaults that their type cannot represent are not printed
 
 **Who is affected:** code that snapshots or compares introspection
-`defaultValue`, `PrintSchema` SDL or `FindDangerousChanges` messages for an
+`defaultValue` or `PrintSchema` SDL for an
 argument or input field whose `DefaultValue` holds a value that is not one of
 its enum's values (such as the zero value `""` of a string-based enum, in a
 struct, a map or directly), or a value that is not a valid `Int` or `Float`
@@ -23,8 +23,9 @@ object, the field is left out, so `Clause{}` with an empty `Dialect` prints as
 `{}`; when leaving the field out would make the object invalid (a non-null
 field without a default, or a OneOf input object) or the value is a list item,
 the whole default is not printed, and introspection returns `null` for it.
-Resolver execution is unaffected: resolvers receive the configured Go
-`DefaultValue` as before.
+`FindDangerousChanges` still reports a change to such a default, showing the
+Go value, as in `changed from 99 to RED`. Resolver execution is unaffected:
+resolvers receive the configured Go `DefaultValue` as before.
 
 **How to adjust:** update affected snapshots once. To have the default
 printed, set it to a value of the type, such as the Go value of an enum value:

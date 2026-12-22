@@ -271,3 +271,42 @@ func containsSchemaChange(changes []graphql.SchemaChange, kind graphql.SchemaCha
 		return change.Kind == kind && strings.Contains(change.Description, part)
 	})
 }
+
+// A default that its type cannot represent is not printed, but a change to it
+// is still reported, with the Go value.
+func TestFindDangerousChangesUnrepresentableDefault(t *testing.T) {
+	color := graphql.NewEnum(graphql.EnumConfig{Name: "Color", Values: graphql.EnumValueConfigMap{
+		"RED": {Value: 1},
+	}})
+	schema := func(value interface{}) graphql.Schema {
+		t.Helper()
+		s, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query",
+			Fields: graphql.Fields{"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"c": {Type: color, DefaultValue: value}},
+			}},
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		old, next interface{}
+		want      string
+	}{
+		{99, 98, "changed from 99 to 98"},
+		{1, 99, "changed from RED to 99"},
+		{99, 1, "changed from 99 to RED"},
+		{"", "x", `changed from "" to "x"`},
+	} {
+		changes := graphql.FindDangerousChanges(schema(tc.old), schema(tc.next))
+		if len(changes) != 1 || !containsSchemaChange(changes, graphql.SchemaArgDefaultValueChange, tc.want) {
+			t.Errorf("%v to %v: changes = %+v, want %q", tc.old, tc.next, changes, tc.want)
+		}
+	}
+	if changes := graphql.FindDangerousChanges(schema(99), schema(99)); len(changes) != 0 {
+		t.Errorf("unchanged default: changes = %+v", changes)
+	}
+}
