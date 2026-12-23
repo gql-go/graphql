@@ -54,8 +54,8 @@ type SchemaConfig struct {
 	Description string
 
 	// Completion configures how resolved values are completed for their
-	// field types. The default completes a nil map returned for an object,
-	// interface or union field as an object.
+	// field types. By default a nil map is not null: it is completed as any
+	// other value.
 	Completion CompletionConfig
 }
 
