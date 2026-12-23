@@ -45,6 +45,11 @@ the last one is merged and keep the milestone on the issue so the work is
 counted once. A pull request that tracks work on its own can carry the milestone.
 Use `Scope: #123` on a line in the pull request body to identify the issue
 whose scope applies. Use `Fixes #123` when the pull request completes it.
+Every pull request to `master` needs its **Release scope gate** status to
+pass. Feature and fix pull requests, and every pull request other than a
+plan-only one once the plan is frozen, need a linked issue admitted to the
+plan; see the
+[release scope instructions](.github/release-scope.md).
 See [Versions and tags](AGENTS.md#versions-and-tags) for the release process.
 
 ## Development
