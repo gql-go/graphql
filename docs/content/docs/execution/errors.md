@@ -41,6 +41,19 @@ error format of the specification:
 `Message` and `Locations` can be changed before the result is sent, which is how
 an [error presenter](#presenting-errors) works.
 
+The specification leaves `locations` out of an error that has none, as
+`graphql-js` does, where `json.Marshal(result)` writes an empty list, or `null`
+for a `FormattedError` built with nil `Locations`. To send the response in the
+form of the specification, encode `graphql.ResultJSON(result)` (`v0.20.0`)
+instead of `result`. It encodes the same data, errors and extensions, and leaves
+`locations` out of each error that has none:
+
+```go
+result := graphql.Do(params)
+body, err := json.Marshal(graphql.ResultJSON(result))
+// {"data":null,"errors":[{"message":"Unknown operation named \"Missing\"."}]}
+```
+
 ## Error codes with extensions
 
 An error that implements `gqlerrors.ExtendedError`, by having an

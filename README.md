@@ -313,7 +313,7 @@ Divergences from the specification:
 
 - Union definitions without members, and type definitions without a field
   list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
-- Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
+- Errors without a location leave out `locations`. In the next release. ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - Decide which opt-in behaviours, such as the specification's coercion of
