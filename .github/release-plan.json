@@ -6,10 +6,13 @@
   "review_date": null,
   "deliverables": [
     {"name": "Release scope tooling", "required": false, "issues": [457]},
-    {"name": "Model queries, mutations, and pages", "required": true, "issues": [450, 449, 451]},
+    {"name": "Model queries, mutations, and pages", "required": true, "issues": [450, 449, 451, 475, 476]},
     {"name": "Argument composition", "required": false, "issues": [453]},
-    {"name": "NullIf resolver helper", "required": false, "issues": [454]}
+    {"name": "NullIf resolver helper", "required": false, "issues": [454]},
+    {"name": "Default value validation", "required": false, "issues": [468]},
+    {"name": "Model scalars", "required": false, "issues": [38]},
+    {"name": "Deprecations from structs", "required": false, "issues": [414]}
   ],
-  "dependencies": {"449": [450], "451": [450]},
+  "dependencies": {"449": [450], "451": [450], "475": [449], "476": [450]},
   "stabilization": []
 }
