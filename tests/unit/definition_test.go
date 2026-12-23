@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -3314,5 +3315,47 @@ func TestAddFieldConfigThunkConcurrently(t *testing.T) {
 	wg.Wait()
 	if fields := obj.Fields(); len(fields) != 9 {
 		t.Errorf("fields = %v, want value and 8 added", fields)
+	}
+}
+
+func TestInputObjectAddFieldConfigThunkAfterFailedDefinition(t *testing.T) {
+	registry := graphql.InputObjectConfigFieldMap{}
+	calls := 0
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:                     "Registered",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			calls++
+			return maps.Clone(registry)
+		}),
+	})
+	if fields := input.Fields(); len(fields) != 0 || input.Error() == nil {
+		t.Fatalf("fields of an empty thunk = %v, error = %v", fields, input.Error())
+	}
+	registry["value"] = &graphql.InputObjectFieldConfig{Type: graphql.String}
+	if fields := input.Fields(); fields["value"] == nil || input.Error() != nil {
+		t.Fatalf("fields after the registry is filled = %v, error = %v", fields, input.Error())
+	}
+	input.AddFieldConfig("added", &graphql.InputObjectFieldConfig{Type: graphql.Int})
+	if fields := input.Fields(); fields["added"] == nil || fields["value"] == nil || calls != 2 {
+		t.Errorf("fields after an addition = %v, thunk calls = %d, want 2", fields, calls)
+	}
+}
+
+func TestInputObjectAddFieldConfigThunkInvalidField(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:                     "InvalidAddition",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			return graphql.InputObjectConfigFieldMap{"value": {Type: graphql.String}}
+		}),
+	})
+	input.AddFieldConfig("added", &graphql.InputObjectFieldConfig{})
+	if err := input.Error(); err != nil {
+		t.Fatalf("error before the fields are read = %v", err)
+	}
+	input.Fields()
+	if err := input.Error(); err == nil || !strings.Contains(err.Error(), "InvalidAddition.added field type must be Input Type") {
+		t.Errorf("error after the fields are read = %v", err)
 	}
 }

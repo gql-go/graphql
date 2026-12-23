@@ -54,7 +54,9 @@ references itself through non-null fields only, as `next: NodeInput!` in
 `AddFieldConfig` on an input object whose fields are a thunk records the error
 `Cannot add field to a thunk`, unless `InputObjectConfig.AllowThunkFieldAdditions` is set
 (`v0.20.0`). With it, the thunk still runs when the fields are first read, and
-only once; the additions are applied to a copy of the map it returns.
+not again for later additions, which are applied to a copy of the map it
+returns. An invalid added field is reported by `Error` once the fields are
+read.
 
 Use input types only where the specification allows them: scalars, enums and
 input objects (and lists and non-null of those) for arguments and input fields,
