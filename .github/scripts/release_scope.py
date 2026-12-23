@@ -358,7 +358,20 @@ def report_start(plan, github, number):
     return report(plan, f"Start work on #{number}", findings)
 
 
+def report_pull(plan, github, number):
+    try:
+        findings = pull_findings(plan, github, github.pull(number))
+    except (ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        findings = [f"Could not verify release scope: {error}."]
+    report(plan, f"PR #{number}", findings)
+    # A pull_request run uses the workflow from the PR branch and gets a
+    # read-only token for forks, so it stays advisory and writes no status.
+    return False
+
+
 def workflow(plan, github, event_name, event):
+    if event_name == "pull_request":
+        return report_pull(plan, github, event["pull_request"]["number"])
     if event_name == "workflow_dispatch":
         inputs = event.get("inputs") or {}
         if inputs.get("version") or inputs.get("previous_tag"):
