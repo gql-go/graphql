@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -621,5 +622,107 @@ func TestRegisterMutations_ConfigErrors(t *testing.T) {
 	}
 	if err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), config{}); err != nil || len(fields) != 0 {
 		t.Errorf("zero config: err = %v, fields = %v", err, fields)
+	}
+}
+
+type opAddress struct {
+	City string  `json:"city" gql:"input"`
+	Zip  *string `json:"zip" gql:"input"`
+}
+
+type opRecord struct {
+	ID      int                      `json:"id" gql:"key"`
+	Name    string                   `json:"name" gql:"input"`
+	Code    sql.NullString           `json:"code" gql:"input"`
+	Tag     graphql.Optional[string] `json:"tag" gql:"input"`
+	Address opAddress                `json:"address" gql:"input"`
+}
+
+// A patch gives a null only to fields that can hold one: a null for a
+// field whose Go type has none is a field error before Handle runs, instead
+// of its zero value.
+func TestRegisterMutations_PatchNull(t *testing.T) {
+	var given []string
+	register := func(t *testing.T, mode graphql.CoercionMode) graphql.Schema {
+		t.Helper()
+		fields := graphql.Fields{}
+		reg := graphql.NewTypeRegistry()
+		err := graphql.RegisterMutations(fields, reg, graphql.MutationsConfig[opRecord]{
+			Patch: graphql.OperationConfig[opRecord, opRecord]{
+				Name: "patchRecord",
+				Handle: func(p graphql.OperationParams[opRecord]) (opRecord, error) {
+					given = p.Given.Leaves()
+					return p.Input, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The raw path decodes with ArgsAsGiven, which keeps the zero value.
+		fields["rawPatch"] = &graphql.Field{
+			Type: graphql.String,
+			Args: graphql.ArgsOf[opRecord](reg, graphql.Patch),
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				record, g, err := graphql.ArgsAsGiven[opRecord](p)
+				return fmt.Sprintf("%q %v", record.Name, g.Leaves()), err
+			},
+		}
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
+			Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+			Coercion: graphql.CoercionConfig{Mode: mode},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return schema
+	}
+	spec := register(t, graphql.CoercionSpec)
+	cases := []struct {
+		query, want string
+		given       []string
+	}{
+		{
+			`mutation { patchRecord(id: 1, name: null) { id } }`,
+			`{"data":{"patchRecord":null},"errors":[{"message":"graphql: argument name cannot be null: field Name of type string has no null","locations":[{"line":1,"column":12}],"path":["patchRecord"]}]}`,
+			nil,
+		},
+		{
+			`mutation { patchRecord(id: 1, address: {city: null}) { id } }`,
+			`{"data":{"patchRecord":null},"errors":[{"message":"graphql: argument address.city cannot be null: field Address.City of type string has no null","locations":[{"line":1,"column":12}],"path":["patchRecord"]}]}`,
+			nil,
+		},
+		{
+			`mutation { patchRecord(id: 1, address: null) { id } }`,
+			`{"data":{"patchRecord":null},"errors":[{"message":"graphql: argument address cannot be null: field Address of type unit_test.opAddress has no null","locations":[{"line":1,"column":12}],"path":["patchRecord"]}]}`,
+			nil,
+		},
+		{
+			`mutation { patchRecord(id: 1, code: null, tag: null, address: {zip: null}) { id } }`,
+			`{"data":{"patchRecord":{"id":1}}}`,
+			[]string{"ID", "Code", "Tag", "Address.Zip"},
+		},
+		{
+			`mutation { rawPatch(id: 1, name: null) }`,
+			`{"data":{"rawPatch":"\"\" [ID Name]"}}`,
+			nil,
+		},
+	}
+	for _, c := range cases {
+		given = nil
+		if got := opDo(t, spec, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+		if !slices.Equal(given, c.given) {
+			t.Errorf("%s: given = %v, want %v", c.query, given, c.given)
+		}
+	}
+
+	// The default coercion drops the null, so the field is not given.
+	given = nil
+	got := opDo(t, register(t, graphql.CoercionLegacy), `mutation { patchRecord(id: 1, name: null) { id } }`)
+	if want := `{"data":{"patchRecord":{"id":1}}}`; got != want || !slices.Equal(given, []string{"ID"}) {
+		t.Errorf("legacy: got %s, given %v", got, given)
 	}
 }

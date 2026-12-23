@@ -154,9 +154,29 @@ func (s *ProductStore) Patch(p graphql.OperationParams[Product]) (Product, error
 }
 ```
 
-With `CoercionSpec`, an explicit `null` is given too, so a patch can clear a
-nullable field. On the `Resolve` path the resolver reads the arguments as
-usual, with `ArgsAsGiven` for a patch.
+With [`CoercionSpec`]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}),
+an explicit `null` is given too, so a patch can clear a nullable field. The
+default coercion drops the `null`, so there it is not given and clears
+nothing; enable `CoercionSpec`, or use an `Optional[T]` field and check its
+`State`, as
+[Fields a patch gave]({{< relref "inputs-from-structs#fields-a-patch-gave" >}})
+explains.
+
+Every field of a patch but the key is optional, so its argument accepts
+`null` whatever the Go type of the field. A `null` clears only a field that
+can hold one: a pointer, a slice, a map, an `Optional[T]` or a database null
+type such as `sql.NullString`. For any other field, such as `Name string`,
+the `Handle` path refuses it with a field error before the handler runs,
+rather than writing the zero value into a field the object type declares
+non-null:
+
+```text
+graphql: argument name cannot be null: field Name of type string has no null
+```
+
+To let clients clear a field, give it a type that holds a null. On the
+`Resolve` path the resolver reads the arguments as usual, and `ArgsAsGiven`
+there decodes a `null` to the zero value, as everywhere else.
 
 ## One resolver for every model
 

@@ -79,18 +79,14 @@ func (c *OperationConfig[A, R]) field(reg *TypeRegistry, output func() Output, o
 		field.Type = output()
 	}
 	if field.Args == nil {
-		var ops []Operation
-		if op != 0 {
-			ops = append(ops, op)
-		}
-		field.Args = ArgsOf[A](reg, ops...)
+		field.Args = ArgsOf[A](reg, op)
 	}
 	if handle := c.Handle; handle != nil {
 		field.Resolve = func(p ResolveParams) (interface{}, error) {
 			params := OperationParams[A]{Params: p}
 			var err error
 			if op == Patch {
-				params.Input, params.Given, err = ArgsAsGiven[A](p)
+				params.Input, params.Given, err = argsAsGiven[A](p, true)
 			} else {
 				params.Input, err = ArgsAs[A](p)
 			}
@@ -210,7 +206,9 @@ type MutationsConfig[T any] struct {
 // model T, a struct type, whose object type is derived with ObjectOf through
 // reg. The arguments of each field are those ArgsOf derives from T for its
 // operation, Create, Update or Patch. Handle receives them decoded by
-// ArgsAs, or by ArgsAsGiven for Patch, which fills OperationParams.Given.
+// ArgsAs, or by ArgsAsGiven for Patch, which fills OperationParams.Given;
+// there a null given for a field whose Go type cannot hold one, such as a
+// string, is a field error before Handle runs, rather than its zero value.
 // Each field returns the object, nullable, so that a failed mutation nulls
 // only its field; Type overrides it.
 //
