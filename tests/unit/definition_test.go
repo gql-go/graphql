@@ -3217,3 +3217,102 @@ func TestInputObjectAddFieldConfigThunk(t *testing.T) {
 		t.Fatalf("thunk calls = %d; original fields = %v", calls, original)
 	}
 }
+
+func TestAddFieldConfigThunkWithoutOption(t *testing.T) {
+	obj := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "IgnoredAddition",
+		Fields: graphql.FieldsThunk(func() graphql.Fields { return graphql.Fields{"value": {Type: graphql.String}} }),
+	})
+	obj.AddFieldConfig("added", &graphql.Field{Type: graphql.Int})
+	if fields := obj.Fields(); fields["added"] != nil || fields["value"] == nil || obj.Error() != nil {
+		t.Errorf("object fields = %v, error = %v", fields, obj.Error())
+	}
+
+	input := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name: "RejectedAddition",
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			return graphql.InputObjectConfigFieldMap{"value": {Type: graphql.String}}
+		}),
+	})
+	input.AddFieldConfig("added", &graphql.InputObjectFieldConfig{Type: graphql.Int})
+	if err := input.Error(); err == nil || err.Error() != "Cannot add field to a thunk" {
+		t.Errorf("input object error = %v", err)
+	}
+}
+
+func TestAddFieldConfigThunkInSchema(t *testing.T) {
+	calls := 0
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:                     "Filter",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			return graphql.InputObjectConfigFieldMap{"name": {Type: graphql.String}}
+		}),
+	})
+	filter.AddFieldConfig("limit", &graphql.InputObjectFieldConfig{Type: graphql.Int, DefaultValue: 10})
+	item := graphql.NewObject(graphql.ObjectConfig{
+		Name:                     "Item",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			calls++
+			return graphql.Fields{
+				"name": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return "from thunk", nil
+				}},
+			}
+		}),
+	})
+	item.AddFieldConfig("name", &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+		return "added", nil
+	}})
+	query := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{"item": {
+			Type: item,
+			Args: graphql.FieldConfigArgument{"filter": {Type: filter}},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return p.Args["filter"], nil
+			},
+		}},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.AddFieldConfig("limit", &graphql.Field{Type: graphql.Int})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ item(filter: {name: "a"}) { name limit } }`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	want := map[string]interface{}{"item": map[string]interface{}{"name": "added", "limit": 10}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("data = %v, want %v", result.Data, want)
+	}
+	if calls != 1 {
+		t.Errorf("thunk calls = %d, want 1", calls)
+	}
+}
+
+func TestAddFieldConfigThunkConcurrently(t *testing.T) {
+	obj := graphql.NewObject(graphql.ObjectConfig{
+		Name:                     "ConcurrentAdditions",
+		AllowThunkFieldAdditions: true,
+		Fields:                   graphql.FieldsThunk(func() graphql.Fields { return graphql.Fields{"value": {Type: graphql.String}} }),
+	})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			obj.AddFieldConfig(fmt.Sprintf("added%d", i), &graphql.Field{Type: graphql.Int})
+		}()
+		go func() {
+			defer wg.Done()
+			_ = obj.Fields()
+		}()
+	}
+	wg.Wait()
+	if fields := obj.Fields(); len(fields) != 9 {
+		t.Errorf("fields = %v, want value and 8 added", fields)
+	}
+}

@@ -402,10 +402,10 @@ func init() {
 ```
 
 `AddFieldConfig` works when `Fields` is a `graphql.Fields` map, and must run
-before `graphql.NewSchema`. To add fields to a `FieldsThunk`, set
-`AllowThunkFieldAdditions: true` in `ObjectConfig`. This keeps evaluation lazy:
-an addition is applied when the fields are read and does not modify the map
-returned by the thunk. The default behavior is unchanged.
+before `graphql.NewSchema`. On an object whose `Fields` is a `FieldsThunk`,
+`AddFieldConfig` does nothing unless `ObjectConfig.AllowThunkFieldAdditions` is
+set (`v0.20.0`). With it, the thunk still runs when the fields are first read,
+and only once; the additions are applied to a copy of the map it returns.
 
 ## The schema
 

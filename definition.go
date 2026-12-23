@@ -333,8 +333,8 @@ type Object struct {
 	typeConfig ObjectConfig
 	fields     fieldsCache[FieldDefinitionMap]
 	// additions holds the fields added to a FieldsThunk, guarded by the
-	// lock of fields.
-	additions thunkAdditions[Fields, *Field]
+	// lock of fields. It is a pointer so that the type stays comparable.
+	additions *thunkAdditions[Fields, *Field]
 	// interfaces holds the defined interfaces, published as the fields are,
 	// since several schemas may define them at once.
 	interfaces atomic.Pointer[[]*Interface]
@@ -421,7 +421,7 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 		gt.fields.change(func() { fields[fieldName] = fieldConfig })
 	case FieldsThunk:
 		if gt.typeConfig.AllowThunkFieldAdditions {
-			gt.fields.change(func() { gt.additions.add(fieldName, fieldConfig) })
+			gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
 		}
 	}
 }
@@ -459,19 +459,27 @@ type thunkAdditions[M ~map[string]V, V any] struct {
 	ran    bool
 }
 
-// add records the field name with config.
-func (a *thunkAdditions[M, V]) add(name string, config V) {
-	if a.added == nil {
-		a.added = make(M)
+// addThunkField records the field name with config in *ap, which it
+// allocates when it is nil.
+func addThunkField[M ~map[string]V, V any](ap **thunkAdditions[M, V], name string, config V) {
+	if *ap == nil {
+		*ap = &thunkAdditions[M, V]{}
 	}
-	a.added[name] = config
+	if (*ap).added == nil {
+		(*ap).added = make(M)
+	}
+	(*ap).added[name] = config
 }
 
-// withThunkAdditions returns the fields of thunk with the additions of a,
+// withThunkAdditions returns the fields of thunk with the additions of *ap,
 // which the lock of c guards, in a new map. The thunk runs without the lock
 // held, since it may read or add to the fields of the same type.
-func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], a *thunkAdditions[M, V], thunk func() M) M {
+func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], ap **thunkAdditions[M, V], thunk func() M) M {
 	c.configMu.Lock()
+	if *ap == nil {
+		*ap = &thunkAdditions[M, V]{}
+	}
+	a := *ap
 	result, ran, added := a.result, a.ran, maps.Clone(a.added)
 	c.configMu.Unlock()
 	if !ran {
@@ -1507,8 +1515,9 @@ type InputObject struct {
 	typeConfig InputObjectConfig
 	fields     fieldsCache[InputObjectFieldMap]
 	// additions holds the fields added to an InputObjectConfigFieldMapThunk,
-	// guarded by the lock of fields.
-	additions thunkAdditions[InputObjectConfigFieldMap, *InputObjectFieldConfig]
+	// guarded by the lock of fields. It is a pointer so that InputObject
+	// stays comparable.
+	additions *thunkAdditions[InputObjectConfigFieldMap, *InputObjectFieldConfig]
 	err       error
 	// derivedErr is an error of InputOf, which building the fields must not
 	// clear.
@@ -1666,7 +1675,7 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	if _, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
 		// The fields stay undefined until they are read, so that the thunk
 		// runs lazily.
-		gt.fields.change(func() { gt.additions.add(fieldName, fieldConfig) })
+		gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
 		return
 	}
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
