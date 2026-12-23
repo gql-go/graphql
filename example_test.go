@@ -471,6 +471,55 @@ func ExampleRegisterMutations() {
 	// {"data":{"patchTask":null},"errors":[{"message":"no task 9","locations":[{"line":1,"column":12}],"path":["patchTask"]}]}
 }
 
+type examplePageArgs struct {
+	Offset int `gql:"default:0"`
+	Limit  int `gql:"default:2"`
+}
+
+// The Page operation of RegisterQueries returns a page object type of
+// PageOf. The handler fills a Page, whose total is left out when nil.
+func ExamplePageOf() {
+	products := []exampleProduct{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[exampleProduct, graphql.NoArgs, examplePageArgs]{
+			Page: graphql.OperationConfig[examplePageArgs, graphql.Page[exampleProduct]]{
+				Name: "products",
+				Handle: func(p graphql.OperationParams[examplePageArgs]) (graphql.Page[exampleProduct], error) {
+					start := min(p.Input.Offset, len(products))
+					end := min(start+p.Input.Limit, len(products))
+					return graphql.Page[exampleProduct]{
+						Items:       products[start:end],
+						HasNextPage: end < len(products),
+					}, nil
+				},
+			},
+		})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`{ products { items { name } hasNextPage totalCount } }`,
+		`{ products(offset: 2) { items { name } hasNextPage } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	fmt.Println(fields["products"].Type)
+	// Output:
+	// {"data":{"products":{"hasNextPage":true,"items":[{"name":"Lamp"},{"name":"Desk"}],"totalCount":null}}}
+	// {"data":{"products":{"hasNextPage":false,"items":[{"name":"Chair"}]}}}
+	// exampleProductPage
+}
+
 func ExampleParams_parseOptions() {
 	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{

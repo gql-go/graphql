@@ -148,20 +148,23 @@ func registerOperations(fields Fields, reg *TypeRegistry, ops []operationField) 
 }
 
 // QueriesConfig configures the query fields that RegisterQueries adds for
-// the model T: Get looks up one record with the arguments G, and List
-// returns records with the arguments L. A zero config adds no field.
+// the model T: Get looks up one record with the arguments G, List returns
+// records with the arguments L, and Page returns a page of records with the
+// same arguments. A zero config adds no field.
 type QueriesConfig[T, G, L any] struct {
 	Get  OperationConfig[G, *T]
 	List OperationConfig[L, []T]
+	Page OperationConfig[L, Page[T]]
 }
 
 // RegisterQueries adds to fields the query fields of config for the model T,
 // a struct type, whose object type is derived with ObjectOf through reg. Get
 // returns the object, nullable, so that Handle can return nil for a record
 // not found; List returns a nullable list of non-null objects, and a nil
-// slice that Handle returns is null. Type overrides either. A Resolve
-// function is the field's resolver as it is, so its results complete as for
-// any other field.
+// slice that Handle returns is null; Page returns the page object type of
+// PageOf, nullable, so that a failed read nulls only its field. Type
+// overrides each of them. A Resolve function is the field's resolver as it
+// is, so its results complete as for any other field.
 //
 // RegisterQueries returns an error, and leaves fields unchanged, when T is
 // not a struct type, when fields or reg is nil, when a config has no valid
@@ -188,6 +191,14 @@ func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config Queri
 		}
 		ops = append(ops, operationField{list.Name, func() *Field {
 			return list.field(reg, func() Output { return NewList(NewNonNull(object())) }, 0)
+		}})
+	}
+	if page := config.Page; !page.zero() {
+		if err := page.check("Page"); err != nil {
+			return err
+		}
+		ops = append(ops, operationField{page.Name, func() *Field {
+			return page.field(reg, func() Output { return PageOf[T](reg, PageOfConfig{}) }, 0)
 		}})
 	}
 	return registerOperations(fields, reg, ops)

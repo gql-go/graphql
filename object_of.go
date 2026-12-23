@@ -32,6 +32,8 @@ type TypeRegistry struct {
 	// expanding holds the list and database null types being mapped into
 	// one field's type, to reject one that contains itself.
 	expanding map[reflect.Type]bool
+	// pages holds the page object types of PageOf, by item type.
+	pages map[reflect.Type]*Object
 	// leaves holds the scalars and enums configured for Go types.
 	leaves map[reflect.Type]Type
 	// ready holds the roles of Go types configured with a ready object or
@@ -74,6 +76,8 @@ type typeKey struct {
 	leaf bool
 	// op is the operation of an input or arguments, or zero for none.
 	op Operation
+	// page is the role of the page object type of PageOf.
+	page bool
 }
 
 // inputKey is the input object role of k's Go type, in k's operation.
@@ -87,6 +91,8 @@ func (k typeKey) String() string {
 		op = strings.ToLower(k.op.String()) + " "
 	}
 	switch {
+	case k.page:
+		return k.t.String() + " as a page"
 	case k.leaf:
 		return k.t.String() + " as a scalar or enum"
 	case k.args:
@@ -136,6 +142,7 @@ func (reg *TypeRegistry) init() {
 		reg.argsDerived = map[typeKey]bool{}
 		reg.leaves = map[reflect.Type]Type{}
 		reg.ready = map[typeKey]bool{}
+		reg.pages = map[reflect.Type]*Object{}
 	}
 }
 

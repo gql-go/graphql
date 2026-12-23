@@ -821,3 +821,101 @@ func TestRegisterMutations_PatchNullNilKinds(t *testing.T) {
 		t.Error("null string: want an error")
 	}
 }
+
+type opPageArgs struct {
+	Offset int `json:"offset" gql:"default:0"`
+	Limit  int `json:"limit" gql:"default:2"`
+}
+
+func opPage(p graphql.OperationParams[opPageArgs]) (graphql.Page[opProduct], error) {
+	end := min(p.Input.Offset+p.Input.Limit, len(opProducts))
+	total := len(opProducts)
+	return graphql.Page[opProduct]{
+		Items:       opProducts[min(p.Input.Offset, end):end],
+		HasNextPage: end < len(opProducts),
+		TotalCount:  &total,
+	}, nil
+}
+
+func TestRegisterQueries_Page(t *testing.T) {
+	fields := graphql.Fields{}
+	reg := graphql.NewTypeRegistry()
+	err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opProduct, opGetArgs, opPageArgs]{
+		List: graphql.OperationConfig[opPageArgs, []opProduct]{
+			Name: "productList",
+			Handle: func(graphql.OperationParams[opPageArgs]) ([]opProduct, error) {
+				return opProducts, nil
+			},
+		},
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opProduct]]{Name: "products", Handle: opPage},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fields["products"].Type; got != graphql.PageOf[opProduct](reg, graphql.PageOfConfig{}) {
+		t.Errorf("Page type = %v, want the nullable page of PageOf", got)
+	}
+	if got := fields["productList"].Type.String(); got != "[opProduct!]" {
+		t.Errorf("List type = %v", got)
+	}
+	if got := opArgsString(fields["products"].Args); got != "limit: Int!, offset: Int!" {
+		t.Errorf("Page args = %s", got)
+	}
+	schema := opSchema(t, fields)
+	cases := []struct{ query, want string }{
+		{`{ products { items { id } hasNextPage totalCount } }`, `{"data":{"products":{"hasNextPage":true,"items":[{"id":1},{"id":2}],"totalCount":3}}}`},
+		{`{ products(offset: 2) { items { name } hasNextPage } }`, `{"data":{"products":{"hasNextPage":false,"items":[{"name":"Chair"}]}}}`},
+		{`{ products(offset: 5) { items { name } } }`, `{"data":{"products":{"items":[]}}}`},
+	}
+	for _, c := range cases {
+		if got := opDo(t, schema, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+	}
+
+	err = graphql.RegisterQueries(graphql.Fields{}, reg, graphql.QueriesConfig[opProduct, opGetArgs, opPageArgs]{
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opProduct]]{Handle: opPage},
+	})
+	if err == nil || !strings.Contains(err.Error(), "the Page field has no name") {
+		t.Errorf("err = %v, want a Page config error", err)
+	}
+}
+
+// One page resolver serves two models, which it finds in the metadata of
+// the field, since the type it returns is the page.
+func TestRegisterQueries_PageSharedResolver(t *testing.T) {
+	const modelKey = "model"
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		model, ok := graphql.MetadataValue[reflect.Type](p.Info.FieldMetadata(), modelKey)
+		switch {
+		case !ok:
+			return nil, errors.New("no model")
+		case model == reflect.TypeFor[opCategory]():
+			return graphql.Page[opCategory]{Items: []opCategory{{1, "Home"}}}, nil
+		}
+		return graphql.Page[opProduct]{Items: opProducts[:1], HasNextPage: true}, nil
+	}
+	fields := graphql.Fields{}
+	reg := graphql.NewTypeRegistry()
+	meta := func(model reflect.Type) graphql.Metadata {
+		return graphql.NewMetadata(map[string]interface{}{modelKey: model})
+	}
+	if err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opProduct, graphql.NoArgs, opPageArgs]{
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opProduct]]{Name: "products", Metadata: meta(reflect.TypeFor[opProduct]()), Resolve: resolve},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opCategory, graphql.NoArgs, opPageArgs]{
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opCategory]]{Name: "categories", Metadata: meta(reflect.TypeFor[opCategory]()), Resolve: resolve},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fields["products"].Type.Name() != "opProductPage" || fields["categories"].Type.Name() != "opCategoryPage" {
+		t.Errorf("page types = %v, %v", fields["products"].Type, fields["categories"].Type)
+	}
+	got := opDo(t, opSchema(t, fields), `{ products { items { name } hasNextPage } categories { items { title } hasNextPage } }`)
+	want := `{"data":{"categories":{"hasNextPage":false,"items":[{"title":"Home"}]},"products":{"hasNextPage":true,"items":[{"name":"Lamp"}]}}}`
+	if got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}

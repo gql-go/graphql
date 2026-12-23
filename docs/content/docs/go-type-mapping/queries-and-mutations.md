@@ -1,13 +1,13 @@
 ---
 title: Queries and mutations from Go types
-description: "Register the lookup, list, create, update and patch fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
+description: "Register the lookup, list, page, create, update and patch fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
 url: /docs/schema/queries-and-mutations/
 weight: 3
 ---
 
 `graphql.RegisterQueries` and `graphql.RegisterMutations` (`v0.20.0`) add the
-root fields of a model to a `graphql.Fields` map in one call: a lookup and a
-list for queries, and create, update and patch for mutations. They derive the
+root fields of a model to a `graphql.Fields` map in one call: a lookup, a
+list and a page for queries, and create, update and patch for mutations. They derive the
 object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
 the arguments of each field from a struct with
 [`ArgsOf`]({{< relref "inputs-from-structs#arguments" >}}), and connect the
@@ -55,8 +55,8 @@ products(limit: Int! = 20, search: String): [Product!]
 ```
 
 The three type parameters of `QueriesConfig` are the model, the arguments of
-the lookup and the arguments of the list, so a lookup can require a key while
-a list takes filters and pagination. The application owns data access,
+the lookup and the arguments of the list and the page, so a lookup can require
+a key while a list takes filters and pagination. The application owns data access,
 authorization, filtering, ordering and pagination; the registrars only build
 the fields.
 
@@ -104,6 +104,68 @@ used as given, to keep an existing argument contract.
 A field sets exactly one of `Handle` and `Resolve`. With `Handle`, the
 arguments are always the ones derived from the struct it decodes, so setting
 `Args` too is an error.
+
+## Paged queries
+
+`Page` adds a field that returns one page of records, as an object that says
+whether more follow (`v0.20.0`). It takes the arguments of the list, `L`, and
+its handler returns a `graphql.Page[T]`:
+
+```go
+type PageArgs struct {
+	Offset int `gql:"default:0"`
+	Limit  int `gql:"default:20"`
+}
+
+err := graphql.RegisterQueries(queryFields, reg,
+	graphql.QueriesConfig[Product, graphql.NoArgs, PageArgs]{
+		Page: graphql.OperationConfig[PageArgs, graphql.Page[Product]]{
+			Name:   "productPage",
+			Handle: products.Page,
+		},
+	},
+)
+
+func (s *ProductStore) Page(p graphql.OperationParams[PageArgs]) (graphql.Page[Product], error) {
+	items, more, err := s.read(p.Params.Context, p.Input.Offset, p.Input.Limit)
+	return graphql.Page[Product]{Items: items, HasNextPage: more}, err
+}
+```
+
+The field returns the page object type that `graphql.PageOf` derives for
+the model, nullable, as `Get` returns its object:
+
+```graphql
+productPage(limit: Int! = 20, offset: Int! = 0): ProductPage
+
+type ProductPage {
+  items: [Product!]!
+  hasNextPage: Boolean!
+  totalCount: Int
+}
+```
+
+- `items` is never `null`: a nil `Items` is an empty list.
+- `hasNextPage` is what the handler says: whether more records match after
+  this page.
+- `totalCount` counts the records that match before pagination. A nil
+  `TotalCount` is `null`, for a total the application does not compute; a
+  zero stays `0`.
+
+The arguments, the ordering, the filters and how to tell that another page
+exists are the application's. A model can have a `List` and a `Page`, which
+share the argument struct.
+
+The page type is named after the object type of the model, with a `Page`
+suffix. `PageOf` returns it on its own, for a field built by hand, and its
+`PageOfConfig.Name` gives it another name, before `RegisterQueries` derives
+it; the registry has one page type per model, so naming it twice with
+different names makes it invalid. The page fields read a `Page[T]`, or any
+value with those fields, such as a map.
+
+A resolver shared by the page fields of several models cannot find the model
+in the type it returns, which is the page; give each field the model in its
+`Metadata`, as for [an envelope](#one-resolver-for-every-model).
 
 ## Mutations
 
