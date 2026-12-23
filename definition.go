@@ -332,6 +332,9 @@ type Object struct {
 
 	typeConfig ObjectConfig
 	fields     fieldsCache[FieldDefinitionMap]
+	// additions holds the fields added to a FieldsThunk, guarded by the
+	// lock of fields.
+	additions thunkAdditions[Fields, *Field]
 	// interfaces holds the defined interfaces, published as the fields are,
 	// since several schemas may define them at once.
 	interfaces atomic.Pointer[[]*Interface]
@@ -371,6 +374,12 @@ type ObjectConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// AllowThunkFieldAdditions makes AddFieldConfig add fields to an object
+	// whose Fields is a FieldsThunk, instead of ignoring them. The thunk
+	// still runs when the fields are first read, and only once; the map it
+	// returns is not changed.
+	AllowThunkFieldAdditions bool `json:"-"`
 }
 
 type FieldsThunk func() Fields
@@ -407,8 +416,13 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
-	if fields, ok := gt.typeConfig.Fields.(Fields); ok {
+	switch fields := gt.typeConfig.Fields.(type) {
+	case Fields:
 		gt.fields.change(func() { fields[fieldName] = fieldConfig })
+	case FieldsThunk:
+		if gt.typeConfig.AllowThunkFieldAdditions {
+			gt.fields.change(func() { gt.additions.add(fieldName, fieldConfig) })
+		}
 	}
 }
 func (gt *Object) Name() string {
@@ -427,9 +441,56 @@ func (gt *Object) String() string {
 }
 func (gt *Object) Fields() FieldDefinitionMap {
 	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
+		if thunk, ok := config.(FieldsThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
+			fields, err := defineFieldMap(gt, withThunkAdditions(&gt.fields, &gt.additions, thunk))
+			return fields, err, true
+		}
 		fields, err := defineFieldMap(gt, configuredFields(config))
 		return fields, err, true
 	})
+}
+
+// thunkAdditions holds the fields that AddFieldConfig adds to a type whose
+// fields are a thunk, and the thunk's result once it has run, so that the
+// thunk runs once however many fields are added after it.
+type thunkAdditions[M ~map[string]V, V any] struct {
+	added  M
+	result M
+	ran    bool
+}
+
+// add records the field name with config.
+func (a *thunkAdditions[M, V]) add(name string, config V) {
+	if a.added == nil {
+		a.added = make(M)
+	}
+	a.added[name] = config
+}
+
+// withThunkAdditions returns the fields of thunk with the additions of a,
+// which the lock of c guards, in a new map. The thunk runs without the lock
+// held, since it may read or add to the fields of the same type.
+func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], a *thunkAdditions[M, V], thunk func() M) M {
+	c.configMu.Lock()
+	result, ran, added := a.result, a.ran, maps.Clone(a.added)
+	c.configMu.Unlock()
+	if !ran {
+		result = thunk()
+		c.configMu.Lock()
+		if a.ran {
+			result = a.result
+		} else {
+			a.result, a.ran = result, true
+		}
+		c.configMu.Unlock()
+	}
+	if len(added) == 0 {
+		return result
+	}
+	merged := make(M, len(result)+len(added))
+	maps.Copy(merged, result)
+	maps.Copy(merged, added)
+	return merged
 }
 
 // setDerivedError records an error of ObjectOf, which defining the fields
@@ -1445,7 +1506,10 @@ type InputObject struct {
 
 	typeConfig InputObjectConfig
 	fields     fieldsCache[InputObjectFieldMap]
-	err        error
+	// additions holds the fields added to an InputObjectConfigFieldMapThunk,
+	// guarded by the lock of fields.
+	additions thunkAdditions[InputObjectConfigFieldMap, *InputObjectFieldConfig]
+	err       error
 	// derivedErr is an error of InputOf, which building the fields must not
 	// clear.
 	derivedErr error
@@ -1510,6 +1574,13 @@ type InputObjectConfig struct {
 	// value gives exactly one of its fields, not null. Its fields must be
 	// nullable and have no default value, or NewSchema returns an error.
 	IsOneOf bool `json:"isOneOf"`
+
+	// AllowThunkFieldAdditions makes AddFieldConfig add fields to an input
+	// object whose Fields is an InputObjectConfigFieldMapThunk, instead of
+	// recording the error "Cannot add field to a thunk". The thunk still
+	// runs when the fields are first read, and only once; the map it returns
+	// is not changed.
+	AllowThunkFieldAdditions bool `json:"-"`
 }
 
 func NewInputObject(config InputObjectConfig) *InputObject {
@@ -1536,7 +1607,11 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 	case InputObjectConfigFieldMap:
 		fieldMap = fields
 	case InputObjectConfigFieldMapThunk:
-		fieldMap = fields()
+		if gt.typeConfig.AllowThunkFieldAdditions {
+			fieldMap = withThunkAdditions(&gt.fields, &gt.additions, fields)
+		} else {
+			fieldMap = fields()
+		}
 	}
 	resultFieldMap := InputObjectFieldMap{}
 
@@ -1586,6 +1661,12 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 
 func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObjectFieldConfig) {
 	if fieldName == "" || fieldConfig == nil {
+		return
+	}
+	if _, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
+		// The fields stay undefined until they are read, so that the thunk
+		// runs lazily.
+		gt.fields.change(func() { gt.additions.add(fieldName, fieldConfig) })
 		return
 	}
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
