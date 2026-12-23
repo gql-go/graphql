@@ -6,9 +6,9 @@ import "reflect"
 // resolvers return for their field types.
 type CompletionConfig struct {
 	// NilMapAsNull completes a nil map returned for an object, interface or
-	// union field as null, as a nil pointer is, instead of as an object
-	// whose fields resolve against the nil map. A non-null field that gets a
-	// nil map then reports a field error.
+	// union field as null, as a nil pointer is, instead of completing it as
+	// any other value. A non-null field that gets a nil map then reports a
+	// field error.
 	NilMapAsNull bool
 }
 
