@@ -477,7 +477,7 @@ type examplePageArgs struct {
 }
 
 // The Page operation of RegisterQueries returns a page object type of
-// PageOf. The handler fills a Page, whose total is left out when nil.
+// PageOf. The handler fills a Page, whose total is null when nil.
 func ExamplePageOf() {
 	products := []exampleProduct{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}
 	fields := graphql.Fields{}

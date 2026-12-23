@@ -30,9 +30,10 @@ type PageOfConfig struct {
 // default resolver reads those fields from, such as a map. reg returns the
 // same type for T on every call. A type that cannot be derived is invalid:
 // Error returns the error, and NewSchema rejects it. That is the case when T
-// is not a struct type, when the name is taken by another type of reg, and
-// when config names the page of a T that already has a page with another
-// name.
+// is not a struct type, when its object type is invalid, when the name is
+// taken by another type of reg, and when config names the page of a T that
+// already has a page with another name. A page becomes invalid with its
+// object type, as when T is configured afterwards.
 func PageOf[T any](reg *TypeRegistry, config PageOfConfig) *Object {
 	reg.init()
 	t, err := structType[T]()
@@ -47,6 +48,9 @@ func PageOf[T any](reg *TypeRegistry, config PageOfConfig) *Object {
 		return page
 	}
 	item := ObjectOf[T](reg, ObjectOfConfig{})
+	if err := item.Error(); err != nil {
+		return invalidObject(t, err)
+	}
 	name := config.Name
 	if name == "" {
 		name = item.Name() + "Page"

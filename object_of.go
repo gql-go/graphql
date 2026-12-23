@@ -538,6 +538,10 @@ func (reg *TypeRegistry) refuse(k typeKey, err error) error {
 		if object, ok := reg.objects[k.t]; ok {
 			object.setDerivedError(err)
 		}
+		// A page reads the object type of its items.
+		if page, ok := reg.pages[k.t]; ok {
+			page.setDerivedError(err)
+		}
 	}
 	if _, ok := reg.refused[k]; !ok {
 		reg.refused[k] = err

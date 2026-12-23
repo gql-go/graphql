@@ -150,7 +150,7 @@ type ProductPage {
   this page.
 - `totalCount` counts the records that match before pagination. A nil
   `TotalCount` is `null`, for a total the application does not compute; a
-  zero stays `0`.
+  zero stays `0`. It is an `Int`, so a total above 2147483647 is `null` too.
 
 The arguments, the ordering, the filters and how to tell that another page
 exists are the application's. A model can have a `List` and a `Page`, which

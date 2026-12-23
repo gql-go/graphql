@@ -94,6 +94,36 @@ func TestPageOf_Errors(t *testing.T) {
 			}
 		})
 	}
+	// An invalid object type of the items makes the page invalid, with its
+	// error, and nothing is kept for it.
+	type pageBad struct{ C chan int }
+	for i := 0; i < 2; i++ {
+		if err := graphql.PageOf[pageBad](reg, graphql.PageOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "chan int") {
+			t.Errorf("call %d: err = %v, want the item's error", i, err)
+		}
+	}
+	type pageLeaf struct{ V string }
+	if err := graphql.ConfigureType[pageLeaf](reg, graphql.ScalarOfConfig{Scalar: graphql.String}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graphql.PageOf[pageLeaf](reg, graphql.PageOfConfig{Name: "LeafPage"}).Error(); err == nil || !strings.Contains(err.Error(), "scalar or enum") {
+		t.Errorf("err = %v, want the item configured as a scalar", err)
+	}
+
+	// A page becomes invalid with its object type, when the type is
+	// configured afterwards.
+	type pageLate struct{ ID int }
+	late := graphql.PageOf[pageLate](reg, graphql.PageOfConfig{})
+	if late.Error() != nil {
+		t.Fatal(late.Error())
+	}
+	if err := graphql.ConfigureType[pageLate](reg, graphql.ScalarOfConfig{Scalar: graphql.String}); err == nil {
+		t.Fatal("ConfigureType of a derived type succeeded")
+	}
+	if late.Error() == nil {
+		t.Error("the page is still valid after its object type was refused")
+	}
+
 	// A struct derived later under the name of a page is refused.
 	if err := graphql.ObjectOf[pageBookPage](reg, graphql.ObjectOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "pageBookPage") {
 		t.Errorf("err = %v, want the name taken by the page", err)
