@@ -52,6 +52,10 @@ type SchemaConfig struct {
 	// Description describes the schema. Introspection reports it in
 	// __Schema.description; empty means none.
 	Description string
+
+	// Completion configures how resolved values are completed for their
+	// field types. The default completes them as before.
+	Completion CompletionConfig
 }
 
 type TypeMap map[string]Type
@@ -105,6 +109,7 @@ type schemaOptions struct {
 	errorPresenter *ErrorPresenter
 	description    string
 	concurrency    *concurrencyOptions
+	completion     CompletionConfig
 }
 
 func (gq *Schema) concurrencyOptions() *concurrencyOptions {
@@ -119,6 +124,13 @@ func (gq *Schema) serializationConfig() *SerializationConfig {
 		return nil
 	}
 	return gq.options.serialization
+}
+
+func (gq *Schema) completionConfig() CompletionConfig {
+	if gq.options == nil {
+		return CompletionConfig{}
+	}
+	return gq.options.completion
 }
 
 func (gq *Schema) coercionConfig() *CoercionConfig {
@@ -246,7 +258,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata, description: config.Description}
+	options := schemaOptions{metadata: config.Metadata, description: config.Description, completion: config.Completion}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
