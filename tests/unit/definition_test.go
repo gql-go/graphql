@@ -3276,11 +3276,11 @@ func TestAddFieldConfigThunkInSchema(t *testing.T) {
 			},
 		}},
 	})
+	item.AddFieldConfig("limit", &graphql.Field{Type: graphql.Int})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
 	if err != nil {
 		t.Fatal(err)
 	}
-	item.AddFieldConfig("limit", &graphql.Field{Type: graphql.Int})
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ item(filter: {name: "a"}) { name limit } }`})
 	if len(result.Errors) > 0 {
 		t.Fatal(result.Errors)
@@ -3387,5 +3387,28 @@ func TestObjectAddFieldConfigThunkReadsItsOwnFields(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Errorf("thunk calls = %d, want 2", calls)
+	}
+}
+
+func TestInputObjectAddFieldConfigThunkFailsWhileAdding(t *testing.T) {
+	calls := 0
+	var input *graphql.InputObject
+	input = graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:                     "AddingWhileEmpty",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+			calls++
+			if calls == 1 {
+				// An addition from another goroutine while the thunk runs,
+				// made here so that the order is fixed.
+				input.AddFieldConfig("added", &graphql.InputObjectFieldConfig{Type: graphql.Int})
+				return graphql.InputObjectConfigFieldMap{}
+			}
+			return graphql.InputObjectConfigFieldMap{"late": {Type: graphql.String}}
+		}),
+	})
+	input.Fields()
+	if fields := input.Fields(); fields["late"] == nil || fields["added"] == nil || input.Error() != nil {
+		t.Errorf("fields = %v, error = %v, want late and added", fields, input.Error())
 	}
 }

@@ -406,7 +406,8 @@ before `graphql.NewSchema`. On an object whose `Fields` is a `FieldsThunk`,
 `AddFieldConfig` does nothing unless `ObjectConfig.AllowThunkFieldAdditions` is
 set (`v0.20.0`). With it, the thunk still runs when the fields are first read,
 and not again for later additions, which are applied to a copy of the map it
-returns.
+returns. The thunk runs inside `graphql.NewSchema`, so it must not call
+`AddFieldConfig` on its own type.
 
 ## The schema
 

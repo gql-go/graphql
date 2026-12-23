@@ -1725,6 +1725,11 @@ func (gt *InputObject) Fields() InputObjectFieldMap {
 		if thunk, ok := config.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
 			fieldMap, settle := withThunkAdditions(&gt.fields, &gt.additions, thunk)
 			fields, err, keep := gt.defineFieldMap(fieldMap)
+			if !keep {
+				// A failed definition records nothing, so that the next one
+				// runs the thunk again.
+				settle = nil
+			}
 			return fields, keep, settle, err
 		}
 		fields, err, keep := gt.defineFieldMap(config)
