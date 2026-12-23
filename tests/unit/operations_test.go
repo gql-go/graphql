@@ -293,6 +293,45 @@ func TestRegisterQueries_ConfigErrors(t *testing.T) {
 	}
 }
 
+// The items of a List are values, so a pointer model, whose slice may hold
+// nil items under [T!], is refused.
+func TestRegisterQueries_PointerModel(t *testing.T) {
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[*opProduct, opGetArgs, opListArgs]{
+			List: graphql.OperationConfig[opListArgs, []*opProduct]{
+				Name:    "products",
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return nil, nil },
+			},
+		})
+	if want := "must be a struct type, got *unit_test.opProduct"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+	if len(fields) != 0 {
+		t.Errorf("fields changed: %v", fields)
+	}
+}
+
+// A Resolve function is attached as it is: a nil slice it returns completes
+// as an empty list, as for any other field.
+func TestRegisterQueries_ResolveNilSlice(t *testing.T) {
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]{
+			List: graphql.OperationConfig[opListArgs, []opProduct]{
+				Name:    "products",
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return []opProduct(nil), nil },
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := opDo(t, opSchema(t, fields), `{ products { id } }`)
+	if want := `{"data":{"products":[]}}`; got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
 // ArgsAs decodes only into a struct, so Handle with pointer arguments is
 // refused when registered rather than failing on every request.
 func TestRegisterQueries_HandlePointerArgs(t *testing.T) {

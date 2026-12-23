@@ -63,7 +63,8 @@ builds the fields.
 
 `Get` returns the model's object type, nullable, so that a record not found
 is `null`. `List` returns a nullable list of non-null objects, `[Product!]`,
-since the items of a `[]Product` are values; a nil slice is `null`. Both
+since the items of a `[]Product` are values; a nil slice that `Handle`
+returns is `null`. The model is therefore a struct type, not a pointer. Both
 fields use the object type that the registry derives for the model, the same
 one any other field of the model gets.
 
@@ -92,7 +93,8 @@ whatever value it returns with it.
 ## Resolvers
 
 `Resolve` takes an ordinary `graphql.FieldResolveFn` instead, attached as the
-field's resolver as it is. It suits a schema that already has resolvers, and
+field's resolver as it is, and its results complete as for any other field:
+a nil slice it returns is an empty list, so return `nil` for `null`. It suits a schema that already has resolvers, and
 one resolver shared by many fields. On this path, `Args` replaces the derived
 arguments: a nil map keeps those derived from the struct, an empty map
 declares none, and any other map is used as given, to keep an existing
@@ -192,7 +194,8 @@ The store returns a value with the shape of the page object for this field.
 ## Errors
 
 `RegisterQueries` checks every field before it adds any, so on error the map
-is unchanged. It returns an error when the map or the registry is nil, when a
+is unchanged. It returns an error when the model is not a struct type, when
+the map or the registry is nil, when a
 field has no name or an invalid one, sets neither or both of `Handle` and
 `Resolve`, sets `Args` with `Handle` or sets `Handle` with arguments that are
 not a struct type, and when two fields have the same

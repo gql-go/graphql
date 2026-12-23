@@ -149,18 +149,24 @@ type QueriesConfig[T, G, L any] struct {
 }
 
 // RegisterQueries adds to fields the query fields of config for the model T,
-// whose object type is derived with ObjectOf through reg. Get returns the
-// object, nullable, so that Handle can return nil for a record not found;
-// List returns a nullable list of non-null objects, null for a nil slice.
-// Type overrides either.
+// a struct type, whose object type is derived with ObjectOf through reg. Get
+// returns the object, nullable, so that Handle can return nil for a record
+// not found; List returns a nullable list of non-null objects, and a nil
+// slice that Handle returns is null. Type overrides either. A Resolve
+// function is the field's resolver as it is, so its results complete as for
+// any other field.
 //
-// RegisterQueries returns an error, and leaves fields unchanged, when fields
-// or reg is nil, when a config has no valid name, sets neither or both of
-// Handle and Resolve, sets Args with Handle or sets Handle with arguments
-// that are not a struct type, or when a name is used twice
-// or is already in fields. Errors in the derived types are reported by
-// NewSchema, as for ObjectOf and ArgsOf.
+// RegisterQueries returns an error, and leaves fields unchanged, when T is
+// not a struct type, when fields or reg is nil, when a config has no valid
+// name, sets neither or both of Handle and Resolve, sets Args with Handle or
+// sets Handle with arguments that are not a struct type, or when a name is
+// used twice or is already in fields. Errors in the derived types are
+// reported by NewSchema, as for ObjectOf and ArgsOf.
 func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config QueriesConfig[T, G, L]) error {
+	// The items of a List are values, so that [T!] holds for any slice.
+	if model := reflect.TypeFor[T](); model.Kind() != reflect.Struct {
+		return fmt.Errorf("graphql: the model of RegisterQueries must be a struct type, got %v", model)
+	}
 	var ops []operationField
 	object := func() Output { return ObjectOf[T](reg, ObjectOfConfig{}) }
 	if get := config.Get; !get.zero() {
