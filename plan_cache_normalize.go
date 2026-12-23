@@ -2,8 +2,8 @@ package graphql
 
 import (
 	"fmt"
-	"hash/fnv"
 	"strconv"
+	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
 )
@@ -111,32 +111,52 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 
 // fingerprintDocument produces a canonical string identifying the
 // normalized structural shape of `op` (and any fragments it spreads,
-// recursively). Two queries with the same shape — but possibly
-// different extracted literals — produce the same fingerprint, so
+// recursively). Two queries with the same shape, but possibly
+// different extracted literals, produce the same fingerprint, so
 // they collapse to one PlanCache entry.
 //
-// We use a 64-bit FNV-1a hash so the cache key stays tiny regardless
-// of query size; collisions over a 1024-entry cache are
-// vanishingly improbable, and the schema-pointer guard inside the
-// cache catches any cross-schema accident.
-//
 // The fingerprint captures: operation type, operation name, variable
-// definitions, and the selection tree (field names, arg names, sub-
-// selections, fragment spreads). It deliberately ignores literal
-// values that survived normalization — those are encoded by their
-// AST kind only — so two normalize-equivalent queries hash the
-// same.
+// definitions with their default values, directives wherever they
+// appear, and the selection tree (field names, arg names, sub-
+// selections, fragment spreads), followed by every other definition
+// of the document. Literal values that survived normalization are
+// encoded by kind and content, strings with their length, so that no
+// two different documents write the same bytes.
 func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operationName string) string {
-	h := fnv.New64a()
-	w := fingerprintWriter{h: h, fragments: collectFragmentDefs(doc)}
+	// The key is the written bytes themselves, not a hash of them: a hit
+	// reuses the plan without looking at the document.
+	var b strings.Builder
+	w := fingerprintWriter{h: &b, fragments: collectFragmentDefs(doc)}
 	w.writeString("OP:")
 	w.writeString(string(op.Operation))
 	w.writeByte(0)
 	w.writeString(operationName)
 	w.writeByte(0)
 	w.writeVariableDefs(op.VariableDefinitions)
+	w.writeDirectives(op.Directives)
 	w.writeSelectionSet(op.SelectionSet)
-	return strconv.FormatUint(h.Sum64(), 16)
+	// Validation, which runs only on a miss, checks the whole document, so
+	// the key covers the definitions the operation does not use as well.
+	wroteSource := false
+	for _, def := range doc.Definitions {
+		switch d := def.(type) {
+		case *ast.OperationDefinition:
+			if d != op {
+				w.writeOperation(d)
+			}
+		case *ast.FragmentDefinition:
+			w.writeFragmentDefinition(d)
+		default:
+			// Validation rejects other definitions in an executable document,
+			// so they only need a distinct key: the document's source, once,
+			// in linear time.
+			if !wroteSource {
+				wroteSource = true
+				w.writeDocumentSource(def)
+			}
+		}
+	}
+	return b.String()
 }
 
 func collectFragmentDefs(doc *ast.Document) map[string]*ast.FragmentDefinition {
@@ -149,13 +169,13 @@ func collectFragmentDefs(doc *ast.Document) map[string]*ast.FragmentDefinition {
 	return out
 }
 
-// fingerprintWriter walks the AST and feeds canonical bytes into the
-// hash. Separate from the normalizer's mutating walker because we
+// fingerprintWriter walks the AST and writes its canonical bytes.
+// Separate from the normalizer's mutating walker because we
 // need a different traversal: we follow fragment spreads here (so
 // spread-reachable structure participates in the cache key), but we
 // don't rewrite anything.
 type fingerprintWriter struct {
-	h         interface{ Write([]byte) (int, error) }
+	h         *strings.Builder
 	fragments map[string]*ast.FragmentDefinition
 	visited   map[string]bool
 	// expanding counts the fragment bodies being written inside each
@@ -177,6 +197,11 @@ func (w *fingerprintWriter) writeVariableDefs(defs []*ast.VariableDefinition) {
 		w.writeString(d.Variable.Name.Value)
 		w.writeByte(':')
 		w.writeType(d.Type)
+		if d.DefaultValue != nil {
+			// The plan reads defaults from the document it was built from.
+			w.writeByte('=')
+			w.writeValue(d.DefaultValue)
+		}
 		w.writeByte(',')
 	}
 	w.writeByte(')')
@@ -213,19 +238,8 @@ func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
 			if s.Name != nil {
 				w.writeString(s.Name.Value)
 			}
-			if len(s.Arguments) > 0 {
-				w.writeByte('(')
-				for _, a := range s.Arguments {
-					if a == nil || a.Name == nil {
-						continue
-					}
-					w.writeString(a.Name.Value)
-					w.writeByte('=')
-					w.writeValue(a.Value)
-					w.writeByte(',')
-				}
-				w.writeByte(')')
-			}
+			w.writeArguments(s.Arguments)
+			w.writeDirectives(s.Directives)
 			w.writeSelectionSet(s.SelectionSet)
 			w.writeByte(';')
 		case *ast.InlineFragment:
@@ -233,12 +247,14 @@ func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
 			if s.TypeCondition != nil && s.TypeCondition.Name != nil {
 				w.writeString(s.TypeCondition.Name.Value)
 			}
+			w.writeDirectives(s.Directives)
 			w.writeSelectionSet(s.SelectionSet)
 			w.writeByte(';')
 		case *ast.FragmentSpread:
 			w.writeString("...")
 			if s.Name != nil {
 				w.writeString(s.Name.Value)
+				w.writeDirectives(s.Directives)
 				w.writeByte(';')
 				w.writeFragmentBody(s.Name.Value)
 			}
@@ -265,13 +281,88 @@ func (w *fingerprintWriter) writeFragmentBody(name string) {
 	if frag.TypeCondition != nil && frag.TypeCondition.Name != nil {
 		w.writeString(frag.TypeCondition.Name.Value)
 	}
+	w.writeDirectives(frag.Directives)
 	w.writeSelectionSet(frag.SelectionSet)
 }
 
+// writeDocumentSource writes the source text of the document that def belongs
+// to. A definition without a source, from a document built in code, gets a
+// key of its own.
+func (w *fingerprintWriter) writeDocumentSource(def ast.Node) {
+	w.writeByte('X')
+	if loc := def.GetLoc(); loc != nil && loc.Source != nil {
+		w.writeString(strconv.Itoa(len(loc.Source.Body)))
+		w.writeByte(':')
+		_, _ = w.h.Write(loc.Source.Body)
+		return
+	}
+	w.writeString(fmt.Sprintf("%p", def))
+}
+
+// writeOperation writes an operation other than the one being executed.
+func (w *fingerprintWriter) writeOperation(op *ast.OperationDefinition) {
+	w.writeByte('O')
+	w.writeString(string(op.Operation))
+	w.writeByte(0)
+	if op.Name != nil {
+		w.writeString(op.Name.Value)
+	}
+	w.writeByte(0)
+	w.writeVariableDefs(op.VariableDefinitions)
+	w.writeDirectives(op.Directives)
+	w.writeSelectionSet(op.SelectionSet)
+}
+
+// writeFragmentDefinition writes a fragment definition in full, whether the
+// operation uses it or not.
+func (w *fingerprintWriter) writeFragmentDefinition(frag *ast.FragmentDefinition) {
+	w.writeByte('G')
+	if frag.Name != nil {
+		w.writeString(frag.Name.Value)
+	}
+	w.writeByte(0)
+	if frag.TypeCondition != nil && frag.TypeCondition.Name != nil {
+		w.writeString(frag.TypeCondition.Name.Value)
+	}
+	w.writeDirectives(frag.Directives)
+	w.writeSelectionSet(frag.SelectionSet)
+}
+
+func (w *fingerprintWriter) writeArguments(args []*ast.Argument) {
+	if len(args) == 0 {
+		return
+	}
+	w.writeByte('(')
+	for _, a := range args {
+		if a == nil || a.Name == nil {
+			continue
+		}
+		w.writeString(a.Name.Value)
+		w.writeByte('=')
+		w.writeValue(a.Value)
+		w.writeByte(',')
+	}
+	w.writeByte(')')
+}
+
+// writeDirectives writes directives with their arguments: the planner
+// evaluates literal @include and @skip, and resolvers can read any
+// directive from ResolveInfo.FieldASTs, so they are part of the plan.
+func (w *fingerprintWriter) writeDirectives(directives []*ast.Directive) {
+	for _, d := range directives {
+		if d == nil || d.Name == nil {
+			continue
+		}
+		w.writeByte('@')
+		w.writeString(d.Name.Value)
+		w.writeArguments(d.Arguments)
+	}
+}
+
 // writeValue writes canonical bytes for an ast.Value. Variables are
-// hashed by name (so synth var names from normalization participate
-// in the key). Literals that survived normalization are hashed as
-// their kind+content — two identical un-extractable literals map to
+// written by name (so synth var names from normalization participate
+// in the key). Literals that survived normalization are written as
+// their kind+content: two identical un-extractable literals map to
 // the same fingerprint, two different ones don't.
 func (w *fingerprintWriter) writeValue(v ast.Value) {
 	switch n := v.(type) {
@@ -289,7 +380,10 @@ func (w *fingerprintWriter) writeValue(v ast.Value) {
 		w.writeByte('f')
 		w.writeString(n.Value)
 	case *ast.StringValue:
+		// A string can contain the separators, so its length comes first.
 		w.writeByte('s')
+		w.writeString(strconv.Itoa(len(n.Value)))
+		w.writeByte(':')
 		w.writeString(n.Value)
 	case *ast.BooleanValue:
 		w.writeByte('b')

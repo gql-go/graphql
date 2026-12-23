@@ -2,7 +2,6 @@ package graphql
 
 import (
 	"container/list"
-	"hash/fnv"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -44,7 +43,7 @@ type PlanCache struct {
 // it); MaxQueryBytes bypasses the cache for over-cap queries (large
 // queries plus unbounded entry retention is the easy way to OOM a
 // gateway). Normalize triggers literal→variable rewriting before
-// hashing, so two queries that differ only in literal values
+// keying, so two queries that differ only in literal values
 // collapse to one cache entry.
 type PlanCacheOptions struct {
 	MaxEntries    int
@@ -131,7 +130,7 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 
 	if !c.opts.Normalize {
 		// Plain cache: raw query string is the key.
-		key := operationName + "\x00" + query
+		key := planCacheKey(operationName, query)
 		if pr, ok := c.lookup(schema, key); ok {
 			return pr
 		}
@@ -160,11 +159,9 @@ func (c *PlanCache) Get(schema *Schema, query, operationName string) PlanResult 
 		// any cached parse/validate/plan error from the first such
 		// query would be returned for every subsequent malformed
 		// query under the same operationName.
-		h := fnv.New64a()
-		_, _ = h.Write([]byte(query))
-		normKey = "raw:" + strconv.FormatUint(h.Sum64(), 16)
+		normKey = "raw:" + query
 	}
-	cacheKey := operationName + "\x00" + normKey
+	cacheKey := planCacheKey(operationName, normKey)
 	if pr, ok := c.lookup(schema, cacheKey); ok {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
@@ -208,6 +205,13 @@ func (c *PlanCache) Reset() {
 	defer c.mu.Unlock()
 	c.entries = make(map[string]*list.Element, c.opts.MaxEntries)
 	c.order = list.New()
+}
+
+// planCacheKey joins the operation name of a request, which the caller
+// chooses freely, with the rest of its key. The length comes first so that
+// no name can reach into the rest.
+func planCacheKey(operationName, rest string) string {
+	return strconv.Itoa(len(operationName)) + ":" + operationName + rest
 }
 
 func (c *PlanCache) shouldCache(querySize int) bool {

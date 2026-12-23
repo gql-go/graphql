@@ -224,3 +224,42 @@ func TestPlanCacheReset(t *testing.T) {
 		t.Fatalf("expected new plan after Reset, got nil")
 	}
 }
+
+// Two documents whose canonical forms have the same 64-bit FNV-1a hash keep
+// entries of their own with Normalize: each request runs its own operation.
+func TestPlanCacheNormalizeDocumentsWithTheSameHash(t *testing.T) {
+	deleted := 0
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"hello": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "world", nil }},
+		}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"deleteAccount": &graphql.Field{Type: graphql.Boolean, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				deleted++
+				return true, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	run := func(query string) *graphql.Result {
+		pr := cache.Get(&schema, query, "")
+		if len(pr.Errors) > 0 || pr.Plan == nil {
+			t.Fatalf("Get %q: %v", query, pr.Errors)
+		}
+		return graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: schema, Args: pr.SynthArgs})
+	}
+	run(`mutation { av0a44t02alrse:deleteAccount }`)
+	r := run(`query { ap4dnzudfxjpwa:hello }`)
+	if want := map[string]interface{}{"ap4dnzudfxjpwa": "world"}; !reflect.DeepEqual(r.Data, want) || len(r.Errors) > 0 {
+		t.Errorf("query after the mutation = %v, %v; want %v", r.Data, r.Errors, want)
+	}
+	if deleted != 1 {
+		t.Errorf("mutation ran %d times, want 1", deleted)
+	}
+	if hits, _ := cache.HitsMisses(); hits != 0 {
+		t.Errorf("hits = %d, want 0", hits)
+	}
+}
