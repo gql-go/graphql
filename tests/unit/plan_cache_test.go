@@ -7,6 +7,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/benchutil"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 // TestPlanCacheBasicHits exercises the un-normalized path: identical
@@ -294,5 +295,86 @@ func TestPlanCache_OperationNameAndTextAreKeptApart(t *testing.T) {
 	// the one that does not parse is parsed each time.
 	if hits, misses := cache.HitsMisses(); hits != 1 || misses != 3 {
 		t.Errorf("%d hits and %d misses, want 1 and 3", hits, misses)
+	}
+}
+
+// Two documents whose canonical forms have the same 64-bit FNV-1a hash keep
+// entries of their own with Normalize: each request runs its own operation.
+func TestPlanCacheNormalizeDocumentsWithTheSameHash(t *testing.T) {
+	deleted := 0
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"hello": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "world", nil }},
+		}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"deleteAccount": &graphql.Field{Type: graphql.Boolean, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				deleted++
+				return true, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		mutation = `mutation { a4wvkleyau5ume:deleteAccount }`
+		query    = `query { av35nyq2ldbnqf:hello }`
+	)
+
+	t.Run("Do", func(t *testing.T) {
+		deleted = 0
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+		graphql.Do(graphql.Params{Schema: schema, RequestString: mutation, PlanCache: cache})
+		r := graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache})
+		if want := map[string]interface{}{"av35nyq2ldbnqf": "world"}; !reflect.DeepEqual(r.Data, want) || len(r.Errors) > 0 {
+			t.Errorf("query after the mutation = %v, %v; want %v", r.Data, r.Errors, want)
+		}
+		if deleted != 1 {
+			t.Errorf("mutation ran %d times, want 1", deleted)
+		}
+	})
+
+	t.Run("Get", func(t *testing.T) {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+		first := cache.Get(&schema, mutation, "")
+		second := cache.Get(&schema, query, "")
+		if first.Plan == nil || second.Plan == nil || first.Plan == second.Plan {
+			t.Errorf("plans %p and %p, want two different plans", first.Plan, second.Plan)
+		}
+		if hits, _ := cache.HitsMisses(); hits != 0 {
+			t.Errorf("hits = %d, want 0", hits)
+		}
+	})
+}
+
+// With Normalize, documents that differ only in the name of their single
+// operation keep entries of their own: resolvers see the name of their request.
+func TestPlanCacheNormalizeKeepsTheOperationName(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"name": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if name := p.Info.Operation.(*ast.OperationDefinition).Name; name != nil {
+					return name.Value, nil
+				}
+				return nil, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, c := range []struct {
+		query string
+		want  interface{}
+	}{
+		{`query Foo { name }`, "Foo"},
+		{`query Bar { name }`, "Bar"},
+		{`{ name }`, nil},
+	} {
+		r := graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, PlanCache: cache})
+		if want := map[string]interface{}{"name": c.want}; !reflect.DeepEqual(r.Data, want) || len(r.Errors) > 0 {
+			t.Errorf("%s = %v, %v; want %v", c.query, r.Data, r.Errors, want)
+		}
 	}
 }

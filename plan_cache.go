@@ -2,9 +2,7 @@ package graphql
 
 import (
 	"container/list"
-	"hash/fnv"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -47,7 +45,7 @@ type PlanCache struct {
 // it); MaxQueryBytes bypasses the cache for over-cap queries (large
 // queries plus unbounded entry retention is the easy way to OOM a
 // gateway). Normalize triggers literal→variable rewriting before
-// hashing, so two queries that differ only in literal values
+// keying, so two queries that differ only in literal values
 // collapse to one cache entry.
 type PlanCacheOptions struct {
 	MaxEntries    int
@@ -269,7 +267,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	if normErr != nil {
 		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
 	}
-	cacheKey := planCacheKey{normalized: true, query: normKey}
+	cacheKey := planCacheKey{normalized: true, operation: operationName, query: normKey}
 	gen := schemaGeneration(schema)
 	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions)); ok {
 		// Stash this call's synthArgs onto the returned result.
@@ -310,11 +308,9 @@ func normalizedKey(schema *Schema, doc *ast.Document, query, operationName strin
 		// any cached parse/validate/plan error from the first such
 		// query would be returned for every subsequent malformed
 		// query under the same operationName.
-		h := fnv.New64a()
-		_, _ = h.Write([]byte(query))
-		normKey = "raw:" + strconv.FormatUint(h.Sum64(), 16)
+		normKey = "raw:" + query
 	}
-	return normDoc, synthArgs, operationName + "\x00" + normKey, nil
+	return normDoc, synthArgs, normKey, nil
 }
 
 // HitsMisses returns the cumulative hit and miss counts. Useful for
@@ -431,7 +427,7 @@ func doCached(p *Params, c *PlanCache) *Result {
 			normDoc, args, normKey, normErr := normalizedKey(&p.Schema, doc, p.RequestString, p.OperationName)
 			// A document that cannot be normalized is run as it is, uncached.
 			if normErr == nil {
-				doc, synthArgs, key, cached = normDoc, args, planCacheKey{normalized: true, query: normKey}, true
+				doc, synthArgs, key, cached = normDoc, args, planCacheKey{normalized: true, operation: p.OperationName, query: normKey}, true
 				// Another layout of the query is validated again.
 				pr, hit = c.lookup(gen, key, reuse)
 			}

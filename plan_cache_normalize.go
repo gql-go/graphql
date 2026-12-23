@@ -2,8 +2,8 @@ package graphql
 
 import (
 	"fmt"
-	"hash/fnv"
 	"strconv"
+	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
@@ -123,11 +123,6 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 // different extracted literals — produce the same fingerprint, so
 // they collapse to one PlanCache entry.
 //
-// We use a 64-bit FNV-1a hash so the cache key stays tiny regardless
-// of query size; collisions over a 1024-entry cache are
-// vanishingly improbable, and the schema-pointer guard inside the
-// cache catches any cross-schema accident.
-//
 // The fingerprint captures: operation type, operation name, variable
 // definitions with their default values, directives wherever they
 // appear, descriptions, and the selection tree (field names, arg names, sub-
@@ -136,12 +131,21 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 // encoded by kind and content, strings with their length, so that no
 // two different documents write the same bytes.
 func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operationName string) string {
-	h := fnv.New64a()
-	w := fingerprintWriter{h: h, fragments: collectFragmentDefs(doc)}
+	// The key is the written bytes themselves, not a hash of them: a hit
+	// reuses the plan without looking at the document, so two documents must
+	// never share a key.
+	var b strings.Builder
+	w := fingerprintWriter{h: &b, fragments: collectFragmentDefs(doc)}
 	w.writeString("OP:")
 	w.writeString(string(op.Operation))
 	w.writeByte(0)
 	w.writeString(operationName)
+	w.writeByte(0)
+	// Resolvers read the name from ResolveInfo.Operation, also when the
+	// request selects the operation without naming it.
+	if op.Name != nil {
+		w.writeString(op.Name.Value)
+	}
 	w.writeByte(0)
 	w.writeDescription(op.Description)
 	w.writeVariableDefs(op.VariableDefinitions)
@@ -168,7 +172,7 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 			}
 		}
 	}
-	return strconv.FormatUint(h.Sum64(), 16)
+	return b.String()
 }
 
 func collectFragmentDefs(doc *ast.Document) map[string]*ast.FragmentDefinition {
@@ -181,13 +185,13 @@ func collectFragmentDefs(doc *ast.Document) map[string]*ast.FragmentDefinition {
 	return out
 }
 
-// fingerprintWriter walks the AST and feeds canonical bytes into the
-// hash. Separate from the normalizer's mutating walker because we
+// fingerprintWriter walks the AST and writes its canonical bytes.
+// Separate from the normalizer's mutating walker because we
 // need a different traversal: we follow fragment spreads here (so
 // spread-reachable structure participates in the cache key), but we
 // don't rewrite anything.
 type fingerprintWriter struct {
-	h         interface{ Write([]byte) (int, error) }
+	h         *strings.Builder
 	fragments map[string]*ast.FragmentDefinition
 	visited   map[string]bool
 	// expanding counts the fragment bodies being written inside each
@@ -390,8 +394,8 @@ func (w *fingerprintWriter) writeDirectives(directives []*ast.Directive) {
 }
 
 // writeValue writes canonical bytes for an ast.Value. Variables are
-// hashed by name (so synth var names from normalization participate
-// in the key). Literals that survived normalization are hashed as
+// written by name (so synth var names from normalization participate
+// in the key). Literals that survived normalization are written as
 // their kind+content — two identical un-extractable literals map to
 // the same fingerprint, two different ones don't.
 func (w *fingerprintWriter) writeValue(v ast.Value) {
