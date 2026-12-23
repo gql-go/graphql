@@ -15,6 +15,7 @@ from pathlib import Path
 
 PLAN_PATH = ".github/release-plan.json"
 CHECK = "Release scope report"
+GATE = "Release scope gate"
 FEATURE = re.compile(r"^feat(?:\([^)\n]+\))?!?:")
 FIX = re.compile(r"^fix(?:\([^)\n]+\))?!?:")
 VERSION = re.compile(r"v0\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -139,11 +140,17 @@ class GitHub:
         return self.pages(f"commits/{sha}/pulls?per_page=100")
 
     def status(self, sha, state, description):
+        self.publish(CHECK, sha, state, description)
+
+    def gate(self, sha, state, description):
+        self.publish(GATE, sha, state, description)
+
+    def publish(self, context, sha, state, description):
         statuses = self.request(f"commits/{sha}/status")["statuses"]
-        current = next((status for status in statuses if status["context"] == CHECK), None)
+        current = next((status for status in statuses if status["context"] == context), None)
         if current and current["state"] == state and current["description"] == description:
             return
-        args = ["--method", "POST", "-f", f"context={CHECK}", "-f", f"state={state}",
+        args = ["--method", "POST", "-f", f"context={context}", "-f", f"state={state}",
                 "-f", f"description={description}"]
         if run_id := os.environ.get("GITHUB_RUN_ID"):
             args.extend(["-f", f"target_url=https://github.com/{self.repo}/actions/runs/{run_id}"])
@@ -333,10 +340,23 @@ def reconcile_pulls(plan, github):
             description += f" ({digest})"
         try:
             # Issue and plan metadata can change without changing the head SHA.
-            # Reserve a different context for a future merge-time gate.
+            # The report stays advisory; the gate below decides merges.
             github.status(sha, "success", description)
         except (ValueError, subprocess.CalledProcessError):
             failures.append(f"Could not publish the advisory status for {sha}.")
+        blocked = bool(findings) and plan["mode"] == "enforce"
+        if blocked:
+            gate = ("failure", f"Outside the approved release scope ({digest})")
+        elif findings:
+            gate = ("success", f"Not enforced in report mode ({digest})")
+        else:
+            gate = ("success", "Within the approved release scope")
+        try:
+            # Runs from the default branch publish the gate, so a PR cannot
+            # change the check that decides whether it may merge.
+            github.gate(sha, *gate)
+        except (ValueError, subprocess.CalledProcessError):
+            failures.append(f"Could not publish the merge gate for {sha}.")
     if failures:
         report(plan, "Status publication", failures)
     return bool(failures)

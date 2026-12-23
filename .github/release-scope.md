@@ -26,9 +26,11 @@ ready for implementation.
   or the corresponding `feature` and `bug` labels. Plan-only PRs must
   contain the latest approved plan commit and use the open matching
   milestone for all admitted issues. Each change to a PR runs a report
-  for that PR in the workflow summary. Changes to issues and the plan,
-  and an hourly reconciliation for changes that lack a workflow event,
-  recheck all open PRs and publish the status. The status
+  for that PR in the workflow summary, and then **Release scope gate**
+  rechecks all open PRs from the default branch. Changes to issues and
+  the plan, and an hourly reconciliation for changes that lack a
+  workflow event, recheck them too. Each recheck publishes the
+  **Release scope report** and **Release scope gate** statuses. A status
   belongs to the head commit, so PRs that share a head must all pass.
 - **Before release.** The **Release** workflow checks the plan before
   tagging and rechecks the tag before publication. In enforce mode a
@@ -51,16 +53,24 @@ outside the active plan keep their release process.
 
 The plan's `mode` decides whether findings fail a run. In `"report"`
 mode they appear in the workflow summary without failing the run, and
-the PR status links to that run. In `"enforce"` mode the manual start check, the release
-preview and the release preflight fail on findings. Change `mode` with a
-reviewed plan-only PR. Before moving a plan to `enforce`, check eligible
-and out-of-scope work and preview the release.
+the PR status links to that run. In `"enforce"` mode the manual start
+check, the release preview and the release preflight fail on findings,
+and **Release scope gate** fails for a PR with findings. Change `mode`
+with a reviewed plan-only PR. Before moving a plan to `enforce`, check
+eligible and out-of-scope work and preview the release.
+
+## Merge gate
 
 **Release scope report** is an advisory commit status in both modes.
-It is tied to the head SHA, while issue metadata and the plan can change
-without a new head commit. An old successful status can remain visible
-until reconciliation completes, and a new head commit has no status
-until then. The PR report runs the workflow from the
-PR branch, so it cannot serve as that check. Before requiring a merge check,
-implement a separate gate that validates the live plan and issue data
-for the merge candidate and fails if it cannot complete that validation.
+**Release scope gate** is the status that the ruleset on `master`
+requires. Only runs from the default branch publish it: the hourly
+reconciliation, issue and plan events, and the **Release scope gate**
+workflow that follows each PR report. A PR from a fork therefore cannot
+change the check that decides whether it may merge. A PR from a branch
+of this repository runs its own workflow files with write access, so
+review workflow changes in those PRs. When verification fails, the
+gate fails in enforce mode. A new head commit has no gate status until
+the next recheck, so the PR waits. Both statuses belong to the head SHA,
+while issue metadata and the plan can change without a new head commit,
+so a passing gate can lag behind an issue change until the next recheck.
+The release preflight checks the candidate again before tagging.

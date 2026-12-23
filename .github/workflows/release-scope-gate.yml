@@ -1,0 +1,35 @@
+name: Release scope gate
+
+# A pull_request run of Release scope cannot publish statuses for forks and
+# runs the workflow from the PR branch. This run comes from the default
+# branch and publishes the merge gate for every open PR once that report
+# completes, instead of waiting for the hourly reconciliation.
+on:
+  workflow_run:
+    workflows: [Release scope]
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  gate:
+    if: github.event.workflow_run.event == 'pull_request'
+    # Shares the reconciliation group of the Release scope workflow. At job
+    # level, a skipped run never takes the pending slot of a real one.
+    concurrency:
+      group: release-scope-reconcile
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      # Check only repository metadata. Never check out or run PR code here.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/master
+          persist-credentials: false
+      - run: python3 .github/scripts/release_scope.py workflow
+        env:
+          GH_TOKEN: ${{ github.token }}

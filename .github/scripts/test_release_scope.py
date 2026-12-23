@@ -176,6 +176,43 @@ class ReleaseScopeTests(unittest.TestCase):
         self.assertEqual(self.github.status.call_args.args[0], "second")
         self.assertIn("Could not publish the advisory status for the-head-sha", output.getvalue())
 
+    def test_gate_blocks_findings_only_in_enforce_mode(self):
+        self.pull["body"] = None
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(scope.reconcile_pulls(self.plan, self.github))
+            sha, state, description = self.github.gate.call_args.args
+            self.assertEqual((sha, state), ("the-head-sha", "success"))
+            self.assertIn("Not enforced in report mode", description)
+            self.plan["mode"] = "enforce"
+            self.assertFalse(scope.reconcile_pulls(self.plan, self.github))
+            sha, state, description = self.github.gate.call_args.args
+        self.assertEqual((sha, state), ("the-head-sha", "failure"))
+        self.assertIn("Outside the approved release scope", description)
+        self.assertEqual(self.github.status.call_args.args[1], "success")
+
+    def test_gate_passes_clear_pr_in_enforce_mode(self):
+        self.plan["mode"] = "enforce"
+        self.issues[450]["labels"] = []
+        self.pull["body"] = "Fixes #450"
+        with redirect_stdout(io.StringIO()):
+            scope.reconcile_pulls(self.plan, self.github)
+        self.assertEqual(self.github.gate.call_args.args,
+                         ("the-head-sha", "success", "Within the approved release scope"))
+
+    def test_gate_fails_closed_when_verification_fails(self):
+        self.plan["mode"] = "enforce"
+        self.github.pull_files.side_effect = subprocess.CalledProcessError(1, ["gh"])
+        with redirect_stdout(io.StringIO()) as output:
+            scope.reconcile_pulls(self.plan, self.github)
+        self.assertEqual(self.github.gate.call_args.args[1], "failure")
+        self.assertIn("Could not verify release scope", output.getvalue())
+
+    def test_gate_publication_failure_fails_the_run(self):
+        self.github.gate.side_effect = subprocess.CalledProcessError(1, ["gh"])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(scope.reconcile_pulls(self.plan, self.github))
+        self.assertIn("Could not publish the merge gate for the-head-sha", output.getvalue())
+
     def test_deleted_issue_still_reconciles_open_pulls(self):
         event = {"action": "deleted", "issue": {"number": 450, "state": "open", "labels": []}}
         with patch.object(scope, "reconcile_pulls") as reconcile:
