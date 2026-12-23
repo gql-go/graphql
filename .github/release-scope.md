@@ -52,9 +52,8 @@ at a time.
    release in the old milestone's description and close it. Until the
    new plan merges, the frozen plan still applies. If the old milestone
    is closed before the new plan merges, only plan-only PRs can merge.
-   Issues for the next
-   version can wait in its milestone, but their work starts only after
-   the new plan merges.
+   Issues for the next version can wait in its milestone, but their work
+   starts only after the new plan merges.
 
 Patch releases do not need the active plan to name them. A fix PR that
 merges to `master` still needs its issue admitted to the active plan and
