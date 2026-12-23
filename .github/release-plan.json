@@ -1,7 +1,7 @@
 {
   "version": "v0.20.0",
   "milestone": 1,
-  "mode": "report",
+  "mode": "enforce",
   "phase": "development",
   "review_date": null,
   "deliverables": [
