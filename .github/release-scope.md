@@ -12,6 +12,54 @@ issues in the plan. The check also reads GitHub issue dependencies. An
 issue awaiting design or triage, or carrying the `blocked` label, is not
 ready for implementation.
 
+## Release cycle
+
+Maintainers decide what a release contains by approving plan-only PRs.
+Contributors and agents propose them. The plan holds one feature release
+at a time.
+
+1. **Plan.** Open the milestone of the next minor version, titled like
+   its tag, such as `v0.21.0`, and assign candidate issues to it. A
+   plan-only PR sets `version` and `milestone`, admits issues as
+   deliverables, marks each deliverable required or optional and records
+   dependencies. An issue in the milestone is not admitted until the
+   plan lists it.
+2. **Start.** Accept the design and remove `needs-design`. Run the start
+   check and move the issue to **In Progress** when it reports no
+   findings.
+3. **Merge.** Each feature or fix PR links an admitted issue. Changes to
+   the scope during development go through plan-only PRs.
+4. **Freeze.** When every required deliverable is merged and its issues
+   are closed, stop adding work. A plan-only PR sets `phase` to
+   `"frozen"` and removes the optional issues with no merged work, which
+   go back to the backlog or to a later milestone. An optional issue
+   with merged work stays in the plan and must be completed. When a
+   required deliverable cannot be finished, the maintainers decide in a
+   plan-only PR whether to wait, make it optional or remove it. A
+   required item never slips without that decision. After the freeze,
+   only plan-only PRs and PRs for issues listed in `stabilization` and
+   admitted to a deliverable merge, the release preparation PR included.
+5. **Release candidate.** Run the **Release** workflow with
+   `vX.Y.0-rc.1`. A problem found in the candidate is fixed through an
+   issue admitted to `stabilization`, followed by a new candidate.
+6. **Release.** Cut the stable release from the commit of the latest
+   candidate.
+7. **Next version.** Prepare the plan-only PR for the next minor version
+   before the stable release and merge it right after publication. It
+   sets the new `version` and `milestone`, replaces the deliverables of
+   the released version, admits at least one issue already in the new
+   milestone and sets `phase` back to `"development"`. Then link the
+   release in the old milestone's description and close it. Until the
+   new plan merges, the frozen plan still applies. If the old milestone
+   is closed before the new plan merges, only plan-only PRs can merge.
+   Issues for the next
+   version can wait in its milestone, but their work starts only after
+   the new plan merges.
+
+Patch releases do not need the active plan to name them. A fix PR that
+merges to `master` still needs its issue admitted to the active plan and
+in its milestone, because the merge gate checks every fix PR.
+
 ## Checks
 
 - **Before work starts.** Run **Release scope** with the issue number
@@ -39,15 +87,6 @@ ready for implementation.
   on the default branch with the version and previous stable tag. The
   preview uses the current head of `master`. The release workflow checks
   the exact commit it is about to tag.
-
-Use a plan-only PR to change the admitted issues or freeze the plan.
-Review optional work before freezing and remove deferred issues from the
-approved scope. Keep already merged changes visible in the plan. List any
-subsequent fixes in `stabilization` and admit them to a deliverable. The
-release preparation PR also needs an admitted stabilization issue if it
-merges after the freeze. The stable minor preflight checks that the
-candidate commit matches the latest release candidate. Patch lines
-outside the active plan keep their release process.
 
 ## Modes
 
