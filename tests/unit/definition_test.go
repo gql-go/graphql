@@ -3359,3 +3359,33 @@ func TestInputObjectAddFieldConfigThunkInvalidField(t *testing.T) {
 		t.Errorf("error after the fields are read = %v", err)
 	}
 }
+
+func TestObjectAddFieldConfigThunkReadsItsOwnFields(t *testing.T) {
+	calls := 0
+	var obj *graphql.Object
+	obj = graphql.NewObject(graphql.ObjectConfig{
+		Name:                     "SelfReading",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			calls++
+			if calls == 1 {
+				// The nested read defines the fields from a second run,
+				// which the outer definition then replaces.
+				obj.Fields()
+				return graphql.Fields{"outer": {Type: graphql.String}}
+			}
+			return graphql.Fields{"inner": {Type: graphql.String}}
+		}),
+	})
+	if fields := obj.Fields(); fields["outer"] == nil {
+		t.Fatalf("fields after the first read = %v", fields)
+	}
+	obj.AddFieldConfig("added", &graphql.Field{Type: graphql.Int})
+	fields := obj.Fields()
+	if fields["outer"] == nil || fields["added"] == nil || fields["inner"] != nil {
+		t.Errorf("fields after an addition = %v, want outer and added", fields)
+	}
+	if calls != 2 {
+		t.Errorf("thunk calls = %d, want 2", calls)
+	}
+}

@@ -440,15 +440,14 @@ func (gt *Object) String() string {
 	return gt.PrivateName
 }
 func (gt *Object) Fields() FieldDefinitionMap {
-	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
+	return gt.fields.getSettled(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, bool, func(definitionOutcome), error) {
 		if thunk, ok := config.(FieldsThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
-			config, keepResult := withThunkAdditions(&gt.fields, &gt.additions, thunk)
+			config, settle := withThunkAdditions(&gt.fields, &gt.additions, thunk)
 			fields, err := defineFieldMap(gt, config)
-			keepResult()
-			return fields, err, true
+			return fields, true, settle, err
 		}
 		fields, err := defineFieldMap(gt, configuredFields(config))
-		return fields, err, true
+		return fields, true, nil, err
 	})
 }
 
@@ -474,11 +473,13 @@ func addThunkField[M ~map[string]V, V any](ap **thunkAdditions[M, V], name strin
 }
 
 // withThunkAdditions returns the fields of thunk with the additions of *ap,
-// which the lock of c guards, in a new map, and a function that records the
-// thunk's result for later definitions; call it once the definition is kept.
-// The thunk runs without the lock held, since it may read or add to the
-// fields of the same type.
-func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], ap **thunkAdditions[M, V], thunk func() M) (M, func()) {
+// which the lock of c guards, in a new map, and the settle function of the
+// definition made from them. The thunk runs without the lock held, since it
+// may read or add to the fields of the same type. Its result is recorded for
+// later definitions when the definition is published, so that they match the
+// fields callers read, or when the config changed meanwhile and no result is
+// recorded yet, so that the next definition does not run the thunk again.
+func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], ap **thunkAdditions[M, V], thunk func() M) (M, func(definitionOutcome)) {
 	c.configMu.Lock()
 	if *ap == nil {
 		*ap = &thunkAdditions[M, V]{}
@@ -486,24 +487,22 @@ func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], ap **t
 	a := *ap
 	result, ran, added := a.result, a.ran, maps.Clone(a.added)
 	c.configMu.Unlock()
-	keepResult := func() {}
+	var settle func(definitionOutcome)
 	if !ran {
 		result = thunk()
-		keepResult = func() {
-			c.configMu.Lock()
-			defer c.configMu.Unlock()
-			if !a.ran {
+		settle = func(outcome definitionOutcome) {
+			if outcome == definitionPublished || (outcome == definitionStale && !a.ran) {
 				a.result, a.ran = result, true
 			}
 		}
 	}
 	if len(added) == 0 {
-		return result, keepResult
+		return result, settle
 	}
 	merged := make(M, len(result)+len(added))
 	maps.Copy(merged, result)
 	maps.Copy(merged, added)
-	return merged, keepResult
+	return merged, settle
 }
 
 // setDerivedError records an error of ObjectOf, which defining the fields
@@ -541,6 +540,29 @@ type fieldsCache[M any] struct {
 // fields for later calls. A definition from a config that changed meanwhile
 // records neither.
 func (c *fieldsCache[M]) get(config interface{}, errp, derivedp *error, define func(config interface{}) (M, error, bool)) M {
+	return c.getSettled(config, errp, derivedp, func(config interface{}) (M, bool, func(definitionOutcome), error) {
+		fields, err, keep := define(config)
+		return fields, keep, nil, err
+	})
+}
+
+// definitionOutcome tells the settle function of a definition what became
+// of it.
+type definitionOutcome int
+
+const (
+	// definitionPublished means the definition is kept for later calls.
+	definitionPublished definitionOutcome = iota + 1
+	// definitionStale means the config changed while the definition ran.
+	definitionStale
+	// definitionDiscarded means the definition failed and is not kept.
+	definitionDiscarded
+)
+
+// getSettled is get with a define that also returns a settle function,
+// which, when not nil, is called with the lock held once get knows what
+// becomes of the definition.
+func (c *fieldsCache[M]) getSettled(config interface{}, errp, derivedp *error, define func(config interface{}) (M, bool, func(definitionOutcome), error)) M {
 	if fields := c.defined.Load(); fields != nil {
 		return *fields
 	}
@@ -548,18 +570,24 @@ func (c *fieldsCache[M]) get(config interface{}, errp, derivedp *error, define f
 	config = copyFieldsConfig(config)
 	version := c.version
 	c.configMu.Unlock()
-	fields, err, keep := define(config)
+	fields, keep, settle, err := define(config)
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
+	outcome := definitionStale
 	if version == c.version {
 		if derivedp != nil && *derivedp != nil {
 			err = *derivedp
 		}
 		*errp = err
+		outcome = definitionDiscarded
 		if keep || c.kept {
 			c.defined.Store(&fields)
 			c.kept = true
+			outcome = definitionPublished
 		}
+	}
+	if settle != nil {
+		settle(outcome)
 	}
 	return fields
 }
@@ -1693,16 +1721,14 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 // Fields returns the input object's fields. Until they are defined without
 // error, each call defines them again.
 func (gt *InputObject) Fields() InputObjectFieldMap {
-	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (InputObjectFieldMap, error, bool) {
+	return gt.fields.getSettled(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (InputObjectFieldMap, bool, func(definitionOutcome), error) {
 		if thunk, ok := config.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
-			fieldMap, keepResult := withThunkAdditions(&gt.fields, &gt.additions, thunk)
+			fieldMap, settle := withThunkAdditions(&gt.fields, &gt.additions, thunk)
 			fields, err, keep := gt.defineFieldMap(fieldMap)
-			if keep {
-				keepResult()
-			}
-			return fields, err, keep
+			return fields, keep, settle, err
 		}
-		return gt.defineFieldMap(config)
+		fields, err, keep := gt.defineFieldMap(config)
+		return fields, keep, nil, err
 	})
 }
 
