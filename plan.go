@@ -1319,6 +1319,11 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
 		return plannedThunk(eCtx, returnType, fp, info, path, result)
 	}
+	// A value that Load returned, such as an item of a list, is waited for
+	// as a function is.
+	if _, ok := result.(*batchCall); ok {
+		return plannedThunk(eCtx, returnType, fp, info, path, result)
+	}
 	if rt, ok := returnType.(*NonNull); ok {
 		completed := completePlannedValue(eCtx, rt.OfType, fp, info, path, result)
 		if completed == nil {

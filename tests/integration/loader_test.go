@@ -494,3 +494,41 @@ func BenchmarkLoader(b *testing.B) {
 		})
 	}
 }
+
+// The items of a list may each be what Load returned: the keys of the list
+// are one batch, with those of the other fields of its level.
+func TestLoader_ListOfLoads(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{})
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"people": &graphql.Field{Type: graphql.NewList(graphql.String), Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			b := p.Source.(loaderBook)
+			var list []interface{}
+			for _, key := range []string{b.Author, b.Editor, "nobody"} {
+				value, err := people.Load(p, key)
+				if err != nil {
+					return nil, err
+				}
+				list = append(list, value)
+			}
+			return list, nil
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks[:2], nil
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ books { people } }`})
+	if got, want := dataJSON(t, result), `{"books":[{"people":["HERBERT","CAMPBELL",null]},{"people":["AUSTEN","MURRAY",null]}]}`; got != want {
+		t.Errorf("data = %s\nwant %s", got, want)
+	}
+	if got, want := errorList(result), []string{"nobody is not a person at [books 0 people 2]", "nobody is not a person at [books 1 people 2]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors = %q\nwant %q", got, want)
+	}
+	if got, want := log.take(), []string{"people: herbert campbell nobody austen murray"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}
