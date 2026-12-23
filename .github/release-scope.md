@@ -71,6 +71,10 @@ of this repository runs its own workflow files with write access, so
 review workflow changes in those PRs. When verification fails, the
 gate fails in enforce mode. A new head commit has no gate status until
 the next recheck, so the PR waits. Both statuses belong to the head SHA,
-while issue metadata and the plan can change without a new head commit,
-so a passing gate can lag behind an issue change until the next recheck.
-The release preflight checks the candidate again before tagging.
+while the PR title, labels and body, issue metadata and the plan can
+change without a new head commit. A passing gate can lag behind such a
+change until the next recheck, a minute or two after a PR edit, so check
+the gate again before merging a PR whose scope just changed. If
+publishing a status fails, the run fails and the previous status stays
+until the next recheck. The release preflight checks the candidate again
+before tagging.
