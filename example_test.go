@@ -526,6 +526,49 @@ func ExamplePageOf() {
 	// exampleProductPage
 }
 
+type exampleConnectionArgs struct {
+	graphql.ConnectionArgs
+}
+
+// The Connection operation of RegisterQueries returns a connection of the
+// GraphQL Cursor Connections Specification. ConnectionFromSlice pages a slice
+// with the arguments first, after, last and before, and offset cursors that
+// graphql-relay-js reads too.
+func ExampleConnectionFromSlice() {
+	products := []exampleProduct{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[exampleProduct, graphql.NoArgs, exampleConnectionArgs]{
+			Connection: graphql.OperationConfig[exampleConnectionArgs, graphql.Connection[exampleProduct]]{
+				Name: "products",
+				Handle: func(p graphql.OperationParams[exampleConnectionArgs]) (graphql.Connection[exampleProduct], error) {
+					return graphql.ConnectionFromSlice(products, p.Input.ConnectionArgs)
+				},
+			},
+		})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`{ products(first: 2) { edges { node { name } } pageInfo { hasNextPage endCursor } } }`,
+		`{ products(first: 2, after: "YXJyYXljb25uZWN0aW9uOjE=") { edges { node { name } } pageInfo { hasNextPage } } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	// Output:
+	// {"data":{"products":{"edges":[{"node":{"name":"Lamp"}},{"node":{"name":"Desk"}}],"pageInfo":{"endCursor":"YXJyYXljb25uZWN0aW9uOjE=","hasNextPage":true}}}}
+	// {"data":{"products":{"edges":[{"node":{"name":"Chair"}}],"pageInfo":{"hasNextPage":false}}}}
+}
+
 func ExampleParams_parseOptions() {
 	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{

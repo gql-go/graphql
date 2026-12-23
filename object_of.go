@@ -32,8 +32,13 @@ type TypeRegistry struct {
 	// expanding holds the list and database null types being mapped into
 	// one field's type, to reject one that contains itself.
 	expanding map[reflect.Type]bool
-	// pages holds the page object types of PageOf, by item type.
-	pages map[reflect.Type]*Object
+	// pages holds the page object types of PageOf, by item type, and
+	// connections and edges those of ConnectionOf; pageInfo is the PageInfo
+	// type that the connections share.
+	pages       map[reflect.Type]*Object
+	connections map[reflect.Type]*Object
+	edges       map[reflect.Type]*Object
+	pageInfo    *Object
 	// leaves holds the scalars and enums configured for Go types.
 	leaves map[reflect.Type]Type
 	// ready holds the roles of Go types configured with a ready object or
@@ -76,9 +81,20 @@ type typeKey struct {
 	leaf bool
 	// op is the operation of an input or arguments, or zero for none.
 	op Operation
-	// page is the role of the page object type of PageOf.
-	page bool
+	// wrapper is the role of a type that PageOf or ConnectionOf derive for
+	// an item type, or zero for none.
+	wrapper wrapperRole
 }
+
+// wrapperRole is a type derived around an item type.
+type wrapperRole int
+
+const (
+	wrapPage wrapperRole = iota + 1
+	wrapConnection
+	wrapEdge
+	wrapPageInfo
+)
 
 // inputKey is the input object role of k's Go type, in k's operation.
 func (k typeKey) inputKey() typeKey {
@@ -91,8 +107,14 @@ func (k typeKey) String() string {
 		op = strings.ToLower(k.op.String()) + " "
 	}
 	switch {
-	case k.page:
+	case k.wrapper == wrapPage:
 		return k.t.String() + " as a page"
+	case k.wrapper == wrapConnection:
+		return k.t.String() + " as a connection"
+	case k.wrapper == wrapEdge:
+		return k.t.String() + " as a connection edge"
+	case k.wrapper == wrapPageInfo:
+		return "the PageInfo of connections"
 	case k.leaf:
 		return k.t.String() + " as a scalar or enum"
 	case k.args:
@@ -143,6 +165,8 @@ func (reg *TypeRegistry) init() {
 		reg.leaves = map[reflect.Type]Type{}
 		reg.ready = map[typeKey]bool{}
 		reg.pages = map[reflect.Type]*Object{}
+		reg.connections = map[reflect.Type]*Object{}
+		reg.edges = map[reflect.Type]*Object{}
 	}
 }
 
@@ -538,9 +562,12 @@ func (reg *TypeRegistry) refuse(k typeKey, err error) error {
 		if object, ok := reg.objects[k.t]; ok {
 			object.setDerivedError(err)
 		}
-		// A page reads the object type of its items.
-		if page, ok := reg.pages[k.t]; ok {
-			page.setDerivedError(err)
+		// A page, a connection and its edge read the object type of their
+		// items.
+		for _, wrapper := range []*Object{reg.pages[k.t], reg.connections[k.t], reg.edges[k.t]} {
+			if wrapper != nil {
+				wrapper.setDerivedError(err)
+			}
 		}
 	}
 	if _, ok := reg.refused[k]; !ok {

@@ -1,14 +1,15 @@
 ---
 title: Queries and mutations from Go types
-description: "Register the lookup, list, page, create, update and patch fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
+description: "Register the lookup, list, page, connection, create, update and patch fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
 url: /docs/schema/queries-and-mutations/
 weight: 3
 ---
 
 `graphql.RegisterQueries` and `graphql.RegisterMutations` (`v0.20.0`) add the
 root fields of a model to a `graphql.Fields` map in one call, those its
-configuration names: any of a lookup, a list and a page for queries, and any
-of create, update and patch for mutations. They derive the object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
+configuration names: any of a lookup, a list, a page and a cursor connection
+for queries, and any of create, update and patch for mutations. They derive
+the object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
 the arguments of each field from a struct with
 [`ArgsOf`]({{< relref "inputs-from-structs#arguments" >}}), and connect the
 resolver. Both take the same `OperationConfig` for each field. The
@@ -168,6 +169,105 @@ value with those fields, such as a map.
 A resolver shared by the page fields of several models cannot find the model
 in the type it returns, which is the page; give each field the model in its
 `Metadata`, as for [an envelope](#one-resolver-for-every-model).
+
+## Cursor connections
+
+`Connection` adds a field that returns a connection of the
+[GraphQL Cursor Connections Specification](https://relay.dev/graphql/connections.htm),
+the shape Relay and many other clients page with (`v0.20.0`). Its argument
+struct embeds `graphql.ConnectionArgs`, which gives the field the arguments
+`first`, `after`, `last` and `before`, next to the struct's own; registration
+refuses a struct that does not embed it. The handler returns a
+`graphql.Connection[T]`, and `graphql.ConnectionFromSlice` builds one from a
+slice:
+
+```go
+type ProductConnectionArgs struct {
+	graphql.ConnectionArgs
+	Search *string
+}
+
+err := graphql.RegisterQueries(queryFields, reg,
+	graphql.QueriesConfig[Product, graphql.NoArgs, ProductConnectionArgs]{
+		Connection: graphql.OperationConfig[ProductConnectionArgs, graphql.Connection[Product]]{
+			Name: "products",
+			Handle: func(p graphql.OperationParams[ProductConnectionArgs]) (graphql.Connection[Product], error) {
+				return graphql.ConnectionFromSlice(products.Search(p.Input.Search), p.Input.ConnectionArgs)
+			},
+		},
+	},
+)
+```
+
+The field returns the connection type that `graphql.ConnectionOf` derives
+for the model, nullable:
+
+```graphql
+products(after: String, before: String, first: Int, last: Int, search: String): ProductConnection
+
+type ProductConnection {
+  edges: [ProductEdge]
+  pageInfo: PageInfo!
+  totalCount: Int
+}
+
+type ProductEdge {
+  cursor: String!
+  node: Product
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+}
+```
+
+The nullability of `edges` and `node` follows `graphql-relay-js`, which Relay
+tooling is tested against. `totalCount` is not part of the specification: it
+is `null` unless the handler sets `TotalCount`. Every connection of a
+registry shares one `PageInfo` type. The edge type is named after the
+connection, so `ConnectionOfConfig.Name`, given before `RegisterQueries`
+derives the type, renames both: `ProductList` and `ProductListEdge`. A type
+of the registry already named `PageInfo` makes the connection invalid; one
+built by hand, outside the registry, makes `graphql.NewSchema` fail on the
+two types of the same name.
+
+`ConnectionFromSlice` applies the arguments as `connectionFromArray` of
+`graphql-relay-js` does, cursors included: `graphql.OffsetCursor` encodes an
+offset as that library does, and `graphql.CursorOffset` decodes one. A
+negative `first` or `last`, or a cursor that `CursorOffset` rejects, is an
+error, which the field reports.
+
+A handler that pages in the database builds the `Connection[T]` itself, with
+offset cursors or cursors of its own, such as the key of the last record:
+
+```go
+func (s *ProductStore) Connection(p graphql.OperationParams[ProductConnectionArgs]) (graphql.Connection[Product], error) {
+	limit := 20
+	if p.Input.First != nil {
+		limit = *p.Input.First
+	}
+	// One more than asked tells whether another page follows.
+	rows, err := s.after(p.Params.Context, p.Input.After, limit+1)
+	if err != nil {
+		return graphql.Connection[Product]{}, err
+	}
+	var c graphql.Connection[Product]
+	for i, row := range rows {
+		if i == limit {
+			c.PageInfo.HasNextPage = true
+			break
+		}
+		c.Edges = append(c.Edges, graphql.Edge[Product]{Node: row, Cursor: s.cursor(row)})
+	}
+	if n := len(c.Edges); n > 0 {
+		c.PageInfo.StartCursor, c.PageInfo.EndCursor = &c.Edges[0].Cursor, &c.Edges[n-1].Cursor
+	}
+	return c, nil
+}
+```
 
 ## Mutations
 
