@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -370,5 +372,254 @@ func TestRegisterQueries_ZeroConfig(t *testing.T) {
 	}
 	if len(fields) != 0 {
 		t.Errorf("fields = %v, want none", fields)
+	}
+}
+
+type opItem struct {
+	ID   int     `json:"id" gql:"key"`
+	Name string  `json:"name" gql:"input"`
+	Note *string `json:"note" gql:"input"`
+}
+
+type opItemStore struct {
+	items map[int]opItem
+	next  int
+}
+
+func (s *opItemStore) create(p graphql.OperationParams[opItem]) (opItem, error) {
+	s.next++
+	item := p.Input
+	item.ID = s.next
+	s.items[item.ID] = item
+	return item, nil
+}
+
+func (s *opItemStore) update(p graphql.OperationParams[opItem]) (opItem, error) {
+	if _, ok := s.items[p.Input.ID]; !ok {
+		return opItem{}, errors.New("no such item")
+	}
+	s.items[p.Input.ID] = p.Input
+	return p.Input, nil
+}
+
+func (s *opItemStore) patch(p graphql.OperationParams[opItem]) (opItem, error) {
+	item, ok := s.items[p.Input.ID]
+	if !ok {
+		return opItem{}, errors.New("no such item")
+	}
+	if p.Given.Has("Name") {
+		item.Name = p.Input.Name
+	}
+	if p.Given.Has("Note") {
+		item.Note = p.Input.Note
+	}
+	s.items[item.ID] = item
+	return item, nil
+}
+
+func opMutationSchema(t *testing.T, fields graphql.Fields) graphql.Schema {
+	t.Helper()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func opItemFields(t *testing.T, store *opItemStore) graphql.Fields {
+	t.Helper()
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), graphql.MutationsConfig[opItem]{
+		Create: graphql.OperationConfig[opItem, opItem]{Name: "createItem", Handle: store.create},
+		Update: graphql.OperationConfig[opItem, opItem]{Name: "updateItem", Handle: store.update},
+		Patch:  graphql.OperationConfig[opItem, opItem]{Name: "patchItem", Handle: store.patch},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fields
+}
+
+func opArgsString(args graphql.FieldConfigArgument) string {
+	var list []string
+	for name, arg := range args {
+		list = append(list, name+": "+arg.Type.String())
+	}
+	slices.Sort(list)
+	return strings.Join(list, ", ")
+}
+
+// The arguments of each field are those ArgsOf derives for its operation,
+// and each field returns the object, nullable.
+func TestRegisterMutations_Fields(t *testing.T) {
+	fields := opItemFields(t, &opItemStore{})
+	reg := graphql.NewTypeRegistry()
+	for name, op := range map[string]graphql.Operation{"createItem": graphql.Create, "updateItem": graphql.Update, "patchItem": graphql.Patch} {
+		if got, want := opArgsString(fields[name].Args), opArgsString(graphql.ArgsOf[opItem](reg, op)); got != want {
+			t.Errorf("%s args = %s, want %s", name, got, want)
+		}
+		if got := fields[name].Type.String(); got != "opItem" {
+			t.Errorf("%s type = %s, want opItem", name, got)
+		}
+	}
+	if got := opArgsString(fields["createItem"].Args); got != "name: String!, note: String" {
+		t.Errorf("createItem args = %s", got)
+	}
+	if got := opArgsString(fields["patchItem"].Args); got != "id: Int!, name: String, note: String" {
+		t.Errorf("patchItem args = %s", got)
+	}
+}
+
+func TestRegisterMutations_Handle(t *testing.T) {
+	store := &opItemStore{items: map[int]opItem{}}
+	schema := opMutationSchema(t, opItemFields(t, store))
+	cases := []struct{ query, want string }{
+		{`mutation { createItem(name: "Lamp", note: "red") { id name note } }`, `{"data":{"createItem":{"id":1,"name":"Lamp","note":"red"}}}`},
+		{`mutation { patchItem(id: 1, name: "Desk lamp") { name note } }`, `{"data":{"patchItem":{"name":"Desk lamp","note":"red"}}}`},
+		{`mutation { patchItem(id: 1, note: null) { name note } }`, `{"data":{"patchItem":{"name":"Desk lamp","note":null}}}`},
+		{`mutation { updateItem(id: 1, name: "Lamp") { name note } }`, `{"data":{"updateItem":{"name":"Lamp","note":null}}}`},
+		// A failed mutation nulls only its own field.
+		{
+			`mutation { a: updateItem(id: 9, name: "x") { id } b: createItem(name: "Chair") { id } }`,
+			`{"data":{"a":null,"b":{"id":2}},"errors":[{"message":"no such item","locations":[{"line":1,"column":12}],"path":["a"]}]}`,
+		},
+	}
+	for _, c := range cases {
+		if got := opDo(t, schema, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+	}
+}
+
+func TestRegisterMutations_DecodingError(t *testing.T) {
+	called := false
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), graphql.MutationsConfig[opItem]{
+		Patch: graphql.OperationConfig[opItem, opItem]{
+			Name: "patchItem",
+			Handle: func(graphql.OperationParams[opItem]) (opItem, error) {
+				called = true
+				return opItem{}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 1 {
+		t.Errorf("fields = %v, want only patchItem", fields)
+	}
+	_, err = fields["patchItem"].Resolve(graphql.ResolveParams{Args: map[string]interface{}{"id": "one"}})
+	if err == nil || called {
+		t.Errorf("err = %v, called = %v; want a decoding error and no call", err, called)
+	}
+}
+
+type opTopic struct {
+	ID    int    `json:"id" gql:"key"`
+	Title string `json:"title" gql:"input"`
+}
+
+// One resolver for each operation serves every model, which it finds in the
+// metadata of the field or of the type the field returns.
+func TestRegisterMutations_SharedResolvers(t *testing.T) {
+	const modelKey = "model"
+	resolverFor := func(op graphql.Operation) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			model, ok := graphql.MetadataValue[reflect.Type](p.Info.FieldMetadata(), modelKey)
+			if !ok {
+				model, ok = graphql.MetadataValue[reflect.Type](p.Info.ReturnTypeMetadata(), modelKey)
+			}
+			if !ok {
+				return nil, errors.New("no model")
+			}
+			if p.Info.ReturnType.Name() == "Payload" {
+				return map[string]interface{}{"model": model.Name()}, nil
+			}
+			// Each model's object reads its own Go type.
+			label := fmt.Sprintf("%v %v", op, model.Name())
+			switch model {
+			case reflect.TypeFor[opItem]():
+				return opItem{ID: len(p.Args), Name: label}, nil
+			default:
+				return opTopic{Title: label}, nil
+			}
+		}
+	}
+	create, update := resolverFor(graphql.Create), resolverFor(graphql.Update)
+	reg := graphql.NewTypeRegistry()
+	fields := graphql.Fields{}
+	itemMeta := graphql.NewMetadata(map[string]interface{}{modelKey: reflect.TypeFor[opItem]()})
+	graphql.ObjectOf[opItem](reg, graphql.ObjectOfConfig{Metadata: itemMeta})
+	graphql.ObjectOf[opTopic](reg, graphql.ObjectOfConfig{Metadata: graphql.NewMetadata(map[string]interface{}{modelKey: reflect.TypeFor[opTopic]()})})
+	payload := graphql.NewObject(graphql.ObjectConfig{Name: "Payload", Fields: graphql.Fields{"model": &graphql.Field{Type: graphql.String}}})
+	if err := graphql.RegisterMutations(fields, reg, graphql.MutationsConfig[opItem]{
+		Create: graphql.OperationConfig[opItem, opItem]{Name: "createItem", Resolve: create},
+		Update: graphql.OperationConfig[opItem, opItem]{Name: "updateItemPayload", Type: payload, Metadata: itemMeta, Resolve: update},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graphql.RegisterMutations(fields, reg, graphql.MutationsConfig[opTopic]{
+		Create: graphql.OperationConfig[opTopic, opTopic]{Name: "createTopic", Resolve: create},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := opDo(t, opMutationSchema(t, fields), `mutation {
+		createItem(name: "Lamp") { id name }
+		createTopic(title: "Go") { title }
+		updateItemPayload(id: 1, name: "Desk") { model }
+	}`)
+	want := `{"data":{"createItem":{"id":1,"name":"Create opItem"},"createTopic":{"title":"Create opTopic"},"updateItemPayload":{"model":"opItem"}}}`
+	if got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
+func TestRegisterMutations_ConfigErrors(t *testing.T) {
+	type config = graphql.MutationsConfig[opItem]
+	type op = graphql.OperationConfig[opItem, opItem]
+	resolve := func(graphql.ResolveParams) (interface{}, error) { return nil, nil }
+	handle := func(graphql.OperationParams[opItem]) (opItem, error) { return opItem{}, nil }
+	cases := []struct {
+		name   string
+		fields graphql.Fields
+		reg    *graphql.TypeRegistry
+		config config
+		want   string
+	}{
+		{"nil fields", nil, graphql.NewTypeRegistry(), config{Create: op{Name: "a", Resolve: resolve}}, "Fields map is nil"},
+		{"nil registry", graphql.Fields{}, nil, config{Create: op{Name: "a", Resolve: resolve}}, "TypeRegistry is nil"},
+		{"no name", graphql.Fields{}, graphql.NewTypeRegistry(), config{Update: op{Resolve: resolve}}, "the Update field has no name"},
+		{"no callback", graphql.Fields{}, graphql.NewTypeRegistry(), config{Patch: op{Name: "a"}}, "sets neither Handle nor Resolve"},
+		{"args with handle", graphql.Fields{}, graphql.NewTypeRegistry(), config{Create: op{Name: "a", Handle: handle, Args: graphql.FieldConfigArgument{}}}, "sets Args with Handle"},
+		{"duplicate", graphql.Fields{}, graphql.NewTypeRegistry(), config{Create: op{Name: "a", Handle: handle}, Patch: op{Name: "a", Handle: handle}}, "more than one field is named a"},
+		{"existing", graphql.Fields{"b": &graphql.Field{Type: graphql.Int}}, graphql.NewTypeRegistry(), config{Create: op{Name: "a", Handle: handle}, Update: op{Name: "b", Handle: handle}}, "already has a field named b"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := len(c.fields)
+			err := graphql.RegisterMutations(c.fields, c.reg, c.config)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, c.want)
+			}
+			if len(c.fields) != before {
+				t.Errorf("fields changed: %v", c.fields)
+			}
+		})
+	}
+
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), graphql.MutationsConfig[*opItem]{
+		Create: graphql.OperationConfig[*opItem, *opItem]{Name: "a", Resolve: resolve},
+	})
+	if want := "must be a struct type, got *unit_test.opItem"; err == nil || !strings.Contains(err.Error(), want) || len(fields) != 0 {
+		t.Errorf("err = %v, fields = %v; want %q and no field", err, fields, want)
+	}
+	if err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), config{}); err != nil || len(fields) != 0 {
+		t.Errorf("zero config: err = %v, fields = %v", err, fields)
 	}
 }

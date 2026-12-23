@@ -12,8 +12,8 @@ import (
 type OperationParams[A any] struct {
 	Params ResolveParams
 	Input  A
-	// Given holds the fields of Input that the operation gave, for
-	// registrars that track them; it is empty for queries.
+	// Given holds the fields of Input that the operation gave, as
+	// ArgsAsGiven reports them, for a Patch field; it is empty otherwise.
 	Given Given
 }
 
@@ -65,8 +65,9 @@ func (c *OperationConfig[A, R]) check(role string) error {
 	return nil
 }
 
-// field builds the field of c, with output as its type unless c gives one.
-func (c *OperationConfig[A, R]) field(reg *TypeRegistry, output func() Output) *Field {
+// field builds the field of c, with output as its type unless c gives one,
+// and the arguments of A for op, or for no operation when op is zero.
+func (c *OperationConfig[A, R]) field(reg *TypeRegistry, output func() Output, op Operation) *Field {
 	field := &Field{
 		Name:     c.Name,
 		Type:     c.Type,
@@ -78,15 +79,25 @@ func (c *OperationConfig[A, R]) field(reg *TypeRegistry, output func() Output) *
 		field.Type = output()
 	}
 	if field.Args == nil {
-		field.Args = ArgsOf[A](reg)
+		var ops []Operation
+		if op != 0 {
+			ops = append(ops, op)
+		}
+		field.Args = ArgsOf[A](reg, ops...)
 	}
 	if handle := c.Handle; handle != nil {
 		field.Resolve = func(p ResolveParams) (interface{}, error) {
-			input, err := ArgsAs[A](p)
+			params := OperationParams[A]{Params: p}
+			var err error
+			if op == Patch {
+				params.Input, params.Given, err = ArgsAsGiven[A](p)
+			} else {
+				params.Input, err = ArgsAs[A](p)
+			}
 			if err != nil {
 				return nil, err
 			}
-			result, err := handle(OperationParams[A]{Params: p, Input: input})
+			result, err := handle(params)
 			if err != nil {
 				return nil, err
 			}
@@ -173,15 +184,60 @@ func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config Queri
 		if err := get.check("Get"); err != nil {
 			return err
 		}
-		ops = append(ops, operationField{get.Name, func() *Field { return get.field(reg, object) }})
+		ops = append(ops, operationField{get.Name, func() *Field { return get.field(reg, object, 0) }})
 	}
 	if list := config.List; !list.zero() {
 		if err := list.check("List"); err != nil {
 			return err
 		}
 		ops = append(ops, operationField{list.Name, func() *Field {
-			return list.field(reg, func() Output { return NewList(NewNonNull(object())) })
+			return list.field(reg, func() Output { return NewList(NewNonNull(object())) }, 0)
 		}})
+	}
+	return registerOperations(fields, reg, ops)
+}
+
+// MutationsConfig configures the mutation fields that RegisterMutations adds
+// for the model T, whose arguments are those of T for each Operation. A zero
+// config adds no field.
+type MutationsConfig[T any] struct {
+	Create OperationConfig[T, T]
+	Update OperationConfig[T, T]
+	Patch  OperationConfig[T, T]
+}
+
+// RegisterMutations adds to fields the mutation fields of config for the
+// model T, a struct type, whose object type is derived with ObjectOf through
+// reg. The arguments of each field are those ArgsOf derives from T for its
+// operation, Create, Update or Patch. Handle receives them decoded by
+// ArgsAs, or by ArgsAsGiven for Patch, which fills OperationParams.Given.
+// Each field returns the object, nullable, so that a failed mutation nulls
+// only its field; Type overrides it.
+//
+// RegisterMutations returns an error, and leaves fields unchanged, in the
+// cases RegisterQueries does.
+func RegisterMutations[T any](fields Fields, reg *TypeRegistry, config MutationsConfig[T]) error {
+	if model := reflect.TypeFor[T](); model.Kind() != reflect.Struct {
+		return fmt.Errorf("graphql: the model of RegisterMutations must be a struct type, got %v", model)
+	}
+	object := func() Output { return ObjectOf[T](reg, ObjectOfConfig{}) }
+	var ops []operationField
+	for _, m := range []struct {
+		role   string
+		op     Operation
+		config OperationConfig[T, T]
+	}{
+		{"Create", Create, config.Create},
+		{"Update", Update, config.Update},
+		{"Patch", Patch, config.Patch},
+	} {
+		if m.config.zero() {
+			continue
+		}
+		if err := m.config.check(m.role); err != nil {
+			return err
+		}
+		ops = append(ops, operationField{m.config.Name, func() *Field { return m.config.field(reg, object, m.op) }})
 	}
 	return registerOperations(fields, reg, ops)
 }

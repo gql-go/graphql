@@ -26,15 +26,16 @@ too:
   is assembled from those packages like any other Go program.
 
 A function generic over a model goes further: one call per model can derive
-its object type and arguments and connect them to a shared resolver, as
-[Queries from Go types]({{< relref "go-type-mapping/queries-and-mutations" >}})
+its object type, its queries and mutations and their arguments, and connect
+them to shared resolvers, as
+[Queries and mutations from Go types]({{< relref "go-type-mapping/queries-and-mutations" >}})
 shows:
 
 ```go
-if err := registerModel[Product](queryFields, reg, resolve, "product", "products"); err != nil {
+if err := registerModel[Product](queryFields, mutationFields, reg, r, "product", "products"); err != nil {
 	return err
 }
-if err := registerModel[Category](queryFields, reg, resolve, "category", "categories"); err != nil {
+if err := registerModel[Category](queryFields, mutationFields, reg, r, "category", "categories"); err != nil {
 	return err
 }
 ```
