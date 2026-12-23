@@ -1,9 +1,11 @@
 name: Release scope
 
 on:
-  pull_request_target:
+  # pull_request_target is blocked by default on public repositories. A PR
+  # run reports on its PR only; reconciliation publishes the commit status.
+  pull_request:
     branches: [master]
-    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled, milestoned, demilestoned, closed]
+    types: [opened, reopened, edited, synchronize, labeled, unlabeled]
   issues:
     types: [assigned, edited, labeled, unlabeled, milestoned, demilestoned, closed, reopened, deleted]
   push:
@@ -32,9 +34,10 @@ permissions:
 
 concurrency:
   # Every status-writing run reconciles all open master PRs. An issue-only
-  # check or release preview cannot replace a pending reconciliation.
-  group: release-scope-${{ github.event_name == 'workflow_dispatch' && (inputs.issue != '' || inputs.version != '' || inputs.previous_tag != '') && github.run_id || 'reconcile' }}
-  cancel-in-progress: false
+  # check or release preview cannot replace a pending reconciliation. A PR
+  # report only needs the latest run for its PR.
+  group: release-scope-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && (inputs.issue != '' || inputs.version != '' || inputs.previous_tag != '') && github.run_id || 'reconcile') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:

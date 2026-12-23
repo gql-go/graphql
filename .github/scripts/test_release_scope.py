@@ -183,6 +183,28 @@ class ReleaseScopeTests(unittest.TestCase):
         self.github.issue.assert_not_called()
         reconcile.assert_called_once_with(self.plan, self.github)
 
+    def test_pull_request_event_reports_only_that_pr_without_status(self):
+        self.plan["mode"] = "enforce"
+        self.pull["body"] = None
+        self.github.pull.return_value = self.pull
+        event = {"pull_request": {"number": 10}}
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(scope.workflow(self.plan, self.github, "pull_request", event))
+        self.github.pull.assert_called_once_with(10)
+        self.github.open_pulls.assert_not_called()
+        self.github.status.assert_not_called()
+        self.assertIn("PR #10", output.getvalue())
+        self.assertIn("would block", output.getvalue())
+
+    def test_pull_request_event_reports_lookup_failure(self):
+        self.github.pull.side_effect = subprocess.CalledProcessError(1, ["gh"])
+        event = {"pull_request": {"number": 10}}
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(scope.workflow(self.plan, self.github, "pull_request", event))
+        self.assertIn("Could not verify release scope", output.getvalue())
+        self.github.open_pulls.assert_not_called()
+        self.github.status.assert_not_called()
+
     def test_release_detects_incomplete_group_and_out_of_scope_feature(self):
         other = dict(self.pull, number=11, title="chore: renamed after merge",
                      body="Closes #98", scoped_commit=True)

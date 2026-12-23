@@ -23,8 +23,10 @@ ready for implementation.
   body. Feature and fix PRs use the conventional `feat` and `fix` titles
   or the corresponding `feature` and `bug` labels. Plan-only PRs must
   contain the latest approved plan commit and use the open matching
-  milestone for all admitted issues. Changes to PRs, issues and the plan trigger rechecks, with an
-  hourly reconciliation for changes that lack a workflow event. The status
+  milestone for all admitted issues. Each change to a PR runs a report
+  for that PR in the workflow summary. Changes to issues and the plan,
+  and an hourly reconciliation for changes that lack a workflow event,
+  recheck all open PRs and publish the status. The status
   belongs to the head commit, so PRs that share a head must all pass.
 - **Before release.** The existing **Release** workflow reports findings
   before tagging and rechecks the tag before publication. To preview
@@ -56,6 +58,8 @@ Progress**.
 **Release scope report** is an advisory commit status in both modes.
 It is tied to the head SHA, while issue metadata and the plan can change
 without a new head commit. An old successful status can remain visible
-until reconciliation completes. Before requiring a merge check,
+until reconciliation completes, and a new head commit has no status
+until then. The PR report runs the workflow from the
+PR branch, so it cannot serve as that check. Before requiring a merge check,
 implement a separate gate that validates the live plan and issue data
 for the merge candidate and fails if it cannot complete that validation.
