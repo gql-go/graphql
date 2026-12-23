@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 type opProduct struct {
@@ -630,12 +631,18 @@ type opAddress struct {
 	Zip  *string `json:"zip" gql:"input"`
 }
 
+type opLine struct {
+	Name string  `json:"name" gql:"input"`
+	Note *string `json:"note" gql:"input"`
+}
+
 type opRecord struct {
 	ID      int                      `json:"id" gql:"key"`
 	Name    string                   `json:"name" gql:"input"`
 	Code    sql.NullString           `json:"code" gql:"input"`
 	Tag     graphql.Optional[string] `json:"tag" gql:"input"`
 	Address opAddress                `json:"address" gql:"input"`
+	Lines   []opLine                 `json:"lines" gql:"input"`
 }
 
 // A patch gives a null only to fields that can hold one: a null for a
@@ -699,6 +706,16 @@ func TestRegisterMutations_PatchNull(t *testing.T) {
 			nil,
 		},
 		{
+			`mutation { patchRecord(id: 1, lines: [{name: "a"}, {name: null}]) { id } }`,
+			`{"data":{"patchRecord":null},"errors":[{"message":"graphql: argument lines[1].name cannot be null: field Lines.Name of type string has no null","locations":[{"line":1,"column":12}],"path":["patchRecord"]}]}`,
+			nil,
+		},
+		{
+			`mutation { patchRecord(id: 1, lines: [{name: "a", note: null}]) { id } }`,
+			`{"data":{"patchRecord":{"id":1}}}`,
+			[]string{"ID", "Lines"},
+		},
+		{
 			`mutation { patchRecord(id: 1, code: null, tag: null, address: {zip: null}) { id } }`,
 			`{"data":{"patchRecord":{"id":1}}}`,
 			[]string{"ID", "Code", "Tag", "Address.Zip"},
@@ -724,5 +741,53 @@ func TestRegisterMutations_PatchNull(t *testing.T) {
 	got := opDo(t, register(t, graphql.CoercionLegacy), `mutation { patchRecord(id: 1, name: null) { id } }`)
 	if want := `{"data":{"patchRecord":{"id":1}}}`; got != want || !slices.Equal(given, []string{"ID"}) {
 		t.Errorf("legacy: got %s, given %v", got, given)
+	}
+}
+
+type opDims struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+type opShape struct {
+	ID   int      `json:"id" gql:"key"`
+	Dims []opDims `json:"dims" gql:"input"`
+}
+
+// The value of a scalar is the scalar's to define: a null inside it, even in
+// list items, decodes as before.
+func TestRegisterMutations_PatchNullInScalar(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	dims := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Dims",
+		Serialize: func(value interface{}) interface{} { return value },
+		ParseValue: func(value interface{}) interface{} {
+			return value
+		},
+		ParseLiteral: func(valueAST ast.Value) interface{} {
+			return map[string]interface{}{"width": 3, "height": nil}
+		},
+	})
+	if err := graphql.ConfigureType[opDims](reg, graphql.ScalarOfConfig{Scalar: dims}); err != nil {
+		t.Fatal(err)
+	}
+	var got []opDims
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, reg, graphql.MutationsConfig[opShape]{
+		Patch: graphql.OperationConfig[opShape, opShape]{
+			Name: "patchShape",
+			Type: graphql.Boolean,
+			Handle: func(p graphql.OperationParams[opShape]) (opShape, error) {
+				got = p.Input.Dims
+				return p.Input, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := opDo(t, opMutationSchema(t, fields), `mutation { patchShape(id: 1, dims: [x]) }`)
+	if !strings.Contains(out, `"data":{"patchShape":`) || strings.Contains(out, "errors") || len(got) != 1 || got[0] != (opDims{Width: 3}) {
+		t.Errorf("got %s, dims %v", out, got)
 	}
 }

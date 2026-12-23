@@ -297,8 +297,10 @@ type argDecoder struct {
 	owner    int
 	givenOff int
 	// rejectNull makes a null given for a field that cannot hold one an
-	// error, for the patches of RegisterMutations.
+	// error, for the patches of RegisterMutations, in list items too, which
+	// lists counts.
 	rejectNull bool
+	lists      int
 	// wrappers holds the pointer and Optional types entered since the decoder
 	// last moved to another value, to stop at a type that wraps itself.
 	wrappers []reflect.Type
@@ -387,7 +389,10 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 		given := d.givenOff == 0 && d.isGiven(present, value)
 		d.goPath = append(d.goPath, goName)
 		owner := d.owner
-		if given && d.rejectNull && present && isNilValue(value) && !isOptional && !holdsNull(target.Type()) {
+		// A list is given whole, so the fields of its items are checked too,
+		// but not the parts of a scalar's value.
+		if d.rejectNull && present && isNilValue(value) && !isOptional && !holdsNull(target.Type()) &&
+			(given || d.lists > 0 && !d.parentInScalar()) {
 			return fmt.Errorf("graphql: argument %v cannot be null: field %v of type %v has no null", argPathString(d.path), strings.Join(d.goPath, "."), target.Type())
 		}
 		if given {
@@ -748,6 +753,15 @@ func (d *argDecoder) inScalar() bool {
 	return leaf > 0 || declared != nil && !isInput
 }
 
+// parentInScalar reports whether the value that holds the field being
+// decoded is the value of a scalar, or inside one.
+func (d *argDecoder) parentInScalar() bool {
+	path := d.path
+	d.path = path[:len(path)-1]
+	defer func() { d.path = path }()
+	return d.inScalar()
+}
+
 // inExecution reports whether the params come from the executor, which has
 // the operation and a schema that is already initialized. Params built by
 // hand are decoded from Args alone, without touching the types they name.
@@ -824,6 +838,8 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	case reflect.Slice:
 		if src.Kind() == reflect.Slice {
 			defer d.enterWhole()()
+			d.lists++
+			defer func() { d.lists-- }()
 			items := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
 			for i := 0; i < src.Len(); i++ {
 				if err := d.push(i); err != nil {

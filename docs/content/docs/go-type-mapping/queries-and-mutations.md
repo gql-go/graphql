@@ -168,7 +168,8 @@ can hold one: a pointer, a slice, a map, an `Optional[T]` or a database null
 type such as `sql.NullString`. For any other field, such as `Name string`,
 the `Handle` path refuses it with a field error before the handler runs,
 rather than writing the zero value into a field the object type declares
-non-null:
+non-null. The same holds for the fields of nested inputs, in list items too,
+but not inside the value of a custom scalar, which the scalar defines:
 
 ```text
 graphql: argument name cannot be null: field Name of type string has no null
