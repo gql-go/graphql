@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -69,6 +70,15 @@ func nilMapSchema(t *testing.T, config graphql.CompletionConfig) graphql.Schema 
 			}},
 			"node":  {Type: node, Resolve: nilMap},
 			"union": {Type: u, Resolve: nilMap},
+			"thunk": {Type: o, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) { return map[string]interface{}(nil), nil }, nil
+			}},
+			"scalar": {Type: graphql.NewScalar(graphql.ScalarConfig{
+				Name: "Raw",
+				Serialize: func(value interface{}) interface{} {
+					return fmt.Sprintf("%T", value)
+				},
+			}), Resolve: nilMap},
 		},
 	})
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Completion: config})
@@ -113,6 +123,16 @@ func TestCompletionConfig_NilMapAsNull(t *testing.T) {
 			name:  "list item",
 			query: `{ list { x } }`,
 			want:  `{"data":{"list":[null,{"x":"a"}]}}`,
+		},
+		{
+			name:  "thunk",
+			query: `{ thunk { x } }`,
+			want:  `{"data":{"thunk":null}}`,
+		},
+		{
+			name:  "scalar is serialized",
+			query: `{ scalar }`,
+			want:  `{"data":{"scalar":"map[string]interface {}"}}`,
 		},
 		{
 			name:  "interface",
