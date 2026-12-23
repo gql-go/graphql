@@ -2,7 +2,7 @@
 title: Scalars and enums from Go types
 description: "Map Go types to custom scalars and enums in derived types with ConfigureType: ready types, or scalars and enums derived from the Go type."
 url: /docs/schema/scalars-from-types/
-weight: 3
+weight: 4
 next: /docs/resolvers
 ---
 

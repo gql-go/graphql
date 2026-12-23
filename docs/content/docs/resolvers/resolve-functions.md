@@ -195,6 +195,10 @@ enum argument, since what the method accepts is only known when it runs. The typ
 the resolver returns is checked by the compiler against the function only, not
 against the field's `Type`.
 
+To register the lookup and list fields of a model together, with typed
+handlers or one resolver shared by several models, see
+[Queries from Go types]({{< relref "../go-type-mapping/queries-and-mutations" >}}).
+
 ## ResolveInfo
 
 `p.Info` describes the field within the request:

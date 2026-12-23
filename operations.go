@@ -1,0 +1,187 @@
+package graphql
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+)
+
+// OperationParams is what the Handle function of an OperationConfig
+// receives: the arguments of the field decoded into an A, next to the
+// ResolveParams they come from, for its context and source.
+type OperationParams[A any] struct {
+	Params ResolveParams
+	Input  A
+	// Given holds the fields of Input that the operation gave, for
+	// registrars that track them; it is empty for queries.
+	Given Given
+}
+
+// OperationConfig configures one root field that a registrar such as
+// RegisterQueries adds: A is the struct its arguments are derived from and
+// decoded into, R the Go type of its result. A config whose fields are all
+// zero adds no field.
+//
+// A field sets exactly one of Handle and Resolve. Handle is the typed path:
+// the arguments are derived from A, which must be a struct type, with
+// ArgsOf, and decoded with ArgsAs before Handle runs; a decoding error is a
+// field error. Resolve is the raw path: it is the field's resolver, as is,
+// and Args sets its arguments; a nil Args uses those derived from A, and an
+// empty one declares no arguments.
+type OperationConfig[A, R any] struct {
+	// Name is the name of the field, required.
+	Name string
+	// Type replaces the output type the registrar gives the field.
+	Type Output
+	// Args replaces the arguments derived from A, on the Resolve path only;
+	// with Handle it is an error.
+	Args FieldConfigArgument
+	// Metadata is the Metadata of the field.
+	Metadata Metadata
+	Handle   func(OperationParams[A]) (R, error)
+	Resolve  FieldResolveFn
+}
+
+func (c *OperationConfig[A, R]) zero() bool {
+	return c.Name == "" && c.Type == nil && c.Args == nil && c.Metadata.values == nil &&
+		c.Handle == nil && c.Resolve == nil
+}
+
+func (c *OperationConfig[A, R]) check(role string) error {
+	switch {
+	case c.Name == "":
+		return fmt.Errorf("graphql: the %v field has no name", role)
+	case !NameRegExp.MatchString(c.Name):
+		return fmt.Errorf("graphql: the %v field name %q is not a valid GraphQL name", role, c.Name)
+	case c.Handle == nil && c.Resolve == nil:
+		return fmt.Errorf("graphql: field %v sets neither Handle nor Resolve", c.Name)
+	case c.Handle != nil && c.Resolve != nil:
+		return fmt.Errorf("graphql: field %v sets both Handle and Resolve", c.Name)
+	case c.Handle != nil && c.Args != nil:
+		return fmt.Errorf("graphql: field %v sets Args with Handle; its arguments are derived from %v", c.Name, reflect.TypeFor[A]())
+	case c.Handle != nil && reflect.TypeFor[A]().Kind() != reflect.Struct:
+		return fmt.Errorf("graphql: field %v sets Handle, which needs a struct type for its arguments, got %v", c.Name, reflect.TypeFor[A]())
+	}
+	return nil
+}
+
+// field builds the field of c, with output as its type unless c gives one.
+func (c *OperationConfig[A, R]) field(reg *TypeRegistry, output func() Output) *Field {
+	field := &Field{
+		Name:     c.Name,
+		Type:     c.Type,
+		Args:     c.Args,
+		Metadata: c.Metadata,
+		Resolve:  c.Resolve,
+	}
+	if field.Type == nil {
+		field.Type = output()
+	}
+	if field.Args == nil {
+		field.Args = ArgsOf[A](reg)
+	}
+	if handle := c.Handle; handle != nil {
+		field.Resolve = func(p ResolveParams) (interface{}, error) {
+			input, err := ArgsAs[A](p)
+			if err != nil {
+				return nil, err
+			}
+			result, err := handle(OperationParams[A]{Params: p, Input: input})
+			if err != nil {
+				return nil, err
+			}
+			return nilAsNull(result), nil
+		}
+	}
+	return field
+}
+
+// nilAsNull returns a nil slice or pointer as an untyped nil, which the
+// executor completes as null.
+func nilAsNull(value interface{}) interface{} {
+	switch v := reflect.ValueOf(value); v.Kind() {
+	case reflect.Slice, reflect.Pointer:
+		if v.IsNil() {
+			return nil
+		}
+	}
+	return value
+}
+
+// operationField is a field a registrar adds, built only once every config
+// is checked.
+type operationField struct {
+	name  string
+	build func() *Field
+}
+
+// registerOperations checks the destination and the fields, then adds them
+// to fields; on error fields is left unchanged.
+func registerOperations(fields Fields, reg *TypeRegistry, ops []operationField) error {
+	switch {
+	case fields == nil:
+		return errors.New("graphql: the destination Fields map is nil")
+	case reg == nil:
+		return errors.New("graphql: the TypeRegistry is nil")
+	}
+	seen := make(map[string]bool, len(ops))
+	for _, op := range ops {
+		if seen[op.name] {
+			return fmt.Errorf("graphql: more than one field is named %v", op.name)
+		}
+		seen[op.name] = true
+		if _, ok := fields[op.name]; ok {
+			return fmt.Errorf("graphql: the destination already has a field named %v", op.name)
+		}
+	}
+	for _, op := range ops {
+		fields[op.name] = op.build()
+	}
+	return nil
+}
+
+// QueriesConfig configures the query fields that RegisterQueries adds for
+// the model T: Get looks up one record with the arguments G, and List
+// returns records with the arguments L. A zero config adds no field.
+type QueriesConfig[T, G, L any] struct {
+	Get  OperationConfig[G, *T]
+	List OperationConfig[L, []T]
+}
+
+// RegisterQueries adds to fields the query fields of config for the model T,
+// a struct type, whose object type is derived with ObjectOf through reg. Get
+// returns the object, nullable, so that Handle can return nil for a record
+// not found; List returns a nullable list of non-null objects, and a nil
+// slice that Handle returns is null. Type overrides either. A Resolve
+// function is the field's resolver as it is, so its results complete as for
+// any other field.
+//
+// RegisterQueries returns an error, and leaves fields unchanged, when T is
+// not a struct type, when fields or reg is nil, when a config has no valid
+// name, sets neither or both of Handle and Resolve, sets Args with Handle or
+// sets Handle with arguments that are not a struct type, or when a name is
+// used twice or is already in fields. Errors in the derived types are
+// reported by NewSchema, as for ObjectOf and ArgsOf.
+func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config QueriesConfig[T, G, L]) error {
+	// The items of a List are values, so that [T!] holds for any slice.
+	if model := reflect.TypeFor[T](); model.Kind() != reflect.Struct {
+		return fmt.Errorf("graphql: the model of RegisterQueries must be a struct type, got %v", model)
+	}
+	var ops []operationField
+	object := func() Output { return ObjectOf[T](reg, ObjectOfConfig{}) }
+	if get := config.Get; !get.zero() {
+		if err := get.check("Get"); err != nil {
+			return err
+		}
+		ops = append(ops, operationField{get.Name, func() *Field { return get.field(reg, object) }})
+	}
+	if list := config.List; !list.zero() {
+		if err := list.check("List"); err != nil {
+			return err
+		}
+		ops = append(ops, operationField{list.Name, func() *Field {
+			return list.field(reg, func() Output { return NewList(NewNonNull(object())) })
+		}})
+	}
+	return registerOperations(fields, reg, ops)
+}
