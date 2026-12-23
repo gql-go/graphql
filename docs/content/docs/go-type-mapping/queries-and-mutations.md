@@ -164,8 +164,9 @@ explains.
 
 Every field of a patch but the key is optional, so its argument accepts
 `null` whatever the Go type of the field. A `null` clears only a field that
-can hold one: a pointer, a slice, a map, an `Optional[T]` or a database null
-type such as `sql.NullString`. For any other field, such as `Name string`,
+can hold one: a type whose zero value is nil, such as a pointer, a slice, a
+map or an interface, an `Optional[T]`, or a database null type such as
+`sql.NullString`. For any other field, such as `Name string`,
 the `Handle` path refuses it with a field error before the handler runs,
 rather than writing the zero value into a field the object type declares
 non-null. The same holds for the fields of nested inputs, in list items too,
