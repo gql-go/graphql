@@ -117,12 +117,18 @@ func ArgsAs[T any](p ResolveParams) (T, error) {
 // ResolveParams built by hand, the keys present in Args decide, and a nil
 // value is an explicit null.
 func ArgsAsGiven[T any](p ResolveParams) (T, Given, error) {
+	return argsAsGiven[T](p, false)
+}
+
+// argsAsGiven is ArgsAsGiven; with rejectNull, a null given for a field whose
+// Go type cannot hold one is an error instead of the zero value.
+func argsAsGiven[T any](p ResolveParams, rejectNull bool) (T, Given, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
 	if value.Kind() != reflect.Struct {
 		return target, Given{}, fmt.Errorf("graphql: ArgsAsGiven needs a struct type, got %v", value.Type())
 	}
-	d := argDecoder{params: p, given: &[]givenField{}, owner: -1}
+	d := argDecoder{params: p, given: &[]givenField{}, owner: -1, rejectNull: rejectNull}
 	if err := d.decodeStruct(value, p.Args); err != nil {
 		var zero T
 		return zero, Given{}, err
@@ -290,6 +296,11 @@ type argDecoder struct {
 	goPath   []string
 	owner    int
 	givenOff int
+	// rejectNull makes a null given for a field that cannot hold one an
+	// error, for the patches of RegisterMutations, in list items too, which
+	// lists counts.
+	rejectNull bool
+	lists      int
 	// wrappers holds the pointer and Optional types entered since the decoder
 	// last moved to another value, to stop at a type that wraps itself.
 	wrappers []reflect.Type
@@ -378,6 +389,12 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 		given := d.givenOff == 0 && d.isGiven(present, value)
 		d.goPath = append(d.goPath, goName)
 		owner := d.owner
+		// A list is given whole, so the fields of its items are checked too,
+		// but not the parts of a scalar's value.
+		if d.rejectNull && present && isNilValue(value) && !isOptional && !holdsNull(target.Type()) &&
+			(given || d.lists > 0 && !d.parentInScalar()) {
+			return fmt.Errorf("graphql: argument %v cannot be null: field %v of type %v has no null", argPathString(d.path), strings.Join(d.goPath, "."), target.Type())
+		}
 		if given {
 			d.owner = len(*d.given)
 			*d.given = append(*d.given, givenField{path: strings.Join(d.goPath, ".")})
@@ -400,6 +417,19 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 		return d.decode(target, value)
 	}
 	return nil
+}
+
+// holdsNull reports whether a field of type t can hold a null, which the
+// decoder sets as its zero value: a type whose zero value is nil, or a
+// database null type.
+func holdsNull(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface,
+		reflect.Func, reflect.Chan, reflect.UnsafePointer:
+		return true
+	}
+	_, ok := nullType(t)
+	return ok
 }
 
 // isGiven reports whether value, at the position of the decoder, is given;
@@ -724,6 +754,15 @@ func (d *argDecoder) inScalar() bool {
 	return leaf > 0 || declared != nil && !isInput
 }
 
+// parentInScalar reports whether the value that holds the field being
+// decoded is the value of a scalar, or inside one.
+func (d *argDecoder) parentInScalar() bool {
+	path := d.path
+	d.path = path[:len(path)-1]
+	defer func() { d.path = path }()
+	return d.inScalar()
+}
+
 // inExecution reports whether the params come from the executor, which has
 // the operation and a schema that is already initialized. Params built by
 // hand are decoded from Args alone, without touching the types they name.
@@ -800,6 +839,8 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 	case reflect.Slice:
 		if src.Kind() == reflect.Slice {
 			defer d.enterWhole()()
+			d.lists++
+			defer func() { d.lists-- }()
 			items := reflect.MakeSlice(dst.Type(), src.Len(), src.Len())
 			for i := 0; i < src.Len(); i++ {
 				if err := d.push(i); err != nil {

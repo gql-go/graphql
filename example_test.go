@@ -403,6 +403,74 @@ func ExampleRegisterQueries() {
 	// exampleProduct [exampleProduct!]
 }
 
+type exampleTask struct {
+	ID    int     `gql:"key"`
+	Title string  `gql:"input"`
+	Note  *string `gql:"input"`
+}
+
+// RegisterMutations adds create and patch fields for a model, with the
+// arguments of each operation. The patch handler writes only the fields the
+// operation gave, so an explicit null clears the note.
+func ExampleRegisterMutations() {
+	note := "draft"
+	tasks := map[int]exampleTask{1: {ID: 1, Title: "Write", Note: &note}}
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), graphql.MutationsConfig[exampleTask]{
+		Create: graphql.OperationConfig[exampleTask, exampleTask]{
+			Name: "createTask",
+			Handle: func(p graphql.OperationParams[exampleTask]) (exampleTask, error) {
+				task := p.Input
+				task.ID = len(tasks) + 1
+				tasks[task.ID] = task
+				return task, nil
+			},
+		},
+		Patch: graphql.OperationConfig[exampleTask, exampleTask]{
+			Name: "patchTask",
+			Handle: func(p graphql.OperationParams[exampleTask]) (exampleTask, error) {
+				task, ok := tasks[p.Input.ID]
+				if !ok {
+					return task, fmt.Errorf("no task %d", p.Input.ID)
+				}
+				if p.Given.Has("Title") {
+					task.Title = p.Input.Title
+				}
+				if p.Given.Has("Note") {
+					task.Note = p.Input.Note
+				}
+				tasks[task.ID] = task
+				return task, nil
+			},
+		},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": {Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`mutation { createTask(title: "Review") { id title note } }`,
+		`mutation { patchTask(id: 1, note: null) { title note } }`,
+		`mutation { patchTask(id: 9, title: "x") { id } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	// Output:
+	// {"data":{"createTask":{"id":2,"note":null,"title":"Review"}}}
+	// {"data":{"patchTask":{"note":null,"title":"Write"}}}
+	// {"data":{"patchTask":null},"errors":[{"message":"no task 9","locations":[{"line":1,"column":12}],"path":["patchTask"]}]}
+}
+
 func ExampleParams_parseOptions() {
 	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{

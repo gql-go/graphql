@@ -1,22 +1,23 @@
 ---
-title: Queries from Go types
-description: "Register the lookup and list query fields of a model with RegisterQueries: arguments derived from structs, decoded for typed handlers, or one generic resolver shared by every model."
+title: Queries and mutations from Go types
+description: "Register the lookup, list, create, update and patch fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
 url: /docs/schema/queries-and-mutations/
 weight: 3
 ---
 
-`graphql.RegisterQueries` (`v0.20.0`) adds the query fields of a model to a
-`graphql.Fields` map in one call: a lookup field that returns one record and a
-list field that returns many. It derives the object type with
-[`ObjectOf`]({{< relref "objects-from-structs" >}}), derives the arguments of
-each field from its own struct with
-[`ArgsOf`]({{< relref "inputs-from-structs#arguments" >}}), and connects the
-resolver. The [complete program](#complete-program) is at the end.
+`graphql.RegisterQueries` and `graphql.RegisterMutations` (`v0.20.0`) add the
+root fields of a model to a `graphql.Fields` map in one call: a lookup and a
+list for queries, and create, update and patch for mutations. They derive the
+object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
+the arguments of each field from a struct with
+[`ArgsOf`]({{< relref "inputs-from-structs#arguments" >}}), and connect the
+resolver. Both take the same `OperationConfig` for each field. The
+[complete program](#complete-program) is at the end.
 
 ```go
 type Product struct {
-	ID   int
-	Name string
+	ID   int    `gql:"key"`
+	Name string `gql:"input"`
 }
 
 type GetProductArgs struct {
@@ -56,16 +57,16 @@ products(limit: Int! = 20, search: String): [Product!]
 The three type parameters of `QueriesConfig` are the model, the arguments of
 the lookup and the arguments of the list, so a lookup can require a key while
 a list takes filters and pagination. The application owns data access,
-authorization, filtering, ordering and pagination; `RegisterQueries` only
-builds the fields.
+authorization, filtering, ordering and pagination; the registrars only build
+the fields.
 
 ## Output types
 
 `Get` returns the model's object type, nullable, so that a record not found
 is `null`. `List` returns a nullable list of non-null objects, `[Product!]`,
 since the items of a `[]Product` are values; a nil slice that `Handle`
-returns is `null`. The model is therefore a struct type, not a pointer. Both
-fields use the object type that the registry derives for the model, the same
+returns is `null`. The model is therefore a struct type, not a pointer. Every
+field uses the object type that the registry derives for the model, the same
 one any other field of the model gets.
 
 To use an object type you built yourself, give it to the registry before the
@@ -94,15 +95,90 @@ whatever value it returns with it.
 
 `Resolve` takes an ordinary `graphql.FieldResolveFn` instead, attached as the
 field's resolver as it is, and its results complete as for any other field:
-a nil slice it returns is an empty list, so return `nil` for `null`. It suits a schema that already has resolvers, and
-one resolver shared by many fields. On this path, `Args` replaces the derived
-arguments: a nil map keeps those derived from the struct, an empty map
-declares none, and any other map is used as given, to keep an existing
-argument contract.
+a nil slice it returns is an empty list, so return `nil` for `null`. It suits
+a schema that already has resolvers, and one resolver shared by many fields.
+On this path, `Args` replaces the derived arguments: a nil map keeps those
+derived from the struct, an empty map declares none, and any other map is
+used as given, to keep an existing argument contract.
 
 A field sets exactly one of `Handle` and `Resolve`. With `Handle`, the
 arguments are always the ones derived from the struct it decodes, so setting
 `Args` too is an error.
+
+## Mutations
+
+`RegisterMutations` adds the `Create`, `Update` and `Patch` fields of a model.
+Their arguments are those `ArgsOf` derives from the model for each
+[operation]({{< relref "inputs-from-structs#create-update-and-patch-inputs" >}}),
+so the tags of the model decide which fields each one takes: with the
+`Product` above, `key` puts `id` in the update and the patch, and `input`
+puts `name` in all three.
+
+```go
+mutationFields := graphql.Fields{}
+err := graphql.RegisterMutations(mutationFields, reg,
+	graphql.MutationsConfig[Product]{
+		Create: graphql.OperationConfig[Product, Product]{Name: "createProduct", Handle: products.Create},
+		Update: graphql.OperationConfig[Product, Product]{Name: "updateProduct", Handle: products.Update},
+		Patch:  graphql.OperationConfig[Product, Product]{Name: "patchProduct", Handle: products.Patch},
+	},
+)
+```
+
+```graphql
+createProduct(name: String!): Product
+updateProduct(id: Int!, name: String!): Product
+patchProduct(id: Int!, name: String): Product
+```
+
+Each field returns the object, nullable, so that a mutation that fails nulls
+only its own field, with its error, and the other mutations of the request
+keep their results. `Type` overrides it, as for queries.
+
+The handlers of `Create` and `Update` receive the model decoded by `ArgsAs`.
+The handler of `Patch` receives it decoded by
+[`ArgsAsGiven`]({{< relref "inputs-from-structs#fields-a-patch-gave" >}}),
+and `OperationParams.Given` tells which fields the operation gave, so that
+it writes only those:
+
+```go
+func (s *ProductStore) Patch(p graphql.OperationParams[Product]) (Product, error) {
+	product, err := s.find(p.Params.Context, p.Input.ID)
+	if err != nil {
+		return Product{}, err
+	}
+	if p.Given.Has("Name") {
+		product.Name = p.Input.Name
+	}
+	return product, s.save(p.Params.Context, product)
+}
+```
+
+With [`CoercionSpec`]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}),
+an explicit `null` is given too, so a patch can clear a nullable field. The
+default coercion drops the `null`, so there it is not given and clears
+nothing; enable `CoercionSpec`, or use an `Optional[T]` field and check its
+`State`, as
+[Fields a patch gave]({{< relref "inputs-from-structs#fields-a-patch-gave" >}})
+explains.
+
+Every field of a patch but the key is optional, so its argument accepts
+`null` whatever the Go type of the field. A `null` clears only a field that
+can hold one: a type whose zero value is nil, such as a pointer, a slice, a
+map or an interface, an `Optional[T]`, or a database null type such as
+`sql.NullString`. For any other field, such as `Name string`,
+the `Handle` path refuses it with a field error before the handler runs,
+rather than writing the zero value into a field the object type declares
+non-null. The same holds for the fields of nested inputs, in list items too,
+but not inside the value of a custom scalar, which the scalar defines:
+
+```text
+graphql: argument name cannot be null: field Name of type string has no null
+```
+
+To let clients clear a field, give it a type that holds a null. On the
+`Resolve` path the resolver reads the arguments as usual, and `ArgsAsGiven`
+there decodes a `null` to the zero value, as everywhere else.
 
 ## One resolver for every model
 
@@ -121,22 +197,41 @@ const (
 
 type Store interface {
 	Read(ctx context.Context, model reflect.Type, list bool, args map[string]interface{}) (interface{}, error)
+	Write(ctx context.Context, op graphql.Operation, model reflect.Type, args map[string]interface{}) (interface{}, error)
+}
+
+func resolverModel(p graphql.ResolveParams) (reflect.Type, error) {
+	model, ok := graphql.MetadataValue[reflect.Type](p.Info.FieldMetadata(), modelKey)
+	if !ok {
+		model, ok = graphql.MetadataValue[reflect.Type](p.Info.ReturnTypeMetadata(), modelKey)
+	}
+	if !ok {
+		return nil, fmt.Errorf("no model for field %q", p.Info.FieldName)
+	}
+	return model, nil
 }
 
 func newQueryResolver(store Store) graphql.FieldResolveFn {
 	return func(p graphql.ResolveParams) (interface{}, error) {
-		model, ok := graphql.MetadataValue[reflect.Type](p.Info.FieldMetadata(), modelKey)
-		if !ok {
-			model, ok = graphql.MetadataValue[reflect.Type](p.Info.ReturnTypeMetadata(), modelKey)
-		}
-		if !ok {
-			return nil, fmt.Errorf("no model for field %q", p.Info.FieldName)
+		model, err := resolverModel(p)
+		if err != nil {
+			return nil, err
 		}
 		list, explicit := graphql.MetadataValue[bool](p.Info.FieldMetadata(), listKey)
 		if !explicit {
 			_, list = graphql.GetNullable(p.Info.ReturnType).(*graphql.List)
 		}
 		return store.Read(p.Context, model, list, p.Args)
+	}
+}
+
+func newMutationResolver(store Store, op graphql.Operation) graphql.FieldResolveFn {
+	return func(p graphql.ResolveParams) (interface{}, error) {
+		model, err := resolverModel(p)
+		if err != nil {
+			return nil, err
+		}
+		return store.Write(p.Context, op, model, p.Args)
 	}
 }
 ```
@@ -152,30 +247,49 @@ type ListArgs struct {
 	Limit int `gql:"default:20"`
 }
 
-func registerModel[T any](fields graphql.Fields, reg *graphql.TypeRegistry,
-	resolve graphql.FieldResolveFn, singular, plural string) error {
+type Resolvers struct {
+	Query, Create, Update, Patch graphql.FieldResolveFn
+}
+
+func registerModel[T any](query, mutation graphql.Fields, reg *graphql.TypeRegistry,
+	r Resolvers, singular, plural string) error {
 	graphql.ObjectOf[T](reg, graphql.ObjectOfConfig{
 		Metadata: graphql.NewMetadata(map[string]interface{}{modelKey: reflect.TypeFor[T]()}),
 	})
-	return graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[T, LookupArgs, ListArgs]{
-		Get:  graphql.OperationConfig[LookupArgs, *T]{Name: singular, Resolve: resolve},
-		List: graphql.OperationConfig[ListArgs, []T]{Name: plural, Resolve: resolve},
+	err := graphql.RegisterQueries(query, reg, graphql.QueriesConfig[T, LookupArgs, ListArgs]{
+		Get:  graphql.OperationConfig[LookupArgs, *T]{Name: singular, Resolve: r.Query},
+		List: graphql.OperationConfig[ListArgs, []T]{Name: plural, Resolve: r.Query},
+	})
+	if err != nil {
+		return err
+	}
+	name := strings.ToUpper(singular[:1]) + singular[1:]
+	return graphql.RegisterMutations(mutation, reg, graphql.MutationsConfig[T]{
+		Create: graphql.OperationConfig[T, T]{Name: "create" + name, Resolve: r.Create},
+		Update: graphql.OperationConfig[T, T]{Name: "update" + name, Resolve: r.Update},
+		Patch:  graphql.OperationConfig[T, T]{Name: "patch" + name, Resolve: r.Patch},
 	})
 }
 
-resolve := newQueryResolver(store)
-if err := registerModel[Product](queryFields, reg, resolve, "product", "products"); err != nil {
+r := Resolvers{
+	Query:  newQueryResolver(store),
+	Create: newMutationResolver(store, graphql.Create),
+	Update: newMutationResolver(store, graphql.Update),
+	Patch:  newMutationResolver(store, graphql.Patch),
+}
+if err := registerModel[Product](queryFields, mutationFields, reg, r, "product", "products"); err != nil {
 	return err
 }
-if err := registerModel[Category](queryFields, reg, resolve, "category", "categories"); err != nil {
+if err := registerModel[Category](queryFields, mutationFields, reg, r, "category", "categories"); err != nil {
 	return err
 }
 ```
 
-Two calls make four fields that share one resolver. The resolver checks the
+Two calls make ten fields that share four resolvers. The resolvers check the
 field's metadata first, for a field whose type is an envelope, such as a page
-object shared by several models: the envelope's metadata cannot name the
-model, and its type is not a list, so the field's own `Metadata` gives both:
+object or a mutation payload shared by several models: the envelope's
+metadata cannot name the model, and a page's type is not a list, so the
+field's own `Metadata` gives both:
 
 ```go
 graphql.OperationConfig[ListArgs, []Product]{
@@ -185,22 +299,22 @@ graphql.OperationConfig[ListArgs, []Product]{
 		modelKey: reflect.TypeFor[Product](),
 		listKey:  true,
 	}),
-	Resolve: resolve,
+	Resolve: r.Query,
 }
 ```
 
-The store returns a value with the shape of the page object for this field.
+The store returns a value with the shape of the envelope for this field.
 
 ## Errors
 
-`RegisterQueries` checks every field before it adds any, so on error the map
-is unchanged. It returns an error when the model is not a struct type, when
-the map or the registry is nil, when a
-field has no name or an invalid one, sets neither or both of `Handle` and
-`Resolve`, sets `Args` with `Handle` or sets `Handle` with arguments that are
-not a struct type, and when two fields have the same
-name or the map already has a field with that name. A config left zero adds
-no field, so a model can have only a lookup or only a list.
+The registrars check every field before they add any, so on error the map is
+unchanged. They return an error when the model is not a struct type, when the
+map or the registry is nil, when a field has no name or an invalid one, sets
+neither or both of `Handle` and `Resolve`, sets `Args` with `Handle` or sets
+`Handle` with arguments that are not a struct type, and when two fields have
+the same name or the map already has a field with that name. A config left
+zero adds no field, so a model can have only a lookup, or only some of its
+mutations.
 
 Errors in the derived types, such as a struct field with no GraphQL type, are
 reported by `graphql.NewSchema`, as for `ObjectOf` and `ArgsOf`.
@@ -222,8 +336,8 @@ import (
 )
 
 type Product struct {
-	ID   int
-	Name string
+	ID   int    `gql:"key"`
+	Name string `gql:"input"`
 }
 
 type GetProductArgs struct {
@@ -261,10 +375,30 @@ func (s *ProductStore) List(p graphql.OperationParams[ListProductArgs]) ([]Produ
 	return found, nil
 }
 
+func (s *ProductStore) Create(p graphql.OperationParams[Product]) (Product, error) {
+	product := p.Input
+	product.ID = len(s.products) + 1
+	s.products = append(s.products, product)
+	return product, nil
+}
+
+func (s *ProductStore) Patch(p graphql.OperationParams[Product]) (Product, error) {
+	for i := range s.products {
+		if s.products[i].ID == p.Input.ID {
+			if p.Given.Has("Name") {
+				s.products[i].Name = p.Input.Name
+			}
+			return s.products[i], nil
+		}
+	}
+	return Product{}, fmt.Errorf("no product %d", p.Input.ID)
+}
+
 func main() {
 	products := &ProductStore{products: []Product{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}}
 
 	queryFields := graphql.Fields{}
+	mutationFields := graphql.Fields{}
 	reg := graphql.NewTypeRegistry()
 	err := graphql.RegisterQueries(queryFields, reg,
 		graphql.QueriesConfig[Product, GetProductArgs, ListProductArgs]{
@@ -281,21 +415,45 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	err = graphql.RegisterMutations(mutationFields, reg,
+		graphql.MutationsConfig[Product]{
+			Create: graphql.OperationConfig[Product, Product]{
+				Name:   "createProduct",
+				Handle: products.Create,
+			},
+			Patch: graphql.OperationConfig[Product, Product]{
+				Name:   "patchProduct",
+				Handle: products.Patch,
+			},
+		},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: queryFields}),
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: queryFields}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: mutationFields}),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
-		product(id: 2) { id name }
-		missing: product(id: 9) { id }
-		products(search: "a", limit: 5) { name }
-	}`})
-	out, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Println(string(out))
+	for _, query := range []string{
+		`{
+			product(id: 2) { id name }
+			missing: product(id: 9) { id }
+			products(search: "a", limit: 5) { name }
+		}`,
+		`mutation {
+			created: createProduct(name: "Shelf") { id name }
+			renamed: patchProduct(id: 2, name: "Standing desk") { id name }
+			failed: patchProduct(id: 9, name: "x") { id }
+		}`,
+	} {
+		out, _ := json.MarshalIndent(graphql.Do(graphql.Params{Schema: schema, RequestString: query}), "", "  ")
+		fmt.Println(string(out))
+	}
 }
 ```
 
@@ -320,5 +478,32 @@ Output:
       }
     ]
   }
+}
+{
+  "data": {
+    "created": {
+      "id": 4,
+      "name": "Shelf"
+    },
+    "failed": null,
+    "renamed": {
+      "id": 2,
+      "name": "Standing desk"
+    }
+  },
+  "errors": [
+    {
+      "message": "no product 9",
+      "locations": [
+        {
+          "line": 4,
+          "column": 4
+        }
+      ],
+      "path": [
+        "failed"
+      ]
+    }
+  ]
 }
 ```
