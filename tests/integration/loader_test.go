@@ -396,34 +396,39 @@ func TestLoader_LateLoads(t *testing.T) {
 // Field middleware receives what Load returns from the resolver it wraps,
 // and the extensions' finish hook gets the field's value once it is fetched.
 func TestLoader_FieldMiddlewareAndExtensions(t *testing.T) {
-	log := &keyLog{}
-	ext := &hookExtension{where: map[string]bool{}}
-	var wrapped atomic.Int32
-	schema := loaderSchema(t, peopleLoader(log, "people", graphql.LoaderConfig{}), graphql.SchemaConfig{
-		Extensions: []graphql.Extension{ext},
-		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
-			return func(p graphql.ResolveParams) (interface{}, error) {
-				wrapped.Add(1)
-				return next(p)
-			}, nil
-		}},
-	})
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ favorite { author editor } }`})
-	if len(result.Errors) > 0 {
-		t.Fatal(result.Errors)
-	}
-	if got := dataJSON(t, result); got != `{"favorite":{"author":"AUSTEN","editor":"MURRAY"}}` {
-		t.Errorf("data = %s", got)
-	}
-	if got, want := log.take(), []string{"people: austen murray"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("fetches = %q, want %q", got, want)
-	}
-	if wrapped.Load() != 3 {
-		t.Errorf("middleware ran %d times, want 3", wrapped.Load())
-	}
-	for _, event := range []string{"author finished with AUSTEN, <nil>", "editor finished with MURRAY, <nil>"} {
-		if !ext.recorded(event) {
-			t.Errorf("no event %q in %q", event, ext.events)
+	for _, concurrent := range []bool{false, true} {
+		log := &keyLog{}
+		ext := &hookExtension{where: map[string]bool{}}
+		var wrapped atomic.Int32
+		schema := loaderSchema(t, peopleLoader(log, "people", graphql.LoaderConfig{}), graphql.SchemaConfig{
+			Concurrency: graphql.ConcurrencyConfig{Resolvers: concurrent},
+			Extensions:  []graphql.Extension{ext},
+			FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+				return func(p graphql.ResolveParams) (interface{}, error) {
+					wrapped.Add(1)
+					return next(p)
+				}, nil
+			}},
+		})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ favorite { author editor } }`})
+		if len(result.Errors) > 0 {
+			t.Fatal(result.Errors)
+		}
+		if got := dataJSON(t, result); got != `{"favorite":{"author":"AUSTEN","editor":"MURRAY"}}` {
+			t.Errorf("concurrent %v: data = %s", concurrent, got)
+		}
+		// A resolver in a goroutine of its own may load after its level was
+		// fetched, in a batch of its own.
+		if got, want := log.take(), []string{"people: austen murray"}; !concurrent && !reflect.DeepEqual(got, want) {
+			t.Errorf("fetches = %q, want %q", got, want)
+		}
+		if wrapped.Load() != 3 {
+			t.Errorf("concurrent %v: middleware ran %d times, want 3", concurrent, wrapped.Load())
+		}
+		for _, event := range []string{"author finished with AUSTEN, <nil>", "editor finished with MURRAY, <nil>"} {
+			if !ext.recorded(event) {
+				t.Errorf("concurrent %v: no event %q in %q", concurrent, event, ext.events)
+			}
 		}
 	}
 }
@@ -530,5 +535,231 @@ func TestLoader_ListOfLoads(t *testing.T) {
 	}
 	if got, want := log.take(), []string{"people: herbert campbell nobody austen murray"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}
+
+// Items of a list of objects may each be what Load returned.
+func TestLoader_ListOfObjects(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{})
+	person := graphql.NewObject(graphql.ObjectConfig{Name: "Person", Fields: graphql.Fields{
+		"name": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return p.Source, nil
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"people": &graphql.Field{Type: graphql.NewList(person), Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				a, _ := people.Load(p, "austen")
+				b, _ := people.Load(p, "herbert")
+				return []interface{}{a, b}, nil
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ people { name } }`})
+	if got, want := dataJSON(t, result), `{"people":[{"name":"AUSTEN"},{"name":"HERBERT"}]}`; got != want || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v; want %s", got, result.Errors, want)
+	}
+	if got, want := log.take(), []string{"people: austen herbert"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}
+
+// Thunk lets a resolver use the values it loads: a part of one, or values of
+// several keys, still fetched with the other keys of the level.
+func TestLoader_Thunk(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{})
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"initial": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, p.Source.(loaderBook).Author)
+			return func() (interface{}, error) {
+				name, err := get()
+				if err != nil {
+					return nil, err
+				}
+				return name[:1], nil
+			}, nil
+		}},
+		"credits": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			b := p.Source.(loaderBook)
+			author, editor := people.Thunk(p, b.Author), people.Thunk(p, b.Editor)
+			return func() (interface{}, error) {
+				a, err := author()
+				if err != nil {
+					return nil, err
+				}
+				e, err := editor()
+				return a + " and " + e, err
+			}, nil
+		}},
+		"failing": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, "nobody")
+			return func() (interface{}, error) { return get() }, nil
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks[:2], nil
+			}},
+			"now": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				// Called before the resolver returns, the function fetches
+				// the batch at once.
+				return people.Thunk(p, "emma")()
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ books { initial credits failing } }`})
+	want := `{"books":[{"credits":"HERBERT and CAMPBELL","failing":null,"initial":"H"},{"credits":"AUSTEN and MURRAY","failing":null,"initial":"A"}]}`
+	if got := dataJSON(t, result); got != want {
+		t.Errorf("data = %s\nwant %s", got, want)
+	}
+	if got, want := errorList(result), []string{"nobody is not a person at [books 0 failing]", "nobody is not a person at [books 1 failing]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors = %q\nwant %q", got, want)
+	}
+	if got, want := log.take(), []string{"people: herbert campbell nobody austen murray"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+
+	result = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ now }`})
+	if got := dataJSON(t, result); got != `{"now":"EMMA"}` || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v", got, result.Errors)
+	}
+	if got, want := log.take(), []string{"people: emma"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+
+	// Outside an execution, the function fetches its key alone.
+	if name, err := people.Thunk(graphql.ResolveParams{}, "emma")(); name != "EMMA" || err != nil {
+		t.Errorf("Thunk outside an execution = %q, %v", name, err)
+	}
+	if _, err := people.Thunk(graphql.ResolveParams{}, "nobody")(); err == nil {
+		t.Error("Thunk outside an execution of a key that fails returned no error")
+	}
+}
+
+// When the context of the request ends in a resolver that loads, the fetch
+// is not called and the fields fail with the error of the context, whether
+// the loader is concurrent or not.
+func TestLoader_ContextEnds(t *testing.T) {
+	for _, concurrency := range []graphql.LoaderConcurrency{graphql.LoaderConcurrencyOff, graphql.LoaderConcurrencyOn} {
+		log := &keyLog{}
+		people := peopleLoader(log, "people", graphql.LoaderConfig{Concurrency: concurrency})
+		ctx, cancel := context.WithCancel(context.Background())
+		schema := mustSchema(t, graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"person": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					defer cancel()
+					return people.Load(p, "emma")
+				}},
+			}}),
+		})
+		result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ person }`})
+		if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, context.Canceled.Error()) {
+			t.Errorf("concurrency %d: errors = %v, want the error of the context", concurrency, result.Errors)
+		}
+		if got := log.take(); len(got) != 0 {
+			t.Errorf("concurrency %d: fetches = %q, want none", concurrency, got)
+		}
+	}
+}
+
+// A key loaded late, from a function a resolver returned, fails its field
+// with its error, or with the panic of the fetch function.
+func TestLoader_LateLoadFailures(t *testing.T) {
+	fail := graphql.NewLoader(func(context.Context, []string) []graphql.LoaderResult[string] {
+		panic("fetch failed")
+	})
+	people := peopleLoader(&keyLog{}, "people", graphql.LoaderConfig{})
+	late := func(load func(graphql.ResolveParams, string) (interface{}, error), key string) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return func() (interface{}, error) { return load(p, key) }, nil
+		}}
+	}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"nobody":   late(people.Load, "nobody"),
+			"panicked": late(fail.Load, "emma"),
+			"emma":     late(people.Load, "emma"),
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ nobody panicked emma }`})
+	if got := dataJSON(t, result); got != `{"emma":"EMMA","nobody":null,"panicked":null}` {
+		t.Errorf("data = %s", got)
+	}
+	if got, want := errorList(result), []string{"nobody is not a person at [nobody]", "fetch failed at [panicked]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors = %q\nwant %q", got, want)
+	}
+}
+
+// Concurrent fetches count within the limit of concurrent resolvers of the
+// request.
+func TestLoader_MaxConcurrency(t *testing.T) {
+	var running atomic.Int32
+	var overlapped atomic.Bool
+	fetch := func(ctx context.Context, keys []string) []graphql.LoaderResult[string] {
+		if running.Add(1) > 1 {
+			overlapped.Store(true)
+		}
+		defer running.Add(-1)
+		time.Sleep(5 * time.Millisecond)
+		return make([]graphql.LoaderResult[string], len(keys))
+	}
+	config := graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn}
+	authors, editors := graphql.NewLoaderWithConfig(fetch, config), graphql.NewLoaderWithConfig(fetch, config)
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"author": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return authors.Load(p, p.Source.(loaderBook).Author)
+		}},
+		"editor": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return editors.Load(p, p.Source.(loaderBook).Editor)
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks, nil
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, MaxConcurrency: 1, RequestString: `{ books { author editor } }`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if overlapped.Load() {
+		t.Error("two fetches ran together with MaxConcurrency 1")
+	}
+}
+
+// The function of Thunk fails its field with the panic of the fetch function,
+// and with the error of the context when it ended before the fetch.
+func TestLoader_ThunkFailures(t *testing.T) {
+	fail := graphql.NewLoader(func(context.Context, []string) []graphql.LoaderResult[string] {
+		panic("fetch failed")
+	})
+	people := peopleLoader(&keyLog{}, "people", graphql.LoaderConfig{})
+	ctx, cancel := context.WithCancel(context.Background())
+	thunk := func(get func() (string, error)) (interface{}, error) {
+		return func() (interface{}, error) { return get() }, nil
+	}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"panicked": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return thunk(fail.Thunk(p, "emma"))
+			}},
+			"canceled": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				defer cancel()
+				return thunk(people.Thunk(p, "emma"))
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ panicked }`})
+	if got, want := errorList(result), []string{"fetch failed at [panicked]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+	result = graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ canceled }`})
+	if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, context.Canceled.Error()) {
+		t.Errorf("errors = %v, want the error of the context", result.Errors)
 	}
 }

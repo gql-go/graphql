@@ -185,8 +185,9 @@ func (h *concurrentHook) call(eCtx *executionContext, value interface{}, err err
 }
 
 // ErrFieldDiscarded is the error that the ResolveFieldFinishFunc of an
-// extension receives for a concurrent field, or a field with a
-// BatchResolve, whose result the execution did not wait for, since the
+// extension receives for a concurrent field, a field with a BatchResolve,
+// or a field whose resolver returned what Loader.Load returned, whose
+// result the execution did not wait for, since the
 // failure of another field replaced by null the value it was part of. Its
 // resolver may still be running.
 var ErrFieldDiscarded = errors.New("graphql: the field is not in the result, and its resolver was not waited for")
@@ -315,6 +316,15 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 		}
 	}()
 	r, err := eCtx.receive(result, call)
+	// A concurrent resolver, or a batch resolver, may resolve to what
+	// Loader.Load returned: the field's value is the value loaded.
+	for err == nil && !r.panicked && r.err == nil {
+		loaded, ok := r.value.(*batchCall)
+		if !ok {
+			break
+		}
+		r, err = eCtx.receive(nil, loaded)
+	}
 	if err != nil {
 		hook.call(eCtx, nil, err)
 		panic(gqlerrors.FormatError(err))

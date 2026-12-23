@@ -961,3 +961,48 @@ func ExampleLoader() {
 	// loading [herbert campbell austen]
 	// {"books":[{"author":"Frank Herbert","editor":"John W. Campbell"},{"author":"Jane Austen","editor":"John W. Campbell"}]}
 }
+
+// Thunk lets a resolver use the values it loads, here the names of the
+// author and the editor of a book, still fetched in one call for every book.
+func ExampleLoader_Thunk() {
+	names := map[string]string{"herbert": "Frank Herbert", "austen": "Jane Austen", "campbell": "John W. Campbell"}
+	people := graphql.NewLoader(func(ctx context.Context, keys []string) []graphql.LoaderResult[string] {
+		fmt.Println("loading", keys)
+		results := make([]graphql.LoaderResult[string], len(keys))
+		for i, key := range keys {
+			results[i].Value = names[key]
+		}
+		return results
+	})
+	type book struct{ author, editor string }
+	bookType := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"credits": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			b := p.Source.(book)
+			author, editor := people.Thunk(p, b.author), people.Thunk(p, b.editor)
+			return func() (interface{}, error) {
+				a, err := author()
+				if err != nil {
+					return nil, err
+				}
+				e, err := editor()
+				return a + ", edited by " + e, err
+			}, nil
+		}},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(bookType), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []book{{"herbert", "campbell"}, {"austen", "campbell"}}, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ books { credits } }"})
+	out, _ := json.Marshal(result.Data)
+	fmt.Println(string(out))
+	// Output:
+	// loading [herbert campbell austen]
+	// {"books":[{"credits":"Frank Herbert, edited by John W. Campbell"},{"credits":"Jane Austen, edited by John W. Campbell"}]}
+}

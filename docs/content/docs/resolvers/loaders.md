@@ -50,6 +50,42 @@ loader fetches them in one call once the execution reaches that level. Nothing
 is created per request: what a loader has pending and what it keeps belong to
 the execution, and end with it. The keys are of any comparable type.
 
+## Using the value
+
+What `Load` returns stands for the value: the resolver returns it as it is.
+To use the value, such as one part of it or the values of several keys,
+`Thunk` adds the key to the batch in the same way and returns a function
+that waits for its value. The resolver returns a function that calls it,
+which the executor calls once the level is fetched:
+
+```go
+"credits": &graphql.Field{
+	Type: graphql.String,
+	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		book := p.Source.(*Book)
+		author, editor := people.Thunk(p, book.AuthorID), people.Thunk(p, book.EditorID)
+		return func() (interface{}, error) {
+			a, err := author()
+			if err != nil {
+				return nil, err
+			}
+			e, err := editor()
+			if err != nil {
+				return nil, err
+			}
+			return a.Name + ", edited by " + e.Name, nil
+		}, nil
+	},
+},
+```
+
+Call the function from the one the resolver returns, not in the resolver
+itself: called before the resolver returns, it fetches the batch at once,
+with only the keys it has then. A key loaded from the returned function, such
+as one that depends on another value loaded, is fetched in a batch of its
+own; model such a step as a field of the loaded value instead, so that its
+keys are batched at their own level.
+
 ## What is fetched together
 
 - The keys loaded at one level of the result, from every field and every
@@ -146,6 +182,7 @@ for it. Return it as it is. The
 [hooks of an extension]({{< relref "../execution/extensions#concurrent-fields" >}})
 get the value of the field once its key is fetched, as for a batch field.
 
-Outside an execution, with a `ResolveParams` that a test built, `Load`
-fetches its key alone and returns its value, and `Clear` and `Prime` do
-nothing, so a resolver that loads can be tested by calling it.
+Outside an execution, with a `ResolveParams` that a test built, `Load` and
+the function of `Thunk` fetch their key alone and return its value, and
+`Clear` and `Prime` do nothing, so a resolver that loads can be tested by
+calling it.

@@ -85,21 +85,69 @@ func NewLoaderWithConfig[K comparable, V any](fetch func(ctx context.Context, ke
 // resolver returned, may load after its level was fetched: its keys are
 // then fetched in a batch of their own when the execution waits for them.
 func (l *Loader[K, V]) Load(p ResolveParams, key K) (interface{}, error) {
-	eCtx := p.exec
-	if eCtx == nil {
-		r := l.fetchKeys(p.Context, []K{key})[0]
-		if r.panicked {
-			panic(r.panic)
-		}
+	if p.exec == nil {
+		r := l.fetchAlone(p, key)
 		return r.value, r.err
 	}
+	return l.enqueue(p, key), nil
+}
+
+// Thunk adds key to the batch of the level of p, as Load does, and returns
+// a function that waits for the value of key and returns it, or its error.
+// A resolver returns a function that calls it, to use the value, such as a
+// part of it or values of several keys: the executor calls that function
+// once the level is fetched. Calling it before the resolver returns fetches
+// the batch at once, with the keys it has then. With p from outside an
+// execution, the function fetches key alone.
+func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
+	eCtx := p.exec
+	if eCtx == nil {
+		return func() (V, error) {
+			return loaded[V](l.fetchAlone(p, key))
+		}
+	}
+	call := l.enqueue(p, key)
+	return func() (V, error) {
+		r, err := eCtx.receive(nil, call)
+		if err != nil {
+			var zero V
+			return zero, err
+		}
+		return loaded[V](r)
+	}
+}
+
+// loaded returns the value of key that r holds, or its error, and panics
+// with the panic of the fetch function.
+func loaded[V any](r resolved) (V, error) {
+	if r.panicked {
+		panic(r.panic)
+	}
+	value, _ := r.value.(V)
+	return value, r.err
+}
+
+// fetchAlone fetches key alone, for p from outside an execution, and panics
+// with the panic of the fetch function.
+func (l *Loader[K, V]) fetchAlone(p ResolveParams, key K) resolved {
+	r := l.fetchKeys(p.Context, []K{key})[0]
+	if r.panicked {
+		panic(r.panic)
+	}
+	return r
+}
+
+// enqueue adds key to the batch of the level of p, unless l keeps a result
+// for it, and returns its place there.
+func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
+	eCtx := p.exec
 	batching := &eCtx.batching
 	batching.used.Store(true)
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
 	state := l.state(batching)
 	if call, ok := state.cache[key]; ok {
-		return call, nil
+		return call
 	}
 	bk := batchKey{loader: l, depth: pathDepth(p.Info.Path)}
 	b := batching.open[bk]
@@ -118,7 +166,7 @@ func (l *Loader[K, V]) Load(p ResolveParams, key K) (interface{}, error) {
 	if state.cache != nil {
 		state.cache[key] = call
 	}
-	return call, nil
+	return call
 }
 
 // Clear drops what l keeps for key in the execution of p, so that the next
