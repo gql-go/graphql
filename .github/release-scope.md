@@ -50,8 +50,8 @@ outside the active plan keep their release process.
 ## Modes
 
 The plan's `mode` decides whether findings fail a run. In `"report"`
-mode they only appear in the workflow summary, and the PR status links
-to that run. In `"enforce"` mode the manual start check, the release
+mode they appear in the workflow summary without failing the run, and
+the PR status links to that run. In `"enforce"` mode the manual start check, the release
 preview and the release preflight fail on findings. Change `mode` with a
 reviewed plan-only PR. Before moving a plan to `enforce`, check eligible
 and out-of-scope work and preview the release.
