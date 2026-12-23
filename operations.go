@@ -12,8 +12,8 @@ import (
 type OperationParams[A any] struct {
 	Params ResolveParams
 	Input  A
-	// Given holds the fields of Input that the operation gave. It is filled
-	// only for typed patch handlers, and empty for queries.
+	// Given holds the fields of Input that the operation gave, for
+	// registrars that track them; it is empty for queries.
 	Given Given
 }
 
@@ -23,10 +23,11 @@ type OperationParams[A any] struct {
 // zero adds no field.
 //
 // A field sets exactly one of Handle and Resolve. Handle is the typed path:
-// the arguments are derived from A with ArgsOf, decoded with ArgsAs before
-// Handle runs, and a decoding error is a field error. Resolve is the raw
-// path: it is the field's resolver, as is, and Args sets its arguments; a nil
-// Args uses those derived from A, and an empty one declares no arguments.
+// the arguments are derived from A, which must be a struct type, with
+// ArgsOf, and decoded with ArgsAs before Handle runs; a decoding error is a
+// field error. Resolve is the raw path: it is the field's resolver, as is,
+// and Args sets its arguments; a nil Args uses those derived from A, and an
+// empty one declares no arguments.
 type OperationConfig[A, R any] struct {
 	// Name is the name of the field, required.
 	Name string
@@ -58,6 +59,8 @@ func (c *OperationConfig[A, R]) check(role string) error {
 		return fmt.Errorf("graphql: field %v sets both Handle and Resolve", c.Name)
 	case c.Handle != nil && c.Args != nil:
 		return fmt.Errorf("graphql: field %v sets Args with Handle; its arguments are derived from %v", c.Name, reflect.TypeFor[A]())
+	case c.Handle != nil && reflect.TypeFor[A]().Kind() != reflect.Struct:
+		return fmt.Errorf("graphql: field %v sets Handle, which needs a struct type for its arguments, got %v", c.Name, reflect.TypeFor[A]())
 	}
 	return nil
 }
@@ -153,7 +156,8 @@ type QueriesConfig[T, G, L any] struct {
 //
 // RegisterQueries returns an error, and leaves fields unchanged, when fields
 // or reg is nil, when a config has no valid name, sets neither or both of
-// Handle and Resolve or sets Args with Handle, or when a name is used twice
+// Handle and Resolve, sets Args with Handle or sets Handle with arguments
+// that are not a struct type, or when a name is used twice
 // or is already in fields. Errors in the derived types are reported by
 // NewSchema, as for ObjectOf and ArgsOf.
 func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config QueriesConfig[T, G, L]) error {

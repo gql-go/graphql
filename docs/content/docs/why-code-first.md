@@ -31,8 +31,12 @@ its object type and arguments and connect them to a shared resolver, as
 shows:
 
 ```go
-registerModel[Product](queryFields, reg, resolve, "product", "products")
-registerModel[Category](queryFields, reg, resolve, "category", "categories")
+if err := registerModel[Product](queryFields, reg, resolve, "product", "products"); err != nil {
+	return err
+}
+if err := registerModel[Category](queryFields, reg, resolve, "category", "categories"); err != nil {
+	return err
+}
 ```
 
 No template language, no configuration file mapping types to code, no naming

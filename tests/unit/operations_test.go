@@ -293,6 +293,37 @@ func TestRegisterQueries_ConfigErrors(t *testing.T) {
 	}
 }
 
+// ArgsAs decodes only into a struct, so Handle with pointer arguments is
+// refused when registered rather than failing on every request.
+func TestRegisterQueries_HandlePointerArgs(t *testing.T) {
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[opProduct, *opGetArgs, opListArgs]{
+			Get: graphql.OperationConfig[*opGetArgs, *opProduct]{
+				Name:   "product",
+				Handle: func(graphql.OperationParams[*opGetArgs]) (*opProduct, error) { return nil, nil },
+			},
+		})
+	if want := "needs a struct type for its arguments, got *unit_test.opGetArgs"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+	if len(fields) != 0 {
+		t.Errorf("fields changed: %v", fields)
+	}
+
+	// The Resolve path takes them, as ArgsOf does.
+	err = graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[opProduct, *opGetArgs, opListArgs]{
+			Get: graphql.OperationConfig[*opGetArgs, *opProduct]{
+				Name:    "product",
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return nil, nil },
+			},
+		})
+	if err != nil || fields["product"].Args["id"] == nil {
+		t.Errorf("err = %v, args = %v; want the id argument", err, fields["product"].Args)
+	}
+}
+
 func TestRegisterQueries_ZeroConfig(t *testing.T) {
 	fields := graphql.Fields{}
 	if err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]{}); err != nil {

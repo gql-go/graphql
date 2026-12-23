@@ -109,10 +109,13 @@ Since the object type of a model is the same wherever it appears, its
 resolver can serve the lookup and list fields of every model. It reads the
 model from the metadata of the type it returns, which
 `ReturnTypeMetadata` finds under the list and non-null wrappers, and tells a
-list from a lookup by the field's type:
+list from a lookup by the field's type, unless the field's own metadata says:
 
 ```go
-const modelKey = "example.model"
+const (
+	modelKey = "example.model"
+	listKey  = "example.list"
+)
 
 type Store interface {
 	Read(ctx context.Context, model reflect.Type, list bool, args map[string]interface{}) (interface{}, error)
@@ -127,7 +130,10 @@ func newQueryResolver(store Store) graphql.FieldResolveFn {
 		if !ok {
 			return nil, fmt.Errorf("no model for field %q", p.Info.FieldName)
 		}
-		_, list := graphql.GetNullable(p.Info.ReturnType).(*graphql.List)
+		list, explicit := graphql.MetadataValue[bool](p.Info.FieldMetadata(), listKey)
+		if !explicit {
+			_, list = graphql.GetNullable(p.Info.ReturnType).(*graphql.List)
+		}
 		return store.Read(p.Context, model, list, p.Args)
 	}
 }
@@ -156,21 +162,40 @@ func registerModel[T any](fields graphql.Fields, reg *graphql.TypeRegistry,
 }
 
 resolve := newQueryResolver(store)
-registerModel[Product](queryFields, reg, resolve, "product", "products")
-registerModel[Category](queryFields, reg, resolve, "category", "categories")
+if err := registerModel[Product](queryFields, reg, resolve, "product", "products"); err != nil {
+	return err
+}
+if err := registerModel[Category](queryFields, reg, resolve, "category", "categories"); err != nil {
+	return err
+}
 ```
 
 Two calls make four fields that share one resolver. The resolver checks the
-field's metadata first: a field whose type is an envelope, such as a page
-object shared by several models, names its model in its own `Metadata`, since
-the envelope's metadata cannot.
+field's metadata first, for a field whose type is an envelope, such as a page
+object shared by several models: the envelope's metadata cannot name the
+model, and its type is not a list, so the field's own `Metadata` gives both:
+
+```go
+graphql.OperationConfig[ListArgs, []Product]{
+	Name: "productPage",
+	Type: productPage,
+	Metadata: graphql.NewMetadata(map[string]interface{}{
+		modelKey: reflect.TypeFor[Product](),
+		listKey:  true,
+	}),
+	Resolve: resolve,
+}
+```
+
+The store returns a value with the shape of the page object for this field.
 
 ## Errors
 
 `RegisterQueries` checks every field before it adds any, so on error the map
 is unchanged. It returns an error when the map or the registry is nil, when a
 field has no name or an invalid one, sets neither or both of `Handle` and
-`Resolve`, or sets `Args` with `Handle`, and when two fields have the same
+`Resolve`, sets `Args` with `Handle` or sets `Handle` with arguments that are
+not a struct type, and when two fields have the same
 name or the map already has a field with that name. A config left zero adds
 no field, so a model can have only a lookup or only a list.
 
