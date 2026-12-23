@@ -1329,6 +1329,9 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	if isNullish(result) && !reportsNaN(eCtx, returnType, result) {
 		return nil
 	}
+	if completesAsNull(eCtx.Schema.completionConfig(), returnType, resultVal) {
+		return nil
+	}
 	if rt, ok := returnType.(*List); ok {
 		return completePlannedListValue(eCtx, rt, fp, info, path, result)
 	}

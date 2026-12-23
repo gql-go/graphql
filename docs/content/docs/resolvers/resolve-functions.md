@@ -240,6 +240,19 @@ scalar or enum value is serialized, an object value becomes the `Source` of its
 fields' resolvers, and a list is completed item by item. A `nil` value is
 `null`.
 
+A nil map is not `nil`: it is completed as any other value. For an object
+field, it becomes the `Source` of the object's fields, so a field with its own
+resolver still returns a value and a non-null field without one reports an
+error; for an interface or union field, it goes to `ResolveType`. Set `CompletionConfig.NilMapAsNull` (`v0.20.0`) to complete it
+as `null`, as a nil pointer is:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:      queryType,
+	Completion: graphql.CompletionConfig{NilMapAsNull: true},
+})
+```
+
 A non-nil error becomes a field error. The error's message is listed in the
 response's `errors`, with the field's location and path:
 
