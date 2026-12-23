@@ -318,9 +318,14 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 	r, err := eCtx.receive(result, call)
 	// A concurrent resolver, or a batch resolver, may resolve to what
 	// Loader.Load returned: the field's value is the value loaded.
-	for err == nil && !r.panicked && r.err == nil {
+	for err == nil && !r.panicked {
 		loaded, ok := r.value.(*batchCall)
 		if !ok {
+			break
+		}
+		if r.err != nil {
+			// With an error, the place in a batch is not a value.
+			r.value = nil
 			break
 		}
 		r, err = eCtx.receive(nil, loaded)

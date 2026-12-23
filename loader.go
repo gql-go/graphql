@@ -101,7 +101,8 @@ func (l *Loader[K, V]) Load(p ResolveParams, key K) (interface{}, error) {
 // execution, the function fetches key alone.
 func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 	eCtx := p.exec
-	if eCtx == nil {
+	// The execution of a subscription's Subscribe calls no batches.
+	if eCtx == nil || eCtx.callerContext == nil {
 		return func() (V, error) {
 			return loaded[V](l.fetchAlone(p, key))
 		}

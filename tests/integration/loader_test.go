@@ -763,3 +763,72 @@ func TestLoader_ThunkFailures(t *testing.T) {
 		t.Errorf("errors = %v, want the error of the context", result.Errors)
 	}
 }
+
+// A resolver that returns what Load returned with an error fails its field
+// with that error, and its value is null, not the place in the batch.
+func TestLoader_LoadReturnedWithAnError(t *testing.T) {
+	for _, concurrency := range []graphql.FieldConcurrency{graphql.FieldConcurrencyOff, graphql.FieldConcurrencyOn} {
+		ext := &hookExtension{where: map[string]bool{}}
+		people := peopleLoader(&keyLog{}, "people", graphql.LoaderConfig{})
+		schema := mustSchema(t, graphql.SchemaConfig{
+			Extensions: []graphql.Extension{ext},
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"x": &graphql.Field{Type: graphql.String, Concurrency: concurrency, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					v, _ := people.Load(p, "emma")
+					return v, errors.New("partial")
+				}},
+			}}),
+		})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x }`})
+		if got := dataJSON(t, result); got != `{"x":null}` {
+			t.Errorf("concurrency %d: data = %s", concurrency, got)
+		}
+		if got, want := errorList(result), []string{"partial at [x]"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("concurrency %d: errors = %q, want %q", concurrency, got, want)
+		}
+		if !ext.recorded("x finished with <nil>, partial") {
+			t.Errorf("concurrency %d: events = %q", concurrency, ext.events)
+		}
+	}
+}
+
+// The function of Thunk works in a subscription's Subscribe, which runs
+// before any level: it fetches its key alone.
+func TestLoader_ThunkInSubscribe(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": &graphql.Field{Type: graphql.String},
+		}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+			"greetings": &graphql.Field{
+				Type: graphql.String,
+				Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+					name, err := people.Thunk(p, "emma")()
+					if err != nil {
+						return nil, err
+					}
+					events := make(chan interface{}, 1)
+					events <- "hello " + name
+					close(events)
+					return events, nil
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
+			},
+		}}),
+	})
+	var got []string
+	for r := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { greetings }`}) {
+		if len(r.Errors) > 0 {
+			t.Fatal(r.Errors)
+		}
+		got = append(got, dataJSON(t, r))
+	}
+	if want := []string{`{"greetings":"hello EMMA"}`}; !reflect.DeepEqual(got, want) {
+		t.Errorf("events = %q, want %q", got, want)
+	}
+	if got, want := log.take(), []string{"people: emma"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}

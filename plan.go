@@ -1244,8 +1244,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef)
 		var resolveFnError error
 		result, resolveFnError = callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
-		if call, ok := result.(*batchCall); ok && resolveFnError == nil {
-			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+		if call, ok := result.(*batchCall); ok {
+			if resolveFnError == nil {
+				return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+			}
+			// With an error, the place in a batch is not a value.
+			result = nil
 		}
 		if resolveFieldFinishFn != nil {
 			extErrs := resolveFieldFinishFn(result, resolveFnError)
@@ -1281,8 +1285,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	})
 	// A resolver that loaded through a Loader returns its place in the
 	// batch of its level, which the field waits for as a batch field does.
-	if call, ok := result.(*batchCall); ok && resolveFnError == nil {
-		return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+	if call, ok := result.(*batchCall); ok {
+		if resolveFnError == nil {
+			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+		}
+		// With an error, the place in a batch is not a value.
+		result = nil
 	}
 
 	if resolveFieldFinishFn != nil {
