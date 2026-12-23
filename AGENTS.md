@@ -446,14 +446,13 @@ fix; a suspicion with no such scenario is reported as unverified.
   feature. The issue must be admitted to the plan, belong to its milestone,
   have an accepted design and have its blocking dependencies completed.
   Run **Release scope** with the issue number before assigning it for work
-  or moving it to **In Progress**. A finding in the pilot report still
-  requires a maintainer decision before work starts.
+  or moving it to **In Progress**. Work starts only when that run reports no findings.
 - Track multi-issue deliverables together in the plan and use the same
   milestone for their implementation issues. Approve scope changes through
   a separate, plan-only pull request targeting `master`. Once the plan is
   frozen, admit stabilization work explicitly and keep other features for a
-  later version. See the [pilot instructions](.github/release-scope.md) for
-  reporting, the merge check and release preflight.
+  later version. See the [release scope instructions](.github/release-scope.md)
+  for the start check, the merge report and release preflight.
 - Before a release that has behaviour changes, a pull request moves the
   entries of the "Next release" page of the Upgrading guide to a `## vX.Y.Z`
   section, as `###` entries, in the page of its minor version

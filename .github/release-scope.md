@@ -1,4 +1,4 @@
-# Release scope pilot
+# Release scope
 
 The [approved release plan](release-plan.json) records the active version,
 milestone, review date and deliverables. The milestone tracks progress.
@@ -12,12 +12,14 @@ issues in the plan. The check also reads GitHub issue dependencies. An
 issue awaiting design or triage, or carrying the `blocked` label, is not
 ready for implementation.
 
-## Pilot checks
+## Checks
 
 - **Before work starts.** Run **Release scope** with the issue number
   before assigning the issue for implementation or moving it to **In
-  Progress**. The workflow also reports on assignments and changes to
-  eligible issues. The maintainer acts on the result in the Roadmap.
+  Progress**. In enforce mode the run fails on any finding.
+  The workflow also reports on assignments and changes to eligible
+  issues, without failing. The maintainer acts on the result in the
+  Roadmap.
 - **Before merge.** The workflow checks PRs against the plan on
   `master`. Put `Scope: #123` or `Fixes #123` on its own line in the PR
   body. Feature and fix PRs use the conventional `feat` and `fix` titles
@@ -28,8 +30,9 @@ ready for implementation.
   and an hourly reconciliation for changes that lack a workflow event,
   recheck all open PRs and publish the status. The status
   belongs to the head commit, so PRs that share a head must all pass.
-- **Before release.** The existing **Release** workflow reports findings
-  before tagging and rechecks the tag before publication. To preview
+- **Before release.** The **Release** workflow checks the plan before
+  tagging and rechecks the tag before publication. In enforce mode a
+  finding stops the release at that step. To preview
   without creating a tag, run **Release scope**
   on the default branch with the version and previous stable tag. The
   preview uses the current head of `master`. The release workflow checks
@@ -44,16 +47,14 @@ merges after the freeze. The stable minor preflight checks that the
 candidate commit matches the latest release candidate. Patch lines
 outside the active plan keep their release process.
 
-## Making the checks mandatory
+## Modes
 
-The v0.20.0 pilot starts with `"mode": "report"`. Findings appear in
-the workflow summary, and the PR status links to that run. Check both
-eligible and out-of-scope work and preview the release before switching.
-
-After the reports are verified and v0.19.0 has been cut, a reviewed
-plan-only PR can change `mode` to `enforce` for the manual start check
-and release preflight. Keep the manual start check before setting **In
-Progress**.
+The plan's `mode` decides whether findings fail a run. In `"report"`
+mode they only appear in the workflow summary, and the PR status links
+to that run. In `"enforce"` mode the manual start check, the release
+preview and the release preflight fail on findings. Change `mode` with a
+reviewed plan-only PR. Before moving a plan to `enforce`, check eligible
+and out-of-scope work and preview the release.
 
 **Release scope report** is an advisory commit status in both modes.
 It is tied to the head SHA, while issue metadata and the plan can change
