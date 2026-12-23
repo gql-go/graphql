@@ -420,11 +420,12 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 }
 
 // holdsNull reports whether a field of type t can hold a null, which the
-// decoder sets as its zero value: a pointer, slice, map or interface, or a
+// decoder sets as its zero value: a type whose zero value is nil, or a
 // database null type.
 func holdsNull(t reflect.Type) bool {
 	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface,
+		reflect.Func, reflect.Chan, reflect.UnsafePointer:
 		return true
 	}
 	_, ok := nullType(t)

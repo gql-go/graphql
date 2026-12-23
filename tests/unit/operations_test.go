@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -285,12 +286,12 @@ func TestRegisterQueries_ConfigErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			before := len(c.fields)
+			before := maps.Clone(c.fields)
 			err := graphql.RegisterQueries(c.fields, c.reg, c.config)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, c.want)
 			}
-			if len(c.fields) != before {
+			if !maps.Equal(c.fields, before) {
 				t.Errorf("fields changed: %v", c.fields)
 			}
 		})
@@ -603,12 +604,12 @@ func TestRegisterMutations_ConfigErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			before := len(c.fields)
+			before := maps.Clone(c.fields)
 			err := graphql.RegisterMutations(c.fields, c.reg, c.config)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, c.want)
 			}
-			if len(c.fields) != before {
+			if !maps.Equal(c.fields, before) {
 				t.Errorf("fields changed: %v", c.fields)
 			}
 		})
@@ -789,5 +790,34 @@ func TestRegisterMutations_PatchNullInScalar(t *testing.T) {
 	out := opDo(t, opMutationSchema(t, fields), `mutation { patchShape(id: 1, dims: [x]) }`)
 	if !strings.Contains(out, `"data":{"patchShape":`) || strings.Contains(out, "errors") || len(got) != 1 || got[0] != (opDims{Width: 3}) {
 		t.Errorf("got %s, dims %v", out, got)
+	}
+}
+
+type opHooked struct {
+	ID   int      `json:"id" gql:"key"`
+	Name string   `json:"name" gql:"input"`
+	Hook func()   `json:"hook" gql:"input"`
+	Done chan int `json:"done" gql:"input"`
+}
+
+// Every Go type whose zero value is nil takes a null, such as the func and
+// chan types a custom scalar may give a field.
+func TestRegisterMutations_PatchNullNilKinds(t *testing.T) {
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), graphql.MutationsConfig[opHooked]{
+		Patch: graphql.OperationConfig[opHooked, opHooked]{
+			Name:   "patchHooked",
+			Handle: func(p graphql.OperationParams[opHooked]) (opHooked, error) { return p.Input, nil },
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := fields["patchHooked"].Resolve
+	if _, err := resolve(graphql.ResolveParams{Args: map[string]interface{}{"id": 1, "hook": nil, "done": nil}}); err != nil {
+		t.Errorf("null func and chan: %v", err)
+	}
+	if _, err := resolve(graphql.ResolveParams{Args: map[string]interface{}{"id": 1, "name": nil}}); err == nil {
+		t.Error("null string: want an error")
 	}
 }
