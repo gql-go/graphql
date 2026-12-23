@@ -241,13 +241,18 @@ negative `first` or `last`, or a cursor that `CursorOffset` rejects, is an
 error, which the field reports.
 
 A handler that pages in the database builds the `Connection[T]` itself, with
-offset cursors or cursors of its own, such as the key of the last record:
+offset cursors or cursors of its own, such as the key of the last record.
+This one pages forward only, which the specification allows; `last` and
+`before` page backward the same way:
 
 ```go
 func (s *ProductStore) Connection(p graphql.OperationParams[ProductConnectionArgs]) (graphql.Connection[Product], error) {
 	limit := 20
 	if p.Input.First != nil {
 		limit = *p.Input.First
+	}
+	if limit < 0 {
+		return graphql.Connection[Product]{}, errors.New(`argument "first" must be a non-negative integer`)
 	}
 	// One more than asked tells whether another page follows.
 	rows, err := s.after(p.Params.Context, p.Input.After, limit+1)

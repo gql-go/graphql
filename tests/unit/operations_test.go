@@ -925,6 +925,67 @@ type opConnArgs struct {
 	Search *string `json:"search"`
 }
 
+type opConnBase struct{ graphql.ConnectionArgs }
+
+// The fields of ConnectionArgs reach the arguments through embedded structs
+// and pointers, but not through a named field or past a field that shadows
+// them.
+func TestRegisterQueries_ConnectionArgsShapes(t *testing.T) {
+	type nested struct{ opConnBase }
+	type pointer struct{ *graphql.ConnectionArgs }
+	type named struct {
+		graphql.ConnectionArgs `json:"page"`
+	}
+	type shadowed struct {
+		graphql.ConnectionArgs
+		First string
+	}
+	type hidden struct {
+		graphql.ConnectionArgs `gql:"-"`
+	}
+	resolve := func(graphql.ResolveParams) (interface{}, error) { return nil, nil }
+	accepted := func(err error) bool { return err == nil }
+	refused := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "do not embed ConnectionArgs")
+	}
+	register := func(t *testing.T, ok func(error) bool, err error, fields graphql.Fields) {
+		t.Helper()
+		if !ok(err) {
+			t.Fatalf("err = %v", err)
+		}
+		if err == nil && opArgsString(fields["c"].Args) != "after: String, before: String, first: Int, last: Int" {
+			t.Errorf("args = %s", opArgsString(fields["c"].Args))
+		}
+	}
+	t.Run("nested", func(t *testing.T) {
+		fields := graphql.Fields{}
+		register(t, accepted, graphql.RegisterQueries(fields, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, nested]{
+			Connection: graphql.OperationConfig[nested, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), fields)
+	})
+	t.Run("pointer", func(t *testing.T) {
+		fields := graphql.Fields{}
+		register(t, accepted, graphql.RegisterQueries(fields, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, pointer]{
+			Connection: graphql.OperationConfig[pointer, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), fields)
+	})
+	t.Run("named", func(t *testing.T) {
+		register(t, refused, graphql.RegisterQueries(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, named]{
+			Connection: graphql.OperationConfig[named, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), nil)
+	})
+	t.Run("shadowed", func(t *testing.T) {
+		register(t, refused, graphql.RegisterQueries(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, shadowed]{
+			Connection: graphql.OperationConfig[shadowed, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), nil)
+	})
+	t.Run("hidden", func(t *testing.T) {
+		register(t, refused, graphql.RegisterQueries(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, hidden]{
+			Connection: graphql.OperationConfig[hidden, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), nil)
+	})
+}
+
 func TestRegisterQueries_Connection(t *testing.T) {
 	fields := graphql.Fields{}
 	reg := graphql.NewTypeRegistry()

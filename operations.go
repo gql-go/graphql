@@ -151,7 +151,7 @@ func registerOperations(fields Fields, reg *TypeRegistry, ops []operationField) 
 // the model T: Get looks up one record with the arguments G, List returns
 // records with the arguments L, Page returns a page of records with the
 // same arguments, and Connection a connection, for which L embeds
-// ConnectionArgs. A zero config adds no field.
+// ConnectionArgs, so that its fields are promoted into L. A zero config adds no field.
 type QueriesConfig[T, G, L any] struct {
 	Get        OperationConfig[G, *T]
 	List       OperationConfig[L, []T]
@@ -172,8 +172,8 @@ type QueriesConfig[T, G, L any] struct {
 // RegisterQueries returns an error, and leaves fields unchanged, when T is
 // not a struct type, when fields or reg is nil, when a config has no valid
 // name, sets neither or both of Handle and Resolve, sets Args with Handle or
-// sets Handle with arguments that are not a struct type, when L of a
-// Connection does not embed ConnectionArgs, or when a name is used twice or
+// sets Handle with arguments that are not a struct type, when the fields of
+// ConnectionArgs are not promoted into L of a Connection, or when a name is used twice or
 // is already in fields. Errors in the derived types are reported by
 // NewSchema, as for ObjectOf and ArgsOf.
 func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config QueriesConfig[T, G, L]) error {
@@ -266,16 +266,31 @@ func RegisterMutations[T any](fields Fields, reg *TypeRegistry, config Mutations
 	return registerOperations(fields, reg, ops)
 }
 
-// embedsConnectionArgs reports whether the struct type t embeds
-// ConnectionArgs, so that its arguments include those of the specification.
+// embedsConnectionArgs reports whether the fields of ConnectionArgs are
+// promoted into the struct type t, by value or through pointers and other
+// embedded structs, so that ArgsOf derives the arguments of the
+// specification from them.
 func embedsConnectionArgs(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct {
 		return false
 	}
-	for i := range t.NumField() {
-		if f := t.Field(i); f.Anonymous && f.Type == reflect.TypeFor[ConnectionArgs]() {
-			return true
+	for _, name := range []string{"First", "After", "Last", "Before"} {
+		field, ok := t.FieldByName(name)
+		if !ok {
+			return false
+		}
+		owner := t
+		for _, i := range field.Index[:len(field.Index)-1] {
+			embedded := owner.Field(i)
+			options, err := parseGQLTag(embedded.Tag.Get("gql"))
+			if err != nil || hasOwnName(embedded, options) || tagHidden(embedded) {
+				return false
+			}
+			owner, _ = embeddedStruct(embedded)
+		}
+		if owner != reflect.TypeFor[ConnectionArgs]() {
+			return false
 		}
 	}
-	return false
+	return true
 }

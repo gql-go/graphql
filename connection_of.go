@@ -88,10 +88,6 @@ func ConnectionOf[T any](reg *TypeRegistry, config ConnectionOfConfig) *Object {
 	if err := item.Error(); err != nil {
 		return invalidObject(t, err)
 	}
-	pageInfo, err := reg.connectionPageInfo()
-	if err != nil {
-		return invalidObject(t, err)
-	}
 	name := config.Name
 	if name == "" {
 		name = item.Name() + "Connection"
@@ -102,6 +98,12 @@ func ConnectionOf[T any](reg *TypeRegistry, config ConnectionOfConfig) *Object {
 		return invalidObject(t, err)
 	}
 	edgeName, err := reg.claimName(edgeKey, strings.TrimSuffix(name, "Connection")+"Edge")
+	if err != nil {
+		return invalidObject(t, err)
+	}
+	// Claimed last, so that a connection refused for its own names leaves
+	// the name PageInfo free.
+	pageInfo, err := reg.connectionPageInfo()
 	if err != nil {
 		return invalidObject(t, err)
 	}
@@ -204,7 +206,10 @@ func ConnectionFromSlice[T any](items []T, args ConnectionArgs) (Connection[T], 
 		if *args.First < 0 {
 			return Connection[T]{}, errors.New(`graphql: argument "first" must be a non-negative integer`)
 		}
-		end = min(end, start+*args.First)
+		// end-start, not start+first, which may overflow.
+		if *args.First < end-start {
+			end = start + *args.First
+		}
 	}
 	if args.Last != nil {
 		if *args.Last < 0 {

@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -81,6 +82,17 @@ func TestConnectionOf_Errors(t *testing.T) {
 				t.Errorf("err = %v, want it to contain %q", err, c.want)
 			}
 		})
+	}
+
+	// A connection refused for its own name leaves the name PageInfo free.
+	free := graphql.NewTypeRegistry()
+	graphql.ObjectOf[connAuthor](free, graphql.ObjectOfConfig{Name: "BookConnection"})
+	if err := graphql.ConnectionOf[connBook](free, graphql.ConnectionOfConfig{Name: "BookConnection"}).Error(); err == nil {
+		t.Fatal("a taken connection name was accepted")
+	}
+	type pageInfoUser struct{ ID int }
+	if err := graphql.ObjectOf[pageInfoUser](free, graphql.ObjectOfConfig{Name: "PageInfo"}).Error(); err != nil {
+		t.Errorf("PageInfo taken by a refused connection: %v", err)
 	}
 
 	// A type of the registry named PageInfo leaves no name for the one of
@@ -169,6 +181,7 @@ func TestConnectionFromSlice(t *testing.T) {
 		{"first 0", graphql.ConnectionArgs{First: n(0)}, " prev=n next=y --"},
 		{"after out of range", graphql.ConnectionArgs{First: n(2), After: c(1000)}, "AB prev=n next=y 01"},
 		{"before out of range", graphql.ConnectionArgs{Last: n(2), Before: c(-1)}, "DE prev=y next=n 34"},
+		{"first MaxInt after A", graphql.ConnectionArgs{First: n(math.MaxInt), After: c(0)}, "BCDE prev=n next=n 14"},
 	}
 	for _, tc := range cases {
 		got, err := graphql.ConnectionFromSlice(letters, tc.args)
