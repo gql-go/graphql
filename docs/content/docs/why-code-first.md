@@ -25,6 +25,16 @@ too:
 - A **package** owns the types of its domain and exports them, and the schema
   is assembled from those packages like any other Go program.
 
+A function generic over a model goes further: one call per model can derive
+its object type and arguments and connect them to a shared resolver, as
+[Queries from Go types]({{< relref "go-type-mapping/queries-and-mutations" >}})
+shows:
+
+```go
+registerModel[Product](queryFields, reg, resolve, "product", "products")
+registerModel[Category](queryFields, reg, resolve, "category", "categories")
+```
+
 No template language, no configuration file mapping types to code, no naming
 conventions to memorize. If you know Go, you already know how to organize your
 schema.

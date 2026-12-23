@@ -336,6 +336,73 @@ func ExampleArgsAsGiven() {
 	// Output: 42 [ID Note] false
 }
 
+type exampleProduct struct {
+	ID   int
+	Name string
+}
+
+type exampleProductKey struct {
+	ID int
+}
+
+type exampleProductFilter struct {
+	Search string `gql:"?"`
+}
+
+// RegisterQueries adds a lookup field and a list field for a model. The
+// handlers receive their arguments decoded; a nil result is null.
+func ExampleRegisterQueries() {
+	products := []exampleProduct{{1, "Lamp"}, {2, "Desk"}}
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[exampleProduct, exampleProductKey, exampleProductFilter]{
+			Get: graphql.OperationConfig[exampleProductKey, *exampleProduct]{
+				Name: "product",
+				Handle: func(p graphql.OperationParams[exampleProductKey]) (*exampleProduct, error) {
+					for i := range products {
+						if products[i].ID == p.Input.ID {
+							return &products[i], nil
+						}
+					}
+					return nil, nil
+				},
+			},
+			List: graphql.OperationConfig[exampleProductFilter, []exampleProduct]{
+				Name: "products",
+				Handle: func(p graphql.OperationParams[exampleProductFilter]) ([]exampleProduct, error) {
+					var found []exampleProduct
+					for _, product := range products {
+						if strings.Contains(product.Name, p.Input.Search) {
+							found = append(found, product)
+						}
+					}
+					return found, nil
+				},
+			},
+		})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		product(id: 2) { name }
+		missing: product(id: 9) { name }
+		products(search: "a") { id }
+	}`}))
+	fmt.Println(string(out))
+	fmt.Println(fields["product"].Type, fields["products"].Type)
+	// Output:
+	// {"data":{"missing":null,"product":{"name":"Desk"},"products":[{"id":1}]}}
+	// exampleProduct [exampleProduct!]
+}
+
 func ExampleParams_parseOptions() {
 	schema, _ := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{

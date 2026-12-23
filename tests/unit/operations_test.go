@@ -1,0 +1,304 @@
+package unit_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/gql-go/graphql"
+)
+
+type opProduct struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type opCategory struct {
+	ID    int    `json:"id"`
+	Title string `json:"title"`
+}
+
+type opGetArgs struct {
+	ID int `json:"id"`
+}
+
+type opListArgs struct {
+	Search *string `json:"search"`
+	Limit  int     `json:"limit" gql:"default:2"`
+}
+
+var opProducts = []opProduct{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}
+
+type opContextKey struct{}
+
+func opSchema(t *testing.T, fields graphql.Fields) graphql.Schema {
+	t.Helper()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func opDo(t *testing.T, schema graphql.Schema, query string) string {
+	t.Helper()
+	out, err := json.Marshal(graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: query,
+		Context:       context.WithValue(context.Background(), opContextKey{}, "ctx"),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func opGet(p graphql.OperationParams[opGetArgs]) (*opProduct, error) {
+	if p.Params.Context.Value(opContextKey{}) != "ctx" {
+		return nil, errors.New("no context")
+	}
+	for i := range opProducts {
+		if opProducts[i].ID == p.Input.ID {
+			return &opProducts[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func opList(p graphql.OperationParams[opListArgs]) ([]opProduct, error) {
+	var out []opProduct
+	for _, product := range opProducts {
+		if p.Input.Search != nil && !strings.Contains(product.Name, *p.Input.Search) {
+			continue
+		}
+		if len(out) == p.Input.Limit {
+			break
+		}
+		out = append(out, product)
+	}
+	return out, nil
+}
+
+func opTypedFields(t *testing.T) graphql.Fields {
+	t.Helper()
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]{
+			Get:  graphql.OperationConfig[opGetArgs, *opProduct]{Name: "product", Handle: opGet},
+			List: graphql.OperationConfig[opListArgs, []opProduct]{Name: "products", Handle: opList},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fields
+}
+
+func TestRegisterQueries_Handle(t *testing.T) {
+	schema := opSchema(t, opTypedFields(t))
+	cases := []struct{ query, want string }{
+		{`{ product(id: 2) { id name } }`, `{"data":{"product":{"id":2,"name":"Desk"}}}`},
+		{`{ product(id: 9) { id } }`, `{"data":{"product":null}}`},
+		{`{ products { name } }`, `{"data":{"products":[{"name":"Lamp"},{"name":"Desk"}]}}`},
+		{`{ products(limit: 5, search: "a") { name } }`, `{"data":{"products":[{"name":"Lamp"},{"name":"Chair"}]}}`},
+		{`{ products(search: "none") { name } }`, `{"data":{"products":null}}`},
+	}
+	for _, c := range cases {
+		if got := opDo(t, schema, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+	}
+}
+
+func TestRegisterQueries_DefaultTypes(t *testing.T) {
+	fields := opTypedFields(t)
+	if got := fields["product"].Type.String(); got != "opProduct" {
+		t.Errorf("Get type = %v, want opProduct", got)
+	}
+	if got := fields["products"].Type.String(); got != "[opProduct!]" {
+		t.Errorf("List type = %v, want [opProduct!]", got)
+	}
+	if got := fields["product"].Type; got != graphql.GetNamed(fields["products"].Type) {
+		t.Errorf("Get and List use different object types")
+	}
+	var names []string
+	for name := range fields["products"].Args {
+		names = append(names, name)
+	}
+	if len(names) != 2 || fields["products"].Args["limit"] == nil || fields["products"].Args["search"] == nil {
+		t.Errorf("List args = %v, want limit and search", names)
+	}
+}
+
+func TestRegisterQueries_HandleErrors(t *testing.T) {
+	fields := graphql.Fields{}
+	called := false
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]{
+			Get: graphql.OperationConfig[opGetArgs, *opProduct]{
+				Name: "product",
+				Handle: func(graphql.OperationParams[opGetArgs]) (*opProduct, error) {
+					called = true
+					return &opProducts[0], errors.New("store down")
+				},
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["products"]; ok {
+		t.Error("a zero List config added a field")
+	}
+	got := opDo(t, opSchema(t, fields), `{ product(id: 1) { id } }`)
+	if want := `{"data":{"product":null},"errors":[{"message":"store down","locations":[{"line":1,"column":3}],"path":["product"]}]}`; got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+
+	// Arguments that do not fit the struct fail before the handler runs.
+	called = false
+	_, err = fields["product"].Resolve(graphql.ResolveParams{Args: map[string]interface{}{"id": "one"}})
+	if err == nil || called {
+		t.Errorf("err = %v, called = %v; want a decoding error and no call", err, called)
+	}
+}
+
+func TestRegisterQueries_Resolve(t *testing.T) {
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		if _, ok := graphql.GetNullable(p.Info.ReturnType).(*graphql.List); ok {
+			return opProducts[:1], nil
+		}
+		return opProducts[1], nil
+	}
+	envelope := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "ProductPage",
+		Fields: graphql.Fields{"total": &graphql.Field{Type: graphql.Int}},
+	})
+	meta := graphql.NewMetadata(map[string]interface{}{"list": true})
+	fields := graphql.Fields{"other": &graphql.Field{Type: graphql.String}}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]{
+			Get: graphql.OperationConfig[opGetArgs, *opProduct]{Name: "product", Resolve: resolve},
+			List: graphql.OperationConfig[opListArgs, []opProduct]{
+				Name:     "productPage",
+				Type:     envelope,
+				Args:     graphql.FieldConfigArgument{},
+				Metadata: meta,
+				Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return map[string]interface{}{"total": 3}, nil
+				},
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fields["product"].Args) != 1 || fields["product"].Args["id"] == nil {
+		t.Errorf("Get args = %v, want the derived id", fields["product"].Args)
+	}
+	if len(fields["productPage"].Args) != 0 || fields["productPage"].Type != envelope {
+		t.Errorf("List args = %v, type = %v; want none and ProductPage", fields["productPage"].Args, fields["productPage"].Type)
+	}
+	if v, _ := graphql.MetadataValue[bool](fields["productPage"].Metadata, "list"); !v {
+		t.Error("List metadata not set on the field")
+	}
+	got := opDo(t, opSchema(t, fields), `{ product(id: 7) { name } productPage { total } }`)
+	if want := `{"data":{"product":{"name":"Desk"},"productPage":{"total":3}}}`; got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
+// One resolver serves the fields of two models, which it tells apart by
+// the metadata of the type the field returns, under list and non-null.
+func TestRegisterQueries_SharedResolver(t *testing.T) {
+	const modelKey = "model"
+	store := map[reflect.Type][]interface{}{
+		reflect.TypeFor[opProduct]():  {opProducts[0], opProducts[1]},
+		reflect.TypeFor[opCategory](): {opCategory{1, "Home"}},
+	}
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		model, ok := graphql.MetadataValue[reflect.Type](p.Info.ReturnTypeMetadata(), modelKey)
+		if !ok {
+			return nil, errors.New("no model")
+		}
+		if _, list := graphql.GetNullable(p.Info.ReturnType).(*graphql.List); list {
+			return store[model], nil
+		}
+		return store[model][0], nil
+	}
+	reg := graphql.NewTypeRegistry()
+	fields := graphql.Fields{}
+	register := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	graphql.ObjectOf[opProduct](reg, graphql.ObjectOfConfig{
+		Metadata: graphql.NewMetadata(map[string]interface{}{modelKey: reflect.TypeFor[opProduct]()}),
+	})
+	register(t, graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opProduct, opGetArgs, opGetArgs]{
+		Get:  graphql.OperationConfig[opGetArgs, *opProduct]{Name: "product", Resolve: resolve},
+		List: graphql.OperationConfig[opGetArgs, []opProduct]{Name: "products", Args: graphql.FieldConfigArgument{}, Resolve: resolve},
+	}))
+	graphql.ObjectOf[opCategory](reg, graphql.ObjectOfConfig{
+		Metadata: graphql.NewMetadata(map[string]interface{}{modelKey: reflect.TypeFor[opCategory]()}),
+	})
+	register(t, graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opCategory, opGetArgs, opGetArgs]{
+		Get:  graphql.OperationConfig[opGetArgs, *opCategory]{Name: "category", Resolve: resolve},
+		List: graphql.OperationConfig[opGetArgs, []opCategory]{Name: "categories", Args: graphql.FieldConfigArgument{}, Resolve: resolve},
+	}))
+	got := opDo(t, opSchema(t, fields), `{ product(id: 1) { name } products { id } category(id: 1) { title } categories { title } }`)
+	want := `{"data":{"categories":[{"title":"Home"}],"category":{"title":"Home"},"product":{"name":"Lamp"},"products":[{"id":1},{"id":2}]}}`
+	if got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
+func TestRegisterQueries_ConfigErrors(t *testing.T) {
+	type config = graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]
+	type get = graphql.OperationConfig[opGetArgs, *opProduct]
+	type list = graphql.OperationConfig[opListArgs, []opProduct]
+	resolve := func(graphql.ResolveParams) (interface{}, error) { return nil, nil }
+	cases := []struct {
+		name   string
+		fields graphql.Fields
+		reg    *graphql.TypeRegistry
+		config config
+		want   string
+	}{
+		{"nil fields", nil, graphql.NewTypeRegistry(), config{Get: get{Name: "a", Resolve: resolve}}, "Fields map is nil"},
+		{"nil registry", graphql.Fields{}, nil, config{Get: get{Name: "a", Resolve: resolve}}, "TypeRegistry is nil"},
+		{"no name", graphql.Fields{}, graphql.NewTypeRegistry(), config{Get: get{Resolve: resolve}}, "the Get field has no name"},
+		{"invalid name", graphql.Fields{}, graphql.NewTypeRegistry(), config{List: list{Name: "a-b", Resolve: resolve}}, `the List field name "a-b" is not a valid`},
+		{"no callback", graphql.Fields{}, graphql.NewTypeRegistry(), config{Get: get{Name: "a"}}, "sets neither Handle nor Resolve"},
+		{"both callbacks", graphql.Fields{}, graphql.NewTypeRegistry(), config{List: list{Name: "a", Resolve: resolve, Handle: opList}}, "sets both Handle and Resolve"},
+		{"args with handle", graphql.Fields{}, graphql.NewTypeRegistry(), config{Get: get{Name: "a", Handle: opGet, Args: graphql.FieldConfigArgument{}}}, "sets Args with Handle"},
+		{"duplicate", graphql.Fields{}, graphql.NewTypeRegistry(), config{Get: get{Name: "a", Resolve: resolve}, List: list{Name: "a", Resolve: resolve}}, "more than one field is named a"},
+		{"existing", graphql.Fields{"b": &graphql.Field{Type: graphql.Int}}, graphql.NewTypeRegistry(), config{Get: get{Name: "a", Resolve: resolve}, List: list{Name: "b", Resolve: resolve}}, "already has a field named b"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := len(c.fields)
+			err := graphql.RegisterQueries(c.fields, c.reg, c.config)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, c.want)
+			}
+			if len(c.fields) != before {
+				t.Errorf("fields changed: %v", c.fields)
+			}
+		})
+	}
+}
+
+func TestRegisterQueries_ZeroConfig(t *testing.T) {
+	fields := graphql.Fields{}
+	if err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, opGetArgs, opListArgs]{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 0 {
+		t.Errorf("fields = %v, want none", fields)
+	}
+}

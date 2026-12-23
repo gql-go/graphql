@@ -83,6 +83,9 @@ they also work on a `ResolveInfo` built outside execution.
 A resolver that reads the metadata of its return type can serve many fields:
 the complete program below resolves every list from the table named by its
 element type, and refuses fields marked as internal.
+[Queries from Go types]({{< relref "../go-type-mapping/queries-and-mutations#one-resolver-for-every-model" >}})
+registers such a resolver for the lookup and list fields of each model, with
+field metadata naming the model of a field that returns an envelope.
 
 ## Things to know
 
