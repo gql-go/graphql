@@ -23,11 +23,12 @@ type BatchResult struct {
 // and fails every call too.
 type BatchResolveFn func(calls []ResolveParams) []BatchResult
 
-// batchKey identifies a batch: the calls of one field at one depth of the
-// result.
+// batchKey identifies a batch: the calls of one field, or the keys of one
+// loader, at one depth of the result.
 type batchKey struct {
-	field *FieldDefinition
-	depth int
+	field  *FieldDefinition
+	loader interface{}
+	depth  int
 }
 
 // batch gathers the calls of a field until the execution reaches their
@@ -41,9 +42,19 @@ type batch struct {
 	parent     Composite
 	concurrent bool
 	calls      []ResolveParams
-	called     bool
-	size       int
-	parts      []batchPart
+	// load holds the keys of a loader's batch, which has no calls.
+	load   loadBatch
+	called bool
+	size   int
+	parts  []batchPart
+}
+
+// loadBatch is the batch of a loader, as batch calls it: count is the
+// number of its keys, and fetch fetches those from from to to.
+type loadBatch interface {
+	count() int
+	maxBatch() int
+	fetch(from, to int) []resolved
 }
 
 // batchPart is one call of a batch resolver: results is what each of its
@@ -73,6 +84,21 @@ type batching struct {
 	// them by depth in the order they were opened.
 	open    map[batchKey]*batch
 	byDepth [][]*batch
+	// loaders holds the state of each Loader used in the execution.
+	loaders map[interface{}]interface{}
+}
+
+// openBatch adds b to the open batches, for the execution to call it when
+// it reaches its depth. The caller holds the lock.
+func (batching *batching) openBatch(b *batch) {
+	if batching.open == nil {
+		batching.open = map[batchKey]*batch{}
+	}
+	batching.open[b.key] = b
+	for len(batching.byDepth) <= b.key.depth {
+		batching.byDepth = append(batching.byDepth, nil)
+	}
+	batching.byDepth[b.key.depth] = append(batching.byDepth[b.key.depth], b)
 }
 
 // batchTicket is what the executor gives a call of a batch field, in its
@@ -138,14 +164,7 @@ func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, err
 	b := batching.open[key]
 	if b == nil {
 		b = &batch{exec: eCtx, key: key, parent: p.Info.ParentType, concurrent: ticket.concurrent}
-		if batching.open == nil {
-			batching.open = map[batchKey]*batch{}
-		}
-		batching.open[key] = b
-		for len(batching.byDepth) <= key.depth {
-			batching.byDepth = append(batching.byDepth, nil)
-		}
-		batching.byDepth[key.depth] = append(batching.byDepth[key.depth], b)
+		batching.openBatch(b)
 	}
 	b.calls = append(b.calls, p)
 	return &batchCall{batch: b, index: len(b.calls) - 1}, nil
@@ -222,29 +241,45 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 	}
 	calls := b.calls
 	b.calls = nil
-	b.size = len(calls)
-	if limit := b.key.field.MaxBatch; limit > 0 && limit < b.size {
+	n, limit := len(calls), 0
+	if b.load != nil {
+		n, limit = b.load.count(), b.load.maxBatch()
+	} else {
+		limit = b.key.field.MaxBatch
+	}
+	b.size = n
+	if limit > 0 && limit < b.size {
 		b.size = limit
 	}
-	for from := 0; from < len(calls); from += b.size {
+	for from := 0; from < n; from += b.size {
 		b.parts = append(b.parts, batchPart{
 			ready:   make(chan struct{}),
-			results: make([]resolved, min(b.size, len(calls)-from)),
+			results: make([]resolved, min(b.size, n-from)),
 		})
 	}
 	batching.mu.Unlock()
 
 	for i := range b.parts {
 		from := i * b.size
-		b.callPart(&b.parts[i], calls[from:min(from+b.size, len(calls))], concurrent, ctx)
+		b.callPart(&b.parts[i], calls, from, min(from+b.size, n), concurrent, ctx)
 	}
 	return nil
 }
 
-// callPart calls the batch resolver of b for calls and closes the part with
-// their results, which are read only once it is closed. When ctx has ended,
-// the calls fail with its error instead.
-func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool, ctx context.Context) {
+// resolvePart calls the batch resolver of b for calls[from:to], or the fetch
+// function of its loader for its keys from from to to.
+func (b *batch) resolvePart(calls []ResolveParams, from, to int) []resolved {
+	if b.load != nil {
+		return b.load.fetch(from, to)
+	}
+	return callBatchResolver(b.key.field, b.parent, calls[from:to])
+}
+
+// callPart calls the batch resolver of b for calls[from:to], or fetches the
+// keys of its loader from from to to, and closes the part with their
+// results, which are read only once it is closed. When ctx has ended, the
+// calls fail with its error instead.
+func (b *batch) callPart(part *batchPart, calls []ResolveParams, from, to int, concurrent bool, ctx context.Context) {
 	eCtx := b.exec
 	fail := func(err error) {
 		for i := range part.results {
@@ -257,7 +292,7 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 			fail(err)
 			return
 		}
-		copy(part.results, callBatchResolver(b.key.field, b.parent, calls))
+		copy(part.results, b.resolvePart(calls, from, to))
 		close(part.ready)
 		return
 	}
@@ -285,7 +320,7 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 				<-total
 			}
 		}()
-		copy(part.results, callBatchResolver(b.key.field, b.parent, calls))
+		copy(part.results, b.resolvePart(calls, from, to))
 	}()
 }
 

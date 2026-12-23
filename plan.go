@@ -1279,6 +1279,11 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		Context: eCtx.Context,
 		exec:    eCtx,
 	})
+	// A resolver that loaded through a Loader returns its place in the
+	// batch of its level, which the field waits for as a batch field does.
+	if call, ok := result.(*batchCall); ok && resolveFnError == nil {
+		return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+	}
 
 	if resolveFieldFinishFn != nil {
 		extErrs := resolveFieldFinishFn(result, resolveFnError)

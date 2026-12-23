@@ -1,6 +1,7 @@
 package graphql_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -919,4 +920,44 @@ func ExampleField_batchResolve() {
 	// Output:
 	// loading 2 authors
 	// {"books":[{"author":"Frank Herbert"},{"author":"Jane Austen"}]}
+}
+
+// A loader fetches the keys that the resolvers of one level of the result
+// load, from any field, together: here the author and the editor of each
+// book, with each person fetched once.
+func ExampleLoader() {
+	names := map[string]string{"herbert": "Frank Herbert", "austen": "Jane Austen", "campbell": "John W. Campbell"}
+	people := graphql.NewLoader(func(ctx context.Context, keys []string) []graphql.LoaderResult[string] {
+		fmt.Println("loading", keys)
+		results := make([]graphql.LoaderResult[string], len(keys))
+		for i, key := range keys {
+			results[i].Value = names[key]
+		}
+		return results
+	})
+	type book struct{ author, editor string }
+	bookType := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"author": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return people.Load(p, p.Source.(book).author)
+		}},
+		"editor": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return people.Load(p, p.Source.(book).editor)
+		}},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(bookType), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []book{{"herbert", "campbell"}, {"austen", "campbell"}}, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ books { author editor } }"})
+	out, _ := json.Marshal(result.Data)
+	fmt.Println(string(out))
+	// Output:
+	// loading [herbert campbell austen]
+	// {"books":[{"author":"Frank Herbert","editor":"John W. Campbell"},{"author":"Jane Austen","editor":"John W. Campbell"}]}
 }

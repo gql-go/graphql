@@ -1,6 +1,6 @@
 ---
 title: Resolvers
-description: "How GraphQL resolvers work in Go: resolve functions, the default resolver, the request context, concurrent resolvers, batch resolvers and field middleware."
+description: "How GraphQL resolvers work in Go: resolve functions, the default resolver, the request context, concurrent resolvers, batch resolvers, loaders and field middleware."
 weight: 5
 ---
 
@@ -17,5 +17,6 @@ which reads the value from the parent.
   {{< card link="context" title="Context" icon="link" subtitle="Request values such as the signed-in user, per-request caches, and deadlines and cancellation." >}}
   {{< card link="concurrent-resolvers" title="Concurrent resolvers" icon="lightning-bolt" subtitle="Returning a function to run slow work in parallel, a helper, errors and mutations." >}}
   {{< card link="batch-resolvers" title="Batch resolvers" icon="collection" subtitle="One call for every value of a field at a level of the result, to load them together instead of one by one." >}}
+  {{< card link="loaders" title="Loaders" icon="database" subtitle="A DataLoader: keys loaded from any field at a level fetched in one call, each once, and kept for the request." >}}
   {{< card link="field-middleware" title="Field middleware" icon="adjustments" subtitle="Wrapping the resolvers of a schema in one place: authorization that fails closed, argument rewriting and logging." >}}
 {{< /cards >}}
