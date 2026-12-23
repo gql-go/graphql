@@ -11,7 +11,10 @@
     {"name": "NullIf resolver helper", "required": false, "issues": [454]},
     {"name": "Default value validation", "required": false, "issues": [468]},
     {"name": "Model scalars", "required": false, "issues": [38]},
-    {"name": "Deprecations from structs", "required": false, "issues": [414]}
+    {"name": "Deprecations from structs", "required": false, "issues": [414]},
+    {"name": "AddFieldConfig on thunk fields", "required": false, "issues": [116]},
+    {"name": "Nil map for an object field", "required": false, "issues": [119]},
+    {"name": "Errors without locations", "required": false, "issues": [120]}
   ],
   "dependencies": {"449": [450], "451": [450], "475": [449], "476": [450]},
   "stabilization": []
