@@ -332,6 +332,9 @@ type Object struct {
 
 	typeConfig ObjectConfig
 	fields     fieldsCache[FieldDefinitionMap]
+	// additions holds the fields added to a FieldsThunk, guarded by the
+	// lock of fields. It is a pointer so that the type stays comparable.
+	additions *thunkAdditions[Fields, *Field]
 	// interfaces holds the defined interfaces, published as the fields are,
 	// since several schemas may define them at once.
 	interfaces atomic.Pointer[[]*Interface]
@@ -371,6 +374,12 @@ type ObjectConfig struct {
 	// Metadata holds values for the application; it is not exposed in
 	// introspection.
 	Metadata Metadata `json:"-"`
+
+	// AllowThunkFieldAdditions makes AddFieldConfig add fields to an object
+	// whose Fields is a FieldsThunk, instead of ignoring them. The thunk
+	// still runs when the fields are first read, and not again for later
+	// additions; the map it returns is not changed.
+	AllowThunkFieldAdditions bool `json:"-"`
 }
 
 type FieldsThunk func() Fields
@@ -407,8 +416,13 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
-	if fields, ok := gt.typeConfig.Fields.(Fields); ok {
+	switch fields := gt.typeConfig.Fields.(type) {
+	case Fields:
 		gt.fields.change(func() { fields[fieldName] = fieldConfig })
+	case FieldsThunk:
+		if gt.typeConfig.AllowThunkFieldAdditions {
+			gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
+		}
 	}
 }
 func (gt *Object) Name() string {
@@ -426,10 +440,69 @@ func (gt *Object) String() string {
 	return gt.PrivateName
 }
 func (gt *Object) Fields() FieldDefinitionMap {
-	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, error, bool) {
+	return gt.fields.getSettled(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (FieldDefinitionMap, bool, func(definitionOutcome), error) {
+		if thunk, ok := config.(FieldsThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
+			config, settle := withThunkAdditions(&gt.fields, &gt.additions, thunk)
+			fields, err := defineFieldMap(gt, config)
+			return fields, true, settle, err
+		}
 		fields, err := defineFieldMap(gt, configuredFields(config))
-		return fields, err, true
+		return fields, true, nil, err
 	})
+}
+
+// thunkAdditions holds the fields that AddFieldConfig adds to a type whose
+// fields are a thunk, and the thunk's result once a definition from it is
+// kept, so that later additions do not run the thunk again.
+type thunkAdditions[M ~map[string]V, V any] struct {
+	added  M
+	result M
+	ran    bool
+}
+
+// addThunkField records the field name with config in *ap, which it
+// allocates when it is nil.
+func addThunkField[M ~map[string]V, V any](ap **thunkAdditions[M, V], name string, config V) {
+	if *ap == nil {
+		*ap = &thunkAdditions[M, V]{}
+	}
+	if (*ap).added == nil {
+		(*ap).added = make(M)
+	}
+	(*ap).added[name] = config
+}
+
+// withThunkAdditions returns the fields of thunk with the additions of *ap,
+// which the lock of c guards, in a new map, and the settle function of the
+// definition made from them. The thunk runs without the lock held, since it
+// may read or add to the fields of the same type. Its result is recorded for
+// later definitions when the definition is published, so that they match the
+// fields callers read, or when the config changed meanwhile and no result is
+// recorded yet, so that the next definition does not run the thunk again.
+func withThunkAdditions[M ~map[string]V, V any, R any](c *fieldsCache[R], ap **thunkAdditions[M, V], thunk func() M) (M, func(definitionOutcome)) {
+	c.configMu.Lock()
+	if *ap == nil {
+		*ap = &thunkAdditions[M, V]{}
+	}
+	a := *ap
+	result, ran, added := a.result, a.ran, maps.Clone(a.added)
+	c.configMu.Unlock()
+	var settle func(definitionOutcome)
+	if !ran {
+		result = thunk()
+		settle = func(outcome definitionOutcome) {
+			if outcome == definitionPublished || (outcome == definitionStale && !a.ran) {
+				a.result, a.ran = result, true
+			}
+		}
+	}
+	if len(added) == 0 {
+		return result, settle
+	}
+	merged := make(M, len(result)+len(added))
+	maps.Copy(merged, result)
+	maps.Copy(merged, added)
+	return merged, settle
 }
 
 // setDerivedError records an error of ObjectOf, which defining the fields
@@ -467,6 +540,29 @@ type fieldsCache[M any] struct {
 // fields for later calls. A definition from a config that changed meanwhile
 // records neither.
 func (c *fieldsCache[M]) get(config interface{}, errp, derivedp *error, define func(config interface{}) (M, error, bool)) M {
+	return c.getSettled(config, errp, derivedp, func(config interface{}) (M, bool, func(definitionOutcome), error) {
+		fields, err, keep := define(config)
+		return fields, keep, nil, err
+	})
+}
+
+// definitionOutcome tells the settle function of a definition what became
+// of it.
+type definitionOutcome int
+
+const (
+	// definitionPublished means the definition is kept for later calls.
+	definitionPublished definitionOutcome = iota + 1
+	// definitionStale means the config changed while the definition ran.
+	definitionStale
+	// definitionDiscarded means the definition failed and is not kept.
+	definitionDiscarded
+)
+
+// getSettled is get with a define that also returns a settle function,
+// which, when not nil, is called with the lock held once get knows what
+// becomes of the definition.
+func (c *fieldsCache[M]) getSettled(config interface{}, errp, derivedp *error, define func(config interface{}) (M, bool, func(definitionOutcome), error)) M {
 	if fields := c.defined.Load(); fields != nil {
 		return *fields
 	}
@@ -474,18 +570,24 @@ func (c *fieldsCache[M]) get(config interface{}, errp, derivedp *error, define f
 	config = copyFieldsConfig(config)
 	version := c.version
 	c.configMu.Unlock()
-	fields, err, keep := define(config)
+	fields, keep, settle, err := define(config)
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
+	outcome := definitionStale
 	if version == c.version {
 		if derivedp != nil && *derivedp != nil {
 			err = *derivedp
 		}
 		*errp = err
+		outcome = definitionDiscarded
 		if keep || c.kept {
 			c.defined.Store(&fields)
 			c.kept = true
+			outcome = definitionPublished
 		}
+	}
+	if settle != nil {
+		settle(outcome)
 	}
 	return fields
 }
@@ -1445,7 +1547,11 @@ type InputObject struct {
 
 	typeConfig InputObjectConfig
 	fields     fieldsCache[InputObjectFieldMap]
-	err        error
+	// additions holds the fields added to an InputObjectConfigFieldMapThunk,
+	// guarded by the lock of fields. It is a pointer so that InputObject
+	// stays comparable.
+	additions *thunkAdditions[InputObjectConfigFieldMap, *InputObjectFieldConfig]
+	err       error
 	// derivedErr is an error of InputOf, which building the fields must not
 	// clear.
 	derivedErr error
@@ -1510,6 +1616,14 @@ type InputObjectConfig struct {
 	// value gives exactly one of its fields, not null. Its fields must be
 	// nullable and have no default value, or NewSchema returns an error.
 	IsOneOf bool `json:"isOneOf"`
+
+	// AllowThunkFieldAdditions makes AddFieldConfig add fields to an input
+	// object whose Fields is an InputObjectConfigFieldMapThunk, instead of
+	// recording the error "Cannot add field to a thunk". The thunk still
+	// runs when the fields are first read, and not again for later additions
+	// once its fields are defined; the map it returns is not changed. An
+	// invalid added field is reported by Error once the fields are read.
+	AllowThunkFieldAdditions bool `json:"-"`
 }
 
 func NewInputObject(config InputObjectConfig) *InputObject {
@@ -1588,6 +1702,12 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	if fieldName == "" || fieldConfig == nil {
 		return
 	}
+	if _, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
+		// The fields stay undefined until they are read, so that the thunk
+		// runs lazily.
+		gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
+		return
+	}
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
 	if !ok {
 		gt.fields.setError(&gt.err, invariant(ok, "Cannot add field to a thunk"))
@@ -1601,8 +1721,19 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 // Fields returns the input object's fields. Until they are defined without
 // error, each call defines them again.
 func (gt *InputObject) Fields() InputObjectFieldMap {
-	return gt.fields.get(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (InputObjectFieldMap, error, bool) {
-		return gt.defineFieldMap(config)
+	return gt.fields.getSettled(gt.typeConfig.Fields, &gt.err, &gt.derivedErr, func(config interface{}) (InputObjectFieldMap, bool, func(definitionOutcome), error) {
+		if thunk, ok := config.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
+			fieldMap, settle := withThunkAdditions(&gt.fields, &gt.additions, thunk)
+			fields, err, keep := gt.defineFieldMap(fieldMap)
+			if !keep {
+				// A failed definition records nothing, so that the next one
+				// runs the thunk again.
+				settle = nil
+			}
+			return fields, keep, settle, err
+		}
+		fields, err, keep := gt.defineFieldMap(config)
+		return fields, keep, nil, err
 	})
 }
 
