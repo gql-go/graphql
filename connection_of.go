@@ -101,6 +101,11 @@ func ConnectionOf[T any](reg *TypeRegistry, config ConnectionOfConfig) *Object {
 	if err != nil {
 		return invalidObject(t, err)
 	}
+	// The connection's name is recorded only once both are derived, so a
+	// connection named PageInfo is refused here.
+	if name == "PageInfo" {
+		return invalidObject(t, fmt.Errorf("graphql: %v and %v both derive a type named PageInfo", typeKey{t: pageInfoType, wrapper: wrapPageInfo}, connectionKey))
+	}
 	// Claimed last, so that a connection refused for its own names leaves
 	// the name PageInfo free.
 	pageInfo, err := reg.connectionPageInfo()
@@ -226,14 +231,13 @@ func ConnectionFromSlice[T any](items []T, args ConnectionArgs) (Connection[T], 
 		first, last := edges[0].Cursor, edges[len(edges)-1].Cursor
 		connection.PageInfo.StartCursor, connection.PageInfo.EndCursor = &first, &last
 	}
-	lower, upper := 0, length
-	if args.After != nil {
-		lower = after + 1
-	}
+	upper := length
 	if args.Before != nil {
 		upper = before
 	}
-	connection.PageInfo.HasPreviousPage = args.Last != nil && start > lower
+	// start > after+1, without after+1, which may overflow; after is -1
+	// without a cursor.
+	connection.PageInfo.HasPreviousPage = args.Last != nil && start-1 > after
 	connection.PageInfo.HasNextPage = args.First != nil && end < upper
 	return connection, nil
 }

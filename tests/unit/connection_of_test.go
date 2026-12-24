@@ -95,6 +95,13 @@ func TestConnectionOf_Errors(t *testing.T) {
 		t.Errorf("after refused names: %v, %v", conn.Name(), conn.Error())
 	}
 
+	// A connection named PageInfo is refused, on a registry that has no
+	// PageInfo yet too.
+	fresh := graphql.NewTypeRegistry()
+	if err := graphql.ConnectionOf[connBook](fresh, graphql.ConnectionOfConfig{Name: "PageInfo"}).Error(); err == nil || !strings.Contains(err.Error(), "both derive a type named PageInfo") {
+		t.Errorf("err = %v, want the name PageInfo refused", err)
+	}
+
 	// A connection refused for its own name leaves the name PageInfo free.
 	free := graphql.NewTypeRegistry()
 	graphql.ObjectOf[connAuthor](free, graphql.ObjectOfConfig{Name: "BookConnection"})
@@ -155,7 +162,10 @@ func connPage(c graphql.Connection[string]) string {
 		if s == nil {
 			return "-"
 		}
-		offset, _ := graphql.CursorOffset(*s)
+		offset, err := graphql.CursorOffset(*s)
+		if err != nil {
+			return "<invalid cursor>"
+		}
 		return string(rune('0' + offset))
 	}
 	return strings.Join(nodes, "") + " prev=" + map[bool]string{true: "y", false: "n"}[c.PageInfo.HasPreviousPage] +
@@ -193,6 +203,7 @@ func TestConnectionFromSlice(t *testing.T) {
 		{"after out of range", graphql.ConnectionArgs{First: n(2), After: c(1000)}, "AB prev=n next=y 01"},
 		{"before out of range", graphql.ConnectionArgs{Last: n(2), Before: c(-1)}, "DE prev=y next=n 34"},
 		{"first MaxInt after A", graphql.ConnectionArgs{First: n(math.MaxInt), After: c(0)}, "BCDE prev=n next=n 14"},
+		{"last 1 after MaxInt", graphql.ConnectionArgs{Last: n(1), After: c(math.MaxInt)}, "E prev=n next=n 44"},
 	}
 	for _, tc := range cases {
 		got, err := graphql.ConnectionFromSlice(letters, tc.args)

@@ -251,8 +251,9 @@ func (s *ProductStore) Connection(p graphql.OperationParams[ProductConnectionArg
 	if p.Input.First != nil {
 		limit = *p.Input.First
 	}
-	if limit < 0 {
-		return graphql.Connection[Product]{}, errors.New(`argument "first" must be a non-negative integer`)
+	const maxPageSize = 100
+	if limit < 0 || limit > maxPageSize {
+		return graphql.Connection[Product]{}, errors.New(`argument "first" must be between 0 and 100`)
 	}
 	// One more than asked tells whether another page follows.
 	rows, err := s.after(p.Params.Context, p.Input.After, limit+1)
