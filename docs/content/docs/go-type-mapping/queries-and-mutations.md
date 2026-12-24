@@ -150,7 +150,9 @@ type ProductPage {
   this page.
 - `totalCount` counts the records that match before pagination. A nil
   `TotalCount` is `null`, for a total the application does not compute; a
-  zero stays `0`. It is an `Int`, so a total above 2147483647 is `null` too.
+  zero stays `0`. It is an `Int`, serialized as every `Int` of the schema:
+  a total above 2147483647 is `null`, or a field error with
+  [strict serialization]({{< relref "../execution/serialization" >}}).
 
 The arguments, the ordering, the filters and how to tell that another page
 exists are the application's. A model can have a `List` and a `Page`, which

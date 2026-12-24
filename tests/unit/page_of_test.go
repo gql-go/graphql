@@ -175,3 +175,25 @@ func TestPageOf_Resolve(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A total outside the Int range is serialized as any Int: a field error
+// with strict serialization.
+func TestPageOf_TotalCountRange(t *testing.T) {
+	page := graphql.PageOf[pageBook](graphql.NewTypeRegistry(), graphql.PageOfConfig{})
+	big := 1 << 31
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: page, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return graphql.Page[pageBook]{TotalCount: &big}, nil
+			}},
+		}}),
+		Serialization: graphql.SerializationConfig{Mode: graphql.SerializationStrict},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ books { totalCount } }`})
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "2147483648") {
+		t.Errorf("errors = %v, want one for the total out of range", result.Errors)
+	}
+}
