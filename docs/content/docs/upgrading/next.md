@@ -30,3 +30,20 @@ value was completed.
 **How to adjust:** give the field a type that is valid in its position. Code
 that calls `AddFieldConfig` only with valid fields, from `init` or later, is
 not affected.
+
+### Visitor edits apply to nodes held in interface-typed fields
+
+**Who is affected:** code that calls `visitor.Visit` with a function that
+returns `visitor.ActionUpdate` and a new node for a node held in a field of an
+interface type, such as the value of an argument (`Argument.Value`), the type
+inside a list or non-null type, or the value of an object field.
+
+**What changed:** the edit replaces the node, as `graphql-js`'s `visit` does
+and as the language tools guide describes. Before, such an edit was silently
+ignored and the document kept the old node; edits of nodes in fields of a
+concrete type, such as a `Name`, and of slice elements, such as an
+`Argument`, already applied. A returned node that does not implement the
+field's interface still leaves the field as it is.
+
+**How to adjust:** nothing, unless the code relied on such an edit being
+ignored: stop returning `ActionUpdate` for those nodes.

@@ -855,6 +855,18 @@ func updateNodeField(src interface{}, targetName string, target interface{}) int
 		}
 		targetVal = items
 	}
+	if srcFieldValue.IsValid() && srcFieldValue.Kind() == reflect.Interface && targetVal.IsValid() {
+		// A field of an interface type, as Argument.Value, holds any node
+		// that implements it.
+		if !targetVal.Type().AssignableTo(srcFieldValue.Type()) || !srcFieldValue.CanSet() {
+			return src
+		}
+		srcFieldValue.Set(targetVal)
+		if isPtr {
+			return srcVal.Addr().Interface()
+		}
+		return srcVal.Interface()
+	}
 	if !srcFieldValue.IsValid() || srcFieldValue.Kind() != targetVal.Kind() {
 		return src
 	}
