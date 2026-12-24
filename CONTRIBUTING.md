@@ -82,10 +82,10 @@ Before the first push of your branch, and before each later push, review your
 change against the [code review rules](AGENTS.md#code-review-rules); when an AI
 agent wrote it, have a separate agent session do the review. State the result of
 the review in the pull request description. PR-Agent, an automated reviewer,
-reviews the pull request when you open it or mark it ready for review, and a
-maintainer may ask it for a fresh review with a `/review` comment; its comments
-are suggestions. A maintainer reviews and approves before merging. Reply to
-each comment with a change or a reason.
+reviews a pull request from a fork when a maintainer comments `/review` on it,
+and one from a branch of this repository when it is opened or marked ready for
+review; its comments are suggestions. A maintainer reviews and approves before
+merging. Reply to each comment with a change or a reason.
 
 ## Bringing a pull request from graphql-go
 
