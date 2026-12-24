@@ -2,7 +2,6 @@ package graphql
 
 import (
 	"errors"
-	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
@@ -124,6 +123,13 @@ func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefin
 // allowed to start. It returns the error of the caller's context when that
 // ends first.
 func (eCtx *executionContext) acquire() error {
+	_, err := eCtx.acquireUnless(nil)
+	return err
+}
+
+// acquireUnless is acquire that gives up when taken is closed first, and
+// then reports it, holding no place.
+func (eCtx *executionContext) acquireUnless(taken <-chan struct{}) (bool, error) {
 	c := &eCtx.concurrency
 	done := eCtx.callerContext.Done()
 	if c.limit > 0 {
@@ -133,7 +139,9 @@ func (eCtx *executionContext) acquire() error {
 		select {
 		case c.slots <- struct{}{}:
 		case <-done:
-			return eCtx.callerContext.Err()
+			return false, eCtx.callerContext.Err()
+		case <-taken:
+			return true, nil
 		}
 	}
 	if c.total != nil {
@@ -143,7 +151,12 @@ func (eCtx *executionContext) acquire() error {
 			if c.limit > 0 {
 				<-c.slots
 			}
-			return eCtx.callerContext.Err()
+			return false, eCtx.callerContext.Err()
+		case <-taken:
+			if c.limit > 0 {
+				<-c.slots
+			}
+			return true, nil
 		}
 	}
 	// A place that was free is taken even when the context has ended.
@@ -154,9 +167,9 @@ func (eCtx *executionContext) acquire() error {
 		if c.total != nil {
 			<-c.total
 		}
-		return err
+		return false, err
 	}
-	return nil
+	return false, nil
 }
 
 // resolved is what a concurrent resolver returned, or the value it panicked
@@ -224,8 +237,10 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		hook.call(eCtx, nil, err)
 		panic(gqlerrors.FormatError(err))
 	}
-	slot := eCtx.newResolverSlot()
-	params.slot = slot
+	slots, total := c.slots, c.total
+	if c.limit <= 0 {
+		slots = nil
+	}
 	result := make(chan resolved, 1)
 	go func() {
 		// A resolver may also leave through runtime.Goexit, as a test
@@ -236,92 +251,17 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 				r = resolved{panicked: true, panic: p}
 			}
 			result <- r
-			slot.finish()
+			if slots != nil {
+				<-slots
+			}
+			if total != nil {
+				<-total
+			}
 		}()
 		value, err := resolve(params)
 		r = resolved{value: value, err: err}
 	}()
 	return eCtx.awaitResult(result, nil, fp, &params.Info, path, extInfo, hook)
-}
-
-// resolverSlot is the place among the concurrent resolvers of the request,
-// and of the schema, that a goroutine holds while its resolver runs. A
-// resolver that waits for a value it loaded gives the place back for the
-// wait, since the fetch it waits for may need it.
-type resolverSlot struct {
-	mu       sync.Mutex
-	slots    chan struct{}
-	total    chan struct{}
-	done     bool
-	released bool
-}
-
-// newResolverSlot returns the place that acquire took.
-func (eCtx *executionContext) newResolverSlot() *resolverSlot {
-	c := &eCtx.concurrency
-	s := &resolverSlot{slots: c.slots, total: c.total}
-	if c.limit <= 0 {
-		s.slots = nil
-	}
-	return s
-}
-
-func (s *resolverSlot) free() {
-	if s.slots != nil {
-		<-s.slots
-	}
-	if s.total != nil {
-		<-s.total
-	}
-}
-
-// finish gives the place back once the resolver has returned, unless it
-// was given back for a wait.
-func (s *resolverSlot) finish() {
-	s.mu.Lock()
-	s.done = true
-	held := !s.released
-	s.mu.Unlock()
-	if held {
-		s.free()
-	}
-}
-
-// release gives the place back while the resolver waits, and reports
-// whether it did: not once the resolver has returned.
-func (s *resolverSlot) release() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.done || s.released {
-		return false
-	}
-	s.released = true
-	s.free()
-	return true
-}
-
-// retake takes a place again once the wait is over, or returns the error of
-// the caller's context when that ends first. Once the resolver has returned,
-// it takes none.
-func (s *resolverSlot) retake(eCtx *executionContext) error {
-	s.mu.Lock()
-	done := s.done
-	s.mu.Unlock()
-	if done {
-		return nil
-	}
-	err := eCtx.acquire()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if s.done {
-		s.free()
-		return nil
-	}
-	s.released = false
-	return nil
 }
 
 // awaitResult returns the function that waits for what the resolver of the

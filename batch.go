@@ -62,7 +62,20 @@ type loadBatch interface {
 type batchPart struct {
 	ready   chan struct{}
 	results []resolved
+	// A concurrent part waits for a place before it runs. taken is closed
+	// when a waiter of the part runs it instead, with the place it holds;
+	// state, partWaiting until then, tells who runs it.
+	taken    chan struct{}
+	state    atomic.Int32
+	calls    []ResolveParams
+	from, to int
 }
+
+const (
+	partWaiting int32 = iota
+	partRunByExecution
+	partRunByWaiter
+)
 
 // batchCall is what the resolver of a batch field returns to the executor,
 // through the field middleware of the schema: a place in a batch, which
@@ -251,11 +264,18 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 	if limit > 0 && limit < b.size {
 		b.size = limit
 	}
+	b.parts = make([]batchPart, 0, (n+b.size-1)/max(b.size, 1))
 	for from := 0; from < n; from += b.size {
 		b.parts = append(b.parts, batchPart{
 			ready:   make(chan struct{}),
 			results: make([]resolved, min(b.size, n-from)),
+			calls:   calls,
+			from:    from,
+			to:      min(from+b.size, n),
 		})
+		if concurrent {
+			b.parts[len(b.parts)-1].taken = make(chan struct{})
+		}
 	}
 	batching.mu.Unlock()
 
@@ -296,26 +316,65 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, from, to int, c
 		close(part.ready)
 		return
 	}
-	if err := eCtx.acquire(); err != nil {
+	taken, err := eCtx.acquireUnless(part.taken)
+	if taken {
+		return
+	}
+	c := &eCtx.concurrency
+	slots, total := c.slots, c.total
+	if c.limit <= 0 {
+		slots = nil
+	}
+	free := func() {
+		if slots != nil {
+			<-slots
+		}
+		if total != nil {
+			<-total
+		}
+	}
+	if !part.state.CompareAndSwap(partWaiting, partRunByExecution) {
+		// A waiter took the part once the place was there.
+		if err == nil {
+			free()
+		}
+		return
+	}
+	if err != nil {
 		fail(err)
 		return
 	}
-	slot := eCtx.newResolverSlot()
-	for i := from; i < to && i < len(calls); i++ {
-		calls[i].slot = slot
-	}
 	go func() {
-		// A resolver may also leave through runtime.Goexit; see
-		// resolveConcurrently.
-		for i := range part.results {
-			part.results[i].err = errResolverExited
-		}
-		defer func() {
-			close(part.ready)
-			slot.finish()
-		}()
-		copy(part.results, b.resolvePart(calls, from, to))
+		defer free()
+		b.runPart(part)
 	}()
+}
+
+// runPart calls the batch resolver, or the fetch function, for part on the
+// calling goroutine, and closes the part with the results.
+func (b *batch) runPart(part *batchPart) {
+	// A resolver may also leave through runtime.Goexit; see
+	// resolveConcurrently.
+	for i := range part.results {
+		part.results[i].err = errResolverExited
+	}
+	defer close(part.ready)
+	copy(part.results, b.resolvePart(part.calls, part.from, part.to))
+}
+
+// take runs the part of call on the calling goroutine when the part is
+// still waiting for a place, for a waiter that may hold the place the part
+// waits for: a resolver in a goroutine of its own that waits for a value it
+// loaded. It reports whether it ran it.
+func (call *batchCall) take(waiter *executionContext) bool {
+	b := call.batch
+	part := &b.parts[call.index/b.size]
+	if part.taken == nil || waiter.callerContext.Err() != nil || !part.state.CompareAndSwap(partWaiting, partRunByWaiter) {
+		return false
+	}
+	close(part.taken)
+	b.runPart(part)
+	return true
 }
 
 // result returns where the result of call is, once ready is closed. A

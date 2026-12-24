@@ -154,8 +154,8 @@ runs in a goroutine of its own and counts as one resolver within the limits,
 the fetches of the loaders of a level run at once, and so do the parts of a
 batch that `MaxBatch` divides. Otherwise each runs on the goroutine of the
 execution, one after the other. A resolver in a goroutine of its own that
-waits in the function of `Thunk` before it returns gives its place within the
-limits back for the wait, so that the fetch it waits for can run.
+waits in the function of `Thunk` before it returns, while the fetch waits for
+a place, runs the fetch itself, in the place it holds.
 
 A resolver that runs in a goroutine of its own may call `Load` after its
 level was fetched, and so may a function that a resolver returned: such keys

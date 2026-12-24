@@ -834,10 +834,10 @@ func TestLoader_ThunkInSubscribe(t *testing.T) {
 }
 
 // A resolver in a goroutine of its own, or a concurrent batch resolver, that
-// waits for a value it loaded before it returns gives its place among the
-// concurrent resolvers back for the wait, so that the fetch can take it: with
-// a limit of one, the request still ends.
-func TestLoader_ThunkWaitGivesItsPlaceBack(t *testing.T) {
+// waits for a value it loaded before it returns runs the fetch itself when
+// the fetch waits for the place the resolver holds: with a limit of one, the
+// request still ends.
+func TestLoader_ThunkWaitRunsTheFetch(t *testing.T) {
 	log := &keyLog{}
 	people := peopleLoader(log, "people", graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
 	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
@@ -884,10 +884,10 @@ func TestLoader_ThunkWaitGivesItsPlaceBack(t *testing.T) {
 	}
 }
 
-// The place given back for a wait is taken again only while the resolver
-// runs: a function of Thunk called after the resolver returned, or from a
-// goroutine that outlives it, leaves the limits as they were, and a context
-// that ends during the wait fails the field.
+// The function of Thunk leaves the limits as they were when it is called
+// after the resolver returned, twice, or from a goroutine that outlives the
+// resolver, and a context that ends during the wait, or before it, fails the
+// field.
 func TestLoader_ThunkWaitPlaces(t *testing.T) {
 	people := peopleLoader(&keyLog{}, "people", graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
 	// cancel ends the context of the request that runs, set below.
@@ -985,9 +985,9 @@ func TestLoader_ThunkWaitPlaces(t *testing.T) {
 	}
 }
 
-// A goroutine that waits for a load and outlives its resolver takes no place
-// again once the value is fetched: with a limit of one across requests, it
-// gets the value while another request holds that place.
+// A goroutine that waits for a load and outlives its resolver needs no place
+// for the value: with a limit of one across requests, it gets the value while
+// another request holds that place.
 func TestLoader_ThunkWaitOutlivesTheResolver(t *testing.T) {
 	people := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
 		time.Sleep(30 * time.Millisecond)
@@ -1043,7 +1043,11 @@ func TestLoader_ThunkWaitOutlivesTheResolver(t *testing.T) {
 			t.Error(result.Errors)
 		}
 	}()
-	<-holding
+	select {
+	case <-holding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the other request got no place")
+	}
 	select {
 	case v := <-outlived:
 		if v != "EMMA" {
@@ -1051,5 +1055,74 @@ func TestLoader_ThunkWaitOutlivesTheResolver(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the goroutine waited for a place after its resolver returned")
+	}
+}
+
+// A goroutine that a resolver starts, and that waits for a value the resolver
+// loaded, lets no other resolver run beyond the limits while the resolver
+// still runs.
+func TestLoader_ThunkWaitKeepsTheLimits(t *testing.T) {
+	people := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		time.Sleep(20 * time.Millisecond)
+		return make([]graphql.LoaderResult[string], len(keys))
+	}, graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
+	var running, most atomic.Int32
+	work := func(d time.Duration) {
+		n := running.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(d)
+		running.Add(-1)
+	}
+	waited := make(chan struct{})
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
+		"r2": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			work(50 * time.Millisecond)
+			return "r2", nil
+		}},
+	}})
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"inner": &graphql.Field{Type: inner, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return func() (interface{}, error) { return "inner", nil }, nil
+		}},
+		"r": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, "emma")
+			go func() {
+				defer close(waited)
+				time.Sleep(7 * time.Millisecond)
+				_, _ = get()
+			}()
+			work(100 * time.Millisecond)
+			return "r", nil
+		}},
+		"slow": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			time.Sleep(5 * time.Millisecond)
+			return "slow", nil
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks[:1], nil
+			}},
+		}}),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, MaxConcurrency: 1, RequestString: `{ books { inner { r2 } r slow } }`})
+	if len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the goroutine got no value")
+	}
+	if most.Load() > 1 {
+		t.Errorf("%d resolvers ran at once with MaxConcurrency 1", most.Load())
 	}
 }
