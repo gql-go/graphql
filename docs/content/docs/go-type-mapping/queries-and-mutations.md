@@ -260,7 +260,7 @@ func (s *ProductStore) Connection(p graphql.OperationParams[ProductConnectionArg
 		return graphql.Connection[Product]{}, errors.New(`argument "first" must be between 0 and 100`)
 	}
 	// One more than asked tells whether another page follows.
-	rows, err := s.after(p.Params.Context, p.Input.After, limit+1)
+	rows, err := s.after(p.Params.Context, p.Input.Search, p.Input.After, limit+1)
 	if err != nil {
 		return graphql.Connection[Product]{}, err
 	}
