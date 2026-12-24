@@ -73,7 +73,8 @@ reviews:
         valid, the change should be opt-in. New or changed behaviour that
         differs from the specification or from graphql-js, such as a
         validation message reworded away from graphql-js's text, is also a
-        finding. Any observable change that is not opt-in must add an entry
+        finding when the pull request does not name the difference and its
+        issue. Any observable change that is not opt-in must add an entry
         to docs/content/docs/upgrading/next.md in the same pull request (who
         is affected, what changed, how to adjust): flag it when missing. An
         opt-in feature instead updates the guide of its topic under
