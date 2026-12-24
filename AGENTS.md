@@ -334,11 +334,12 @@ how to use the library and link there instead of repeating signatures.
   separate session. Fix or answer each finding before pushing,
   and state the result in the pull request description.
 - [PR-Agent](https://github.com/The-PR-Agent/pr-agent) reviews a pull request
-  when a maintainer comments `/review` on it, and answers questions about it
-  asked with `/ask "..."`. It runs in the `PR-Agent` workflow, with the review
-  rules in `.pr_agent.toml` and this file as context, and never runs on its
-  own. Its review is advisory: it is not a required check and does not
-  replace a maintainer's approval.
+  when someone with write access to the repository comments `/review` on it,
+  and answers questions about it asked with `/ask "..."`; comments from others
+  are ignored. It runs in the `PR-Agent` workflow, with the review rules in
+  `.pr_agent.toml` and this file as context, and never runs on its own. Its
+  review is advisory: it is not a required check and does not replace a
+  maintainer's approval.
 - Address each review comment, from people or automated reviewers, with a
   change or a reply explaining why not.
 

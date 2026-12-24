@@ -1,8 +1,8 @@
 name: PR-Agent
 
-# Reviews a pull request when a maintainer comments /review on it, and answers
-# /ask "..." questions about it. Nothing runs on its own: the model is billed
-# per request. The review rules live in .pr_agent.toml.
+# Reviews a pull request when someone with write access comments /review on
+# it, and answers /ask "..." questions about it. Nothing runs on its own: the
+# model is billed per request. The review rules live in .pr_agent.toml.
 
 on:
   issue_comment:
@@ -13,7 +13,8 @@ permissions: {}
 jobs:
   review:
     name: Review on request
-    # Only maintainers can spend the model budget, and only on pull requests.
+    # A cheap filter before the job starts; the first step checks the command
+    # and the sender's permission exactly.
     if: >-
       github.event.issue.pull_request &&
       github.event.sender.type != 'Bot' &&
@@ -21,29 +22,54 @@ jobs:
       (startsWith(github.event.comment.body, '/review') || startsWith(github.event.comment.body, '/ask'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The AWS role trusts only tokens issued to this environment.
+    environment: pr-agent
     permissions:
       contents: read
       id-token: write
       issues: write
       pull-requests: write
     steps:
+      - name: Check the request
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SENDER: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          IFS=$' \t\r' read -r command _ <<<"$BODY"
+          case "$command" in
+            /review|/ask) ;;
+            *) echo "::notice::Not a PR-Agent command: $command"; echo "run=false" >>"$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$SENDER/permission" --jq .permission) || permission=none
+          case "$permission" in
+            admin|maintain|write) echo "run=true" >>"$GITHUB_OUTPUT" ;;
+            *) echo "::notice::$SENDER has $permission access; PR-Agent runs only for write access."; echo "run=false" >>"$GITHUB_OUTPUT" ;;
+          esac
+
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        id: aws
+        if: steps.check.outputs.run == 'true'
+        # v6.3.3, pinned by commit because this step can obtain the role.
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
           role-to-assume: ${{ secrets.PR_AGENT_AWS_ROLE_ARN }}
           aws-region: us-east-1
           mask-aws-account-id: true
           role-duration-seconds: 900
+          output-credentials: true
 
       # The pinned image is the 0.51.0 release of the action's runtime. The
       # action reads the pull request through the API and checks out no code.
       - name: Run PR-Agent
+        if: steps.check.outputs.run == 'true'
         uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          aws.AWS_ACCESS_KEY_ID: ${{ env.AWS_ACCESS_KEY_ID }}
-          aws.AWS_SECRET_ACCESS_KEY: ${{ env.AWS_SECRET_ACCESS_KEY }}
-          aws.AWS_SESSION_TOKEN: ${{ env.AWS_SESSION_TOKEN }}
+          aws.AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          aws.AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          aws.AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
           aws.AWS_REGION_NAME: us-east-1
           config.model: bedrock/us.openai.gpt-6.2-sol
           config.fallback_models: '[]'
