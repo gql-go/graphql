@@ -84,6 +84,15 @@ func TestConnectionOf_Errors(t *testing.T) {
 		})
 	}
 
+	// A failed derivation is not kept: another call derives again, and a
+	// connection refused under a taken name is derived under its default.
+	if graphql.ConnectionOf[connBad](reg, graphql.ConnectionOfConfig{}) == graphql.ConnectionOf[connBad](reg, graphql.ConnectionOfConfig{}) {
+		t.Error("the invalid connection was cached")
+	}
+	if conn := graphql.ConnectionOf[connAuthor](reg, graphql.ConnectionOfConfig{}); conn.Error() != nil || conn.Name() != "connAuthorConnection" {
+		t.Errorf("after refused names: %v, %v", conn.Name(), conn.Error())
+	}
+
 	// A connection refused for its own name leaves the name PageInfo free.
 	free := graphql.NewTypeRegistry()
 	graphql.ObjectOf[connAuthor](free, graphql.ObjectOfConfig{Name: "BookConnection"})
