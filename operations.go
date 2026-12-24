@@ -149,12 +149,14 @@ func registerOperations(fields Fields, reg *TypeRegistry, ops []operationField) 
 
 // QueriesConfig configures the query fields that RegisterQueries adds for
 // the model T: Get looks up one record with the arguments G, List returns
-// records with the arguments L, and Page returns a page of records with the
-// same arguments. A zero config adds no field.
+// records with the arguments L, Page returns a page of records with the
+// same arguments, and Connection a connection, for which L embeds
+// ConnectionArgs, so that its fields are promoted into L. A zero config adds no field.
 type QueriesConfig[T, G, L any] struct {
-	Get  OperationConfig[G, *T]
-	List OperationConfig[L, []T]
-	Page OperationConfig[L, Page[T]]
+	Get        OperationConfig[G, *T]
+	List       OperationConfig[L, []T]
+	Page       OperationConfig[L, Page[T]]
+	Connection OperationConfig[L, Connection[T]]
 }
 
 // RegisterQueries adds to fields the query fields of config for the model T,
@@ -162,16 +164,18 @@ type QueriesConfig[T, G, L any] struct {
 // returns the object, nullable, so that Handle can return nil for a record
 // not found; List returns a nullable list of non-null objects, and a nil
 // slice that Handle returns is null; Page returns the page object type of
-// PageOf, nullable, so that a failed read nulls only its field. Type
+// PageOf, nullable, so that a failed read nulls only its field, and
+// Connection the connection object type of ConnectionOf, nullable too. Type
 // overrides each of them. A Resolve function is the field's resolver as it
 // is, so its results complete as for any other field.
 //
 // RegisterQueries returns an error, and leaves fields unchanged, when T is
 // not a struct type, when fields or reg is nil, when a config has no valid
 // name, sets neither or both of Handle and Resolve, sets Args with Handle or
-// sets Handle with arguments that are not a struct type, or when a name is
-// used twice or is already in fields. Errors in the derived types are
-// reported by NewSchema, as for ObjectOf and ArgsOf.
+// sets Handle with arguments that are not a struct type, when the fields of
+// ConnectionArgs are not promoted into L of a Connection, or when a name is used twice or
+// is already in fields. Errors in the derived types are reported by
+// NewSchema, as for ObjectOf and ArgsOf.
 func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config QueriesConfig[T, G, L]) error {
 	// The items of a List are values, so that [T!] holds for any slice.
 	if model := reflect.TypeFor[T](); model.Kind() != reflect.Struct {
@@ -199,6 +203,17 @@ func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config Queri
 		}
 		ops = append(ops, operationField{page.Name, func() *Field {
 			return page.field(reg, func() Output { return PageOf[T](reg, PageOfConfig{}) }, 0)
+		}})
+	}
+	if connection := config.Connection; !connection.zero() {
+		if err := connection.check("Connection"); err != nil {
+			return err
+		}
+		if !embedsConnectionArgs(reflect.TypeFor[L]()) {
+			return fmt.Errorf("graphql: the arguments of field %v, %v, do not embed ConnectionArgs", connection.Name, reflect.TypeFor[L]())
+		}
+		ops = append(ops, operationField{connection.Name, func() *Field {
+			return connection.field(reg, func() Output { return ConnectionOf[T](reg, ConnectionOfConfig{}) }, 0)
 		}})
 	}
 	return registerOperations(fields, reg, ops)
@@ -249,4 +264,33 @@ func RegisterMutations[T any](fields Fields, reg *TypeRegistry, config Mutations
 		ops = append(ops, operationField{m.config.Name, func() *Field { return m.config.field(reg, object, m.op) }})
 	}
 	return registerOperations(fields, reg, ops)
+}
+
+// embedsConnectionArgs reports whether the fields of ConnectionArgs are
+// promoted into the struct type t, by value or through pointers and other
+// embedded structs, so that ArgsOf derives the arguments of the
+// specification from them.
+func embedsConnectionArgs(t reflect.Type) bool {
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for _, name := range []string{"First", "After", "Last", "Before"} {
+		field, ok := t.FieldByName(name)
+		if !ok {
+			return false
+		}
+		owner := t
+		for _, i := range field.Index[:len(field.Index)-1] {
+			embedded := owner.Field(i)
+			options, err := parseGQLTag(embedded.Tag.Get("gql"))
+			if err != nil || hasOwnName(embedded, options) || tagHidden(embedded) {
+				return false
+			}
+			owner, _ = embeddedStruct(embedded)
+		}
+		if owner != reflect.TypeFor[ConnectionArgs]() {
+			return false
+		}
+	}
+	return true
 }

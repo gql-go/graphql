@@ -40,7 +40,7 @@ func PageOf[T any](reg *TypeRegistry, config PageOfConfig) *Object {
 	if err != nil {
 		return invalidObject(reflect.TypeFor[T](), err)
 	}
-	k := typeKey{t: t, page: true}
+	k := typeKey{t: t, wrapper: wrapPage}
 	if page, ok := reg.pages[t]; ok {
 		if config.Name != "" && config.Name != page.Name() {
 			return invalidObject(t, fmt.Errorf("graphql: the page of %v is already named %s, not %s", t, page.Name(), config.Name))
