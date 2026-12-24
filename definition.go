@@ -418,13 +418,18 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	}
 	switch fields := gt.typeConfig.Fields.(type) {
 	case Fields:
-		if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+		rejected, cleared := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig))
+		if rejected {
 			return
 		}
 		gt.fields.change(func() { fields[fieldName] = fieldConfig })
+		if cleared {
+			// So that Error reports an error the fields still have.
+			gt.Fields()
+		}
 	case FieldsThunk:
 		if gt.typeConfig.AllowThunkFieldAdditions {
-			if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+			if rejected, _ := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)); rejected {
 				return
 			}
 			gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
@@ -643,24 +648,25 @@ func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
 // rejectAddition reports whether err, the error of the field name that
 // AddFieldConfig is adding, is not nil. It then records err for name, so
 // that Error, NewSchema and AppendType report it, until a valid field with
-// the same name replaces it; a nil err clears the error recorded for name.
-func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err error) bool {
+// the same name replaces it; a nil err clears the error recorded for name,
+// and cleared reports whether there was one.
+func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err error) (rejected, cleared bool) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	if err == nil {
 		if c.rejected == nil {
-			return false
+			return false, false
 		}
 		if _, ok := c.rejected.errs[name]; !ok {
-			return false
+			return false, false
 		}
 		delete(c.rejected.errs, name)
 		c.rejected.names = slices.DeleteFunc(c.rejected.names, func(n string) bool { return n == name })
 		// Errors may not be comparable, so the recorded error is replaced
-		// rather than compared; the next definition of the fields records
-		// any error of its own.
+		// rather than compared; the caller defines the fields again, which
+		// records any error of their own.
 		*errp = c.persistentError(derivedp)
-		return false
+		return false, true
 	}
 	if c.rejected == nil {
 		c.rejected = &fieldRejections{errs: map[string]error{}}
@@ -670,7 +676,7 @@ func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err 
 	}
 	c.rejected.errs[name] = err
 	*errp = c.persistentError(derivedp)
-	return true
+	return true, false
 }
 
 // readError returns *errp, an error of the type.
@@ -1180,10 +1186,15 @@ func (it *Interface) AddFieldConfig(fieldName string, fieldConfig *Field) {
 		return
 	}
 	if fields, ok := it.typeConfig.Fields.(Fields); ok {
-		if it.fields.rejectAddition(&it.err, &it.interfacesErr, fieldName, fieldPositionError(it.PrivateName, fieldName, fieldConfig)) {
+		rejected, cleared := it.fields.rejectAddition(&it.err, &it.interfacesErr, fieldName, fieldPositionError(it.PrivateName, fieldName, fieldConfig))
+		if rejected {
 			return
 		}
 		it.fields.change(func() { fields[fieldName] = fieldConfig })
+		if cleared {
+			// So that Error reports an error the fields still have.
+			it.Fields()
+		}
 	}
 }
 
@@ -1768,7 +1779,7 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		return
 	}
 	if _, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
-		if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+		if rejected, _ := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)); rejected {
 			return
 		}
 		// The fields stay undefined until they are read, so that the thunk
@@ -1781,7 +1792,7 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		gt.fields.setError(&gt.err, invariant(ok, "Cannot add field to a thunk"))
 		return
 	}
-	if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+	if rejected, _ := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)); rejected {
 		return
 	}
 	gt.fields.change(func() { fieldMap[fieldName] = fieldConfig })

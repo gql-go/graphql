@@ -261,3 +261,42 @@ func TestAddFieldConfig_ValidReplacementClearsRejection(t *testing.T) {
 		t.Errorf("errors = %v", result.Errors)
 	}
 }
+
+func TestAddFieldConfig_ReplacementKeepsOtherErrors(t *testing.T) {
+	query := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Query",
+		Fields: graphql.Fields{"a": {Type: graphql.String}, "bad": {}},
+	})
+	want := "Query.bad field type must be Output Type but got: <nil>."
+	query.Fields()
+	if err := query.Error(); err == nil || err.Error() != want {
+		t.Fatalf("Error() of the invalid config = %v, want %q", err, want)
+	}
+	query.AddFieldConfig("s", &graphql.Field{Type: positionInput})
+	query.AddFieldConfig("s", &graphql.Field{Type: graphql.String})
+	if err := query.Error(); err == nil || err.Error() != want {
+		t.Errorf("Error() after replacing s = %v, want %q", err, want)
+	}
+}
+
+func TestAddFieldConfig_ReplacementOnInterfaceAndInputObject(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "ReplacedNode",
+		Fields: graphql.Fields{"id": {Type: graphql.ID}},
+	})
+	node.AddFieldConfig("s", &graphql.Field{Type: positionInput})
+	node.AddFieldConfig("s", &graphql.Field{Type: graphql.String})
+	if err := node.Error(); err != nil || node.Fields()["s"] == nil {
+		t.Errorf("interface after replacing s: Error() = %v, s = %v", err, node.Fields()["s"])
+	}
+
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "ReplacedFilter",
+		Fields: graphql.InputObjectConfigFieldMap{"v": {Type: graphql.String}},
+	})
+	filter.AddFieldConfig("o", &graphql.InputObjectFieldConfig{Type: positionOutput})
+	filter.AddFieldConfig("o", &graphql.InputObjectFieldConfig{Type: graphql.Int})
+	if err := filter.Error(); err != nil || filter.Fields()["o"] == nil {
+		t.Errorf("input object after replacing o: Error() = %v, o = %v", err, filter.Fields()["o"])
+	}
+}
