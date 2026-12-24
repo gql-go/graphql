@@ -1,4 +1,4 @@
-# PR-Agent settings for /review and /ask. The workflow in
+# PR-Agent settings for its reviews and /ask answers. The workflow in
 # .github/workflows/pr-agent.yml sets the model, the credentials and the
 # context limits. The review rules restate the repository-specific code
 # review rules of AGENTS.md, which PR-Agent also reads as context; keep
