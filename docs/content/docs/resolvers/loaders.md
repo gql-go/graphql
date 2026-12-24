@@ -119,9 +119,9 @@ keys are batched at their own level.
 - A key's value is shared by every field that loads it in the same batch
   and, with the cache, in the rest of the request, so the fetch must return
   what any of them may see: the context it gets is that of only one of them.
-  Check what depends on
-  the field, such as a permission that differs from one field to another,
-  in the resolver, or give each such scope a loader of its own.
+  Check what depends on the field, such as a permission that differs from
+  one field to another, in the resolver, or give each such scope a loader of
+  its own.
 
 ## The cache
 
