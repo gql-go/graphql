@@ -340,3 +340,23 @@ func TestAddFieldConfig_ReplacementOnThunkKeepsOtherErrors(t *testing.T) {
 		t.Errorf("Error() after replacing s = %v, want %q", err, want)
 	}
 }
+
+func TestAddFieldConfig_ReplacementKeepsInterfacesError(t *testing.T) {
+	query := graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Query",
+		Interfaces: 42,
+		Fields:     graphql.Fields{"a": {Type: graphql.String}},
+	})
+	want := "Unknown Object.Interfaces type: int"
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != want {
+		t.Fatalf("NewSchema error = %v, want %q", err, want)
+	}
+	query.AddFieldConfig("s", &graphql.Field{Type: positionInput})
+	query.AddFieldConfig("s", &graphql.Field{Type: graphql.String})
+	if err := query.Error(); err == nil || err.Error() != want {
+		t.Errorf("Error() after replacing s = %v, want %q", err, want)
+	}
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != want {
+		t.Errorf("NewSchema error after replacing s = %v, want %q", err, want)
+	}
+}

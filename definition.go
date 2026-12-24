@@ -741,7 +741,7 @@ func (gt *Object) Interfaces() []*Interface {
 	case nil:
 	default:
 		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
-		gt.fields.setError(&gt.err, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
+		gt.fields.recordError(&gt.err, &gt.derivedErr, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
 		gt.interfaces.Store(new([]*Interface))
 		return nil
 	}
