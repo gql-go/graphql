@@ -1126,3 +1126,88 @@ func TestLoader_ThunkWaitKeepsTheLimits(t *testing.T) {
 		t.Errorf("%d resolvers ran at once with MaxConcurrency 1", most.Load())
 	}
 }
+
+// Clear before the level is fetched makes the next Load of the key fetch it
+// again, as after the fetch.
+func TestLoader_ClearBeforeTheFetch(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": &graphql.Field{Type: graphql.String},
+		}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: graphql.Fields{
+			"rename": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				_, _ = people.Load(p, "emma")
+				people.Clear(p, "emma")
+				return people.Load(p, "emma")
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation { rename }`})
+	if got := dataJSON(t, result); got != `{"rename":"EMMA"}` || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v", got, result.Errors)
+	}
+	if got, want := log.take(), []string{"people: emma", "people: emma"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}
+
+// A fetch function that appends to the keys it receives does not change the
+// keys of the next part of a batch that MaxBatch divides.
+func TestLoader_FetchAppendsToItsKeys(t *testing.T) {
+	people := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		results := make([]graphql.LoaderResult[string], len(keys))
+		for i, key := range keys {
+			results[i].Value = strings.ToUpper(key)
+		}
+		_ = append(keys, "intruder")
+		return results
+	}, graphql.LoaderConfig{MaxBatch: 1})
+	schema := loaderSchema(t, people, graphql.SchemaConfig{})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ favorite { author editor } }`})
+	if got := dataJSON(t, result); got != `{"favorite":{"author":"AUSTEN","editor":"MURRAY"}}` || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v", got, result.Errors)
+	}
+}
+
+// Load in a subscription's Subscribe, which runs before any level, fetches
+// its key alone and returns its value.
+func TestLoader_LoadInSubscribe(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": &graphql.Field{Type: graphql.String},
+		}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+			"greetings": &graphql.Field{
+				Type: graphql.String,
+				Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+					name, err := people.Load(p, "emma")
+					if err != nil {
+						return nil, err
+					}
+					events := make(chan interface{}, 1)
+					events <- fmt.Sprint("hello ", name)
+					close(events)
+					return events, nil
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
+			},
+		}}),
+	})
+	var got []string
+	for r := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { greetings }`}) {
+		if len(r.Errors) > 0 {
+			t.Fatal(r.Errors)
+		}
+		got = append(got, dataJSON(t, r))
+	}
+	if want := []string{`{"greetings":"hello EMMA"}`}; !reflect.DeepEqual(got, want) {
+		t.Errorf("events = %q, want %q", got, want)
+	}
+	if got, want := log.take(), []string{"people: emma"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}

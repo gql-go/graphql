@@ -85,7 +85,8 @@ func NewLoaderWithConfig[K comparable, V any](fetch func(ctx context.Context, ke
 // resolver returned, may load after its level was fetched: its keys are
 // then fetched in a batch of their own when the execution waits for them.
 func (l *Loader[K, V]) Load(p ResolveParams, key K) (interface{}, error) {
-	if p.exec == nil {
+	// The execution of a subscription's Subscribe calls no batches.
+	if p.exec == nil || p.exec.callerContext == nil {
 		r := l.fetchAlone(p, key)
 		return r.value, r.err
 	}
@@ -161,6 +162,13 @@ func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
 	}
 	bk := batchKey{loader: l, depth: pathDepth(p.Info.Path)}
 	b := batching.open[bk]
+	if b != nil && state.cache != nil {
+		// A key in the open batch but not in the cache was cleared after
+		// it was loaded: it is fetched again, in a batch of its own level.
+		if _, loaded := b.load.(*loaderBatch[K, V]).index[key]; loaded {
+			b = nil
+		}
+	}
 	if b == nil {
 		b = &batch{exec: eCtx, key: bk, concurrent: l.concurrent(eCtx), load: &loaderBatch[K, V]{loader: l, ctx: p.Context, index: map[K]int{}}}
 		batching.openBatch(b)
@@ -295,5 +303,7 @@ func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 
 func (lb *loaderBatch[K, V]) fetch(from, to int) []resolved {
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to])
+	// Capped, so that a fetch function that appends to its keys cannot
+	// write over those of the next part.
+	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to])
 }

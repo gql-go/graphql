@@ -290,7 +290,9 @@ func (b *batch) resolvePart(calls []ResolveParams, from, to int) []resolved {
 	if b.load != nil {
 		return b.load.fetch(from, to)
 	}
-	return callBatchResolver(b.key.field, b.parent, calls[from:to])
+	// Capped, so that a batch resolver that appends to its calls cannot
+	// write over those of the next part.
+	return callBatchResolver(b.key.field, b.parent, calls[from:to:to])
 }
 
 // callPart calls the batch resolver of b for the calls of part, or fetches
