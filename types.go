@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/location"
 )
 
 // type Schema interface{}
@@ -63,4 +64,44 @@ func (e errorChain) Unwrap() []error {
 		return []error{e.err}
 	}
 	return []error{e.err, errorChain{err: orig}}
+}
+
+// ResultJSON returns a value that encoding/json encodes as result, except
+// that an error without locations has no "locations" key, as in the
+// specification and graphql-js, instead of an empty list or null. Pass it
+// to json.Marshal, json.MarshalIndent or a json.Encoder in place of result;
+// result is not changed. A nil result encodes as null.
+func ResultJSON(result *Result) interface{} {
+	if result == nil {
+		return nil
+	}
+	out := resultJSON{Data: result.Data, Extensions: result.Extensions}
+	if result.Errors != nil {
+		out.Errors = make([]formattedErrorJSON, len(result.Errors))
+		for i, err := range result.Errors {
+			out.Errors[i] = formattedErrorJSON{
+				Message:    err.Message,
+				Locations:  err.Locations,
+				Path:       err.Path,
+				Extensions: err.Extensions,
+			}
+		}
+	}
+	return out
+}
+
+// resultJSON encodes as Result, with errors encoded by formattedErrorJSON.
+type resultJSON struct {
+	Data       interface{}            `json:"data"`
+	Errors     []formattedErrorJSON   `json:"errors,omitempty"`
+	Extensions map[string]interface{} `json:"extensions,omitempty"`
+}
+
+// formattedErrorJSON encodes as gqlerrors.FormattedError, without the
+// "locations" key when there are none.
+type formattedErrorJSON struct {
+	Message    string                    `json:"message"`
+	Locations  []location.SourceLocation `json:"locations,omitempty"`
+	Path       []interface{}             `json:"path,omitempty"`
+	Extensions map[string]interface{}    `json:"extensions,omitempty"`
 }

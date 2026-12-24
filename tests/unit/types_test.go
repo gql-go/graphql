@@ -1,11 +1,14 @@
 package unit_test
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/location"
 )
 
 type codedError struct {
@@ -220,5 +223,145 @@ func TestResultErrorsJoinedNilOriginalError(t *testing.T) {
 	}
 	if errors.Is(err, errors.New("outer")) {
 		t.Fatal("did not expect errors.Is to match an unrelated error")
+	}
+}
+
+func TestResultJSON(t *testing.T) {
+	located := gqlerrors.FormattedError{
+		Message:    "located",
+		Locations:  []location.SourceLocation{{Line: 1, Column: 3}},
+		Path:       []interface{}{"a", 0},
+		Extensions: map[string]interface{}{"code": "X"},
+	}
+	tests := []struct {
+		name   string
+		result *graphql.Result
+		want   string
+	}{
+		{
+			name:   "nil result",
+			result: nil,
+			want:   `null`,
+		},
+		{
+			name:   "no errors",
+			result: &graphql.Result{Data: map[string]interface{}{"a": 1}},
+			want:   `{"data":{"a":1}}`,
+		},
+		{
+			name: "located error and extensions",
+			result: &graphql.Result{
+				Data:       nil,
+				Errors:     []gqlerrors.FormattedError{located},
+				Extensions: map[string]interface{}{"cost": 2},
+			},
+			want: `{"data":null,"errors":[{"message":"located","locations":[{"line":1,"column":3}],"path":["a",0],"extensions":{"code":"X"}}],"extensions":{"cost":2}}`,
+		},
+		{
+			name: "empty and nil locations",
+			result: &graphql.Result{Errors: []gqlerrors.FormattedError{
+				gqlerrors.FormatError(errors.New("empty")),
+				{Message: "nil", Path: []interface{}{"b"}},
+			}},
+			want: `{"data":null,"errors":[{"message":"empty"},{"message":"nil","path":["b"]}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(graphql.ResultJSON(tt.result))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResultJSONMatchesResultWithLocations(t *testing.T) {
+	result := &graphql.Result{
+		Data: map[string]interface{}{"a": []interface{}{"<b>", 1.5, nil}},
+		Errors: []gqlerrors.FormattedError{{
+			Message:   "x",
+			Locations: []location.SourceLocation{{Line: 2, Column: 1}},
+		}},
+	}
+	want, err := json.MarshalIndent(result, "", "\t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.MarshalIndent(graphql.ResultJSON(result), "", "\t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestResultJSONLeavesResultUnchanged(t *testing.T) {
+	build := func() *graphql.Result {
+		return &graphql.Result{
+			Data: map[string]interface{}{"a": []interface{}{1}},
+			Errors: []gqlerrors.FormattedError{
+				gqlerrors.FormatError(errors.New("empty")),
+				{Message: "nil"},
+				{
+					Message:    "located",
+					Locations:  []location.SourceLocation{{Line: 1, Column: 2}},
+					Path:       []interface{}{"a", 0},
+					Extensions: map[string]interface{}{"code": "X"},
+				},
+			},
+			Extensions: map[string]interface{}{"cost": 1},
+		}
+	}
+	result := build()
+	if _, err := json.Marshal(graphql.ResultJSON(result)); err != nil {
+		t.Fatal(err)
+	}
+	if want := build(); !reflect.DeepEqual(result, want) {
+		t.Errorf("result after ResultJSON = %#v, want %#v", result, want)
+	}
+}
+
+func TestResultJSONFromDo(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Query",
+		Fields: graphql.Fields{"a": {Type: graphql.String}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query Q { a }`, OperationName: "Missing"})
+	got, err := json.Marshal(graphql.ResultJSON(result))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"data":null,"errors":[{"message":"Unknown operation named \"Missing\"."}]}`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestResultJSONCoversEveryField fails when Result or FormattedError gains
+// a field, so that ResultJSON is updated to encode it.
+func TestResultJSONCoversEveryField(t *testing.T) {
+	fields := func(v interface{}) []string {
+		var out []string
+		typ := reflect.TypeOf(v)
+		for i := range typ.NumField() {
+			if f := typ.Field(i); f.IsExported() {
+				out = append(out, f.Name+" "+f.Tag.Get("json"))
+			}
+		}
+		return out
+	}
+	if got, want := fields(graphql.Result{}), []string{"Data data", "Errors errors,omitempty", "Extensions extensions,omitempty"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Result fields = %q, want %q", got, want)
+	}
+	if got, want := fields(gqlerrors.FormattedError{}), []string{"Message message", "Locations locations", "Path path,omitempty", "Extensions extensions,omitempty"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("FormattedError fields = %q, want %q", got, want)
 	}
 }
