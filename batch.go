@@ -362,6 +362,20 @@ func (b *batch) runPart(part *batchPart) {
 	copy(part.results, b.resolvePart(part.calls, part.from, part.to))
 }
 
+// takeIfWaiting runs the part of call on the calling goroutine when it has
+// not run yet and waits for a place, which the caller may hold.
+func (call *batchCall) takeIfWaiting(waiter *executionContext) {
+	ready, _, err := call.result(waiter)
+	if err != nil {
+		return
+	}
+	select {
+	case <-ready:
+	default:
+		call.take(waiter)
+	}
+}
+
 // take runs the part of call on the calling goroutine when the part is
 // still waiting for a place, for a waiter that may hold the place the part
 // waits for: a resolver in a goroutine of its own that waits for a value it
@@ -396,18 +410,72 @@ func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r 
 var errLoadCycle = errors.New("graphql: a loaded value waits for itself")
 
 // loadChain holds the places in batches that one value went through, to
-// stop at a cycle instead of waiting forever. The places a value goes
-// through are few, as many as the application's loaders forward a load.
-type loadChain []batchCall
+// stop at a cycle instead of waiting forever. A short chain is searched in
+// order; a long one, past loadChainScan places, through a set.
+type loadChain struct {
+	list []batchCall
+	set  map[batchCall]struct{}
+}
+
+const loadChainScan = 16
+
+func (c *loadChain) empty() bool { return len(c.list) == 0 }
 
 func (c *loadChain) visit(call *batchCall) error {
-	for _, seen := range *c {
-		if seen.batch == call.batch && seen.index == call.index {
+	place := batchCall{batch: call.batch, index: call.index}
+	if c.set != nil {
+		if _, ok := c.set[place]; ok {
+			return errLoadCycle
+		}
+		c.set[place] = struct{}{}
+		return nil
+	}
+	for _, seen := range c.list {
+		if seen == place {
 			return errLoadCycle
 		}
 	}
-	*c = append(*c, *call)
+	c.list = append(c.list, place)
+	if len(c.list) > loadChainScan {
+		c.set = make(map[batchCall]struct{}, 2*len(c.list))
+		for _, seen := range c.list {
+			c.set[seen] = struct{}{}
+		}
+	}
 	return nil
+}
+
+// follow waits for the value that r leads to when r holds a place in a
+// batch, as Loader.Load returns for a key whose value is another key's. A
+// waiter that may hold a place, the function of Thunk, sets taking: it runs
+// each part it waits for that still waits for a place, as for its first.
+func (eCtx *executionContext) follow(r resolved, chain *loadChain, first *batchCall, taking bool) (resolved, error) {
+	for !r.panicked {
+		loaded, ok := r.value.(*batchCall)
+		if !ok {
+			break
+		}
+		if r.err != nil {
+			// With an error, the place in a batch is not a value.
+			r.value = nil
+			break
+		}
+		// The chain is kept only once a value leads to another place.
+		if chain.empty() && first != nil {
+			_ = chain.visit(first)
+		}
+		if err := chain.visit(loaded); err != nil {
+			return resolved{}, err
+		}
+		if taking {
+			loaded.takeIfWaiting(eCtx)
+		}
+		var err error
+		if r, err = eCtx.receive(nil, loaded); err != nil {
+			return resolved{}, err
+		}
+	}
+	return r, nil
 }
 
 // resolveBatched returns the function that waits for the result of call, a

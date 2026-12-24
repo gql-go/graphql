@@ -40,11 +40,12 @@ value.
 
 The value of a key may itself be what `Load` returned for another key, in a
 loader of `interface{}` values that resolves an alias, for example: the field
-gets the value of that other key. A value that leads back to a key it came
-from fails its field with `graphql: a loaded value waits for itself`. A
-function that keeps returning a function, through `Thunk` or otherwise, is
-not detected, as for any resolver: it ends only with the context of the
-request.
+gets the value of that other key, and so does the function of `Thunk`. With
+the cache, a value that leads back to a key it came from fails its field
+with `graphql: a loaded value waits for itself`. With `NoCache`, each step
+fetches again, so such a loop is the application's recursion, as is a
+function that keeps returning a function: neither is detected, as for any
+resolver, and both end only with the context of the request.
 
 A resolver returns what `Load` returns, with its `ResolveParams` and the key:
 

@@ -1262,3 +1262,119 @@ func TestLoader_CycleOfLoads(t *testing.T) {
 		}
 	}
 }
+
+// The value of a key that is what Load returned for another key is followed,
+// by the field and by the function of Thunk, through a long chain too.
+func TestLoader_Aliases(t *testing.T) {
+	var saved graphql.ResolveParams
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var aliases *graphql.Loader[int, interface{}]
+	aliases = graphql.NewLoader(func(_ context.Context, keys []int) []graphql.LoaderResult[interface{}] {
+		results := make([]graphql.LoaderResult[interface{}], len(keys))
+		for i, key := range keys {
+			switch key {
+			case 0:
+				results[i].Value = "zero"
+				continue
+			case 100:
+				// The keys from 130 down to 100 lead back to 130.
+				key = 131
+			case 200:
+				// The request ends before the key it leads to is fetched.
+				cancel()
+				key = 1
+			}
+			results[i].Value, results[i].Err = aliases.Load(saved, key-1)
+		}
+		return results
+	})
+	key := graphql.FieldConfigArgument{"key": &graphql.ArgumentConfig{Type: graphql.Int}}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"alias": &graphql.Field{Type: graphql.String, Args: key, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				saved = p
+				return aliases.Load(p, p.Args["key"].(int))
+			}},
+			"upper": &graphql.Field{Type: graphql.String, Args: key, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				saved = p
+				get := aliases.Thunk(p, p.Args["key"].(int))
+				return func() (interface{}, error) {
+					v, err := get()
+					if err != nil {
+						return nil, err
+					}
+					return strings.ToUpper(v.(string)), nil
+				}, nil
+			}},
+		}}),
+	})
+	// Long enough for the chain to be kept in a set.
+	var result *graphql.Result
+	for _, query := range []string{`{ alias(key: 130) }`, `{ upper(key: 130) }`} {
+		result = graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+		if len(result.Errors) != 1 || result.Errors[0].Message != "graphql: a loaded value waits for itself" {
+			t.Errorf("%s: errors = %v, want the cycle", query, result.Errors)
+		}
+	}
+	for query, want := range map[string]string{
+		`{ alias(key: 3) }`:  `{"alias":"zero"}`,
+		`{ alias(key: 40) }`: `{"alias":"zero"}`,
+		`{ upper(key: 40) }`: `{"upper":"ZERO"}`,
+	} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+		if got := dataJSON(t, result); got != want || len(result.Errors) > 0 {
+			t.Errorf("%s: data = %s, %v; want %s", query, got, result.Errors, want)
+		}
+	}
+	// Last, since the execution of a request that ended may still run the
+	// fetch, which reads saved.
+	result = graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ alias(key: 200) }`})
+	if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, context.Canceled.Error()) {
+		t.Errorf("a chain that outlives the request: errors = %v, want the error of the context", result.Errors)
+	}
+}
+
+// The function of Thunk, in a resolver that holds the only place, follows an
+// alias to a part that waits for that place by running it, as for its first
+// key.
+func TestLoader_ThunkFollowsAnAliasInItsPlace(t *testing.T) {
+	var saved graphql.ResolveParams
+	var aliases *graphql.Loader[string, interface{}]
+	aliases = graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[interface{}] {
+		results := make([]graphql.LoaderResult[interface{}], len(keys))
+		for i, key := range keys {
+			if key == "a" {
+				results[i].Value, results[i].Err = aliases.Load(saved, "b")
+				continue
+			}
+			results[i].Value = "value of " + key
+		}
+		return results
+	}, graphql.LoaderConfig{MaxBatch: 1, Concurrency: graphql.LoaderConcurrencyOn})
+	field := func(key string) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOff, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			saved = p
+			return aliases.Load(p, key)
+		}}
+	}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"p1": field("a"),
+			"p2": field("b"),
+			"t": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				get := aliases.Thunk(p, "a")
+				// Long enough for the execution to call the level's batch,
+				// whose parts wait for this resolver's place.
+				time.Sleep(50 * time.Millisecond)
+				return get()
+			}},
+		}}),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, MaxConcurrency: 1, RequestString: `{ p1 p2 t }`})
+	if got, want := dataJSON(t, result), `{"p1":"value of b","p2":"value of b","t":"value of b"}`; got != want || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v; want %s", got, result.Errors, want)
+	}
+}

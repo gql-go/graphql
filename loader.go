@@ -112,14 +112,13 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 	return func() (V, error) {
 		// A fetch that waits for a place is run here, since the caller
 		// may hold the place it waits for.
-		if ready, _, err := call.result(eCtx); err == nil {
-			select {
-			case <-ready:
-			default:
-				call.take(eCtx)
-			}
-		}
+		call.takeIfWaiting(eCtx)
 		r, err := eCtx.receive(nil, call)
+		if err == nil {
+			// The value of key may be what Load returned for another key.
+			var chain loadChain
+			r, err = eCtx.follow(r, &chain, call, true)
+		}
 		if err != nil {
 			var zero V
 			return zero, err
