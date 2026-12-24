@@ -73,6 +73,9 @@ jobs:
           aws.AWS_REGION_NAME: us-east-1
           config.model: bedrock/converse/${{ secrets.PR_AGENT_BEDROCK_MODEL }}
           config.fallback_models: '[]'
+          # litellm cannot tell the model from this identifier, so PR-Agent would send
+          # a temperature, which the model rejects.
+          config.no_temperature_models: '["${{ secrets.PR_AGENT_BEDROCK_MODEL }}"]'
           # The pinned release has no token limit for this model.
           config.custom_model_max_tokens: '200000'
           config.max_output_tokens: '16000'
