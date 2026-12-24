@@ -334,13 +334,18 @@ how to use the library and link there instead of repeating signatures.
   separate session. Fix or answer each finding before pushing,
   and state the result in the pull request description.
 - [PR-Agent](https://github.com/The-PR-Agent/pr-agent) reviews each pull
-  request to `master`, except those opened by bots, once: when it is opened
-  or marked ready for review, not on later pushes. Someone with write access
-  to the repository asks for a fresh review with a `/review` comment, and for
-  answers about the change with `/ask "..."`; comments from others are
-  ignored. It runs in the `PR-Agent` workflow, with the review rules in
-  `.pr_agent.toml` and this file as context. Its review is advisory: it is
-  not a required check and does not replace a maintainer's approval.
+  request to `master` from a branch of this repository, except those opened
+  by bots, once: when it is opened or marked ready for review, not on later
+  pushes. Someone with write access to the repository asks for a fresh review
+  with a `/review` comment, and for answers about the change with
+  `/ask "..."`; comments from others are ignored. It runs in the `PR-Agent`
+  workflow, with the review rules in `.pr_agent.toml` and this file as
+  context. Its review is advisory: it is not a required check and does not
+  replace a maintainer's approval.
+- A pull request from a fork gets no automatic review. GitHub blocks
+  `pull_request_target` by default in public repositories, so the workflow
+  uses `pull_request`, which gives a fork's pull request no secrets; a
+  maintainer asks for its review with a `/review` comment.
 - Address each review comment, from people or automated reviewers, with a
   change or a reply explaining why not.
 
