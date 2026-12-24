@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -154,5 +155,33 @@ func TestAddFieldConfig_PositionOnInterfaceAndInputObject(t *testing.T) {
 	filter.AddFieldConfig("w", &graphql.InputObjectFieldConfig{Type: graphql.Int})
 	if filter.Fields()["w"] == nil {
 		t.Error("a valid input field after a rejected one was not added")
+	}
+}
+
+// TestAddFieldConfig_TypeWithItsOwnError checks that a field type with an
+// error of its own, such as a list of nil, keeps the error NewSchema
+// reports for it rather than a position error.
+func TestAddFieldConfig_TypeWithItsOwnError(t *testing.T) {
+	want := "Can only create List of a Type but got: <nil>."
+	direct := graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Query",
+		Fields: graphql.Fields{"a": {Type: graphql.String}, "s": {Type: graphql.NewList(nil)}},
+	})
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: direct}); err == nil || err.Error() != want {
+		t.Fatalf("NewSchema error with the field in the config = %v, want %q", err, want)
+	}
+	query := positionQuery()
+	query.AddFieldConfig("s", &graphql.Field{Type: graphql.NewList(nil)})
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != want {
+		t.Errorf("NewSchema error with the field added = %v, want %q", err, want)
+	}
+
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "OwnErrorFilter",
+		Fields: graphql.InputObjectConfigFieldMap{"v": {Type: graphql.String}},
+	})
+	filter.AddFieldConfig("l", &graphql.InputObjectFieldConfig{Type: graphql.NewList(nil)})
+	if err := filter.Error(); err != nil && strings.Contains(err.Error(), "must be Input Type") {
+		t.Errorf("input object Error() = %v, want no position error", err)
 	}
 }
