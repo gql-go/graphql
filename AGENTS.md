@@ -365,6 +365,32 @@ compatibility, changes an inherited test case or alters default behaviour.
 Apply what holds, reply to what does not with the reason, and run the tests
 again.
 
+Once a comment of an automated reviewer is fixed or answered, resolve its
+thread; leave the threads of people to them. PR-Agent passes a thread that
+someone else resolved to its next review as dismissed, so it does not raise
+the finding again unless the code makes it worse. List the threads and
+resolve one by its id with:
+
+```sh
+gh api graphql -F n=<number> -f query='query($n: Int!) {
+  repository(owner: "gql-go", name: "graphql") {
+    pullRequest(number: $n) {
+      reviewThreads(first: 100) {
+        nodes { id isResolved path comments(first: 1) { nodes { author { login } } } }
+      }
+    }
+  }
+}'
+gh api graphql -f id=<thread id> -f query='mutation($id: ID!) {
+  resolveReviewThread(input: {threadId: $id}) { thread { isResolved } }
+}'
+```
+
+PR-Agent's summary lists its findings as active until a complete review runs
+again: after a round of fixes, comment `/review` once, which marks the
+findings it no longer reports as resolved. In Git Bash on Windows, run `gh`
+with `MSYS_NO_PATHCONV=1`, or the shell turns `/review` into a path.
+
 ## Code review rules
 
 Review a change against these items, most severe first, checking each one only
