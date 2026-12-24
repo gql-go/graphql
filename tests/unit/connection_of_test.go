@@ -86,7 +86,9 @@ func TestConnectionOf_Errors(t *testing.T) {
 
 	// A failed derivation is not kept: another call derives again, and a
 	// connection refused under a taken name is derived under its default.
-	if graphql.ConnectionOf[connBad](reg, graphql.ConnectionOfConfig{}) == graphql.ConnectionOf[connBad](reg, graphql.ConnectionOfConfig{}) {
+	first := graphql.ConnectionOf[connBad](reg, graphql.ConnectionOfConfig{})
+	second := graphql.ConnectionOf[connBad](reg, graphql.ConnectionOfConfig{})
+	if first == second {
 		t.Error("the invalid connection was cached")
 	}
 	if conn := graphql.ConnectionOf[connAuthor](reg, graphql.ConnectionOfConfig{}); conn.Error() != nil || conn.Name() != "connAuthorConnection" {
