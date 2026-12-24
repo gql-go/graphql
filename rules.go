@@ -1415,37 +1415,41 @@ func ScalarLeafsRule(context *ValidationContext) *ValidationRuleInstance {
 // A GraphQL field or directive is only valid if all supplied arguments are
 // uniquely named.
 func UniqueArgumentNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	knownArgNames := map[string]*ast.Name{}
+	var knownArgNames []*ast.Name
 
 	visitorOpts := &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
 			kinds.Field: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					knownArgNames = map[string]*ast.Name{}
+					knownArgNames = nil
 					return visitor.ActionNoChange, nil
 				},
 			},
 			kinds.Directive: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					knownArgNames = map[string]*ast.Name{}
+					knownArgNames = nil
 					return visitor.ActionNoChange, nil
 				},
 			},
 			kinds.Argument: {
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 					if node, ok := p.Node.(*ast.Argument); ok {
-						argName := ""
-						if node.Name != nil {
-							argName = node.Name.Value
+						argName := node.Name.Value
+						var nameAST *ast.Name
+						for _, known := range knownArgNames {
+							if known.Value == argName {
+								nameAST = known
+								break
+							}
 						}
-						if nameAST, ok := knownArgNames[argName]; ok {
+						if nameAST != nil {
 							reportError(
 								context,
-								fmt.Sprintf(`There can be only one argument named "%v".`, argName),
+								fmt.Sprintf(`Duplicate argument "%v".`, argName),
 								[]ast.Node{nameAST, node.Name},
 							)
 						} else {
-							knownArgNames[argName] = node.Name
+							knownArgNames = append(knownArgNames, node.Name)
 						}
 					}
 					return visitor.ActionSkip, nil

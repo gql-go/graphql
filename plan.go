@@ -1016,7 +1016,7 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			err := NewLocatedErrorWithPath(r, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
+			err := NewLocatedErrorWithPath(r, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path)
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
 			if eCtx.nonNullSet == nil {
@@ -1320,7 +1320,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 			err := NewLocatedErrorWithPath(
 				fmt.Sprintf("Cannot return null for non-nullable field %v.%v.", info.ParentType, info.FieldName),
 				FieldASTsToNodeASTs(fp.fieldASTs),
-				path.AsArray(),
+				path,
 			)
 			panic(gqlerrors.FormatError(err))
 		}
