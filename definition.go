@@ -828,6 +828,10 @@ type ResolveParams struct {
 	// batch is set for a call of a field with a BatchResolve: where the
 	// call joins its batch.
 	batch *batchTicket
+
+	// slot is set for a call in a goroutine of its own: the place it holds
+	// among the concurrent resolvers.
+	slot *resolverSlot
 }
 
 type FieldResolveFn func(p ResolveParams) (interface{}, error)

@@ -832,3 +832,155 @@ func TestLoader_ThunkInSubscribe(t *testing.T) {
 		t.Errorf("fetches = %q, want %q", got, want)
 	}
 }
+
+// A resolver in a goroutine of its own, or a concurrent batch resolver, that
+// waits for a value it loaded before it returns gives its place among the
+// concurrent resolvers back for the wait, so that the fetch can take it: with
+// a limit of one, the request still ends.
+func TestLoader_ThunkWaitGivesItsPlaceBack(t *testing.T) {
+	log := &keyLog{}
+	people := peopleLoader(log, "people", graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"author": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, p.Source.(loaderBook).Author)
+			// Long enough for the executor to start the fetch, which waits
+			// for this resolver's place.
+			time.Sleep(20 * time.Millisecond)
+			return get()
+		}},
+		"editor": &graphql.Field{
+			Type:        graphql.String,
+			Concurrency: graphql.FieldConcurrencyOn,
+			BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				results := make([]graphql.BatchResult, len(calls))
+				for i, call := range calls {
+					results[i].Value, results[i].Err = people.Thunk(call, call.Source.(loaderBook).Editor)()
+				}
+				return results
+			},
+		},
+		"slow": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			time.Sleep(10 * time.Millisecond)
+			return "slow", nil
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks[:1], nil
+			}},
+		}}),
+	})
+	for _, query := range []string{`{ books { author slow } }`, `{ books { editor slow } }`} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, MaxConcurrency: 1, RequestString: query})
+		cancel()
+		if len(result.Errors) > 0 {
+			t.Errorf("%s: %v", query, result.Errors)
+		}
+	}
+	if got, want := log.take(), []string{"people: herbert", "people: campbell"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("fetches = %q, want %q", got, want)
+	}
+}
+
+// The place given back for a wait is taken again only while the resolver
+// runs: a function of Thunk called after the resolver returned, or from a
+// goroutine that outlives it, leaves the limits as they were, and a context
+// that ends during the wait fails the field.
+func TestLoader_ThunkWaitPlaces(t *testing.T) {
+	people := peopleLoader(&keyLog{}, "people", graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
+	// cancel ends the context of the request that runs, set below.
+	cancel := func() {}
+	ending := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		cancel()
+		return make([]graphql.LoaderResult[string], len(keys))
+	}, graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
+	outlived := make(chan string, 1)
+	concurrent := func(resolve graphql.FieldResolveFn) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: resolve}
+	}
+	slow := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		time.Sleep(10 * time.Millisecond)
+		return make([]graphql.LoaderResult[string], len(keys))
+	}, graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
+	// A field resolved at once after the others keeps the execution busy
+	// until their level is fetched, so that they wait for the fetch.
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"slow": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			time.Sleep(5 * time.Millisecond)
+			return "slow", nil
+		}},
+		"later": concurrent(func(p graphql.ResolveParams) (interface{}, error) {
+			get := slow.Thunk(p, "emma")
+			return func() (interface{}, error) {
+				if _, err := get(); err != nil {
+					return nil, err
+				}
+				return get()
+			}, nil
+		}),
+		"twice": concurrent(func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, "emma")
+			time.Sleep(10 * time.Millisecond)
+			if _, err := get(); err != nil {
+				return nil, err
+			}
+			return get()
+		}),
+		"outlived": concurrent(func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, "emma")
+			go func() {
+				v, _ := get()
+				outlived <- v
+			}()
+			time.Sleep(10 * time.Millisecond)
+			return "returned", nil
+		}),
+		"ending": concurrent(func(p graphql.ResolveParams) (interface{}, error) {
+			get := ending.Thunk(p, "emma")
+			time.Sleep(10 * time.Millisecond)
+			return get()
+		}),
+		"ended": concurrent(func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, "emma")
+			cancel()
+			return get()
+		}),
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Concurrency: graphql.ConcurrencyConfig{MaxTotal: 1},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks[:1], nil
+			}},
+		}}),
+	})
+	run := func(query string, c context.Context) *graphql.Result {
+		t.Helper()
+		c, stop := context.WithTimeout(c, 5*time.Second)
+		defer stop()
+		return graphql.Do(graphql.Params{Schema: schema, Context: c, RequestString: query})
+	}
+	for _, query := range []string{`{ books { later slow } }`, `{ books { twice slow } }`, `{ books { outlived slow } }`} {
+		if result := run(query, context.Background()); len(result.Errors) > 0 {
+			t.Errorf("%s: %v", query, result.Errors)
+		}
+	}
+	if got := <-outlived; got != "EMMA" {
+		t.Errorf("value in a goroutine that outlived its resolver = %q", got)
+	}
+	// With a limit of one across requests, the next request still runs.
+	if result := run(`{ books { twice slow } }`, context.Background()); len(result.Errors) > 0 {
+		t.Errorf("request after the outlived wait: %v", result.Errors)
+	}
+	for _, query := range []string{`{ books { ending slow } }`, `{ books { ended slow } }`} {
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(context.Background())
+		result := run(query, ctx)
+		cancel()
+		if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, context.Canceled.Error()) {
+			t.Errorf("%s: errors = %v, want the error of the context", query, result.Errors)
+		}
+	}
+}

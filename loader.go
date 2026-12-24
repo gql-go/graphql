@@ -107,15 +107,39 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 			return loaded[V](l.fetchAlone(p, key))
 		}
 	}
-	call := l.enqueue(p, key)
+	call, slot := l.enqueue(p, key), p.slot
 	return func() (V, error) {
-		r, err := eCtx.receive(nil, call)
+		r, err := eCtx.receiveFreeing(call, slot)
 		if err != nil {
 			var zero V
 			return zero, err
 		}
 		return loaded[V](r)
 	}
+}
+
+// receiveFreeing waits for the result of call as receive does. Called from a
+// resolver that runs in a goroutine of its own, before it returns, it gives
+// the place of slot back for a wait, so that the fetch can run.
+func (eCtx *executionContext) receiveFreeing(call *batchCall, slot *resolverSlot) (resolved, error) {
+	if slot != nil {
+		ready, _, err := call.result(eCtx)
+		if err != nil {
+			return resolved{}, err
+		}
+		select {
+		case <-ready:
+		default:
+			if slot.release() {
+				r, err := eCtx.receive(nil, call)
+				if retakeErr := slot.retake(eCtx); retakeErr != nil {
+					return resolved{}, retakeErr
+				}
+				return r, err
+			}
+		}
+	}
+	return eCtx.receive(nil, call)
 }
 
 // loaded returns the value of key that r holds, or its error, and panics

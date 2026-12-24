@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
@@ -223,10 +224,8 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		hook.call(eCtx, nil, err)
 		panic(gqlerrors.FormatError(err))
 	}
-	slots, total := c.slots, c.total
-	if c.limit <= 0 {
-		slots = nil
-	}
+	slot := eCtx.newResolverSlot()
+	params.slot = slot
 	result := make(chan resolved, 1)
 	go func() {
 		// A resolver may also leave through runtime.Goexit, as a test
@@ -237,17 +236,85 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 				r = resolved{panicked: true, panic: p}
 			}
 			result <- r
-			if slots != nil {
-				<-slots
-			}
-			if total != nil {
-				<-total
-			}
+			slot.finish()
 		}()
 		value, err := resolve(params)
 		r = resolved{value: value, err: err}
 	}()
 	return eCtx.awaitResult(result, nil, fp, &params.Info, path, extInfo, hook)
+}
+
+// resolverSlot is the place among the concurrent resolvers of the request,
+// and of the schema, that a goroutine holds while its resolver runs. A
+// resolver that waits for a value it loaded gives the place back for the
+// wait, since the fetch it waits for may need it.
+type resolverSlot struct {
+	mu       sync.Mutex
+	slots    chan struct{}
+	total    chan struct{}
+	done     bool
+	released bool
+}
+
+// newResolverSlot returns the place that acquire took.
+func (eCtx *executionContext) newResolverSlot() *resolverSlot {
+	c := &eCtx.concurrency
+	s := &resolverSlot{slots: c.slots, total: c.total}
+	if c.limit <= 0 {
+		s.slots = nil
+	}
+	return s
+}
+
+func (s *resolverSlot) free() {
+	if s.slots != nil {
+		<-s.slots
+	}
+	if s.total != nil {
+		<-s.total
+	}
+}
+
+// finish gives the place back once the resolver has returned, unless it
+// was given back for a wait.
+func (s *resolverSlot) finish() {
+	s.mu.Lock()
+	s.done = true
+	held := !s.released
+	s.mu.Unlock()
+	if held {
+		s.free()
+	}
+}
+
+// release gives the place back while the resolver waits, and reports
+// whether it did: not once the resolver has returned.
+func (s *resolverSlot) release() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done || s.released {
+		return false
+	}
+	s.released = true
+	s.free()
+	return true
+}
+
+// retake takes a place again once the wait is over, or returns the error of
+// the caller's context when that ends first.
+func (s *resolverSlot) retake(eCtx *executionContext) error {
+	err := eCtx.acquire()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if s.done {
+		s.free()
+		return nil
+	}
+	s.released = false
+	return nil
 }
 
 // awaitResult returns the function that waits for what the resolver of the

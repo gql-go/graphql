@@ -300,10 +300,9 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, from, to int, c
 		fail(err)
 		return
 	}
-	c := &eCtx.concurrency
-	slots, total := c.slots, c.total
-	if c.limit <= 0 {
-		slots = nil
+	slot := eCtx.newResolverSlot()
+	for i := from; i < to && i < len(calls); i++ {
+		calls[i].slot = slot
 	}
 	go func() {
 		// A resolver may also leave through runtime.Goexit; see
@@ -313,12 +312,7 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, from, to int, c
 		}
 		defer func() {
 			close(part.ready)
-			if slots != nil {
-				<-slots
-			}
-			if total != nil {
-				<-total
-			}
+			slot.finish()
 		}()
 		copy(part.results, b.resolvePart(calls, from, to))
 	}()
