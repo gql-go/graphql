@@ -174,3 +174,47 @@ func TestExecution_NoCallerContextDoesNotStop(t *testing.T) {
 	}()
 	(&executionContext{}).stopIfCallerDone()
 }
+
+func TestCompletePlannedValue_UnknownType(t *testing.T) {
+	// NewSchema and AddFieldConfig reject a field type that is none of the
+	// GraphQL types, so the field is put in the config directly; completing
+	// a value of such a field is a field error.
+	queryType := NewObject(ObjectConfig{
+		Name: "Query",
+		Fields: Fields{
+			"a": &Field{Type: String},
+		},
+	})
+	schema, err := NewSchema(SchemaConfig{Query: queryType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := queryType.typeConfig.Fields.(Fields)
+	queryType.fields.change(func() {
+		fields["s"] = &Field{
+			Type: unknownOutput{},
+			Resolve: func(p ResolveParams) (interface{}, error) {
+				return "ok", nil
+			},
+		}
+	})
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ s }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := Execute(ExecuteParams{Schema: schema, AST: doc})
+	if !reflect.DeepEqual(result.Data, map[string]interface{}{"s": nil}) {
+		t.Fatalf("unexpected data: %#v", result.Data)
+	}
+	if len(result.Errors) != 1 || result.Errors[0].Message != `Cannot complete value of unexpected type "Unknown."` {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+}
+
+// unknownOutput is an Output that is none of the GraphQL types.
+type unknownOutput struct{}
+
+func (unknownOutput) Name() string        { return "Unknown" }
+func (unknownOutput) Description() string { return "" }
+func (unknownOutput) String() string      { return "Unknown" }
+func (unknownOutput) Error() error        { return nil }

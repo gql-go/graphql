@@ -226,3 +226,29 @@ func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
 	}
 	return nil, nil
 }
+
+// fieldPositionError returns the error that NewSchema reports for field,
+// named fieldName in the type typeName, when its type is not an output type
+// or the type of one of its arguments is not an input type, and nil
+// otherwise. Arguments are checked in sorted order.
+func fieldPositionError(typeName, fieldName string, field *Field) error {
+	if field.Type != nil && !IsOutputType(field.Type) {
+		return invariantf(false, `The type of %v.%v must be Output Type but got: %v.`, typeName, fieldName, field.Type)
+	}
+	for _, argName := range slices.Sorted(maps.Keys(field.Args)) {
+		if arg := field.Args[argName]; arg != nil && arg.Type != nil && !IsInputType(arg.Type) {
+			return invariantf(false, `The type of %v.%v(%v:) must be Input Type but got: %v.`, typeName, fieldName, argName, arg.Type)
+		}
+	}
+	return nil
+}
+
+// inputFieldPositionError returns the error that NewSchema reports for
+// field, named fieldName in the input object typeName, when its type is not
+// an input type, and nil otherwise.
+func inputFieldPositionError(typeName, fieldName string, field *InputObjectFieldConfig) error {
+	if field.Type != nil && !IsInputType(field.Type) {
+		return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, typeName, fieldName, field.Type)
+	}
+	return nil
+}

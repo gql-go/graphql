@@ -6,3 +6,24 @@ weight: 1
 
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
+
+### AddFieldConfig rejects a field whose type is in the wrong position
+
+**Who is affected:** code that calls `AddFieldConfig` on an object, interface
+or input object with a field whose type the specification does not allow
+there: an input object as the type of an object or interface field, an object
+as the type of an argument, or an output type as the type of an input field.
+
+**What changed:** `AddFieldConfig` leaves such a field out and records the
+error that `NewSchema` reports for it, such as `The type of Query.s must be
+Output Type but got: PositionInput.`, which `Error` returns from then on. A
+later `NewSchema` or `AppendType` with the type fails with that error. A
+schema built before the call keeps working without the field, so a request
+for it fails validation instead of reaching a field that cannot be completed.
+Before, the field was added; `NewSchema` rejected it when the call came
+first, and a schema built before served the field and failed only when its
+value was completed.
+
+**How to adjust:** give the field a type that is valid in its position. Code
+that calls `AddFieldConfig` only with valid fields, from `init` or later, is
+not affected.

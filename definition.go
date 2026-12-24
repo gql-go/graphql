@@ -340,8 +340,8 @@ type Object struct {
 	interfaces atomic.Pointer[[]*Interface]
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
-	// derivedErr is an error of ObjectOf, which building the fields and
-	// interfaces must not clear.
+	// derivedErr is an error of ObjectOf, or of a field that AddFieldConfig
+	// rejected, which building the fields and interfaces must not clear.
 	derivedErr error
 }
 
@@ -418,9 +418,15 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	}
 	switch fields := gt.typeConfig.Fields.(type) {
 	case Fields:
+		if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+			return
+		}
 		gt.fields.change(func() { fields[fieldName] = fieldConfig })
 	case FieldsThunk:
 		if gt.typeConfig.AllowThunkFieldAdditions {
+			if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+				return
+			}
 			gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
 		}
 	}
@@ -609,6 +615,23 @@ func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	*errp, *derivedp = err, err
+}
+
+// rejectAddition reports whether err, the error of a field that
+// AddFieldConfig is adding, is not nil. It then records err as an error of
+// the type that defining the fields does not clear, unless *derivedp
+// already holds one, so that NewSchema and AppendType report it.
+func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, err error) bool {
+	if err == nil {
+		return false
+	}
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if *derivedp == nil {
+		*derivedp = err
+	}
+	*errp = *derivedp
+	return true
 }
 
 // readError returns *errp, an error of the type.
@@ -1058,8 +1081,8 @@ type Interface struct {
 	// interfaces holds the defined interfaces, published as an Object's are.
 	interfaces atomic.Pointer[[]*Interface]
 	err        error
-	// interfacesErr is an error of the interfaces, which defining the fields
-	// must not clear.
+	// interfacesErr is an error of the interfaces, or of a field that
+	// AddFieldConfig rejected, which defining the fields must not clear.
 	interfacesErr error
 }
 type InterfaceConfig struct {
@@ -1118,6 +1141,9 @@ func (it *Interface) AddFieldConfig(fieldName string, fieldConfig *Field) {
 		return
 	}
 	if fields, ok := it.typeConfig.Fields.(Fields); ok {
+		if it.fields.rejectAddition(&it.err, &it.interfacesErr, fieldPositionError(it.PrivateName, fieldName, fieldConfig)) {
+			return
+		}
 		it.fields.change(func() { fields[fieldName] = fieldConfig })
 	}
 }
@@ -1703,6 +1729,9 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		return
 	}
 	if _, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
+		if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
+			return
+		}
 		// The fields stay undefined until they are read, so that the thunk
 		// runs lazily.
 		gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
@@ -1711,6 +1740,9 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 	fieldMap, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMap)
 	if !ok {
 		gt.fields.setError(&gt.err, invariant(ok, "Cannot add field to a thunk"))
+		return
+	}
+	if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
 		return
 	}
 	gt.fields.change(func() { fieldMap[fieldName] = fieldConfig })
