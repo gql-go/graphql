@@ -301,12 +301,28 @@ func TestResultJSONMatchesResultWithLocations(t *testing.T) {
 }
 
 func TestResultJSONLeavesResultUnchanged(t *testing.T) {
-	result := &graphql.Result{Errors: []gqlerrors.FormattedError{gqlerrors.FormatError(errors.New("x"))}}
+	build := func() *graphql.Result {
+		return &graphql.Result{
+			Data: map[string]interface{}{"a": []interface{}{1}},
+			Errors: []gqlerrors.FormattedError{
+				gqlerrors.FormatError(errors.New("empty")),
+				{Message: "nil"},
+				{
+					Message:    "located",
+					Locations:  []location.SourceLocation{{Line: 1, Column: 2}},
+					Path:       []interface{}{"a", 0},
+					Extensions: map[string]interface{}{"code": "X"},
+				},
+			},
+			Extensions: map[string]interface{}{"cost": 1},
+		}
+	}
+	result := build()
 	if _, err := json.Marshal(graphql.ResultJSON(result)); err != nil {
 		t.Fatal(err)
 	}
-	if result.Errors[0].Locations == nil {
-		t.Error("ResultJSON changed the result's locations")
+	if want := build(); !reflect.DeepEqual(result, want) {
+		t.Errorf("result after ResultJSON = %#v, want %#v", result, want)
 	}
 }
 
