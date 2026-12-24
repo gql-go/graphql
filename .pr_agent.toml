@@ -1,0 +1,95 @@
+# PR-Agent settings for its reviews and /ask answers. The workflow in
+# .github/workflows/pr-agent.yml sets the model, the credentials and the
+# context limits. The review rules restate the repository-specific code
+# review rules of AGENTS.md, which PR-Agent also reads as context; keep
+# them in sync.
+
+[pr_reviewer]
+require_ticket_analysis_review = false
+extra_instructions = '''
+A violation of items 1 to 6 of the AGENTS.md code review rules
+(correctness, request-path cost, compatibility with v0.8.1, fix or opt-in,
+Upgrading guide, inherited tests) is P1.
+
+- Exported API compatibility: Code written against graphql-go/graphql v0.8.1
+  must keep compiling. Flag as P1 any change to an exported identifier of a
+  public package: an exported function, method, type, constant, variable or
+  struct field that is removed, renamed, or whose signature changes (parameter
+  or result types, parameter count, variadic, receiver). Updating the callers
+  inside this repository does not make it compatible: applications calling the
+  old signature break. Also flag a new field of slice, map or func type on an
+  exported struct that had no such field before, since the struct stops being
+  comparable; a struct that already has one was never comparable. The
+  compatible fix is additive: keep the old symbol and add a new function next
+  to it, or an unexported helper. Example violation: changing
+  NewLocatedErrorWithPath(err interface{}, nodes []ast.Node, path
+  []interface{}) to take *ResponsePath.
+- Inherited tests are not edited: Existing test cases and assertions are a
+  compatibility contract. Flag as P1 any diff that changes or deletes an
+  existing expected value, assertion or case, in Go tests or in the JSON cases
+  under tests/data/testdata: for example an expected error message, result or
+  error count rewritten to match new behaviour. Adding new cases or new tests
+  is fine. Only two exceptions are accepted, and the pull request description
+  must claim one: (a) the GraphQL specification changed and graphql-js made
+  the same change, with the test, the specification change and the graphql-js
+  reference named; (b) a change of form, such as Go tests moved to JSON cases,
+  where every case keeps its inputs, expected results and name, and the pull
+  request shows both forms passing side by side with the same number of cases
+  and the same test names. When a test moves to another package, an expected
+  string may change only the package qualifier of the test's own types, such
+  as graphql_test.T to unit_test.T, and the pull request names each such test.
+  Without such a claim, flag it.
+- Behaviour changes are a fix or opt-in, with the Upgrading guide: A change
+  that working code can observe (error message text, result value or shape,
+  ordering, what validation or coercion accepts or rejects, a default) must be
+  one of: (a) a fix of a panic, data race, hang or leak, a result that changes
+  between runs, output that is not valid GraphQL for its type, or behaviour
+  that contradicts the GraphQL specification and graphql-js with no valid use;
+  (b) opt-in behind new configuration, with the default unchanged; (c) a
+  security fix that cannot be made safely behind an option; (d) a default
+  change decided in issue #233, shipped in a minor release, with an Upgrading
+  entry that shows how to keep the old behaviour. Flag as P1 a changed default
+  that is none of these; when it is unclear whether the old behaviour is
+  valid, the change should be opt-in. New or changed behaviour that differs
+  from the specification or from graphql-js, such as a validation message
+  reworded away from graphql-js's text, is also a finding when the pull
+  request does not name the difference and its issue. Any observable change
+  that is not opt-in must add an entry to docs/content/docs/upgrading/next.md
+  in the same pull request (who is affected, what changed, how to adjust):
+  flag it when missing. An opt-in feature instead updates the guide of its
+  topic under docs/content/docs, marked with the version that introduces it.
+- Request-path cost: Parsing, validation, planning, execution and error
+  formatting run on every request with client-controlled input. Flag as P1 a
+  loop or recursion whose total work grows with the square, or faster, of
+  something the client controls (fields, arguments, fragments, variables, list
+  items, errors): a linear search inside a loop over the same collection,
+  comparing each item with every other, walking a fragment again from each
+  spread. It is acceptable only when what grows is capped by a limit that is
+  on by default: ParseOptions.MaxDepth, ValidationOptions.MaxMergedFields or
+  ValidationOptions.MaxErrors (MaxTokens is off by default and does not
+  count). The fix must come with a testutil.ExpectLinearCost test of that
+  shape. Also flag a change that adds or changes a loop or recursion on these
+  paths when the commit message or pull request description does not state how
+  its work grows with the document, the variables and the result.
+- Usage patterns that must keep working: Production code depends on these
+  patterns; flag as P1 any change that breaks one, and ask for a test in
+  tests/integration when a change touches code near one: the exported fields
+  Object.PrivateName and Object.PrivateDescription; Object.AddFieldConfig on
+  an object whose Fields is a graphql.Fields map, called from init() after
+  creation; Schema.AppendType after NewSchema; the default root Source
+  map[string]interface{}{} when no RootObject is given; DefaultResolveFn
+  resolving struct fields by json tag, including null.*-style wrappers, across
+  thousands of fields; ResolveParams and ResolveInfo built and modified by
+  callers outside execution; panics in resolvers and in scalar Serialize and
+  ParseLiteral recovered as field errors; the packages
+  language/{parser,source,ast,kinds,visitor,printer}; ValidateDocument,
+  SpecifiedRules and ValidationContext (Fragment, ReportError); Execute with
+  an already parsed ExecuteParams.AST; gqlerrors.FormattedError with mutable
+  Message and Locations, FormatErrors and NewError. ValidateDocument and
+  Execute accept documents built by callers, so a nil dereference on an
+  optional AST field, such as an argument's Name, is a correctness finding.
+- Tests and examples: Review _test.go files and Example functions with the
+  same care as production code. Flag a test that cannot fail for the behaviour
+  its name or comment claims to check, and example code that panics or
+  misbehaves on client-supplied input.
+'''
