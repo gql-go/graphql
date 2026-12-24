@@ -3,6 +3,7 @@ package graphql_test
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -486,8 +487,11 @@ func ExamplePageOf() {
 			Page: graphql.OperationConfig[examplePageArgs, graphql.Page[exampleProduct]]{
 				Name: "products",
 				Handle: func(p graphql.OperationParams[examplePageArgs]) (graphql.Page[exampleProduct], error) {
+					if p.Input.Offset < 0 || p.Input.Limit < 0 {
+						return graphql.Page[exampleProduct]{}, errors.New("offset and limit must be non-negative")
+					}
 					start := min(p.Input.Offset, len(products))
-					end := min(start+p.Input.Limit, len(products))
+					end := start + min(p.Input.Limit, len(products)-start)
 					return graphql.Page[exampleProduct]{
 						Items:       products[start:end],
 						HasNextPage: end < len(products),
@@ -509,6 +513,7 @@ func ExamplePageOf() {
 	for _, query := range []string{
 		`{ products { items { name } hasNextPage totalCount } }`,
 		`{ products(offset: 2) { items { name } hasNextPage } }`,
+		`{ products(limit: -1) { hasNextPage } }`,
 	} {
 		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
 		fmt.Println(string(out))
@@ -517,6 +522,7 @@ func ExamplePageOf() {
 	// Output:
 	// {"data":{"products":{"hasNextPage":true,"items":[{"name":"Lamp"},{"name":"Desk"}],"totalCount":null}}}
 	// {"data":{"products":{"hasNextPage":false,"items":[{"name":"Chair"}]}}}
+	// {"data":{"products":null},"errors":[{"message":"offset and limit must be non-negative","locations":[{"line":1,"column":3}],"path":["products"]}]}
 	// exampleProductPage
 }
 

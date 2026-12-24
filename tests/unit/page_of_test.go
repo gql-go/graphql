@@ -94,11 +94,26 @@ func TestPageOf_Errors(t *testing.T) {
 			}
 		})
 	}
+	// A refused name is not kept: the page of pageAuthor is derived under its
+	// default name afterwards.
+	if page := graphql.PageOf[pageAuthor](reg, graphql.PageOfConfig{}); page.Error() != nil || page.Name() != "pageAuthorPage" {
+		t.Errorf("after a refused name: %v, %v", page.Name(), page.Error())
+	}
+	// A pointer to a pointer is refused: the default resolver dereferences
+	// one pointer, so its items would not resolve.
+	if err := graphql.PageOf[**pageBook](reg, graphql.PageOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "more than one pointer") {
+		t.Errorf("err = %v, want a pointer to a pointer refused", err)
+	}
 	// An invalid object type of the items makes the page invalid, with its
 	// error, and nothing is kept for it.
 	type pageBad struct{ C chan int }
-	for i := 0; i < 2; i++ {
-		if err := graphql.PageOf[pageBad](reg, graphql.PageOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "chan int") {
+	first := graphql.PageOf[pageBad](reg, graphql.PageOfConfig{})
+	second := graphql.PageOf[pageBad](reg, graphql.PageOfConfig{})
+	if first == second {
+		t.Error("the invalid page was cached")
+	}
+	for i, page := range []*graphql.Object{first, second} {
+		if err := page.Error(); err == nil || !strings.Contains(err.Error(), "chan int") {
 			t.Errorf("call %d: err = %v, want the item's error", i, err)
 		}
 	}

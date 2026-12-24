@@ -30,13 +30,18 @@ type PageOfConfig struct {
 // default resolver reads those fields from, such as a map. reg returns the
 // same type for T on every call. A type that cannot be derived is invalid:
 // Error returns the error, and NewSchema rejects it. That is the case when T
-// is not a struct type, when its object type is invalid, when the name is
+// is not a struct type or a pointer to one, when its object type is invalid, when the name is
 // taken by another type of reg, and when config names the page of a T that
 // already has a page with another name. A page becomes invalid with its
 // object type, as when T is configured afterwards.
 func PageOf[T any](reg *TypeRegistry, config PageOfConfig) *Object {
 	reg.init()
 	t, err := structType[T]()
+	if goType := reflect.TypeFor[T](); err == nil && goType.Kind() == reflect.Pointer && goType.Elem().Kind() == reflect.Pointer {
+		// The default resolver dereferences one pointer, so the items would
+		// not resolve.
+		err = fmt.Errorf("graphql: the page of %v has items with more than one pointer", goType)
+	}
 	if err != nil {
 		return invalidObject(reflect.TypeFor[T](), err)
 	}

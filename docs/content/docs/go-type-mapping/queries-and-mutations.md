@@ -6,9 +6,9 @@ weight: 3
 ---
 
 `graphql.RegisterQueries` and `graphql.RegisterMutations` (`v0.20.0`) add the
-root fields of a model to a `graphql.Fields` map in one call: a lookup, a
-list and a page for queries, and create, update and patch for mutations. They derive the
-object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
+root fields of a model to a `graphql.Fields` map in one call, those its
+configuration names: any of a lookup, a list and a page for queries, and any
+of create, update and patch for mutations. They derive the object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
 the arguments of each field from a struct with
 [`ArgsOf`]({{< relref "inputs-from-structs#arguments" >}}), and connect the
 resolver. Both take the same `OperationConfig` for each field. The
