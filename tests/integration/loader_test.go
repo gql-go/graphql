@@ -984,3 +984,72 @@ func TestLoader_ThunkWaitPlaces(t *testing.T) {
 		}
 	}
 }
+
+// A goroutine that waits for a load and outlives its resolver takes no place
+// again once the value is fetched: with a limit of one across requests, it
+// gets the value while another request holds that place.
+func TestLoader_ThunkWaitOutlivesTheResolver(t *testing.T) {
+	people := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		time.Sleep(30 * time.Millisecond)
+		results := make([]graphql.LoaderResult[string], len(keys))
+		for i, key := range keys {
+			results[i].Value = strings.ToUpper(key)
+		}
+		return results
+	}, graphql.LoaderConfig{Concurrency: graphql.LoaderConcurrencyOn})
+	outlived := make(chan string, 1)
+	holding, release := make(chan struct{}), make(chan struct{})
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"outlived": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			get := people.Thunk(p, "emma")
+			go func() {
+				// Late enough for the fetch to have started, which the
+				// goroutine then waits for.
+				time.Sleep(7 * time.Millisecond)
+				v, _ := get()
+				outlived <- v
+			}()
+			time.Sleep(12 * time.Millisecond)
+			return "returned", nil
+		}},
+		"slow": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			time.Sleep(5 * time.Millisecond)
+			return "slow", nil
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Concurrency: graphql.ConcurrencyConfig{MaxTotal: 1},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return loaderBooks[:1], nil
+			}},
+			"hold": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				close(holding)
+				<-release
+				return "held", nil
+			}},
+		}}),
+	})
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ books { outlived slow } }`}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	// Another request takes the only place once the fetch frees it, and
+	// keeps it until the value of the goroutine is in.
+	other := make(chan *graphql.Result, 1)
+	go func() { other <- graphql.Do(graphql.Params{Schema: schema, RequestString: `{ hold }`}) }()
+	defer func() {
+		close(release)
+		if result := <-other; len(result.Errors) > 0 {
+			t.Error(result.Errors)
+		}
+	}()
+	<-holding
+	select {
+	case v := <-outlived:
+		if v != "EMMA" {
+			t.Errorf("value in the goroutine = %q, want EMMA", v)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the goroutine waited for a place after its resolver returned")
+	}
+}

@@ -301,8 +301,15 @@ func (s *resolverSlot) release() bool {
 }
 
 // retake takes a place again once the wait is over, or returns the error of
-// the caller's context when that ends first.
+// the caller's context when that ends first. Once the resolver has returned,
+// it takes none.
 func (s *resolverSlot) retake(eCtx *executionContext) error {
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	if done {
+		return nil
+	}
 	err := eCtx.acquire()
 	s.mu.Lock()
 	defer s.mu.Unlock()
