@@ -300,3 +300,43 @@ func TestAddFieldConfig_ReplacementOnInterfaceAndInputObject(t *testing.T) {
 		t.Errorf("input object after replacing o: Error() = %v, o = %v", err, filter.Fields()["o"])
 	}
 }
+
+func TestAddFieldConfig_NamedTypeWithAnErrorIsStillChecked(t *testing.T) {
+	broken := graphql.NewInputObject(graphql.InputObjectConfig{
+		Name:   "BrokenInput",
+		Fields: graphql.InputObjectConfigFieldMap{"v": {Type: graphql.String}},
+	})
+	broken.AddFieldConfig("o", &graphql.InputObjectFieldConfig{Type: positionOutput})
+	if broken.Error() == nil {
+		t.Fatal("the input object has no error after a rejected addition")
+	}
+	query := positionQuery()
+	query.AddFieldConfig("s", &graphql.Field{Type: broken})
+	want := "The type of Query.s must be Output Type but got: BrokenInput."
+	if err := query.Error(); err == nil || err.Error() != want {
+		t.Errorf("Error() = %v, want %q", err, want)
+	}
+	if query.Fields()["s"] != nil {
+		t.Error("an input object with an error was added as the type of a field")
+	}
+}
+
+func TestAddFieldConfig_ReplacementOnThunkKeepsOtherErrors(t *testing.T) {
+	obj := graphql.NewObject(graphql.ObjectConfig{
+		Name:                     "LazyBad",
+		AllowThunkFieldAdditions: true,
+		Fields: graphql.FieldsThunk(func() graphql.Fields {
+			return graphql.Fields{"a": {Type: graphql.String}, "bad": {}}
+		}),
+	})
+	obj.Fields()
+	want := "LazyBad.bad field type must be Output Type but got: <nil>."
+	if err := obj.Error(); err == nil || err.Error() != want {
+		t.Fatalf("Error() of the invalid thunk = %v, want %q", err, want)
+	}
+	obj.AddFieldConfig("s", &graphql.Field{Type: positionInput})
+	obj.AddFieldConfig("s", &graphql.Field{Type: graphql.String})
+	if err := obj.Error(); err == nil || err.Error() != want {
+		t.Errorf("Error() after replacing s = %v, want %q", err, want)
+	}
+}

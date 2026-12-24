@@ -418,18 +418,13 @@ func (gt *Object) AddFieldConfig(fieldName string, fieldConfig *Field) {
 	}
 	switch fields := gt.typeConfig.Fields.(type) {
 	case Fields:
-		rejected, cleared := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig))
-		if rejected {
+		if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
 			return
 		}
 		gt.fields.change(func() { fields[fieldName] = fieldConfig })
-		if cleared {
-			// So that Error reports an error the fields still have.
-			gt.Fields()
-		}
 	case FieldsThunk:
 		if gt.typeConfig.AllowThunkFieldAdditions {
-			if rejected, _ := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)); rejected {
+			if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, fieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
 				return
 			}
 			gt.fields.change(func() { addThunkField(&gt.additions, fieldName, fieldConfig) })
@@ -545,6 +540,9 @@ type fieldsCache[M any] struct {
 	// rejected holds the errors of the fields that AddFieldConfig left out,
 	// by field name. It is a pointer so that the types stay comparable.
 	rejected *fieldRejections
+	// lastErr is the error that defining the fields or interfaces last
+	// recorded, so that clearing a rejection can restore it.
+	lastErr error
 }
 
 // fieldRejections holds the errors of the fields that AddFieldConfig left
@@ -609,6 +607,7 @@ func (c *fieldsCache[M]) getSettled(config interface{}, errp, derivedp *error, d
 	defer c.configMu.Unlock()
 	outcome := definitionStale
 	if version == c.version {
+		c.lastErr = err
 		if persistent := c.persistentError(derivedp); persistent != nil {
 			err = persistent
 		}
@@ -631,6 +630,7 @@ func (c *fieldsCache[M]) getSettled(config interface{}, errp, derivedp *error, d
 func (c *fieldsCache[M]) recordError(errp, derivedp *error, err error) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
+	c.lastErr = err
 	if persistent := c.persistentError(derivedp); persistent != nil {
 		err = persistent
 	}
@@ -648,25 +648,26 @@ func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
 // rejectAddition reports whether err, the error of the field name that
 // AddFieldConfig is adding, is not nil. It then records err for name, so
 // that Error, NewSchema and AppendType report it, until a valid field with
-// the same name replaces it; a nil err clears the error recorded for name,
-// and cleared reports whether there was one.
-func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err error) (rejected, cleared bool) {
+// the same name replaces it; a nil err clears the error recorded for name.
+func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err error) bool {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	if err == nil {
 		if c.rejected == nil {
-			return false, false
+			return false
 		}
 		if _, ok := c.rejected.errs[name]; !ok {
-			return false, false
+			return false
 		}
 		delete(c.rejected.errs, name)
 		c.rejected.names = slices.DeleteFunc(c.rejected.names, func(n string) bool { return n == name })
-		// Errors may not be comparable, so the recorded error is replaced
-		// rather than compared; the caller defines the fields again, which
-		// records any error of their own.
+		// The error of the type falls back to the one that defining the
+		// fields or interfaces last recorded.
 		*errp = c.persistentError(derivedp)
-		return false, true
+		if *errp == nil {
+			*errp = c.lastErr
+		}
+		return false
 	}
 	if c.rejected == nil {
 		c.rejected = &fieldRejections{errs: map[string]error{}}
@@ -676,7 +677,7 @@ func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err 
 	}
 	c.rejected.errs[name] = err
 	*errp = c.persistentError(derivedp)
-	return true, false
+	return true
 }
 
 // readError returns *errp, an error of the type.
@@ -1186,15 +1187,10 @@ func (it *Interface) AddFieldConfig(fieldName string, fieldConfig *Field) {
 		return
 	}
 	if fields, ok := it.typeConfig.Fields.(Fields); ok {
-		rejected, cleared := it.fields.rejectAddition(&it.err, &it.interfacesErr, fieldName, fieldPositionError(it.PrivateName, fieldName, fieldConfig))
-		if rejected {
+		if it.fields.rejectAddition(&it.err, &it.interfacesErr, fieldName, fieldPositionError(it.PrivateName, fieldName, fieldConfig)) {
 			return
 		}
 		it.fields.change(func() { fields[fieldName] = fieldConfig })
-		if cleared {
-			// So that Error reports an error the fields still have.
-			it.Fields()
-		}
 	}
 }
 
@@ -1779,7 +1775,7 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		return
 	}
 	if _, ok := gt.typeConfig.Fields.(InputObjectConfigFieldMapThunk); ok && gt.typeConfig.AllowThunkFieldAdditions {
-		if rejected, _ := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)); rejected {
+		if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
 			return
 		}
 		// The fields stay undefined until they are read, so that the thunk
@@ -1792,7 +1788,7 @@ func (gt *InputObject) AddFieldConfig(fieldName string, fieldConfig *InputObject
 		gt.fields.setError(&gt.err, invariant(ok, "Cannot add field to a thunk"))
 		return
 	}
-	if rejected, _ := gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)); rejected {
+	if gt.fields.rejectAddition(&gt.err, &gt.derivedErr, fieldName, inputFieldPositionError(gt.PrivateName, fieldName, fieldConfig)) {
 		return
 	}
 	gt.fields.change(func() { fieldMap[fieldName] = fieldConfig })
