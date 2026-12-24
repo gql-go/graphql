@@ -58,6 +58,18 @@ func TestVisit_UpdateInInterfaceField(t *testing.T) {
 `,
 		},
 		{
+			name:   "type inside non-null",
+			source: `query ($a: String!) { hello }`,
+			kind:   kinds.Named,
+			update: func(visitor.VisitFuncParams) interface{} {
+				return ast.NewNamed(&ast.Named{Name: ast.NewName(&ast.Name{Value: "Int"})})
+			},
+			want: `query ($a: Int!) {
+  hello
+}
+`,
+		},
+		{
 			name:   "selection",
 			source: `{ hello }`,
 			kind:   kinds.Field,
