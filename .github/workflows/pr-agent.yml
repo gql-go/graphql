@@ -71,7 +71,7 @@ jobs:
           aws.AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
           aws.AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
           aws.AWS_REGION_NAME: us-east-1
-          config.model: bedrock/us.openai.gpt-6.2-sol
+          config.model: bedrock/converse/${{ secrets.PR_AGENT_BEDROCK_MODEL }}
           config.fallback_models: '[]'
           # The pinned release has no token limit for this model.
           config.custom_model_max_tokens: '200000'
