@@ -264,7 +264,6 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 	if limit > 0 && limit < b.size {
 		b.size = limit
 	}
-	b.parts = make([]batchPart, 0, (n+b.size-1)/max(b.size, 1))
 	for from := 0; from < n; from += b.size {
 		b.parts = append(b.parts, batchPart{
 			ready:   make(chan struct{}),
@@ -280,8 +279,7 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 	batching.mu.Unlock()
 
 	for i := range b.parts {
-		from := i * b.size
-		b.callPart(&b.parts[i], calls, from, min(from+b.size, n), concurrent, ctx)
+		b.callPart(&b.parts[i], concurrent, ctx)
 	}
 	return nil
 }
@@ -295,11 +293,10 @@ func (b *batch) resolvePart(calls []ResolveParams, from, to int) []resolved {
 	return callBatchResolver(b.key.field, b.parent, calls[from:to])
 }
 
-// callPart calls the batch resolver of b for calls[from:to], or fetches the
-// keys of its loader from from to to, and closes the part with their
-// results, which are read only once it is closed. When ctx has ended, the
-// calls fail with its error instead.
-func (b *batch) callPart(part *batchPart, calls []ResolveParams, from, to int, concurrent bool, ctx context.Context) {
+// callPart calls the batch resolver of b for the calls of part, or fetches
+// its keys, and closes the part with their results, which are read only once
+// it is closed. When ctx has ended, the calls fail with its error instead.
+func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) {
 	eCtx := b.exec
 	fail := func(err error) {
 		for i := range part.results {
@@ -312,7 +309,7 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, from, to int, c
 			fail(err)
 			return
 		}
-		copy(part.results, b.resolvePart(calls, from, to))
+		copy(part.results, b.resolvePart(part.calls, part.from, part.to))
 		close(part.ready)
 		return
 	}
