@@ -11,8 +11,8 @@ func NewLocatedError(err interface{}, nodes []ast.Node) *gqlerrors.Error {
 	return newLocatedError(err, nodes, nil)
 }
 
-func NewLocatedErrorWithPath(err interface{}, nodes []ast.Node, path []interface{}) *gqlerrors.Error {
-	return newLocatedError(err, nodes, path)
+func NewLocatedErrorWithPath(err interface{}, nodes []ast.Node, path *ResponsePath) *gqlerrors.Error {
+	return newLocatedError(err, nodes, path.AsArray())
 }
 
 func newLocatedError(err interface{}, nodes []ast.Node, path []interface{}) *gqlerrors.Error {
