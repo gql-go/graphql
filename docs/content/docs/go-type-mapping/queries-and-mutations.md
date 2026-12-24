@@ -242,11 +242,15 @@ error, which the field reports.
 
 A handler that pages in the database builds the `Connection[T]` itself, with
 offset cursors or cursors of its own, such as the key of the last record.
-This one pages forward only, which the specification allows; `last` and
-`before` page backward the same way:
+This one pages forward only, which the specification allows, and refuses
+`last` and `before` rather than ignore them; paging backward works the same
+way:
 
 ```go
 func (s *ProductStore) Connection(p graphql.OperationParams[ProductConnectionArgs]) (graphql.Connection[Product], error) {
+	if p.Input.Last != nil || p.Input.Before != nil {
+		return graphql.Connection[Product]{}, errors.New(`this connection pages forward only: use "first" and "after"`)
+	}
 	limit := 20
 	if p.Input.First != nil {
 		limit = *p.Input.First
