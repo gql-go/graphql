@@ -16,8 +16,9 @@ as the type of an argument, or an output type as the type of an input field.
 
 **What changed:** `AddFieldConfig` leaves such a field out and records the
 error that `NewSchema` reports for it, such as `The type of Query.s must be
-Output Type but got: PositionInput.`, which `Error` returns from then on. A
-later `NewSchema` or `AppendType` with the type fails with that error. A
+Output Type but got: PositionInput.`, which `Error` returns until a valid
+field with the same name replaces it. Until then, a later `NewSchema` or
+`AppendType` with the type fails with that error. A
 schema built before the call keeps working without the field, so a request
 for it fails validation instead of reaching a field that cannot be completed.
 Before, the field was added; `NewSchema` rejected it when the call came

@@ -230,10 +230,14 @@ func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
 // fieldPositionError returns the error that NewSchema reports for field,
 // named fieldName in the type typeName, when its type is not an output type
 // or the type of one of its arguments is not an input type, and nil
-// otherwise. A type with an error of its own is left to defining the fields,
-// which reports that error. Arguments are checked in sorted order.
+// otherwise. A field without a type, or whose type has an error of its own,
+// is left to defining the fields, which reports that error before any of
+// its arguments. Arguments are checked in sorted order.
 func fieldPositionError(typeName, fieldName string, field *Field) error {
-	if field.Type != nil && field.Type.Error() == nil && !IsOutputType(field.Type) {
+	if field.Type == nil || field.Type.Error() != nil {
+		return nil
+	}
+	if !IsOutputType(field.Type) {
 		return invariantf(false, `The type of %v.%v must be Output Type but got: %v.`, typeName, fieldName, field.Type)
 	}
 	for _, argName := range slices.Sorted(maps.Keys(field.Args)) {

@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -158,30 +159,105 @@ func TestAddFieldConfig_PositionOnInterfaceAndInputObject(t *testing.T) {
 	}
 }
 
-// TestAddFieldConfig_TypeWithItsOwnError checks that a field type with an
-// error of its own, such as a list of nil, keeps the error NewSchema
-// reports for it rather than a position error.
+// TestAddFieldConfig_TypeWithItsOwnError checks that a field whose type has
+// an error of its own, such as a list of nil, makes NewSchema report the
+// same error whether the field is in the config or added with
+// AddFieldConfig, rather than a position error.
 func TestAddFieldConfig_TypeWithItsOwnError(t *testing.T) {
-	want := "Can only create List of a Type but got: <nil>."
-	direct := graphql.NewObject(graphql.ObjectConfig{
-		Name:   "Query",
-		Fields: graphql.Fields{"a": {Type: graphql.String}, "s": {Type: graphql.NewList(nil)}},
-	})
-	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: direct}); err == nil || err.Error() != want {
-		t.Fatalf("NewSchema error with the field in the config = %v, want %q", err, want)
+	tests := []struct {
+		name string
+		// schema builds a schema with the field given in the config when
+		// added is false, and with AddFieldConfig when it is true.
+		schema func(added bool) error
+		// positionInConfig is set when NewSchema reports a position error
+		// for the field in the config too, as for an input field.
+		positionInConfig bool
+	}{
+		{
+			name: "field type",
+			schema: func(added bool) error {
+				return objectFieldSchema(added, &graphql.Field{Type: graphql.NewList(nil)})
+			},
+		},
+		{
+			name: "field type with an output argument",
+			schema: func(added bool) error {
+				return objectFieldSchema(added, &graphql.Field{
+					Type: graphql.NewList(nil),
+					Args: graphql.FieldConfigArgument{"x": {Type: positionOutput}},
+				})
+			},
+		},
+		{
+			name: "input field type",
+			schema: func(added bool) error {
+				fields := graphql.InputObjectConfigFieldMap{"v": {Type: graphql.String}}
+				if !added {
+					fields["l"] = &graphql.InputObjectFieldConfig{Type: graphql.NewList(nil)}
+				}
+				filter := graphql.NewInputObject(graphql.InputObjectConfig{Name: "OwnErrorFilter", Fields: fields})
+				if added {
+					filter.AddFieldConfig("l", &graphql.InputObjectFieldConfig{Type: graphql.NewList(nil)})
+				}
+				query := positionQuery()
+				query.AddFieldConfig("f", &graphql.Field{
+					Type: graphql.String,
+					Args: graphql.FieldConfigArgument{"filter": {Type: filter}},
+				})
+				_, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+				return err
+			},
+			positionInConfig: true,
+		},
 	}
-	query := positionQuery()
-	query.AddFieldConfig("s", &graphql.Field{Type: graphql.NewList(nil)})
-	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != want {
-		t.Errorf("NewSchema error with the field added = %v, want %q", err, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inConfig, added := tt.schema(false), tt.schema(true)
+			if fmt.Sprint(inConfig) != fmt.Sprint(added) {
+				t.Errorf("NewSchema error with the field added = %v, want %v, as with the field in the config", added, inConfig)
+			}
+			if !tt.positionInConfig && added != nil && strings.Contains(added.Error(), "must be") {
+				t.Errorf("NewSchema error with the field added = %v, want the type's own error", added)
+			}
+		})
 	}
+}
 
-	filter := graphql.NewInputObject(graphql.InputObjectConfig{
-		Name:   "OwnErrorFilter",
-		Fields: graphql.InputObjectConfigFieldMap{"v": {Type: graphql.String}},
-	})
-	filter.AddFieldConfig("l", &graphql.InputObjectFieldConfig{Type: graphql.NewList(nil)})
-	if err := filter.Error(); err != nil && strings.Contains(err.Error(), "must be Input Type") {
-		t.Errorf("input object Error() = %v, want no position error", err)
+// objectFieldSchema builds a schema whose query type has the field s, given
+// in the config when added is false and with AddFieldConfig when it is true,
+// and returns the error of NewSchema.
+func objectFieldSchema(added bool, field *graphql.Field) error {
+	fields := graphql.Fields{"a": {Type: graphql.String}}
+	if !added {
+		fields["s"] = field
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields})
+	if added {
+		query.AddFieldConfig("s", field)
+	}
+	_, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+	return err
+}
+
+func TestAddFieldConfig_ValidReplacementClearsRejection(t *testing.T) {
+	query := positionQuery()
+	query.AddFieldConfig("s", &graphql.Field{Type: positionInput})
+	query.AddFieldConfig("t", &graphql.Field{Type: positionInput})
+	query.AddFieldConfig("s", &graphql.Field{Type: graphql.String})
+	want := "The type of Query.t must be Output Type but got: PositionInput."
+	if err := query.Error(); err == nil || err.Error() != want {
+		t.Fatalf("Error() after replacing s = %v, want %q", err, want)
+	}
+	query.AddFieldConfig("t", &graphql.Field{Type: graphql.Int})
+	if err := query.Error(); err != nil {
+		t.Fatalf("Error() after replacing both = %v, want nil", err)
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+	if err != nil {
+		t.Fatalf("NewSchema error = %v", err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a s t }`})
+	if len(result.Errors) > 0 {
+		t.Errorf("errors = %v", result.Errors)
 	}
 }
