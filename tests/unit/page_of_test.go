@@ -99,11 +99,6 @@ func TestPageOf_Errors(t *testing.T) {
 	if page := graphql.PageOf[pageAuthor](reg, graphql.PageOfConfig{}); page.Error() != nil || page.Name() != "pageAuthorPage" {
 		t.Errorf("after a refused name: %v, %v", page.Name(), page.Error())
 	}
-	// A pointer to a pointer is refused: the default resolver dereferences
-	// one pointer, so its items would not resolve.
-	if err := graphql.PageOf[**pageBook](reg, graphql.PageOfConfig{}).Error(); err == nil || !strings.Contains(err.Error(), "more than one pointer") {
-		t.Errorf("err = %v, want a pointer to a pointer refused", err)
-	}
 	// An invalid object type of the items makes the page invalid, with its
 	// error, and nothing is kept for it.
 	type pageBad struct{ C chan int }
@@ -149,24 +144,32 @@ func TestPageOf_Resolve(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	page := graphql.PageOf[pageBook](reg, graphql.PageOfConfig{})
 	zero, three := 0, 3
+	// Items behind pointers to pointers resolve too.
+	book := &pageBook{4, "Kim"}
+	if graphql.PageOf[**pageBook](reg, graphql.PageOfConfig{}) != page {
+		t.Error("a pointer to a pointer derived another page")
+	}
 	value := func(v interface{}) *graphql.Field {
 		return &graphql.Field{Type: page, Resolve: func(graphql.ResolveParams) (interface{}, error) { return v, nil }}
 	}
 	fields := graphql.Fields{
-		"empty":   value(graphql.Page[pageBook]{}),
-		"zero":    value(graphql.Page[pageBook]{Items: []pageBook{}, TotalCount: &zero}),
-		"full":    value(&graphql.Page[pageBook]{Items: []pageBook{{1, "Dune"}}, HasNextPage: true, TotalCount: &three}),
-		"fromMap": value(map[string]interface{}{"items": []pageBook{{2, "Emma"}}, "hasNextPage": false}),
+		"empty":    value(graphql.Page[pageBook]{}),
+		"zero":     value(graphql.Page[pageBook]{Items: []pageBook{}, TotalCount: &zero}),
+		"full":     value(&graphql.Page[pageBook]{Items: []pageBook{{1, "Dune"}}, HasNextPage: true, TotalCount: &three}),
+		"fromMap":  value(map[string]interface{}{"items": []pageBook{{2, "Emma"}}, "hasNextPage": false}),
+		"pointers": value(graphql.Page[**pageBook]{Items: []**pageBook{&book}}),
 	}
 	got := pageDo(t, fields, `{
 		empty { items { id } hasNextPage totalCount }
 		zero { items { id } totalCount }
 		full { items { id title } hasNextPage totalCount }
 		fromMap { items { title } hasNextPage totalCount }
+		pointers { items { id title } }
 	}`)
 	want := `{"data":{"empty":{"hasNextPage":false,"items":[],"totalCount":null},` +
 		`"fromMap":{"hasNextPage":false,"items":[{"title":"Emma"}],"totalCount":null},` +
 		`"full":{"hasNextPage":true,"items":[{"id":1,"title":"Dune"}],"totalCount":3},` +
+		`"pointers":{"items":[{"id":4,"title":"Kim"}]},` +
 		`"zero":{"items":[],"totalCount":0}}}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
