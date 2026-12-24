@@ -34,6 +34,11 @@ jobs:
     timeout-minutes: 15
     # The AWS role trusts only tokens issued to this environment.
     environment: pr-agent
+    # Automatic runs of one pull request wait for each other, so that the
+    # second sees the first one's review and skips; requests never wait.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request_target' && format('pr-agent-{0}', github.event.pull_request.number) || format('pr-agent-run-{0}', github.run_id) }}
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
