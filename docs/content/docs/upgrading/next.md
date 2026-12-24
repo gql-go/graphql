@@ -42,8 +42,11 @@ inside a list or non-null type, or the value of an object field.
 and as the language tools guide describes. Before, such an edit was silently
 ignored and the document kept the old node; edits of nodes in fields of a
 concrete type, such as a `Name`, and of slice elements, such as an
-`Argument`, already applied. A returned node that does not implement the
-field's interface still leaves the field as it is.
+`Argument`, already applied. With `CopyOnEdit`, edits of nodes nested under
+such a field, such as the `Name` of a variable used as an argument value or
+of a type inside a variable's type, were lost too and now apply. A returned
+node that does not implement the field's interface still leaves the field as
+it is.
 
 **How to adjust:** nothing, unless the code relied on such an edit being
 ignored: stop returning `ActionUpdate` for those nodes.

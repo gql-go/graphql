@@ -131,3 +131,39 @@ func TestVisit_UpdateInInterfaceFieldNotAssignable(t *testing.T) {
 		t.Errorf("got\n%v\nwant\n%v", got, want)
 	}
 }
+
+// TestVisit_CopyOnEditBelowInterfaceField checks that, with CopyOnEdit, an
+// edit of a node nested under a field of an interface type, such as the
+// name of a variable used as an argument value, reaches the result.
+func TestVisit_CopyOnEditBelowInterfaceField(t *testing.T) {
+	source := `query ($v: [Int]) { a(x: $v) }`
+	doc, err := parser.Parse(parser.ParseParams{Source: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := printer.Print(doc)
+	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+		CopyOnEdit: true,
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Name: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+				switch name := p.Node.(*ast.Name); name.Value {
+				case "v":
+					return visitor.ActionUpdate, ast.NewName(&ast.Name{Value: "w"})
+				case "Int":
+					return visitor.ActionUpdate, ast.NewName(&ast.Name{Value: "Float"})
+				}
+				return visitor.ActionNoChange, nil
+			}},
+		},
+	}, nil)
+	want := `query ($w: [Float]) {
+  a(x: $w)
+}
+`
+	if got := printer.Print(edited.(ast.Node)); got != want {
+		t.Errorf("got\n%v\nwant\n%v", got, want)
+	}
+	if got := printer.Print(doc); got != original {
+		t.Errorf("CopyOnEdit changed the given document to\n%v", got)
+	}
+}
