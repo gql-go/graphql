@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -388,6 +389,25 @@ func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r 
 	}
 	part := &b.parts[call.index/b.size]
 	return part.ready, &part.results[call.index%b.size], nil
+}
+
+// errLoadCycle fails a field whose value is a place in a batch that, through
+// the values loaded, waits for itself.
+var errLoadCycle = errors.New("graphql: a loaded value waits for itself")
+
+// loadChain holds the places in batches that one value went through, to
+// stop at a cycle instead of waiting forever. The places a value goes
+// through are few, as many as the application's loaders forward a load.
+type loadChain []batchCall
+
+func (c *loadChain) visit(call *batchCall) error {
+	for _, seen := range *c {
+		if seen.batch == call.batch && seen.index == call.index {
+			return errLoadCycle
+		}
+	}
+	*c = append(*c, *call)
+	return nil
 }
 
 // resolveBatched returns the function that waits for the result of call, a

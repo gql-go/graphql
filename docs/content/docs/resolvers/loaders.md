@@ -21,11 +21,30 @@ var people = graphql.NewLoader(func(ctx context.Context, ids []string) []graphql
 	found, err := db.PeopleByID(ctx, ids) // one query, a map by id
 	results := make([]graphql.LoaderResult[*Person], len(ids))
 	for i, id := range ids {
-		results[i] = graphql.LoaderResult[*Person]{Value: found[id], Err: err}
+		switch person, ok := found[id]; {
+		case err != nil:
+			results[i].Err = err
+		case !ok:
+			results[i].Err = fmt.Errorf("no person %q", id)
+		default:
+			results[i].Value = person
+		}
 	}
 	return results
 })
 ```
+
+With an `Err` for a key that is not found, the fields that load it fail,
+instead of getting the zero value of `V`, such as a nil `*Person`, as their
+value.
+
+The value of a key may itself be what `Load` returned for another key, in a
+loader of `interface{}` values that resolves an alias, for example: the field
+gets the value of that other key. A value that leads back to a key it came
+from fails its field with `graphql: a loaded value waits for itself`. A
+function that keeps returning a function, through `Thunk` or otherwise, is
+not detected, as for any resolver: it ends only with the context of the
+request.
 
 A resolver returns what `Load` returns, with its `ResolveParams` and the key:
 

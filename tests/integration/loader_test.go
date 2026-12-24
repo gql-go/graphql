@@ -1211,3 +1211,54 @@ func TestLoader_LoadInSubscribe(t *testing.T) {
 		t.Errorf("fetches = %q, want %q", got, want)
 	}
 }
+
+// A loaded value that, through the loads it forwards, waits for itself fails
+// its field instead of waiting forever.
+func TestLoader_CycleOfLoads(t *testing.T) {
+	var saved graphql.ResolveParams
+	var aliases *graphql.Loader[string, interface{}]
+	aliases = graphql.NewLoader(func(_ context.Context, keys []string) []graphql.LoaderResult[interface{}] {
+		results := make([]graphql.LoaderResult[interface{}], len(keys))
+		for i, key := range keys {
+			next := map[string]string{"self": "self", "a": "b", "b": "a", "c": "end"}[key]
+			if next == "end" {
+				results[i].Value = "end of c"
+				continue
+			}
+			results[i].Value, results[i].Err = aliases.Load(saved, next)
+		}
+		return results
+	})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"alias": &graphql.Field{
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"key": &graphql.ArgumentConfig{Type: graphql.String}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					saved = p
+					return aliases.Load(p, p.Args["key"].(string))
+				},
+			},
+			"later": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				saved = p
+				return func() (interface{}, error) { return aliases.Load(p, "self") }, nil
+			}},
+		}}),
+	})
+	for query, want := range map[string]string{
+		`{ alias(key: "self") }`: `{"alias":null}`,
+		`{ alias(key: "a") }`:    `{"alias":null}`,
+		`{ alias(key: "c") }`:    `{"alias":"end of c"}`,
+		`{ later }`:              `{"later":null}`,
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+		cancel()
+		if got := dataJSON(t, result); got != want {
+			t.Errorf("%s: data = %s, want %s", query, got, want)
+		}
+		if strings.HasSuffix(want, `:null}`) && (len(result.Errors) != 1 || result.Errors[0].Message != "graphql: a loaded value waits for itself") {
+			t.Errorf("%s: errors = %v, want the cycle", query, result.Errors)
+		}
+	}
+}
