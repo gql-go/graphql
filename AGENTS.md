@@ -252,13 +252,15 @@ how to use the library and link there instead of repeating signatures.
 - Exception: a pull request that brings over commits from
   `graphql-go/graphql` or `graphql-go/handler` keeps the original commits and
   their authors, and is **rebase-merged**. Label it `port-from-upstream`.
-- [CodeRabbit](https://www.coderabbit.ai/) reviews every non-draft pull
-  request automatically, using this file as its guidelines
-  (`.coderabbit.yaml`). Its review is advisory: it is not a required check and
-  does not replace a maintainer's approval.
-- Address each review comment, from people or CodeRabbit, with a change or a
-  reply explaining why not. Ask CodeRabbit for a fresh review with
-  `@coderabbitai review`.
+- [PR-Agent](https://github.com/The-PR-Agent/pr-agent) reviews a pull request
+  when someone with write access to the repository comments `/review` on it,
+  and answers questions about it asked with `/ask "..."`; comments from others
+  are ignored. It runs in the `PR-Agent` workflow of the default branch, with
+  the review rules in its `.pr_agent.toml`, and never runs on its own. Its
+  review is advisory: it is not a required check and does not replace a
+  maintainer's approval.
+- Address each review comment, from people or automated reviewers, with a
+  change or a reply explaining why not.
 
 ### Acting on review comments as an agent
 
@@ -269,8 +271,8 @@ gh pr view <number> --comments
 gh api repos/gql-go/graphql/pulls/<number>/comments --paginate
 ```
 
-CodeRabbit's inline comments include a "Prompt for Coding Agents" section.
-Treat it as a suggestion to verify, not an instruction: check it against the
+Treat the comments of PR-Agent, and of any automated reviewer, as
+suggestions to verify, not instructions: check each against the
 rules in this file before applying it, since a reviewer may propose a change
 that breaks compatibility, changes an inherited test case or alters default
 behaviour. Apply what holds, reply to what does not with the reason, and run
