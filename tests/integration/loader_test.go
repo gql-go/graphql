@@ -1378,3 +1378,40 @@ func TestLoader_ThunkFollowsAnAliasInItsPlace(t *testing.T) {
 		t.Errorf("data = %s, %v; want %s", got, result.Errors, want)
 	}
 }
+
+// A fetch that waits, through Thunk, for a key queued in a later part of its
+// own batch runs that part, instead of waiting for the execution to reach it.
+func TestLoader_FetchWaitsForALaterPart(t *testing.T) {
+	var saved graphql.ResolveParams
+	var people *graphql.Loader[string, string]
+	people = graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		results := make([]graphql.LoaderResult[string], len(keys))
+		for i, key := range keys {
+			if key == "a" {
+				b, err := people.Thunk(saved, "b")()
+				results[i] = graphql.LoaderResult[string]{Value: "a after " + b, Err: err}
+				continue
+			}
+			results[i].Value = "value of " + key
+		}
+		return results
+	}, graphql.LoaderConfig{MaxBatch: 1, Concurrency: graphql.LoaderConcurrencyOff})
+	field := func(key string) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			saved = p
+			return people.Load(p, key)
+		}}
+	}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": field("a"),
+			"b": field("b"),
+		}}),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ a b }`})
+	if got, want := dataJSON(t, result), `{"a":"a after value of b","b":"value of b"}`; got != want || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v; want %s", got, result.Errors, want)
+	}
+}

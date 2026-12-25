@@ -63,9 +63,10 @@ type loadBatch interface {
 type batchPart struct {
 	ready   chan struct{}
 	results []resolved
-	// A concurrent part waits for a place before it runs. taken is closed
-	// when a waiter of the part runs it instead, with the place it holds;
-	// state, partWaiting until then, tells who runs it.
+	// A part waits for its turn, and a concurrent one for a place, before
+	// it runs. taken is closed when a waiter of the part runs it instead,
+	// such as a fetch of an earlier part, or a resolver with the place the
+	// part waits for; state, partWaiting until then, tells who runs it.
 	taken    chan struct{}
 	state    atomic.Int32
 	calls    []ResolveParams
@@ -272,10 +273,8 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 			calls:   calls,
 			from:    from,
 			to:      min(from+b.size, n),
+			taken:   make(chan struct{}),
 		})
-		if concurrent {
-			b.parts[len(b.parts)-1].taken = make(chan struct{})
-		}
 	}
 	batching.mu.Unlock()
 
@@ -308,6 +307,11 @@ func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) 
 		close(part.ready)
 	}
 	if !concurrent {
+		// A fetch of an earlier part may have waited for this one and run
+		// it already.
+		if !part.state.CompareAndSwap(partWaiting, partRunByExecution) {
+			return
+		}
 		if err := ctx.Err(); err != nil {
 			fail(err)
 			return
