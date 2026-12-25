@@ -104,7 +104,8 @@ escaped quotes, and a semicolon in it as `\\;`, as in any value of the tag.
   same default again, is invalid; end it with a value, as in
   `default:{name: \"end\", next: null}`.
 - Inputs of `graphql.Patch` leave the default out, since a field left out of a
-  patch keeps its value; inputs of no operation, of `graphql.Create` and of
+  patch keeps its value, and so do inputs of `graphql.Delete`, whose keys a
+  client always gives; inputs of no operation, of `graphql.Create` and of
   `graphql.Update` have it, except for a key in an update, which a client
   always gives. Object types ignore the option, so one struct still serves as
   model and input.
@@ -277,8 +278,9 @@ fields instead. `ArgsOf` with an operation and no field marked for it is an
 error too.
 
 The input object of an operation is named after it, as the mutation reads:
-`CreateOrderInput`, `UpdateOrderInput`, `PatchOrderInput`. `InputOfConfig`
-configures the input of its `Operation`, each operation on its own, and
+`CreateOrderInput`, `UpdateOrderInput`, `PatchOrderInput`,
+`DeleteOrderInput`. `InputOfConfig` configures the input of its
+`Operation`, each operation on its own, and
 `Name` changes one name:
 
 ```go

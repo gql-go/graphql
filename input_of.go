@@ -96,8 +96,8 @@ type InputOfConfig struct {
 // literal gets the defaults of the fields it leaves out. A literal that is
 // not a valid value of the field's type, the literal null, or one that would
 // contain its own default makes the type invalid. The default does not change
-// the field's type; inputs of Patch, and keys in inputs of Update, leave it
-// out.
+// the field's type; inputs of Patch and Delete, and keys in inputs of
+// Update, leave it out.
 //
 // With a config.Operation, the type is the input of that operation.
 //
