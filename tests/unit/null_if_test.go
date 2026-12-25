@@ -157,7 +157,13 @@ func TestNullIf_AnyLeavesExecutorValues(t *testing.T) {
 		called++
 		return true
 	}
-	got, cities := nullIfDo(t, nil, graphql.NullIf(returning(func() (interface{}, error) { return nullIfAddress{ID: "a3"}, nil }, nil), anything), `{ customer { address { id city } } }`)
+	// An ordinary value satisfies the interface, so the predicate runs.
+	got, cities := nullIfDo(t, nil, graphql.NullIf(returning(nullIfAddress{ID: "a4"}, nil), anything), `{ customer { address { id city } } }`)
+	if want := `{"data":{"customer":{"address":null}}}`; got != want || cities != 0 || called != 1 {
+		t.Errorf("value: got %s, cities %d, predicate %d", got, cities, called)
+	}
+	called = 0
+	got, cities = nullIfDo(t, nil, graphql.NullIf(returning(func() (interface{}, error) { return nullIfAddress{ID: "a3"}, nil }, nil), anything), `{ customer { address { id city } } }`)
 	if want := `{"data":{"customer":{"address":{"city":"","id":"a3"}}}}`; got != want || cities != 1 || called != 0 {
 		t.Errorf("deferred: got %s, cities %d, predicate %d", got, cities, called)
 	}

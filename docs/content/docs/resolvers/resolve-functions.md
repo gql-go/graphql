@@ -311,6 +311,10 @@ type Address struct {
 	City string
 }
 
+type Customer struct {
+	ShippingAddress Address `json:"shippingAddress"`
+}
+
 customerFields["shippingAddress"] = &graphql.Field{
 	Type: addressType,
 	Resolve: graphql.NullIf(graphql.DefaultResolveFn, func(address Address) bool {
