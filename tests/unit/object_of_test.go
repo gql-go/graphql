@@ -1515,7 +1515,9 @@ func TestOperationInputs_Delete(t *testing.T) {
 	if got := argTypes(t, graphql.ArgsOf[OpDeleteModel](reg, graphql.Delete)); len(got) != 2 || got["id"] != "Int!" || got["tenant"] != "String!" {
 		t.Errorf("delete args: %v", got)
 	}
-	if arg := graphql.ArgsOf[OpDeleteModel](reg, graphql.Delete)["tenant"]; arg.DefaultValue != nil {
+	if arg := graphql.ArgsOf[OpDeleteModel](reg, graphql.Delete)["tenant"]; arg == nil {
+		t.Error("delete args are missing tenant")
+	} else if arg.DefaultValue != nil {
 		t.Errorf("tenant default = %v, want none", arg.DefaultValue)
 	}
 	input := graphql.InputOf[OpDeleteModel](reg, graphql.InputOfConfig{Operation: graphql.Delete})
@@ -1531,7 +1533,11 @@ func TestOperationInputs_Delete(t *testing.T) {
 	if got := argTypes(t, deleteKey); len(got) != 1 || got["key"] != "UpdateOpOrderKeyInput!" {
 		t.Errorf("delete args of a struct key: %v", got)
 	}
-	if graphql.GetNamed(deleteKey["key"].Type) != graphql.GetNamed(graphql.ArgsOf[OpOrderModel](reg, graphql.Update)["key"].Type) {
+	deleteArg := deleteKey["key"]
+	updateArg := graphql.ArgsOf[OpOrderModel](reg, graphql.Update)["key"]
+	if deleteArg == nil || updateArg == nil {
+		t.Error("delete or update is missing the key argument")
+	} else if graphql.GetNamed(deleteArg.Type) != graphql.GetNamed(updateArg.Type) {
 		t.Error("delete and update take different key types")
 	}
 
