@@ -335,9 +335,10 @@ how to use the library and link there instead of repeating signatures.
   and state the result in the pull request description.
 - [PR-Agent](https://github.com/The-PR-Agent/pr-agent) reviews each pull
   request to `master` from a branch of this repository, except those opened
-  by bots, once: when it is opened or marked ready for review, not on later
-  pushes. Someone with write access to the repository asks for a fresh review
-  with a `/review` comment, and for answers about the change with
+  by bots, once: when it is opened or marked ready for review, or on a later
+  push if those events could not run it, as when it was opened with
+  conflicts. Someone with write access to the repository asks for a fresh
+  review with a `/review` comment, and for answers about the change with
   `/ask "..."`; comments from others are ignored. It runs in the `PR-Agent`
   workflow, with the review rules in `.pr_agent.toml` and this file as
   context. Its review is advisory: it is not a required check and does not
