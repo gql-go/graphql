@@ -52,7 +52,7 @@ func parse(t *testing.T, query string) *ast.Document {
 }
 
 func TestPrinter_DoesNotAlterAST(t *testing.T) {
-	b, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
+	b, err := os.ReadFile("../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatalf("unable to load kitchen-sink.graphql")
 	}
@@ -168,7 +168,7 @@ func TestPrinter_CorrectlyPrintsNonQueryOperationsWithoutName(t *testing.T) {
 }
 
 func TestPrinter_PrintsKitchenSink(t *testing.T) {
-	b, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
+	b, err := os.ReadFile("../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatalf("unable to load kitchen-sink.graphql")
 	}
@@ -283,7 +283,7 @@ func TestPrinter_StringValueEscapes(t *testing.T) {
 }
 
 func BenchmarkPrint(b *testing.B) {
-	q, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
+	q, err := os.ReadFile("../testdata/kitchen-sink.graphql")
 	if err != nil {
 		b.Fatalf("unable to load kitchen-sink.graphql")
 	}
