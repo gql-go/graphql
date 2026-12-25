@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/testutil"
 )
 
 // cacheStore is a ResponseStore in memory that can be made to fail.
@@ -387,6 +390,14 @@ func TestResponseCache_NotCached(t *testing.T) {
 			errors: true,
 		},
 		{
+			name: "variables that contain themselves",
+			params: graphql.Params{
+				RequestString:  `query ($v: Raw) { kind(v: $v) }`,
+				VariableValues: map[string]interface{}{"v": cacheCyclic()},
+			},
+			want: graphql.ResponseCacheStats{Bypassed: 2},
+		},
+		{
 			name:   "a result that cannot be encoded",
 			params: graphql.Params{RequestString: `{ nan }`},
 			want:   graphql.ResponseCacheStats{Misses: 2},
@@ -420,6 +431,13 @@ func TestResponseCache_NotCached(t *testing.T) {
 			cacheStats(t, cache, c.want)
 		})
 	}
+}
+
+// cacheCyclic returns a list that contains itself.
+func cacheCyclic() []interface{} {
+	list := make([]interface{}, 1)
+	list[0] = list
+	return list
 }
 
 type cachePanicsInJSON struct{}
@@ -471,6 +489,100 @@ func TestResponseCache_VariablesOfAnotherGoType(t *testing.T) {
 	}
 	if _, fromCache := do([]interface{}{map[string]interface{}{"a": 1}, nil}); !fromCache {
 		t.Error("the same nested value missed")
+	}
+}
+
+// A hint whose MaxAge changed, with the same schema otherwise, does not
+// reach the entries stored for the time it gave before.
+func TestResponseCache_MaxAgeEntersTheKey(t *testing.T) {
+	store := newCacheStore()
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store})
+	do := func(maxAge time.Duration) bool {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"x": {
+					Type:      graphql.Int,
+					CacheHint: &graphql.CacheHint{MaxAge: maxAge, Scope: graphql.CacheShared},
+					Resolve:   func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+				},
+			}}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return graphql.Do(graphql.Params{Schema: schema, RequestString: `{ x }`, ResponseCache: cache}).FromCache()
+	}
+	do(time.Hour)
+	if do(time.Minute) {
+		t.Error("an entry stored for an hour was served under a hint of a minute")
+	}
+	if !do(time.Minute) || !do(time.Hour) {
+		t.Error("the same MaxAge missed")
+	}
+}
+
+// A request whose context ended gets the context's error, as without a
+// cache, even when the store answers.
+func TestResponseCache_HitAfterTheContextEnded(t *testing.T) {
+	store := newCacheStore()
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store})
+	ctx, cancel := context.WithCancel(context.Background())
+	params := graphql.Params{
+		Schema: cacheSchema(t, &cacheCalls{}), RequestString: `{ countries { code } }`, Context: ctx, ResponseCache: cache,
+	}
+	graphql.Do(params)
+	store.getGate = cancel
+	result := graphql.Do(params)
+	if result.FromCache() || len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() {
+		t.Errorf("result = %s, from the cache: %v", cacheJSON(t, result), result.FromCache())
+	}
+}
+
+// TestResponseCacheVariablesCostIsLinear serves a request with variables of
+// two sizes from the cache and requires the cost of its key to grow
+// linearly with them.
+func TestResponseCacheVariablesCostIsLinear(t *testing.T) {
+	schema := cacheSchema(t, &cacheCalls{})
+	shapes := map[string]func(n int) interface{}{
+		"a long list": func(n int) interface{} {
+			list := make([]interface{}, n)
+			for i := range list {
+				list[i] = i
+			}
+			return list
+		},
+		"a wide map": func(n int) interface{} {
+			wide := make(map[string]interface{}, n)
+			for i := range n {
+				wide["k"+strconv.Itoa(i)] = "v"
+			}
+			return wide
+		},
+		"nested lists": func(n int) interface{} {
+			var nested interface{} = "leaf"
+			for range min(n, 900) {
+				nested = []interface{}{nested}
+			}
+			return []interface{}{nested, make([]interface{}, n)}
+		},
+	}
+	for name, shape := range shapes {
+		t.Run(name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 4000, func(n int) func() {
+				cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore()})
+				params := graphql.Params{
+					Schema: schema, RequestString: `query ($v: Raw) { kind(v: $v) }`,
+					VariableValues: map[string]interface{}{"v": shape(n)},
+					PlanCache:      graphql.NewPlanCache(graphql.PlanCacheOptions{}), ResponseCache: cache,
+				}
+				graphql.Do(params)
+				return func() {
+					if !graphql.Do(params).FromCache() {
+						t.Fatalf("size %d missed", n)
+					}
+				}
+			})
+		})
 	}
 }
 
@@ -690,16 +802,20 @@ func TestResponseCache_StoreErrorsFallBackToExecution(t *testing.T) {
 			params := graphql.Params{Schema: cacheSchema(t, calls), RequestString: `{ countries { code } }`, ResponseCache: cache}
 			graphql.Do(params)
 			key, _ := store.only(t)
-			store.values[key] = []byte(`{"countries":`)
-			result := graphql.Do(params)
-			if got := cacheJSON(t, result); got != want || result.FromCache() {
-				t.Errorf("result = %s, from the cache: %v", got, result.FromCache())
+			// Cut short, empty, and JSON that is not the data of an
+			// operation.
+			for _, bad := range []string{`{"countries":`, ``, `[]`} {
+				store.values[key] = []byte(bad)
+				result := graphql.Do(params)
+				if got := cacheJSON(t, result); got != want || result.FromCache() {
+					t.Errorf("%q: result = %s, from the cache: %v", bad, got, result.FromCache())
+				}
+				// The execution stored a good value over the bad one.
+				if !graphql.Do(params).FromCache() {
+					t.Errorf("%q was not replaced", bad)
+				}
 			}
-			// The execution stored a good value over the bad one.
-			if !graphql.Do(params).FromCache() {
-				t.Error("the value was not replaced")
-			}
-			cacheStats(t, cache, graphql.ResponseCacheStats{Hits: 1, Misses: 2, Stored: 2, StoreErrors: 1})
+			cacheStats(t, cache, graphql.ResponseCacheStats{Hits: 3, Misses: 4, Stored: 4, StoreErrors: 3})
 		}
 	})
 }
@@ -765,46 +881,47 @@ func newCacheGate(calls *cacheCalls, buffer int) *cacheGate {
 	return gate
 }
 
-func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
+// The subtests run in a synctest bubble, where synctest.Wait returns once
+// every other request is blocked: the leader in the gate and the others
+// waiting for it. Each request has a context made in the bubble, since a
+// request also waits for its context.
+func TestResponseCache_ConcurrentIdenticalRequests(t *testing.T) {
 	const n = 8
-	run := func(t *testing.T, config graphql.ResponseCacheConfig, query string, started func(*cacheGate)) (*cacheCalls, *graphql.ResponseCache, []*graphql.Result) {
-		t.Helper()
+	bubble := func(name string, test func(t *testing.T, ctx context.Context)) {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				test(t, ctx)
+			})
+		})
+	}
+	const slowResult = `{"data":{"slow":"done"}}`
+
+	bubble("single flight shares one execution", func(t *testing.T, ctx context.Context) {
 		calls := &cacheCalls{}
 		gate := newCacheGate(calls, n)
 		schema := cacheSchema(t, calls)
-		config.Store = newCacheStore()
-		cache := newResponseCache(t, config)
+		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore(), SingleFlight: true})
 		results := make([]*graphql.Result, n)
 		var wg sync.WaitGroup
 		for i := range n {
 			wg.Go(func() {
-				results[i] = graphql.Do(graphql.Params{Schema: schema, RequestString: query, ResponseCache: cache})
+				results[i] = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: ctx, ResponseCache: cache})
 			})
 		}
-		started(gate)
+		<-gate.arrived
+		synctest.Wait()
 		close(gate.release)
 		wg.Wait()
-		return calls, cache, results
-	}
-	// With single flight only the leader reaches the resolver; the others
-	// are given time to start waiting for it.
-	leaderOnly := func(gate *cacheGate) {
-		<-gate.arrived
-		time.Sleep(100 * time.Millisecond)
-	}
 
-	t.Run("single flight shares one execution", func(t *testing.T) {
-		calls, cache, results := run(t, graphql.ResponseCacheConfig{SingleFlight: true}, `{ slow }`, leaderOnly)
 		if calls.slow.Load() != 1 {
 			t.Errorf("the resolver ran %d times, want 1", calls.slow.Load())
 		}
-		stats := cache.Stats()
-		if stats.Misses != 1 || stats.Shared+stats.Hits != n-1 || stats.Stored != 1 {
-			t.Errorf("stats = %+v, want 1 miss and %d shared or hit", stats, n-1)
-		}
+		cacheStats(t, cache, graphql.ResponseCacheStats{Misses: 1, Shared: n - 1, Stored: 1})
 		live := 0
 		for _, result := range results {
-			if got := cacheJSON(t, result); got != `{"data":{"slow":"done"}}` {
+			if got := cacheJSON(t, result); got != slowResult {
 				t.Errorf("result = %s", got)
 			}
 			raw, ok := result.Data.(json.RawMessage)
@@ -822,26 +939,34 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 		}
 	})
 
-	t.Run("without single flight each one executes", func(t *testing.T) {
-		calls, cache, _ := run(t, graphql.ResponseCacheConfig{}, `{ slow }`, func(gate *cacheGate) {
-			for range n {
-				<-gate.arrived
-			}
-		})
+	bubble("without single flight each one executes", func(t *testing.T, ctx context.Context) {
+		calls := &cacheCalls{}
+		gate := newCacheGate(calls, n)
+		schema := cacheSchema(t, calls)
+		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore()})
+		var wg sync.WaitGroup
+		for range n {
+			wg.Go(func() {
+				graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: ctx, ResponseCache: cache})
+			})
+		}
+		for range n {
+			<-gate.arrived
+		}
+		close(gate.release)
+		wg.Wait()
 		if calls.slow.Load() != n {
 			t.Errorf("the resolver ran %d times, want %d", calls.slow.Load(), n)
 		}
-		if stats := cache.Stats(); stats.Misses != n || stats.Shared != 0 {
-			t.Errorf("stats = %+v, want %d misses", stats, n)
-		}
+		cacheStats(t, cache, graphql.ResponseCacheStats{Misses: n, Stored: n})
 	})
 
-	t.Run("single flight shares one lookup of a stored result", func(t *testing.T) {
+	bubble("single flight shares one lookup of a stored result", func(t *testing.T, ctx context.Context) {
 		calls := &cacheCalls{}
 		schema := cacheSchema(t, calls)
 		store := newCacheStore()
 		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, SingleFlight: true})
-		params := graphql.Params{Schema: schema, RequestString: `{ countries { code } }`, ResponseCache: cache}
+		params := graphql.Params{Schema: schema, RequestString: `{ countries { code } }`, Context: ctx, ResponseCache: cache}
 		graphql.Do(params)
 
 		arrived, release := make(chan struct{}, n), make(chan struct{})
@@ -858,7 +983,7 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 			wg.Go(func() { results[i] = graphql.Do(params) })
 		}
 		<-arrived
-		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
 		close(release)
 		wg.Wait()
 		for _, result := range results {
@@ -871,13 +996,13 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 				raw[i] = 'x'
 			}
 		}
-		stats := cache.Stats()
-		if store.gets != 1 || stats.Hits != 1 || stats.Shared != n-1 || calls.countries.Load() != 1 {
-			t.Errorf("%d lookups, stats = %+v, want 1 lookup, 1 hit and %d shared", store.gets, stats, n-1)
+		if store.gets != 1 || calls.countries.Load() != 1 {
+			t.Errorf("%d lookups and %d executions, want 1 of each", store.gets, calls.countries.Load())
 		}
+		cacheStats(t, cache, graphql.ResponseCacheStats{Hits: 1, Misses: 1, Shared: n - 1, Stored: 1})
 	})
 
-	t.Run("a result that cannot be cached is not shared", func(t *testing.T) {
+	bubble("a result that cannot be cached is not shared", func(t *testing.T, ctx context.Context) {
 		calls := &cacheCalls{}
 		gate := newCacheGate(calls, n)
 		schema := cacheSchema(t, calls)
@@ -886,17 +1011,16 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range n {
 			wg.Go(func() {
-				results[i] = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow fails }`, ResponseCache: cache})
+				results[i] = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow fails }`, Context: ctx, ResponseCache: cache})
 			})
 		}
-		// The leader, then each follower once the leader's errors release it.
-		go func() {
-			for range n {
-				<-gate.arrived
-			}
-		}()
-		time.Sleep(100 * time.Millisecond)
+		<-gate.arrived
+		synctest.Wait()
 		close(gate.release)
+		// The others execute once the leader's errors release them.
+		for range n - 1 {
+			<-gate.arrived
+		}
 		wg.Wait()
 		if calls.fails.Load() != n {
 			t.Errorf("the failing resolver ran %d times, want %d", calls.fails.Load(), n)
@@ -906,24 +1030,22 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 				t.Errorf("errors = %v, from the cache: %v", result.Errors, result.FromCache())
 			}
 		}
-		if stats := cache.Stats(); stats.Misses != n || stats.Shared != 0 || stats.Stored != 0 {
-			t.Errorf("stats = %+v, want %d misses and nothing stored", stats, n)
-		}
+		cacheStats(t, cache, graphql.ResponseCacheStats{Misses: n})
 	})
 
-	t.Run("a follower stops waiting when its context ends", func(t *testing.T) {
+	bubble("a follower stops waiting when its context ends", func(t *testing.T, ctx context.Context) {
 		calls := &cacheCalls{}
 		gate := newCacheGate(calls, n)
 		schema := cacheSchema(t, calls)
 		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore(), SingleFlight: true})
 		leader := make(chan *graphql.Result, 1)
 		go func() {
-			leader <- graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, ResponseCache: cache})
+			leader <- graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: ctx, ResponseCache: cache})
 		}()
 		<-gate.arrived
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
-		follower := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: ctx, ResponseCache: cache})
+		follower := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: short, ResponseCache: cache})
 		if !follower.HasErrors() || follower.FromCache() {
 			t.Errorf("the follower got %s", cacheJSON(t, follower))
 		}
@@ -933,6 +1055,37 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 		}
 		if calls.slow.Load() != 1 {
 			t.Errorf("the resolver ran %d times, want 1", calls.slow.Load())
+		}
+	})
+
+	bubble("a follower whose context ended does not take the shared result", func(t *testing.T, ctx context.Context) {
+		calls := &cacheCalls{}
+		gate := newCacheGate(calls, n)
+		schema := cacheSchema(t, calls)
+		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore(), SingleFlight: true})
+		do := func(ctx context.Context) chan *graphql.Result {
+			out := make(chan *graphql.Result, 1)
+			go func() {
+				out <- graphql.Do(graphql.Params{Schema: schema, RequestString: `{ slow }`, Context: ctx, ResponseCache: cache})
+			}()
+			return out
+		}
+		leader := do(ctx)
+		<-gate.arrived
+		// The follower's context ends while it waits. Whichever it sees
+		// first, its context or the leader's result, it reports the
+		// context's error; the gate is removed so that it could not hang.
+		followerCtx, cancel := context.WithCancel(ctx)
+		follower := do(followerCtx)
+		synctest.Wait()
+		calls.slowGate = nil
+		cancel()
+		close(gate.release)
+		if result := <-follower; !result.HasErrors() || result.FromCache() {
+			t.Errorf("the follower got %s", cacheJSON(t, result))
+		}
+		if result := <-leader; result.HasErrors() {
+			t.Errorf("the leader failed: %v", result.Errors)
 		}
 	})
 }

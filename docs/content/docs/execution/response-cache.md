@@ -143,9 +143,11 @@ type ResponseStore interface {
 ```
 
 `ttl` is the `MaxAge` of the response's policy. The caller owns the slice
-`Get` returns, so a store that keeps values in memory returns a copy. An
-error or a panic of the store never fails a request: it is counted, and the
-request runs as it would without a cache.
+`Get` returns, so a store that keeps values in memory returns a copy, and
+`Set` must not change the slice it receives: a store that compresses or
+encrypts writes to a buffer of its own. An error or a panic of the store
+never fails a request: it is counted, and the request runs as it would
+without a cache.
 
 ### Scopes
 
@@ -175,6 +177,8 @@ The key is a SHA-256, in hexadecimal, of:
   including the literals that normalization turns into variables. Values of
   different Go types, such as `int(1)` and `float64(1)`, are kept apart,
   since a scalar may coerce them differently;
+- the `MaxAge` of the policy, so that a hint you shorten does not reach the
+  entries stored for the longer time;
 - each scope level of the policy, with the string of its function;
 - the string `Version` returns.
 
@@ -268,7 +272,7 @@ transaction.
 | `Misconfigured` | has a scope level without a function |
 
 `Stored` counts the results written, and `StoreErrors` the errors and panics
-of the store and the stored values that were not valid JSON.
+of the store and the stored values that were not a JSON object.
 
 `OnDecision` is called once for each request with a `CacheDecision`: the
 operation name, the outcome, the policy with its `Blocker`, the reason of a

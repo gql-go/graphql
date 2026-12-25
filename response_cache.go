@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // ResponseStore is the storage of a ResponseCache, implemented by the
@@ -28,8 +30,8 @@ type ResponseStore interface {
 	// caller owns the slice it returns, so a store that keeps values in
 	// memory returns a copy.
 	Get(ctx context.Context, key string) (value []byte, found bool, err error)
-	// Set stores value under key for ttl. It must not keep the slice after
-	// it returns unless it never changes it.
+	// Set stores value under key for ttl. It must not change value, even
+	// for a moment, and may keep it only if nothing changes it later.
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 }
 
@@ -162,7 +164,7 @@ type ResponseCacheStats struct {
 	// Stored counts the results written to the store.
 	Stored uint64
 	// StoreErrors counts the errors and panics of the store, and the stored
-	// values that were not valid JSON.
+	// values that were not a JSON object.
 	StoreErrors uint64
 }
 
@@ -335,6 +337,9 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	writeKeyPart(h, string(schema[:]))
 	writeKeyPart(h, string(info.document[:]))
 	writeKeyPart(h, plan.operationName)
+	// A hint whose MaxAge changed does not reach entries stored for the
+	// time it gave before.
+	writeKeyPart(h, strconv.FormatInt(int64(info.policy.MaxAge), 10))
 	// A resolver can tell no root from the empty map Do gives by default.
 	writeKeyPart(h, strconv.FormatBool(p.Root == nil))
 
@@ -396,7 +401,9 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 				// Execution reports the context's error.
 				return nil, request
 			}
-			if flight.value != nil {
+			// A request whose context ended is left to execution, which
+			// reports it, as without a cache.
+			if flight.value != nil && caller.Err() == nil {
 				// A copy, so that no two results hold the same bytes.
 				if result, err := c.resultOf(bytes.Clone(flight.value)); err == nil {
 					c.decide(ctx, &c.shared, CacheOutcomeShared, decision)
@@ -412,6 +419,9 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 		c.storeErrors.Add(1)
 		request.decision.Err = err
 		request.noStore = true
+		return nil, request
+	}
+	if found && caller.Err() != nil {
 		return nil, request
 	}
 	if found {
@@ -516,8 +526,9 @@ func (c *ResponseCache) decide(ctx context.Context, counter *atomic.Uint64, outc
 // store may return anything, and invalid JSON would fail the encoding of the
 // whole response.
 func (c *ResponseCache) resultOf(value []byte) (*Result, error) {
-	if !json.Valid(value) {
-		return nil, errors.New("graphql: response cache: the stored value is not valid JSON")
+	// The data of an operation is an object.
+	if len(value) == 0 || value[0] != '{' || !json.Valid(value) {
+		return nil, errors.New("graphql: response cache: the stored value is not a JSON object")
 	}
 	if !c.config.DecodeHits {
 		return &Result{Data: json.RawMessage(value), fromCache: true}, nil
@@ -624,7 +635,7 @@ func encodeCacheVariables(plan *Plan, args map[string]interface{}) (encoded []by
 		}
 	}
 	var b bytes.Buffer
-	if err := writeCacheValue(&b, declared); err != nil {
+	if err := writeCacheValue(&b, declared, 0); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
@@ -633,8 +644,12 @@ func encodeCacheVariables(plan *Plan, args map[string]interface{}) (encoded []by
 // writeCacheValue writes value with the Go type of each value that is not a
 // map or a list: values that encode to the same JSON, such as int(1) and
 // float64(1), may be coerced differently by a scalar. Its work is linear in
-// the value, plus the sorting of the keys of each map.
-func writeCacheValue(b *bytes.Buffer, value interface{}) error {
+// the value, plus the sorting of the keys of each map. A value nested deeper
+// than parser.DefaultMaxDepth, as one that contains itself is, is an error.
+func writeCacheValue(b *bytes.Buffer, value interface{}, depth int) error {
+	if depth > parser.DefaultMaxDepth {
+		return errors.New("graphql: response cache: the variables are nested too deep")
+	}
 	switch value := value.(type) {
 	case nil:
 		b.WriteString("n;")
@@ -650,14 +665,14 @@ func writeCacheValue(b *bytes.Buffer, value interface{}) error {
 		fmt.Fprintf(b, "{%d;", len(keys))
 		for _, key := range keys {
 			fmt.Fprintf(b, "%d:%s", len(key), key)
-			if err := writeCacheValue(b, value[key]); err != nil {
+			if err := writeCacheValue(b, value[key], depth+1); err != nil {
 				return err
 			}
 		}
 	case []interface{}:
 		fmt.Fprintf(b, "[%d;", len(value))
 		for _, item := range value {
-			if err := writeCacheValue(b, item); err != nil {
+			if err := writeCacheValue(b, item, depth+1); err != nil {
 				return err
 			}
 		}
