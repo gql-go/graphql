@@ -20,8 +20,8 @@ import (
 // required, as in create!, or optional, as in update?; without one, the Go
 // type decides, as for InputOf. A key is required in Update and Patch, and
 // every other field of a Patch is optional. The input of Delete has the keys
-// only, all required. A field with none of them is in the input of no
-// operation.
+// only, all required, a struct key with the input it has in Update. A field
+// with none of them is in the input of no operation.
 type Operation int
 
 const (
@@ -342,7 +342,13 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 	fields := InputObjectConfigFieldMap{}
 	derived := derivedFields{owner: k, input: reg.inputs[k]}
 	for _, f := range selected {
-		input, err := reg.inputType(f.field.Type, f.options, k.op)
+		op := k.op
+		if op == Delete {
+			// The fields of a delete are keys; a struct key takes the input
+			// it has in Update, so that both take the same key.
+			op = Update
+		}
+		input, err := reg.inputType(f.field.Type, f.options, op)
 		if err != nil {
 			return nil, nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}

@@ -247,7 +247,9 @@ graphql.InputOf[Order](reg, graphql.InputOfConfig{Operation: graphql.Create}) //
 
 `graphql.Delete` (`v0.20.0`) derives the input of a delete: the keys of the
 model only, all required and without default values, whatever their other
-tokens. A model with no key has no delete input; `ArgsOf` reports it.
+tokens. A key whose type is a struct takes the input it has in an update,
+such as `UpdateOrderKeyInput`, so that a client sends the same key to both.
+A model with no key has no delete input; `ArgsOf` reports it.
 
 Operation inputs are opt-in: a field without a token is in none of them, so a
 field nobody marked, such as the tenant of a record, cannot be written by a

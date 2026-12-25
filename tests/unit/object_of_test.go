@@ -1495,6 +1495,16 @@ type OpDeleteModel struct {
 	Note   *string `gql:"update"`
 }
 
+type OpOrderKey struct {
+	Shop   string `gql:"input"`
+	Number int    `gql:"input"`
+}
+
+type OpOrderModel struct {
+	Key  OpOrderKey `gql:"key"`
+	Name string     `gql:"input"`
+}
+
 type OpNoKeyModel struct {
 	Name string `gql:"input"`
 }
@@ -1514,6 +1524,15 @@ func TestOperationInputs_Delete(t *testing.T) {
 	}
 	if graphql.Delete.String() != "Delete" {
 		t.Errorf("Delete.String() = %q", graphql.Delete.String())
+	}
+
+	// A struct key takes the input it has in Update.
+	deleteKey := graphql.ArgsOf[OpOrderModel](reg, graphql.Delete)
+	if got := argTypes(t, deleteKey); len(got) != 1 || got["key"] != "UpdateOpOrderKeyInput!" {
+		t.Errorf("delete args of a struct key: %v", got)
+	}
+	if graphql.GetNamed(deleteKey["key"].Type) != graphql.GetNamed(graphql.ArgsOf[OpOrderModel](reg, graphql.Update)["key"].Type) {
+		t.Error("delete and update take different key types")
 	}
 
 	hooked := graphql.NewTypeRegistry()
