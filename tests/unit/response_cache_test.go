@@ -1167,7 +1167,10 @@ func TestResponseCache_ExtensionsRunOnAHit(t *testing.T) {
 	schema := cacheSchema(t, &cacheCalls{})
 	schema.AddExtensions(extension)
 	store := newCacheStore()
-	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store})
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, AllowExtensions: true})
+	if err := cache.CheckSchema(&schema); err != nil {
+		t.Errorf("CheckSchema with AllowExtensions: %v", err)
+	}
 	params := graphql.Params{Schema: schema, RequestString: `{ flag }`, Context: cacheCtx("ana", "t1"), ResponseCache: cache}
 
 	miss := graphql.Do(params)
@@ -1191,6 +1194,40 @@ func TestResponseCache_ExtensionsRunOnAHit(t *testing.T) {
 	}
 }
 
+// A hook that changes the data of a map does nothing to the bytes of a hit,
+// so a schema with extensions is cached only when the application states
+// that its hooks handle a cached result.
+func TestResponseCache_ExtensionsNeedAllowExtensions(t *testing.T) {
+	schema := cacheSchema(t, &cacheCalls{})
+	schema.AddExtensions(&cacheExtension{})
+	store := newCacheStore()
+	var reason string
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{
+		Store:      store,
+		OnDecision: func(_ context.Context, decision graphql.CacheDecision) { reason = decision.Reason },
+	})
+	params := graphql.Params{Schema: schema, RequestString: `{ countries { code } }`, ResponseCache: cache}
+	for range 2 {
+		if graphql.Do(params).FromCache() {
+			t.Error("a schema with extensions was cached without AllowExtensions")
+		}
+	}
+	if store.len() != 0 {
+		t.Errorf("the store has %d entries, want none", store.len())
+	}
+	cacheStats(t, cache, graphql.ResponseCacheStats{Misconfigured: 2})
+	const want = "graphql: the schema has extensions, whose execution finish hooks receive a cached result as it was stored; set ResponseCacheConfig.AllowExtensions when they handle it"
+	if reason != want {
+		t.Errorf("reason = %q", reason)
+	}
+	if err := cache.CheckSchema(&schema); err == nil || err.Error() != want {
+		t.Errorf("CheckSchema = %v", err)
+	}
+	// A request that is not cacheable anyway is not a configuration error.
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ plain }`, ResponseCache: cache})
+	cacheStats(t, cache, graphql.ResponseCacheStats{Misconfigured: 2, Uncacheable: 1})
+}
+
 // A hook may change the data for its request, such as to add something of
 // the caller's. The cache keeps the data as execution gave it, and the hook
 // runs again on a hit.
@@ -1203,7 +1240,7 @@ func TestResponseCache_StoresDataBeforeTheHooks(t *testing.T) {
 	schema := cacheSchema(t, &cacheCalls{})
 	schema.AddExtensions(extension)
 	store := newCacheStore()
-	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, DecodeHits: true})
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, DecodeHits: true, AllowExtensions: true})
 	do := func(caller string) *graphql.Result {
 		return graphql.Do(graphql.Params{
 			Schema: schema, RequestString: `{ echo(v: 1) }`, Context: cacheCtx(caller, ""), ResponseCache: cache,

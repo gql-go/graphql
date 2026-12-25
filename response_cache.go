@@ -81,6 +81,15 @@ type ResponseCacheConfig struct {
 	// result.
 	AllowRoot bool
 
+	// AllowExtensions caches requests of a schema that has extensions.
+	// Their execution finish hooks run on a result served from the cache
+	// too, and receive Data as it was before any hook changed it, as a
+	// json.RawMessage unless DecodeHits is set. Without AllowExtensions
+	// such requests are not cached and are counted in
+	// ResponseCacheStats.Misconfigured. Set it when no hook changes Data,
+	// or when those that do handle that form.
+	AllowExtensions bool
+
 	// DecodeHits makes Result.Data of a result served from the cache a
 	// decoded value, in which objects are map[string]interface{} and
 	// numbers are json.Number, instead of the stored JSON as a
@@ -112,7 +121,8 @@ const (
 	// variables cannot be encoded.
 	CacheOutcomeBypassed
 	// CacheOutcomeMisconfigured is a request whose policy has a scope level
-	// without a function in ResponseCacheConfig.Scopes.
+	// without a function in ResponseCacheConfig.Scopes, or whose schema has
+	// extensions without ResponseCacheConfig.AllowExtensions.
 	CacheOutcomeMisconfigured
 )
 
@@ -205,6 +215,8 @@ type cacheFlight struct {
 }
 
 const (
+	extensionsNotAllowed = "graphql: the schema has extensions, whose execution finish hooks receive a cached result as it was stored; set ResponseCacheConfig.AllowExtensions when they handle it"
+
 	defaultResponseCacheMaxValueBytes = 1 << 20
 	// maxResponseCacheSchemas bounds the schema fingerprints kept.
 	maxResponseCacheSchemas = 8
@@ -257,13 +269,18 @@ func (c *ResponseCache) Stats() ResponseCacheStats {
 
 // CheckSchema returns an error that lists the fields and object types of
 // schema whose cache hint uses a scope level with no function in
-// ResponseCacheConfig.Scopes, or nil when there is none. Call it when the
-// application starts: at request time such a response is only left uncached.
+// ResponseCacheConfig.Scopes, and tells when schema has extensions without
+// ResponseCacheConfig.AllowExtensions, or nil when it finds neither. Call it
+// when the application starts: at request time such a response is only left
+// uncached.
 func (c *ResponseCache) CheckSchema(schema *Schema) error {
 	if c == nil || schema == nil {
 		return nil
 	}
 	var errs []error
+	if len(schema.extensions) != 0 && !c.config.AllowExtensions {
+		errs = append(errs, errors.New(extensionsNotAllowed))
+	}
 	check := func(where string, hint *CacheHint) {
 		if hint == nil || hint.MaxAge <= 0 || hint.Scope == CacheShared {
 			return
@@ -325,6 +342,13 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	}
 	if !info.policy.Cacheable() {
 		c.decide(ctx, &c.uncacheable, CacheOutcomeUncacheable, decision)
+		return nil, nil
+	}
+	// A hook that changes the data of a map would leave the stored bytes
+	// of a hit as they are, so the application states that none does.
+	if len(plan.schema.extensions) != 0 && !c.config.AllowExtensions {
+		decision.Reason = extensionsNotAllowed
+		c.decide(ctx, &c.misconfigured, CacheOutcomeMisconfigured, decision)
 		return nil, nil
 	}
 	if !c.config.AllowRoot && hasRoot(p.Root) {

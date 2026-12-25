@@ -191,6 +191,8 @@ resolver returns keeps reaching the old entries until their `MaxAge`.
 ## What is never cached
 
 - Mutations and subscriptions.
+- A request of a schema with extensions, unless
+  [`AllowExtensions`](#schemas-with-extensions) is set.
 - A result with errors, checked after the hooks of
   [extensions]({{< relref "extensions" >}}) ran and before the
   [error presenter]({{< relref "errors#presenting-errors" >}}), which sees
@@ -204,13 +206,26 @@ resolver returns keeps reaching the old entries until their `MaxAge`.
   whatever `ParseOptions.MaxDepth` allowed.
 
 The stored value is the JSON of `Data` as execution gave it, and nothing
-else. Extension data belongs to its request: the execution hooks and
-`GetResult` of extensions run on a hit as on a miss, so that tracing opened in
-`Init` still closes, and only `ResolveFieldDidStart` does not, since no field
-is resolved. An execution finish hook that changes `Data` changes it for its
-request only: the cache keeps the data from before the hooks, and the hook
-receives it again on a hit, as a `json.RawMessage` unless `DecodeHits` is
-set.
+else.
+
+### Schemas with extensions
+
+A schema that has [extensions]({{< relref "extensions" >}}) is cached only
+with `AllowExtensions`. Without it its requests are not cached, they are
+counted in `Misconfigured`, and `CheckSchema` reports it.
+
+Extension data belongs to its request: the execution hooks and `GetResult`
+run on a hit as on a miss, so that tracing opened in `Init` still closes, and
+only `ResolveFieldDidStart` does not, since no field is resolved. An extension
+that only observes, such as tracing or metrics, needs nothing else.
+
+An execution finish hook that **changes** `Data`, to remove what the caller
+may not see, say, is why the option exists. The cache keeps the data from
+before the hooks, so that one caller's change is never served to another, and
+the hook runs again on a hit. There `Data` is a `json.RawMessage`, not a map:
+a hook that asserts a map and returns when the assertion fails would leave the
+data unchanged. Before you set `AllowExtensions`, make such a hook handle the
+stored JSON, or set `DecodeHits`, with which it receives a decoded value.
 
 ## The result of a hit
 
@@ -271,7 +286,7 @@ transaction.
 | `Shared` | took the result of an identical request, with `SingleFlight` |
 | `Uncacheable` | has a policy that is not cacheable |
 | `Bypassed` | was left out: a scope or `Version` declined, a root value, variables that cannot be encoded |
-| `Misconfigured` | has a scope level without a function |
+| `Misconfigured` | has a scope level without a function, or a schema with extensions without `AllowExtensions` |
 
 `Stored` counts the results written, and `StoreErrors` the errors and panics
 of the store and the stored values that were not a JSON object.
@@ -289,6 +304,9 @@ On a hit **no resolver runs**. What that means for an application:
   callers apart, but a caller whose permissions were revoked keeps receiving
   the cached answer until `MaxAge`, unless a scope or the version changes with
   the permissions.
+- **An extension's finish hook that changes `Data` must handle a hit**, as
+  [Schemas with extensions](#schemas-with-extensions) describes, before
+  `AllowExtensions` is set.
 - **A scope must contain everything that decides what a caller sees**: the
   tenant, the role, the office. A scope that is too coarse serves one
   caller's data to another, and the library cannot detect it.
