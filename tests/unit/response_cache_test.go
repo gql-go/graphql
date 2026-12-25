@@ -496,8 +496,8 @@ func TestResponseCache_VariablesOfAnotherGoType(t *testing.T) {
 	}
 	// Strings that differ only in bytes that are not UTF-8, which JSON
 	// would write alike.
-	do("ÿ")
-	if _, fromCache := do("þ"); fromCache {
+	do("\xff")
+	if _, fromCache := do("\xfe"); fromCache {
 		t.Error("another invalid byte hit")
 	}
 	// A nil list and an empty one.
@@ -617,7 +617,8 @@ func TestResponseCacheVariablesCostIsLinear(t *testing.T) {
 // an entry.
 func TestResponseCache_NilAndEmptyRoot(t *testing.T) {
 	schema := cacheSchema(t, &cacheCalls{})
-	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore()})
+	store := newCacheStore()
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store})
 	plan := cachePlan(t, &schema, `{ countries { code } }`)
 	do := func(root interface{}) bool {
 		return graphql.ExecutePlan(plan, graphql.ExecuteParams{Root: root, ResponseCache: cache}).FromCache()
@@ -628,6 +629,13 @@ func TestResponseCache_NilAndEmptyRoot(t *testing.T) {
 	}
 	if do(map[string]interface{}(nil)) {
 		t.Error("a nil map as the root hit the entry of an empty one")
+	}
+	// An empty root does not reach what a cache with AllowRoot stored for
+	// a root with values.
+	allowing := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, AllowRoot: true})
+	graphql.ExecutePlan(plan, graphql.ExecuteParams{Root: map[string]interface{}{"user": "ana"}, ResponseCache: allowing})
+	if stored := store.len(); stored != 4 {
+		t.Errorf("%d entries, want one for each kind of root", stored)
 	}
 	if !do(map[string]interface{}{}) || !do(nil) || !do(map[string]interface{}(nil)) {
 		t.Error("the same root missed")

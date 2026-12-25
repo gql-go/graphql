@@ -344,7 +344,7 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	// time it gave before.
 	writeKeyPart(h, strconv.FormatInt(int64(info.policy.MaxAge), 10))
 	// A resolver can tell no root, the nil map Do gives by default and an
-	// empty map apart.
+	// empty map apart, and with AllowRoot a root may hold values.
 	writeKeyPart(h, rootKind(p.Root))
 
 	variables, err := encodeCacheVariables(plan, p.Args)
@@ -612,6 +612,8 @@ func (c *ResponseCache) schemaFingerprint(schema *Schema) [sha256.Size]byte {
 func rootKind(root interface{}) string {
 	if m, ok := root.(map[string]interface{}); ok && m == nil {
 		return "nil map"
+	} else if ok && len(m) == 0 {
+		return "empty map"
 	}
 	if root == nil {
 		return "none"
