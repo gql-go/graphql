@@ -111,3 +111,58 @@ func TestVisit_RemoveArgumentValue(t *testing.T) {
 		t.Errorf("argument value = %#v, want nil", value)
 	}
 }
+
+// TestVisit_RemoveAfterConversionToMap checks that a removal still applies
+// to a node that an earlier edit of a non-node value, such as a string
+// returned for its name, turned into a map.
+func TestVisit_RemoveAfterConversionToMap(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ hello(name: "a") }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Name: {Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if _, ok := p.Parent.(*ast.Argument); ok {
+					return visitor.ActionUpdate, "renamed"
+				}
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.StringValue: {Leave: func(visitor.VisitFuncParams) (string, interface{}) {
+				return visitor.ActionUpdate, nil
+			}},
+		},
+	}, nil)
+	// The string edit turns the argument, and the nodes above it, into maps,
+	// as it always has.
+	argument := findMap(edited, func(m map[string]interface{}) bool { return m["Name"] == "renamed" })
+	if argument == nil {
+		t.Fatalf("no argument named renamed in %v", edited)
+	}
+	if value, ok := argument["Value"]; !ok || value != nil {
+		t.Errorf("argument = %v, want Value nil", argument)
+	}
+}
+
+// findMap returns the first map in v, searched depth first through maps and
+// slices, that match accepts, or nil.
+func findMap(v interface{}, match func(map[string]interface{}) bool) map[string]interface{} {
+	switch v := v.(type) {
+	case map[string]interface{}:
+		if match(v) {
+			return v
+		}
+		for _, child := range v {
+			if found := findMap(child, match); found != nil {
+				return found
+			}
+		}
+	case []interface{}:
+		for _, child := range v {
+			if found := findMap(child, match); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}

@@ -928,8 +928,13 @@ func isRemoval(value interface{}) bool {
 
 // clearNodeField sets the field name of node, a pointer to a struct, to the
 // zero value when the field holds a pointer, interface, slice or map, and
-// returns node. Other fields, and other nodes, are left as they are.
+// returns node. A node that an earlier edit turned into a map gets nil under
+// name. Other fields, and other nodes, are left as they are.
 func clearNodeField(node interface{}, name string) interface{} {
+	if m, ok := node.(map[string]interface{}); ok {
+		m[name] = nil
+		return m
+	}
 	v := reflect.ValueOf(node)
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
 		return node
