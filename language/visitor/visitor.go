@@ -940,17 +940,14 @@ func clearNodeField(node interface{}, name string) interface{} {
 		m[name] = nil
 		return m
 	}
-	v := reflect.ValueOf(node)
-	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		return node
-	}
-	field := v.Elem().FieldByName(name)
-	if !field.IsValid() || !field.CanSet() {
-		return node
-	}
-	switch field.Kind() {
+	// Otherwise node is a pointer to a struct: Visit takes AST nodes, whose
+	// methods have pointer receivers. A name that is no field gives an
+	// invalid value, whose kind matches no case.
+	switch field := reflect.ValueOf(node).Elem().FieldByName(name); field.Kind() {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
-		field.Set(reflect.Zero(field.Type()))
+		if field.CanSet() {
+			field.Set(reflect.Zero(field.Type()))
+		}
 	}
 	return node
 }
