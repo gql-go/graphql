@@ -367,7 +367,7 @@ func (b *batch) runPart(part *batchPart) {
 }
 
 // takeIfWaiting runs the part of call on the calling goroutine when it has
-// not run yet and waits for a place, which the caller may hold.
+// not started, since the caller may hold what it waits for.
 func (call *batchCall) takeIfWaiting(waiter *executionContext) {
 	ready, _, err := call.result(waiter)
 	if err != nil {
@@ -380,10 +380,10 @@ func (call *batchCall) takeIfWaiting(waiter *executionContext) {
 	}
 }
 
-// take runs the part of call on the calling goroutine when the part is
-// still waiting for a place, for a waiter that may hold the place the part
-// waits for: a resolver in a goroutine of its own that waits for a value it
-// loaded. It reports whether it ran it.
+// take runs the part of call on the calling goroutine when the part has not
+// started, for a waiter that may hold what the part waits for: its turn, as
+// a fetch of an earlier part of the batch, or a place, as a resolver in a
+// goroutine of its own. It reports whether it ran it.
 func (call *batchCall) take(waiter *executionContext) bool {
 	b := call.batch
 	part := &b.parts[call.index/b.size]

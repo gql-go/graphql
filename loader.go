@@ -22,8 +22,10 @@ const (
 	// LoaderConcurrencyOn runs the fetch function in a goroutine of its own
 	// whatever the schema says.
 	LoaderConcurrencyOn
-	// LoaderConcurrencyOff keeps the fetch function on the goroutine of the
-	// execution.
+	// LoaderConcurrencyOff gives the fetch function no goroutine of its own:
+	// it runs on the goroutine that needs its keys, that of the execution or
+	// of whatever waits for them through Thunk, such as a concurrent resolver
+	// or a concurrent fetch, so two fetches of the loader may run at once.
 	LoaderConcurrencyOff
 )
 
@@ -110,8 +112,8 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 	}
 	call := l.enqueue(p, key)
 	return func() (V, error) {
-		// A fetch that waits for a place is run here, since the caller
-		// may hold the place it waits for.
+		// A fetch that has not started is run here, since the caller may
+		// hold what it waits for: a place, or its turn in its batch.
 		call.takeIfWaiting(eCtx)
 		r, err := eCtx.receive(nil, call)
 		if err == nil {

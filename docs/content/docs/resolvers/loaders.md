@@ -178,10 +178,17 @@ or `LoaderConfig.Concurrency`: `LoaderConcurrencyOn` or
 `LoaderConcurrencyOff` in place of the schema's setting. A concurrent fetch
 runs in a goroutine of its own and counts as one resolver within the limits,
 the fetches of the loaders of a level run at once, and so do the parts of a
-batch that `MaxBatch` divides. Otherwise each runs on the goroutine of the
-execution, one after the other. A resolver in a goroutine of its own that
-waits in the function of `Thunk` before it returns, while the fetch waits for
-a place, runs the fetch itself, in the place it holds.
+batch that `MaxBatch` divides. Otherwise a fetch gets no goroutine of its
+own: it runs on the goroutine that needs its keys, that of the execution, one
+after the other, or that of whatever waits for them in the function of
+`Thunk`, such as a concurrent resolver or the fetch of a concurrent loader.
+Two fetches of a loader that is not concurrent may therefore run at once; a
+fetch that is not safe for that, such as one on a single connection, needs
+the fields that load through it kept on the goroutine of the execution as
+well, with `Concurrency: graphql.FieldConcurrencyOff`, and no concurrent fetch
+that waits for its keys through `Thunk`. A resolver in a goroutine of its
+own that waits in the function of `Thunk` before it returns, while the fetch
+waits for a place, runs the fetch itself, in the place it holds.
 
 A resolver that runs in a goroutine of its own may call `Load` after its
 level was fetched, and so may a function that a resolver returned: such keys
