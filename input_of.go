@@ -19,8 +19,9 @@ import (
 // Patch's, and in Create's too with create. A suffix makes the field
 // required, as in create!, or optional, as in update?; without one, the Go
 // type decides, as for InputOf. A key is required in Update and Patch, and
-// every other field of a Patch is optional. A field with none of them is in
-// the input of no operation.
+// every other field of a Patch is optional. The input of Delete has the keys
+// only, all required. A field with none of them is in the input of no
+// operation.
 type Operation int
 
 const (
@@ -32,10 +33,12 @@ const (
 	// Patch is the input of the key of a record and of any subset of its
 	// fields.
 	Patch
+	// Delete is the input of the key of a record.
+	Delete
 )
 
-// String returns "Create", "Update" or "Patch", the prefix of the names of
-// the input object types of the operation.
+// String returns "Create", "Update", "Patch" or "Delete", the prefix of the
+// names of the input object types of the operation.
 func (op Operation) String() string {
 	switch op {
 	case Create:
@@ -44,13 +47,15 @@ func (op Operation) String() string {
 		return "Update"
 	case Patch:
 		return "Patch"
+	case Delete:
+		return "Delete"
 	}
 	return fmt.Sprintf("Operation(%d)", int(op))
 }
 
 // valid reports whether op is an operation, or none.
 func (op Operation) valid() bool {
-	return op >= 0 && op <= Patch
+	return op >= 0 && op <= Delete
 }
 
 // InputOfConfig configures an input object type derived by InputOf. Its
@@ -212,6 +217,9 @@ func (reg *TypeRegistry) args(t reflect.Type, op Operation) (FieldConfigArgument
 		if field != nil {
 			args[name] = &ArgumentConfig{Type: field.Type, DefaultValue: field.DefaultValue, Description: field.Description, DeprecationReason: field.DeprecationReason}
 		}
+	}
+	if op == Delete && len(args) == 0 {
+		return nil, fmt.Errorf("graphql: %v has no field; mark the keys of %v with key, or report them with KeyField", k, t)
 	}
 	if op != 0 && len(args) == 0 {
 		// Operation inputs are opt-in, so this is a tag left out.

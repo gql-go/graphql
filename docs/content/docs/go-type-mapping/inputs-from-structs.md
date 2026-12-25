@@ -1,6 +1,6 @@
 ---
 title: Inputs and arguments from structs
-description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, including create, update and patch inputs, and use one struct as model, input and arguments."
+description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, including create, update, patch and delete inputs, and use one struct as model, input and arguments."
 url: /docs/schema/inputs-from-structs/
 weight: 2
 ---
@@ -232,6 +232,7 @@ type Order struct {
 graphql.ArgsOf[Order](reg, graphql.Create) // customer: String!, email: String!, note: String, address: CreateAddressInput
 graphql.ArgsOf[Order](reg, graphql.Update) // id: String!, email: String, note: String, address: UpdateAddressInput, reason: String
 graphql.ArgsOf[Order](reg, graphql.Patch)  // id: String!, email: String, note: String, address: PatchAddressInput, reason: String
+graphql.ArgsOf[Order](reg, graphql.Delete) // id: String!
 
 graphql.InputOf[Order](reg, graphql.InputOfConfig{Operation: graphql.Create}) // CreateOrderInput
 ```
@@ -241,7 +242,11 @@ graphql.InputOf[Order](reg, graphql.InputOfConfig{Operation: graphql.Create}) //
 | `input` | create, update and patch |
 | `create` | create |
 | `update` | update and patch |
-| `key` | update and patch, always required; create too with `create` |
+| `key` | update, patch and delete, always required; create too with `create` |
+
+`graphql.Delete` (`v0.20.0`) derives the input of a delete: the keys of the
+model only, all required and without default values, whatever their other
+tokens. A model with no key has no delete input; `ArgsOf` reports it.
 
 Operation inputs are opt-in: a field without a token is in none of them, so a
 field nobody marked, such as the tenant of a record, cannot be written by a
