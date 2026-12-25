@@ -214,8 +214,8 @@ them all with `ArgsAs`.
 
 A name that more than one group gives is an error, even when the definitions
 are the same: no group takes precedence, so an argument is never replaced by
-accident. The error names every such argument, and a nil `ArgumentConfig`,
-in sorted order. To give one field a different argument on purpose, compose
+accident. A nil `ArgumentConfig` is an error too. The error names the
+duplicate arguments and then the nil ones, each list sorted. To give one field a different argument on purpose, compose
 groups that do not overlap and change the argument in the result, where the
 field is defined:
 

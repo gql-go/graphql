@@ -14,9 +14,9 @@ import (
 //
 // A name given by more than one group is an error, even with the same
 // definition or the same ArgumentConfig, since no group takes precedence; so
-// is a nil ArgumentConfig. The error names every such argument, in sorted
-// order, and the result is then nil. NewSchema validates the arguments as for
-// any field.
+// is a nil ArgumentConfig. The error names the duplicate arguments and then
+// the nil ones, each list sorted, and the result is then nil. NewSchema
+// validates the arguments as for any field.
 func MergeArgs(groups ...FieldConfigArgument) (FieldConfigArgument, error) {
 	merged := FieldConfigArgument{}
 	seen := map[string]bool{}
