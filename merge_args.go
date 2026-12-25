@@ -23,17 +23,20 @@ func MergeArgs(groups ...FieldConfigArgument) (FieldConfigArgument, error) {
 	var duplicates, nils []string
 	for _, group := range groups {
 		for name, arg := range group {
+			// A nil is reported wherever it is, so the error does not depend
+			// on the order of the groups.
+			if arg == nil {
+				nils = append(nils, name)
+			}
 			if seen[name] {
 				duplicates = append(duplicates, name)
 				continue
 			}
 			seen[name] = true
-			if arg == nil {
-				nils = append(nils, name)
-				continue
+			if arg != nil {
+				c := *arg
+				merged[name] = &c
 			}
-			c := *arg
-			merged[name] = &c
 		}
 	}
 	if len(duplicates) == 0 && len(nils) == 0 {
@@ -46,7 +49,7 @@ func MergeArgs(groups ...FieldConfigArgument) (FieldConfigArgument, error) {
 	}
 	if len(nils) > 0 {
 		slices.Sort(nils)
-		problems = append(problems, "nil arguments: "+strings.Join(nils, ", "))
+		problems = append(problems, "nil arguments: "+strings.Join(slices.Compact(nils), ", "))
 	}
 	return nil, fmt.Errorf("graphql: MergeArgs: %s", strings.Join(problems, "; "))
 }

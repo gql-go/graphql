@@ -72,7 +72,7 @@ func TestMergeArgs_Compose(t *testing.T) {
 }
 
 // The result and its arguments are the caller's: changing them leaves the
-// groups as they are, and every field of an argument is copied.
+// groups as they are, and the exported fields of an argument are copied.
 func TestMergeArgs_Independent(t *testing.T) {
 	meta := graphql.NewMetadata(map[string]interface{}{"k": "v"})
 	group := graphql.FieldConfigArgument{
@@ -131,6 +131,9 @@ func TestMergeArgs_Errors(t *testing.T) {
 		}, "graphql: MergeArgs: arguments given by more than one group: b, z"},
 		{"nil", []graphql.FieldConfigArgument{{"y": nil, "x": nil, "ok": {Type: graphql.Int}}}, "graphql: MergeArgs: nil arguments: x, y"},
 		{"both", []graphql.FieldConfigArgument{{"a": {Type: graphql.Int}, "n": nil}, {"a": {Type: graphql.Int}}}, "graphql: MergeArgs: arguments given by more than one group: a; nil arguments: n"},
+		{"nil first", []graphql.FieldConfigArgument{{"n": nil}, {"n": {Type: graphql.Int}}}, "graphql: MergeArgs: arguments given by more than one group: n; nil arguments: n"},
+		{"nil later", []graphql.FieldConfigArgument{{"n": {Type: graphql.Int}}, {"n": nil}}, "graphql: MergeArgs: arguments given by more than one group: n; nil arguments: n"},
+		{"nil twice", []graphql.FieldConfigArgument{{"n": nil}, {"n": nil}}, "graphql: MergeArgs: arguments given by more than one group: n; nil arguments: n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
