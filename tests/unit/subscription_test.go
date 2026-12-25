@@ -1146,3 +1146,70 @@ func TestSubscribe_ErrorsCarryFieldLocationAndPath(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscribe_ArgumentErrorCarriesFieldLocationAndPath(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": {Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"onEvent": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"id": {Type: graphql.NewNonNull(graphql.String)}},
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					return make(chan interface{}), nil
+				},
+			}},
+		}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `subscription { onEvent(id: null) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := <-graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document})
+	if result == nil || len(result.Errors) != 1 {
+		t.Fatalf("result = %+v, want one error", result)
+	}
+	got := result.Errors[0]
+	if len(got.Locations) != 1 || got.Locations[0].Line != 1 || got.Locations[0].Column != 16 {
+		t.Errorf("locations = %v, want 1:16", got.Locations)
+	}
+	if !reflect.DeepEqual(got.Path, []interface{}{"onEvent"}) {
+		t.Errorf("path = %v, want [onEvent]", got.Path)
+	}
+}
+
+func TestSubscribe_ErrorCauseIsTheSubscribeError(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": {Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"denied": {
+				Type: graphql.String,
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					return nil, forbiddenSubscribeError{}
+				},
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := <-graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { denied }`})
+	if result == nil || len(result.Errors) != 1 {
+		t.Fatalf("result = %+v, want one error", result)
+	}
+	var denied forbiddenSubscribeError
+	if !errors.As(result.Errors[0].Cause(), &denied) {
+		t.Errorf("Cause() = %#v, want the error Subscribe returned", result.Errors[0].Cause())
+	}
+}

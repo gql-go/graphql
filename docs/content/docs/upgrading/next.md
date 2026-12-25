@@ -54,7 +54,8 @@ ignored: stop returning `ActionUpdate` for those nodes.
 ### Subscribe errors have the field's location and path
 
 **Who is affected:** code or clients that read the errors of a subscription
-whose field's `Subscribe` function returns an error, or returns `nil, nil`.
+whose field's `Subscribe` function returns an error or `nil, nil`, or whose
+field's arguments fail to coerce, which happens with `CoercionSpec`.
 
 **What changed:** the error has the subscription field's location and
 `path`, with the field's response key, as a field error does and as
@@ -65,8 +66,19 @@ whose field's `Subscribe` function returns an error, or returns `nil, nil`.
 ```
 
 Before, it had an empty `locations` list and no `path`. The message and the
-extensions are unchanged.
+extensions are unchanged. `OriginalError()` of the formatted error is now the
+located `*gqlerrors.Error`, as for field errors, instead of the error
+`Subscribe` returned.
 
-**How to adjust:** nothing, unless the code told these errors apart by their
-missing location or path, or compares the whole error, as a snapshot test
-does: update the expected error.
+**How to adjust:** code that told these errors apart by their missing location
+or path, or that compares the whole error, as a snapshot test does, updates
+the expected error. An error presenter that matches the `Subscribe` error
+through `OriginalError()`, with a type assertion or `errors.As`, uses
+`Cause()` instead, which reaches it for subscriptions and field errors alike:
+
+```go
+var denied *DeniedError
+if errors.As(err.Cause(), &denied) {
+	// ...
+}
+```

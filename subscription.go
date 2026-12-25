@@ -196,7 +196,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		args, err = resolveArguments(exeContext, args, rootArgs, fieldPath, operationType.Name(), fieldName)
 		if err != nil {
 			send(&Result{
-				Errors: gqlerrors.FormatErrors(err),
+				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
 			})
 			return
 		}
@@ -220,8 +220,9 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Context: p.Context,
 			exec:    exeContext,
 		})
-		// As graphql-js does, the error of the field's Subscribe function
-		// carries the field's locations and path, like a field error.
+		// As in graphql-js, errors of the field's arguments and of its
+		// Subscribe function carry the field's locations and path, like a
+		// field error.
 		if err != nil {
 			send(&Result{
 				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
