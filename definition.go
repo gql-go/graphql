@@ -759,11 +759,10 @@ func (gt *Object) Interfaces() []*Interface {
 	// last one published is kept.
 	interfaces, err := defineInterfaces(gt, configInterfaces)
 	// The interfaces are defined once, so their error is kept apart from the
-	// fields', which a later definition of the fields records again.
+	// fields', which a later definition of the fields records again; without
+	// an error, the error the fields recorded stays.
 	if err != nil {
 		gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
-	} else {
-		gt.fields.recordError(&gt.err, &gt.derivedErr, nil)
 	}
 	gt.interfaces.Store(&interfaces)
 	return interfaces

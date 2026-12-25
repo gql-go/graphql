@@ -3446,3 +3446,21 @@ func TestObjectInterfacesErrorSurvivesFieldDefinition(t *testing.T) {
 		})
 	}
 }
+
+// TestObjectFieldsErrorSurvivesInterfaces checks that defining an object's
+// interfaces without error keeps the error of its fields.
+func TestObjectFieldsErrorSurvivesInterfaces(t *testing.T) {
+	obj := graphql.NewObject(graphql.ObjectConfig{Name: "Empty", Fields: graphql.Fields{}})
+	obj.Fields()
+	want := obj.Error()
+	if want == nil {
+		t.Fatal("an object without fields has no error")
+	}
+	obj.Interfaces()
+	if err := obj.Error(); err == nil || err.Error() != want.Error() {
+		t.Errorf("Error() after defining the interfaces = %v, want %v", err, want)
+	}
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: obj}); err == nil {
+		t.Error("NewSchema accepted an object without fields")
+	}
+}
