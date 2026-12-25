@@ -66,7 +66,8 @@ field's arguments fail to coerce, which happens with `CoercionSpec`.
 ```
 
 Before, it had an empty `locations` list and no `path`. The message and the
-extensions are unchanged. `OriginalError()` of the formatted error is now the
+extensions are unchanged. A `*gqlerrors.Error` that `Subscribe` returns is
+kept as it is, with its own locations and path, as for field resolvers. `OriginalError()` of the formatted error is now the
 located `*gqlerrors.Error`, as for field errors, instead of the error
 `Subscribe` returned.
 

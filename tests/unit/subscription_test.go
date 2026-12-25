@@ -1159,7 +1159,11 @@ func TestSubscribe_ArgumentErrorCarriesFieldLocationAndPath(t *testing.T) {
 				Type: graphql.String,
 				Args: graphql.FieldConfigArgument{"id": {Type: graphql.NewNonNull(graphql.String)}},
 				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
-					return make(chan interface{}), nil
+					// Closed, so that a regression that lets the argument
+					// through ends the stream instead of hanging the test.
+					events := make(chan interface{})
+					close(events)
+					return events, nil
 				},
 			}},
 		}),
