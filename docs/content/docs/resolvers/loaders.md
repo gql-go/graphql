@@ -45,7 +45,10 @@ the cache, a value that leads back to a key it came from fails its field
 with `graphql: a loaded value waits for itself`. With `NoCache`, each step
 fetches again, so such a loop is the application's recursion, as is a
 function that keeps returning a function: neither is detected, as for any
-resolver, and both end only with the context of the request.
+resolver, and both end only with the context of the request. So does a fetch
+function that waits, through `Thunk`, for a key of its own call: the value
+comes only once that call returns. A key of a later part of its batch, which
+`MaxBatch` divides, is fine: the fetch runs that part.
 
 A resolver returns what `Load` returns, with its `ResolveParams` and the key:
 

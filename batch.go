@@ -278,8 +278,22 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 	}
 	batching.mu.Unlock()
 
-	for i := range b.parts {
-		b.callPart(&b.parts[i], concurrent, ctx)
+	// A fetch that leaves its goroutine through runtime.Goexit stops this
+	// loop: the parts it did not reach fail, so that their waiters return.
+	next := 0
+	defer func() {
+		for ; next < len(b.parts); next++ {
+			part := &b.parts[next]
+			if part.state.CompareAndSwap(partWaiting, partRunByExecution) {
+				for i := range part.results {
+					part.results[i].err = errResolverExited
+				}
+				close(part.ready)
+			}
+		}
+	}()
+	for ; next < len(b.parts); next++ {
+		b.callPart(&b.parts[next], concurrent, ctx)
 	}
 	return nil
 }
@@ -316,8 +330,7 @@ func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) 
 			fail(err)
 			return
 		}
-		copy(part.results, b.resolvePart(part.calls, part.from, part.to))
-		close(part.ready)
+		b.runPart(part)
 		return
 	}
 	taken, err := eCtx.acquireUnless(part.taken)

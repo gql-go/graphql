@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,7 +79,7 @@ func loaderSchema(t testing.TB, people *graphql.Loader[string, string], config g
 		}},
 		"person": &graphql.Field{
 			Type: graphql.String,
-			Args: graphql.FieldConfigArgument{"name": &graphql.ArgumentConfig{Type: graphql.String}},
+			Args: graphql.FieldConfigArgument{"name": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
 			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 				return people.Load(p, p.Args["name"].(string))
 			},
@@ -441,12 +442,20 @@ func TestLoader_FetchContext(t *testing.T) {
 		got = append(got, ctx.Value(key{}))
 		return make([]graphql.LoaderResult[string], len(keys))
 	})
-	schema := loaderSchema(t, people, graphql.SchemaConfig{})
-	ctx := context.WithValue(context.Background(), key{}, "request")
-	if result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ favorite { author } }`}); len(result.Errors) > 0 {
+	// Field middleware gives each field a context of its own, which the
+	// call of its resolver carries.
+	schema := loaderSchema(t, people, graphql.SchemaConfig{
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				p.Context = context.WithValue(p.Context, key{}, field.Name)
+				return next(p)
+			}, nil
+		}},
+	})
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ favorite { author editor } }`}); len(result.Errors) > 0 {
 		t.Fatal(result.Errors)
 	}
-	if want := []interface{}{"request"}; !reflect.DeepEqual(got, want) {
+	if want := []interface{}{"author"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("context values = %v, want %v", got, want)
 	}
 }
@@ -1413,5 +1422,46 @@ func TestLoader_FetchWaitsForALaterPart(t *testing.T) {
 	result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ a b }`})
 	if got, want := dataJSON(t, result), `{"a":"a after value of b","b":"value of b"}`; got != want || len(result.Errors) > 0 {
 		t.Errorf("data = %s, %v; want %s", got, result.Errors, want)
+	}
+}
+
+// A fetch that leaves its goroutine through runtime.Goexit, run by a resolver
+// that waits for it before the execution reaches its level, fails the keys of
+// its part and of the parts it did not reach, so that their fields return.
+func TestLoader_FetchExitsItsGoroutine(t *testing.T) {
+	people := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		if keys[0] == "x" {
+			runtime.Goexit()
+		}
+		return make([]graphql.LoaderResult[string], len(keys))
+	}, graphql.LoaderConfig{MaxBatch: 1})
+	load := func(key string) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return people.Load(p, key)
+		}}
+	}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"x": load("x"),
+			"y": load("y"),
+			"early": &graphql.Field{Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return people.Thunk(p, "x")()
+			}},
+			"slow": &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				time.Sleep(50 * time.Millisecond)
+				return "slow", nil
+			}},
+		}}),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ x y early slow }`})
+	if got, want := dataJSON(t, result), `{"early":null,"slow":"slow","x":null,"y":null}`; got != want {
+		t.Errorf("data = %s, want %s", got, want)
+	}
+	for _, e := range result.Errors {
+		if strings.Contains(e.Message, context.DeadlineExceeded.Error()) {
+			t.Errorf("a field waited until the deadline: %v", result.Errors)
+		}
 	}
 }
