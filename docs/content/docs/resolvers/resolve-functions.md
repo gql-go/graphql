@@ -334,10 +334,12 @@ productFields["supplier"] = &graphql.Field{
 }
 ```
 
-The predicate runs only on a result of its type exactly. A result of another
-type is returned as it is: `NullIf[Address]` never runs for a resolver that
-returns an `*Address`, so give the predicate the type the resolver returns.
-That lets an interface or union field return different types on purpose. An
+The predicate runs only on a result that holds its type: of that exact type
+for a concrete type, or implementing it for an interface type. A result of
+another type is returned as it is: `NullIf[Address]` never runs for a
+resolver that returns an `*Address`, so give the predicate the type the
+resolver returns. That lets an interface or union field return different
+types on purpose. An
 error, a `nil` result and a nil pointer skip the predicate too, and so do a
 function the resolver returns for the executor to call later and the result of
 a [batch resolver]({{< relref "batch-resolvers" >}}); normalize those where
