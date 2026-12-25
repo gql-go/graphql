@@ -9,7 +9,21 @@ The behaviour changes of each release of
 
 ## Next release
 
-No changes yet.
+### gql-go/handler requires gql-go/graphql v0.19.1
+
+**Who is affected:** applications whose `go.mod` requires a version of
+`gql-go/graphql` older than `v0.19.1`.
+
+**What changed:** `gql-go/handler` requires `gql-go/graphql` `v0.19.1`, for
+`Params.PlanCache`, which `Config.PlanCache` uses. `v0.19.1` is the first
+release whose normalizing plan cache keeps operations with different names
+apart. Go builds the highest
+version any module requires, so upgrading the handler brings the library to
+`v0.19.1` too, with the behaviour changes of each release in between.
+
+**How to adjust:** before you upgrade the handler, read the pages of this guide
+for the `gql-go/graphql` releases after the one you use, up to
+[v0.19]({{< relref "v0.19" >}}), and adjust the code each one names.
 
 ## v0.4.1 and v0.3.2
 
