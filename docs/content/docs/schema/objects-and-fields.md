@@ -409,6 +409,11 @@ and not again for later additions, which are applied to a copy of the map it
 returns. The thunk runs inside `graphql.NewSchema`, so it must not call
 `AddFieldConfig` on its own type.
 
+`AddFieldConfig` leaves out a field whose type is not valid in its position,
+such as an input object as the type of a field or an object as the type of an
+argument, and records the error that `graphql.NewSchema` reports for it, which
+`Error` returns.
+
 ## The schema
 
 Objects become reachable through the root types of a schema: `Query` is
