@@ -1740,46 +1740,6 @@ func TestCompletePlannedValue_NonNullReturnsNull(t *testing.T) {
 	}
 }
 
-func TestCompletePlannedValue_UnknownType(t *testing.T) {
-	// NewSchema rejects a field type that is none of the GraphQL types, but
-	// AddFieldConfig after NewSchema is not checked; completing a value of
-	// such a field is a field error.
-	queryType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "Query",
-		Fields: graphql.Fields{
-			"a": &graphql.Field{Type: graphql.String},
-		},
-	})
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	queryType.AddFieldConfig("s", &graphql.Field{
-		Type: unknownOutput{},
-		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-			return "ok", nil
-		},
-	})
-	result := graphql.Execute(graphql.ExecuteParams{
-		Schema: schema,
-		AST:    testutil.TestParse(t, `{ s }`),
-	})
-	if !reflect.DeepEqual(result.Data, map[string]interface{}{"s": nil}) {
-		t.Fatalf("unexpected data: %#v", result.Data)
-	}
-	if len(result.Errors) != 1 || result.Errors[0].Message != `Cannot complete value of unexpected type "Unknown."` {
-		t.Fatalf("unexpected errors: %v", result.Errors)
-	}
-}
-
-// unknownOutput is an Output that is none of the GraphQL types.
-type unknownOutput struct{}
-
-func (unknownOutput) Name() string        { return "Unknown" }
-func (unknownOutput) Description() string { return "" }
-func (unknownOutput) String() string      { return "Unknown" }
-func (unknownOutput) Error() error        { return nil }
-
 func TestCompletePlannedObjectValue_IsTypeOfMismatch(t *testing.T) {
 	subType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Sub",
