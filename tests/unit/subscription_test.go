@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
@@ -1077,5 +1079,153 @@ func TestSubscribeRootValue(t *testing.T) {
 	}
 	if source != want {
 		t.Fatalf("Subscribe received Source = %#v, want the Root %#v", source, want)
+	}
+}
+
+// forbiddenSubscribeError is an error with extensions, as an application returns.
+type forbiddenSubscribeError struct{}
+
+func (forbiddenSubscribeError) Error() string { return "not allowed" }
+func (forbiddenSubscribeError) Extensions() map[string]interface{} {
+	return map[string]interface{}{"code": "FORBIDDEN"}
+}
+
+func TestSubscribe_ErrorsCarryFieldLocationAndPath(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": {Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{
+				"denied": {
+					Type: graphql.String,
+					Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+						return nil, forbiddenSubscribeError{}
+					},
+				},
+				"empty": {
+					Type: graphql.String,
+					Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+						return nil, nil
+					},
+				},
+				"located": {
+					Type: graphql.String,
+					Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+						return nil, gqlerrors.NewError("already located", nil, "", nil, []int{}, nil)
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		query string
+		want  string
+	}{
+		{
+			query: `subscription { denied }`,
+			want:  `{"data":null,"errors":[{"message":"not allowed","locations":[{"line":1,"column":16}],"path":["denied"],"extensions":{"code":"FORBIDDEN"}}]}`,
+		},
+		{
+			query: `subscription { alias: denied }`,
+			want:  `{"data":null,"errors":[{"message":"not allowed","locations":[{"line":1,"column":16}],"path":["alias"],"extensions":{"code":"FORBIDDEN"}}]}`,
+		},
+		{
+			query: `subscription { empty }`,
+			want:  `{"data":null,"errors":[{"message":"no field result","locations":[{"line":1,"column":16}],"path":["empty"]}]}`,
+		},
+		{
+			// A *gqlerrors.Error is kept as it is, as for field resolvers.
+			query: `subscription { located }`,
+			want:  `{"data":null,"errors":[{"message":"already located","locations":[]}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			result := <-graphql.Subscribe(graphql.Params{Schema: schema, RequestString: tt.query})
+			got, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSubscribe_ArgumentErrorCarriesFieldLocationAndPath(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": {Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"onEvent": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"id": {Type: graphql.NewNonNull(graphql.String)}},
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					// Closed, so that a regression that lets the argument
+					// through ends the stream instead of hanging the test.
+					events := make(chan interface{})
+					close(events)
+					return events, nil
+				},
+			}},
+		}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `subscription { onEvent(id: null) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := <-graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document})
+	if result == nil || len(result.Errors) != 1 {
+		t.Fatalf("result = %+v, want one error", result)
+	}
+	got := result.Errors[0]
+	if len(got.Locations) != 1 || got.Locations[0].Line != 1 || got.Locations[0].Column != 16 {
+		t.Errorf("locations = %v, want 1:16", got.Locations)
+	}
+	if !reflect.DeepEqual(got.Path, []interface{}{"onEvent"}) {
+		t.Errorf("path = %v, want [onEvent]", got.Path)
+	}
+}
+
+func TestSubscribe_ErrorCauseIsTheSubscribeError(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": {Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{"denied": {
+				Type: graphql.String,
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					return nil, forbiddenSubscribeError{}
+				},
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := <-graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription { denied }`})
+	if result == nil || len(result.Errors) != 1 {
+		t.Fatalf("result = %+v, want one error", result)
+	}
+	var denied forbiddenSubscribeError
+	if !errors.As(result.Errors[0].Cause(), &denied) {
+		t.Errorf("Cause() = %#v, want the error Subscribe returned", result.Errors[0].Cause())
 	}
 }

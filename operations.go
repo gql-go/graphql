@@ -220,23 +220,27 @@ func RegisterQueries[T, G, L any](fields Fields, reg *TypeRegistry, config Queri
 }
 
 // MutationsConfig configures the mutation fields that RegisterMutations adds
-// for the model T, whose arguments are those of T for each Operation. A zero
+// for the model T, whose arguments are those of T for each Operation. Delete
+// returns the deleted record, or nil when nothing matched the key. A zero
 // config adds no field.
 type MutationsConfig[T any] struct {
 	Create OperationConfig[T, T]
 	Update OperationConfig[T, T]
 	Patch  OperationConfig[T, T]
+	Delete OperationConfig[T, *T]
 }
 
 // RegisterMutations adds to fields the mutation fields of config for the
 // model T, a struct type, whose object type is derived with ObjectOf through
 // reg. The arguments of each field are those ArgsOf derives from T for its
-// operation, Create, Update or Patch. Handle receives them decoded by
+// operation, Create, Update, Patch or Delete, whose arguments are the keys of
+// T. Handle receives them decoded by
 // ArgsAs, or by ArgsAsGiven for Patch, which fills OperationParams.Given;
 // there a null given for a field whose Go type cannot hold one, such as a
 // string, is a field error before Handle runs, rather than its zero value.
 // Each field returns the object, nullable, so that a failed mutation nulls
-// only its field; Type overrides it.
+// only its field and a Delete that matched nothing is null; Type overrides
+// it.
 //
 // RegisterMutations returns an error, and leaves fields unchanged, in the
 // cases RegisterQueries does.
@@ -262,6 +266,12 @@ func RegisterMutations[T any](fields Fields, reg *TypeRegistry, config Mutations
 			return err
 		}
 		ops = append(ops, operationField{m.config.Name, func() *Field { return m.config.field(reg, object, m.op) }})
+	}
+	if del := config.Delete; !del.zero() {
+		if err := del.check("Delete"); err != nil {
+			return err
+		}
+		ops = append(ops, operationField{del.Name, func() *Field { return del.field(reg, object, Delete) }})
 	}
 	return registerOperations(fields, reg, ops)
 }
