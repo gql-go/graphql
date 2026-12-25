@@ -654,6 +654,24 @@ func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
 	*errp, *derivedp = err, err
 }
 
+// publishInterfaces stores interfaces in *published and records err, when
+// not nil, in *errp and *derivedp, as an error that defining the fields does
+// not clear, and returns the interfaces stored. Concurrent callers may each
+// define the interfaces; the first to publish wins, so that the list and its
+// error always come from the same definition.
+func (c *fieldsCache[M]) publishInterfaces(published *atomic.Pointer[[]*Interface], errp, derivedp *error, interfaces []*Interface, err error) []*Interface {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if stored := published.Load(); stored != nil {
+		return *stored
+	}
+	if err != nil {
+		*errp, *derivedp = err, err
+	}
+	published.Store(&interfaces)
+	return interfaces
+}
+
 // rejectAddition reports whether err, the error of the field name that
 // AddFieldConfig is adding, is not nil. It then records err for name, so
 // that Error, NewSchema and AppendType report it, until a valid field with
@@ -750,29 +768,12 @@ func (gt *Object) Interfaces() []*Interface {
 	case nil:
 	default:
 		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
-		gt.publishInterfaces([]*Interface{}, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
+		gt.fields.publishInterfaces(&gt.interfaces, &gt.err, &gt.derivedErr, nil, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
 		return nil
 	}
 
 	interfaces, err := defineInterfaces(gt, configInterfaces)
-	return gt.publishInterfaces(interfaces, err)
-}
-
-// publishInterfaces stores interfaces and records err, when not nil, as an
-// error that defining the fields does not clear, and returns the interfaces
-// stored. Concurrent callers may each define them; the first to publish
-// wins, so that the list and its error always come from the same definition.
-func (gt *Object) publishInterfaces(interfaces []*Interface, err error) []*Interface {
-	gt.fields.configMu.Lock()
-	defer gt.fields.configMu.Unlock()
-	if published := gt.interfaces.Load(); published != nil {
-		return *published
-	}
-	if err != nil {
-		gt.err, gt.derivedErr = err, err
-	}
-	gt.interfaces.Store(&interfaces)
-	return interfaces
+	return gt.fields.publishInterfaces(&gt.interfaces, &gt.err, &gt.derivedErr, interfaces, err)
 }
 
 func (gt *Object) Error() error {
@@ -1267,20 +1268,19 @@ func (it *Interface) Interfaces() []*Interface {
 		configInterfaces = iface
 	case nil:
 	default:
-		it.fields.setDerivedError(&it.err, &it.interfacesErr, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
-		it.interfaces.Store(new([]*Interface))
+		it.fields.publishInterfaces(&it.interfaces, &it.err, &it.interfacesErr, nil, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
 		return nil
 	}
+	var err error
 	interfaces := []*Interface{}
 	for _, iface := range configInterfaces {
 		if iface == nil {
-			it.fields.setDerivedError(&it.err, &it.interfacesErr, invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface))
+			err = invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface)
 			break
 		}
 		interfaces = append(interfaces, iface)
 	}
-	it.interfaces.Store(&interfaces)
-	return interfaces
+	return it.fields.publishInterfaces(&it.interfaces, &it.err, &it.interfacesErr, interfaces, err)
 }
 
 func (it *Interface) String() string {
