@@ -933,17 +933,26 @@ func isRemoval(value interface{}) bool {
 
 // clearNodeField sets the field name of node, a pointer to a struct, to the
 // zero value when the field holds a pointer, interface, slice or map, and
-// returns node. A node that an earlier edit turned into a map gets nil under
-// name. Other fields, and other nodes, are left as they are.
+// returns node. A node that is a map, as an earlier edit makes, gets nil
+// under name; any other node, such as a struct value that implements
+// ast.Node outside this module, is turned into such a map, as for other
+// values that are not nodes.
 func clearNodeField(node interface{}, name string) interface{} {
 	if m, ok := node.(map[string]interface{}); ok {
 		m[name] = nil
 		return m
 	}
-	// Otherwise node is a pointer to a struct: Visit takes AST nodes, whose
-	// methods have pointer receivers. A name that is no field gives an
-	// invalid value, whose kind matches no case.
-	switch field := reflect.ValueOf(node).Elem().FieldByName(name); field.Kind() {
+	v := reflect.ValueOf(node)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		// convertMap fails only for a nil pointer or a value that is not a
+		// struct, and neither has fields that an edit could reach.
+		m, _ := convertMap(node)
+		m[name] = nil
+		return m
+	}
+	// A name that is no field gives an invalid value, whose kind matches no
+	// case.
+	switch field := v.Elem().FieldByName(name); field.Kind() {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if field.CanSet() {
 			field.Set(reflect.Zero(field.Type()))

@@ -190,3 +190,34 @@ func TestVisit_NilPointerOfOtherTypeIsAValue(t *testing.T) {
 		t.Errorf("no argument holding the *string in %v", edited)
 	}
 }
+
+// valueNode is a node defined outside the ast package, with value receivers,
+// as code that visits its own trees with a KeyMap can define.
+type valueNode struct {
+	Kind  string
+	Inner *ast.Name
+}
+
+func (n valueNode) GetKind() string       { return n.Kind }
+func (n valueNode) GetLoc() *ast.Location { return nil }
+
+// TestVisit_RemoveInValueNode checks that a removal in a node that is a
+// struct value turns it into a map with nil under the key, as values that
+// are not nodes do, instead of panicking.
+func TestVisit_RemoveInValueNode(t *testing.T) {
+	root := valueNode{Kind: "Wrapper", Inner: ast.NewName(&ast.Name{Value: "x"})}
+	edited := visitor.Visit(root, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Name: {Kind: func(visitor.VisitFuncParams) (string, interface{}) {
+				return visitor.ActionUpdate, nil
+			}},
+		},
+	}, visitor.KeyMap{"Wrapper": {"Inner"}, kinds.Name: {}})
+	m, ok := edited.(map[string]interface{})
+	if !ok {
+		t.Fatalf("Visit returned %T, want a map", edited)
+	}
+	if inner, ok := m["Inner"]; !ok || inner != nil || m["Kind"] != "Wrapper" {
+		t.Errorf("result = %v, want Kind Wrapper and Inner nil", m)
+	}
+}
