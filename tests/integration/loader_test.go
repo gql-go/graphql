@@ -976,8 +976,13 @@ func TestLoader_ThunkWaitPlaces(t *testing.T) {
 			t.Errorf("%s: %v", query, result.Errors)
 		}
 	}
-	if got := <-outlived; got != "EMMA" {
-		t.Errorf("value in a goroutine that outlived its resolver = %q", got)
+	select {
+	case got := <-outlived:
+		if got != "EMMA" {
+			t.Errorf("value in a goroutine that outlived its resolver = %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the goroutine did not return a value")
 	}
 	// With a limit of one across requests, the next request still runs.
 	if result := run(`{ books { twice slow } }`, context.Background()); len(result.Errors) > 0 {

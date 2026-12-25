@@ -288,6 +288,7 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 				for i := range part.results {
 					part.results[i].err = errResolverExited
 				}
+				part.calls = nil
 				close(part.ready)
 			}
 		}
@@ -318,6 +319,7 @@ func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) 
 		for i := range part.results {
 			part.results[i].err = gqlerrors.FormatError(err)
 		}
+		part.calls = nil
 		close(part.ready)
 	}
 	if !concurrent {
@@ -375,7 +377,11 @@ func (b *batch) runPart(part *batchPart) {
 	for i := range part.results {
 		part.results[i].err = errResolverExited
 	}
-	defer close(part.ready)
+	defer func() {
+		// A batch call that field middleware keeps must not keep the calls.
+		part.calls = nil
+		close(part.ready)
+	}()
 	copy(part.results, b.resolvePart(part.calls, part.from, part.to))
 }
 
