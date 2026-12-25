@@ -97,3 +97,20 @@ could resolve with what the append wrote, such as the `Source` of another
 call.
 
 **How to adjust:** nothing.
+
+### Visitor removals in fields that are not lists
+
+**Who is affected:** code that calls `visitor.Visit` with a function that
+returns `visitor.ActionUpdate` and `nil`, or a nil pointer, for a node held
+in a field that is not a list, such as the value of an argument, the default
+value of a variable or the name of an operation.
+
+**What changed:** the node is removed: the field is left empty and `Visit`
+returns the edited document, as the language tools guide describes and as
+`graphql-js`'s `visit` does. Before, `Visit` returned a
+`map[string]interface{}` in place of the node that held the field, so the
+result was not an `ast.Node`. Removing a node from a list, such as an
+argument or a selection, already worked.
+
+**How to adjust:** nothing, unless the code read that map: read the edited
+node instead.

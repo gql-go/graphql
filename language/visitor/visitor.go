@@ -288,6 +288,8 @@ Loop:
 						} else {
 							nodeSlice[edit.Key.(int)-editOffset] = edit.Value
 						}
+					} else if isRemoval(edit.Value) {
+						node = clearNodeField(node, edit.Key.(string))
 					} else {
 						var isConvertMap bool
 						// check if edit.Value implements ast.Node or []ast.Node.
@@ -912,6 +914,35 @@ func isSlice(value interface{}) bool {
 		return true
 	}
 	return false
+}
+
+// isRemoval reports whether value, returned with ActionUpdate, removes the
+// node: nil, or a nil pointer such as (*ast.StringValue)(nil).
+func isRemoval(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+// clearNodeField sets the field name of node, a pointer to a struct, to the
+// zero value when the field holds a pointer, interface, slice or map, and
+// returns node. Other fields, and other nodes, are left as they are.
+func clearNodeField(node interface{}, name string) interface{} {
+	v := reflect.ValueOf(node)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return node
+	}
+	field := v.Elem().FieldByName(name)
+	if !field.IsValid() || !field.CanSet() {
+		return node
+	}
+	switch field.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+		field.Set(reflect.Zero(field.Type()))
+	}
+	return node
 }
 
 func isStructNode(node interface{}) bool {
