@@ -3464,3 +3464,66 @@ func TestObjectFieldsErrorSurvivesInterfaces(t *testing.T) {
 		t.Error("NewSchema accepted an object without fields")
 	}
 }
+
+// TestObjectInterfacesPublishedWithTheirError checks that when concurrent
+// callers define an object's interfaces from a thunk that returns different
+// lists, the interfaces and their error come from the same definition, the
+// first one published.
+func TestObjectInterfacesPublishedWithTheirError(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Node",
+		Fields: graphql.Fields{"id": {Type: graphql.ID}},
+	})
+	tests := []struct {
+		name       string
+		slow, fast []*graphql.Interface
+		wantLen    int
+		wantErr    bool
+	}{
+		{name: "valid list first", slow: []*graphql.Interface{nil}, fast: []*graphql.Interface{node}, wantLen: 1},
+		{name: "failing list first", slow: []*graphql.Interface{node}, fast: []*graphql.Interface{nil}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var mu sync.Mutex
+			calls := 0
+			obj := graphql.NewObject(graphql.ObjectConfig{
+				Name:   "Item",
+				Fields: graphql.Fields{"id": {Type: graphql.ID}},
+				Interfaces: graphql.InterfacesThunk(func() []*graphql.Interface {
+					mu.Lock()
+					calls++
+					n := calls
+					mu.Unlock()
+					if n == 1 {
+						close(entered)
+						<-release
+						return tt.slow
+					}
+					return tt.fast
+				}),
+			})
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				obj.Interfaces()
+			}()
+			<-entered
+			published := obj.Interfaces()
+			close(release)
+			wg.Wait()
+
+			if got := obj.Interfaces(); len(got) != len(published) {
+				t.Errorf("Interfaces() = %v after both definitions, want the first published, %v", got, published)
+			}
+			if len(published) != tt.wantLen {
+				t.Errorf("first published Interfaces() = %v, want %d interfaces", published, tt.wantLen)
+			}
+			if err := obj.Error(); (err != nil) != tt.wantErr {
+				t.Errorf("Error() = %v, want error: %v", err, tt.wantErr)
+			}
+		})
+	}
+}

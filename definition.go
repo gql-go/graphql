@@ -750,19 +750,26 @@ func (gt *Object) Interfaces() []*Interface {
 	case nil:
 	default:
 		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
-		gt.fields.setDerivedError(&gt.err, &gt.derivedErr, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
-		gt.interfaces.Store(new([]*Interface))
+		gt.publishInterfaces([]*Interface{}, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
 		return nil
 	}
 
-	// Concurrent callers may each define them, from the same config; the
-	// last one published is kept.
 	interfaces, err := defineInterfaces(gt, configInterfaces)
-	// The interfaces are defined once, so their error is kept apart from the
-	// fields', which a later definition of the fields records again; without
-	// an error, the error the fields recorded stays.
+	return gt.publishInterfaces(interfaces, err)
+}
+
+// publishInterfaces stores interfaces and records err, when not nil, as an
+// error that defining the fields does not clear, and returns the interfaces
+// stored. Concurrent callers may each define them; the first to publish
+// wins, so that the list and its error always come from the same definition.
+func (gt *Object) publishInterfaces(interfaces []*Interface, err error) []*Interface {
+	gt.fields.configMu.Lock()
+	defer gt.fields.configMu.Unlock()
+	if published := gt.interfaces.Load(); published != nil {
+		return *published
+	}
 	if err != nil {
-		gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
+		gt.err, gt.derivedErr = err, err
 	}
 	gt.interfaces.Store(&interfaces)
 	return interfaces
