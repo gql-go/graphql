@@ -20,7 +20,9 @@
     {"name": "AddFieldConfig type positions", "required": false, "issues": [377]},
     {"name": "Visitor updates in interface fields", "required": false, "issues": [393]},
     {"name": "Subscribe error locations", "required": false, "issues": [149]},
-    {"name": "Response cache", "required": false, "issues": [500]}
+    {"name": "Response cache", "required": false, "issues": [500]},
+    {"name": "Visitor removals in non-slice fields", "required": false, "issues": [506]},
+    {"name": "Interfaces errors across field definitions", "required": false, "issues": [507]}
   ],
   "dependencies": {"449": [450], "451": [450], "475": [449], "476": [450]},
   "stabilization": []

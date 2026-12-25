@@ -1269,8 +1269,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef)
 		var resolveFnError error
 		result, resolveFnError = callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
-		if call, ok := result.(*batchCall); ok && resolveFnError == nil {
-			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+		if call, ok := result.(*batchCall); ok {
+			if resolveFnError == nil {
+				return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+			}
+			// With an error, the place in a batch is not a value.
+			result = nil
 		}
 		if resolveFieldFinishFn != nil {
 			extErrs := resolveFieldFinishFn(result, resolveFnError)
@@ -1304,6 +1308,15 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		Context: eCtx.Context,
 		exec:    eCtx,
 	})
+	// A resolver that loaded through a Loader returns its place in the
+	// batch of its level, which the field waits for as a batch field does.
+	if call, ok := result.(*batchCall); ok {
+		if resolveFnError == nil {
+			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+		}
+		// With an error, the place in a batch is not a value.
+		result = nil
+	}
 
 	if resolveFieldFinishFn != nil {
 		extErrs := resolveFieldFinishFn(result, resolveFnError)
@@ -1337,6 +1350,11 @@ func completePlannedValueCatchingError(eCtx *executionContext, returnType Type, 
 func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) interface{} {
 	resultVal := reflect.ValueOf(result)
 	if resultVal.IsValid() && resultVal.Kind() == reflect.Func {
+		return plannedThunk(eCtx, returnType, fp, info, path, result)
+	}
+	// A value that Load returned, such as an item of a list, is waited for
+	// as a function is.
+	if _, ok := result.(*batchCall); ok {
 		return plannedThunk(eCtx, returnType, fp, info, path, result)
 	}
 	if rt, ok := returnType.(*NonNull); ok {
@@ -1500,10 +1518,14 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 	// A function may return another function, as a resolver that wraps a
 	// concurrent one does; call them until a value comes back, as graphql-js
 	// flattens a promise that resolves to a promise.
+	var chain loadChain
 	for {
 		// Field middleware may return, from a function, what the resolver
 		// of a batch field gave it: the value is the result of that call.
 		if call, ok := result.(*batchCall); ok {
+			if err := chain.visit(call); err != nil {
+				panic(gqlerrors.FormatError(err))
+			}
 			result = eCtx.batchCallValue(call)
 			continue
 		}

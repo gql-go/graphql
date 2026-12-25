@@ -287,7 +287,7 @@ func (reg *TypeRegistry) configureLeaf(t reflect.Type, readyScalar bool, build f
 // inputKeys returns the input object roles of t: without an operation, and
 // in each one.
 func inputKeys(t reflect.Type) []typeKey {
-	return []typeKey{{t: t, input: true}, {t: t, input: true, op: Create}, {t: t, input: true, op: Update}, {t: t, input: true, op: Patch}}
+	return []typeKey{{t: t, input: true}, {t: t, input: true, op: Create}, {t: t, input: true, op: Update}, {t: t, input: true, op: Patch}, {t: t, input: true, op: Delete}}
 }
 
 // refuseLeaf refuses a scalar or enum for t, and invalidates the types the
@@ -771,8 +771,9 @@ func (reg *TypeRegistry) selectFields(k typeKey, given func(string) bool, omit [
 // operationFields returns the fields that the input of k's operation takes
 // from fields, by their operation tokens and keys, with the nullability the
 // operation gives them: the suffix of the token, else the Go type's, in
-// create and update inputs; required for a key in update and patch inputs;
-// optional for every other field of a patch.
+// create and update inputs; required for a key in update, patch and delete
+// inputs; optional for every other field of a patch, and left out of a
+// delete.
 func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]structField, error) {
 	isKey, err := reg.keys(k, fields)
 	if err != nil {
@@ -798,6 +799,12 @@ func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]str
 				token = opToken{in: true, suffix: "!"}
 			case token.in:
 				token.suffix = "?"
+			}
+		case Delete:
+			token = opToken{}
+			if isKey(f) {
+				token = opToken{in: true, suffix: "!"}
+				f.options.defaultValue = ""
 			}
 		}
 		if !token.in {

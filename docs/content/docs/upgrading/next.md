@@ -6,3 +6,94 @@ weight: 1
 
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
+
+### AddFieldConfig rejects a field whose type is in the wrong position
+
+**Who is affected:** code that calls `AddFieldConfig` on an object, interface
+or input object with a field whose type the specification does not allow
+there: an input object as the type of an object or interface field, an object
+as the type of an argument, or an output type as the type of an input field.
+
+**What changed:** `AddFieldConfig` leaves such a field out and records the
+error that `NewSchema` reports for it, such as `The type of Query.s must be
+Output Type but got: PositionInput.`, which `Error` returns until a valid
+field with the same name replaces it. Until then, a later `NewSchema` or
+`AppendType` with the type fails with that error. A
+schema built before the call keeps working without the field: a request for
+a newly rejected field fails validation instead of reaching a field that
+cannot be completed, and if the rejected field would have replaced one of the
+same name, the original field stays available.
+Before, the field was added; `NewSchema` rejected it when the call came
+first, and a schema built before served the field and failed only when its
+value was completed.
+
+**How to adjust:** give the field a type that is valid in its position. Code
+that calls `AddFieldConfig` only with valid fields, from `init` or later, is
+not affected.
+
+### Visitor edits apply to nodes held in interface-typed fields
+
+**Who is affected:** code that calls `visitor.Visit` with a function that
+returns `visitor.ActionUpdate` and a new node for a node held in a field of an
+interface type, such as the value of an argument (`Argument.Value`), the type
+inside a list or non-null type, or the value of an object field.
+
+**What changed:** the edit replaces the node, as `graphql-js`'s `visit` does
+and as the language tools guide describes. Before, such an edit was silently
+ignored and the document kept the old node; edits of nodes in fields of a
+concrete type, such as a `Name`, and of slice elements, such as an
+`Argument`, already applied. With `CopyOnEdit`, edits of nodes nested under
+such a field, such as the `Name` of a variable used as an argument value or
+of a type inside a variable's type, were lost too and now apply. A returned
+node that does not implement the field's interface still leaves the field as
+it is.
+
+**How to adjust:** nothing, unless the code relied on such an edit being
+ignored: stop returning `ActionUpdate` for those nodes.
+
+### Subscribe errors have the field's location and path
+
+**Who is affected:** code or clients that read the errors of a subscription
+whose field's `Subscribe` function returns an error or `nil, nil`, or whose
+field's arguments fail to coerce, which happens with `CoercionSpec`.
+
+**What changed:** the error has the subscription field's location and
+`path`, with the field's response key, as a field error does and as
+`graphql-js` reports it, for example:
+
+```json
+{"data":null,"errors":[{"message":"not allowed","locations":[{"line":1,"column":16}],"path":["onEvent"]}]}
+```
+
+Before, it had an empty `locations` list and no `path`. The message and the
+extensions are unchanged. A `*gqlerrors.Error` that `Subscribe` returns is
+kept as it is, with its own locations and path, as for field resolvers.
+`OriginalError()` of the formatted error is now the located
+`*gqlerrors.Error`, as for field errors, instead of the error `Subscribe`
+returned.
+
+**How to adjust:** code that told these errors apart by their missing location
+or path, or that compares the whole error, as a snapshot test does, updates
+the expected error. An error presenter that matches the `Subscribe` error
+through `OriginalError()`, with a type assertion or `errors.As`, uses
+`Cause()` instead, which reaches it for subscriptions and field errors alike:
+
+```go
+var denied *DeniedError
+if errors.As(err.Cause(), &denied) {
+	// ...
+}
+```
+
+### A batch resolver that appends to its calls no longer changes other calls
+
+**Who is affected:** a field with `MaxBatch` whose `BatchResolve` appends to
+the slice of calls it receives.
+
+**What changed:** each call of the batch resolver receives a slice whose
+capacity ends with its calls, so an `append` copies them instead of writing
+over the first calls of the next part of the batch. Before, those calls
+could resolve with what the append wrote, such as the `Source` of another
+call.
+
+**How to adjust:** nothing.

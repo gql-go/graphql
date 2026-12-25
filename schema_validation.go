@@ -226,3 +226,47 @@ func infiniteInputCycle(starts []*InputObject) (*InputObject, []string) {
 	}
 	return nil, nil
 }
+
+// fieldPositionError returns the error that NewSchema reports for field,
+// named fieldName in the type typeName, when its type is not an output type
+// or the type of one of its arguments is not an input type, and nil
+// otherwise. A field without a type, or with a malformed one, is left to
+// defining the fields, which reports that error before any of its
+// arguments. Arguments are checked in sorted order.
+func fieldPositionError(typeName, fieldName string, field *Field) error {
+	if field.Type == nil || malformedType(field.Type) {
+		return nil
+	}
+	if !IsOutputType(field.Type) {
+		return invariantf(false, `The type of %v.%v must be Output Type but got: %v.`, typeName, fieldName, field.Type)
+	}
+	for _, argName := range slices.Sorted(maps.Keys(field.Args)) {
+		if arg := field.Args[argName]; arg != nil && arg.Type != nil && !malformedType(arg.Type) && !IsInputType(arg.Type) {
+			return invariantf(false, `The type of %v.%v(%v:) must be Input Type but got: %v.`, typeName, fieldName, argName, arg.Type)
+		}
+	}
+	return nil
+}
+
+// inputFieldPositionError returns the error that NewSchema reports for
+// field, named fieldName in the input object typeName, when its type is not
+// an input type, and nil otherwise. A malformed type is left to defining
+// the fields.
+func inputFieldPositionError(typeName, fieldName string, field *InputObjectFieldConfig) error {
+	if field.Type != nil && !malformedType(field.Type) && !IsInputType(field.Type) {
+		return invariantf(false, `The type of %v.%v must be Input Type but got: %v.`, typeName, fieldName, field.Type)
+	}
+	return nil
+}
+
+// malformedType reports whether t is a list or non-null type with an error
+// of its own, such as a list of nil, whose position cannot be known. A
+// named type with an error, such as one with a rejected field, still has a
+// known position.
+func malformedType(t Type) bool {
+	switch t.(type) {
+	case *List, *NonNull:
+		return t.Error() != nil
+	}
+	return false
+}

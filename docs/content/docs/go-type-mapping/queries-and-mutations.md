@@ -1,6 +1,6 @@
 ---
 title: Queries and mutations from Go types
-description: "Register the lookup, list, page, connection, create, update and patch fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
+description: "Register the lookup, list, page, connection, create, update, patch and delete fields of a model with RegisterQueries and RegisterMutations: arguments derived from structs, decoded for typed handlers, or generic resolvers shared by every model."
 url: /docs/schema/queries-and-mutations/
 weight: 3
 ---
@@ -8,7 +8,7 @@ weight: 3
 `graphql.RegisterQueries` and `graphql.RegisterMutations` (`v0.20.0`) add the
 root fields of a model to a `graphql.Fields` map in one call, those its
 configuration names: any of a lookup, a list, a page and a cursor connection
-for queries, and any of create, update and patch for mutations. They derive
+for queries, and any of create, update, patch and delete for mutations. They derive
 the object type with [`ObjectOf`]({{< relref "objects-from-structs" >}}), derive
 the arguments of each field from a struct with
 [`ArgsOf`]({{< relref "inputs-from-structs#arguments" >}}), and connect the
@@ -281,12 +281,13 @@ func (s *ProductStore) Connection(p graphql.OperationParams[ProductConnectionArg
 
 ## Mutations
 
-`RegisterMutations` adds the `Create`, `Update` and `Patch` fields of a model.
+`RegisterMutations` adds the `Create`, `Update`, `Patch` and `Delete` fields
+of a model.
 Their arguments are those `ArgsOf` derives from the model for each
 [operation]({{< relref "inputs-from-structs#create-update-and-patch-inputs" >}}),
 so the tags of the model decide which fields each one takes: with the
-`Product` above, `key` puts `id` in the update and the patch, and `input`
-puts `name` in all three.
+`Product` above, `key` puts `id` in the update, the patch and the delete, and
+`input` puts `name` in the create, the update and the patch.
 
 ```go
 mutationFields := graphql.Fields{}
@@ -295,6 +296,7 @@ err := graphql.RegisterMutations(mutationFields, reg,
 		Create: graphql.OperationConfig[Product, Product]{Name: "createProduct", Handle: products.Create},
 		Update: graphql.OperationConfig[Product, Product]{Name: "updateProduct", Handle: products.Update},
 		Patch:  graphql.OperationConfig[Product, Product]{Name: "patchProduct", Handle: products.Patch},
+		Delete: graphql.OperationConfig[Product, *Product]{Name: "deleteProduct", Handle: products.Delete},
 	},
 )
 ```
@@ -303,11 +305,23 @@ err := graphql.RegisterMutations(mutationFields, reg,
 createProduct(name: String!): Product
 updateProduct(id: Int!, name: String!): Product
 patchProduct(id: Int!, name: String): Product
+deleteProduct(id: Int!): Product
 ```
 
 Each field returns the object, nullable, so that a mutation that fails nulls
 only its own field, with its error, and the other mutations of the request
 keep their results. `Type` overrides it, as for queries.
+
+`Delete` (`v0.20.0`) takes the keys of the model, all required, decoded by
+`ArgsAs`, and returns the record it deleted. Its handler returns a `*T`, so
+that `nil` says that nothing matched the key; the field is then `null`
+without an error, and deleting a record twice is not a failure:
+
+```go
+func (s *ProductStore) Delete(p graphql.OperationParams[Product]) (*Product, error) {
+	return s.remove(p.Params.Context, p.Input.ID) // nil when no product has that id
+}
+```
 
 The handlers of `Create` and `Update` receive the model decoded by `ArgsAs`.
 The handler of `Patch` receives it decoded by

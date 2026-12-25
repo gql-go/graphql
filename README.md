@@ -317,7 +317,7 @@ Divergences from the specification:
   opt-in, `graphql.ResultJSON`; whether it becomes the default is part of
   [#233](https://github.com/gql-go/graphql/issues/233). ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
-  location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
+  location and path. In the next release. ([#149](https://github.com/gql-go/graphql/issues/149))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
@@ -326,7 +326,7 @@ Divergences from the specification:
 
 ### 5. Performance
 
-- Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
+- Batching (DataLoader) dispatched by the executor. In the next release. ([#34](https://github.com/gql-go/graphql/issues/34))
 - An optional response cache for queries, with storage, caller scope and
   invalidation supplied by the application. In the next release. ([#500](https://github.com/gql-go/graphql/issues/500))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))

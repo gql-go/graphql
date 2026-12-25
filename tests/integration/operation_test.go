@@ -247,6 +247,7 @@ func TestOperationInputs_Errors(t *testing.T) {
 	for name, args := range map[string]graphql.FieldConfigArgument{
 		"two operations":     graphql.ArgsOf[OpLine](reg, graphql.Create, graphql.Update),
 		"not an operation":   graphql.ArgsOf[OpLine](reg, graphql.Operation(4)),
+		"after Delete":       graphql.ArgsOf[OpLine](reg, graphql.Delete+1),
 		"not a struct":       graphql.ArgsOf[int](reg, graphql.Create),
 		"no field to derive": graphql.ArgsOf[struct{ X string }](reg, graphql.Patch),
 		"ready input":        readyArgs(),

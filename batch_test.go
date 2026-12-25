@@ -45,3 +45,56 @@ func TestBatchResolverOutsideAnExecution(t *testing.T) {
 		}()
 	}
 }
+
+// A batch call that field middleware keeps does not keep the calls of its
+// batch once their parts have run.
+func TestKeptBatchCallDropsTheCalls(t *testing.T) {
+	var kept []interface{}
+	book := NewObject(ObjectConfig{Name: "Book", Fields: Fields{
+		"title": &Field{
+			Type:     String,
+			MaxBatch: 1,
+			BatchResolve: func(calls []ResolveParams) []BatchResult {
+				results := make([]BatchResult, len(calls))
+				for i, call := range calls {
+					results[i].Value = call.Source
+				}
+				return results
+			},
+		},
+	}})
+	schema, err := NewSchema(SchemaConfig{
+		Query: NewObject(ObjectConfig{Name: "Query", Fields: Fields{
+			"books": &Field{Type: NewList(book), Resolve: func(ResolveParams) (interface{}, error) {
+				return []string{"dune", "emma"}, nil
+			}},
+		}}),
+		FieldMiddleware: []FieldMiddleware{func(_ *Object, field *FieldDefinition, next FieldResolveFn) (FieldResolveFn, error) {
+			if field.Name != "title" {
+				return next, nil
+			}
+			return func(p ResolveParams) (interface{}, error) {
+				v, err := next(p)
+				kept = append(kept, v)
+				return v, err
+			}, nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := Do(Params{Schema: schema, RequestString: `{ books { title } }`}); len(result.Errors) > 0 {
+		t.Fatal(result.Errors)
+	}
+	if len(kept) == 0 {
+		t.Fatal("no batch call kept")
+	}
+	for _, v := range kept {
+		call := v.(*batchCall)
+		for i := range call.batch.parts {
+			if call.batch.parts[i].calls != nil {
+				t.Errorf("part %d keeps %d calls", i, len(call.batch.parts[i].calls))
+			}
+		}
+	}
+}

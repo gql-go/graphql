@@ -153,6 +153,13 @@ turn or for its resolver, the finish function is called with a nil value and
 the error of the context. A resolver that panics leaves its field without a
 finish call, as without concurrency.
 
+The same holds for a field with a
+[batch resolver]({{< relref "../resolvers/batch-resolvers" >}}) and for one
+whose resolver returns what a
+[loader]({{< relref "../resolvers/loaders" >}}) returned (`v0.20.0`), whether
+or not they run concurrently: the finish function is called when the result
+is collected, with the value fetched for the field.
+
 ## Per-field context
 
 The context returned by `ResolveFieldDidStart` applies to its field: the

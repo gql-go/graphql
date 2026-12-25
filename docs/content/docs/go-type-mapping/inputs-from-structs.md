@@ -1,6 +1,6 @@
 ---
 title: Inputs and arguments from structs
-description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, including create, update and patch inputs, and use one struct as model, input and arguments."
+description: "Derive GraphQL input objects and field arguments from Go structs with InputOf and ArgsOf, including create, update, patch and delete inputs, and use one struct as model, input and arguments."
 url: /docs/schema/inputs-from-structs/
 weight: 2
 ---
@@ -104,7 +104,8 @@ escaped quotes, and a semicolon in it as `\\;`, as in any value of the tag.
   same default again, is invalid; end it with a value, as in
   `default:{name: \"end\", next: null}`.
 - Inputs of `graphql.Patch` leave the default out, since a field left out of a
-  patch keeps its value; inputs of no operation, of `graphql.Create` and of
+  patch keeps its value, and so do inputs of `graphql.Delete`, whose keys a
+  client always gives; inputs of no operation, of `graphql.Create` and of
   `graphql.Update` have it, except for a key in an update, which a client
   always gives. Object types ignore the option, so one struct still serves as
   model and input.
@@ -232,6 +233,7 @@ type Order struct {
 graphql.ArgsOf[Order](reg, graphql.Create) // customer: String!, email: String!, note: String, address: CreateAddressInput
 graphql.ArgsOf[Order](reg, graphql.Update) // id: String!, email: String, note: String, address: UpdateAddressInput, reason: String
 graphql.ArgsOf[Order](reg, graphql.Patch)  // id: String!, email: String, note: String, address: PatchAddressInput, reason: String
+graphql.ArgsOf[Order](reg, graphql.Delete) // id: String!
 
 graphql.InputOf[Order](reg, graphql.InputOfConfig{Operation: graphql.Create}) // CreateOrderInput
 ```
@@ -241,7 +243,13 @@ graphql.InputOf[Order](reg, graphql.InputOfConfig{Operation: graphql.Create}) //
 | `input` | create, update and patch |
 | `create` | create |
 | `update` | update and patch |
-| `key` | update and patch, always required; create too with `create` |
+| `key` | update, patch and delete, always required; create too with `create` |
+
+`graphql.Delete` (`v0.20.0`) derives the input of a delete: the keys of the
+model only, all required and without default values, whatever their other
+tokens. A key whose type is a struct takes the input it has in an update,
+such as `UpdateOrderKeyInput`, so that a client sends the same key to both.
+A model with no key has no delete input; `ArgsOf` reports it.
 
 Operation inputs are opt-in: a field without a token is in none of them, so a
 field nobody marked, such as the tenant of a record, cannot be written by a
@@ -272,8 +280,9 @@ fields instead. `ArgsOf` with an operation and no field marked for it is an
 error too.
 
 The input object of an operation is named after it, as the mutation reads:
-`CreateOrderInput`, `UpdateOrderInput`, `PatchOrderInput`. `InputOfConfig`
-configures the input of its `Operation`, each operation on its own, and
+`CreateOrderInput`, `UpdateOrderInput`, `PatchOrderInput`,
+`DeleteOrderInput`. `InputOfConfig` configures the input of its
+`Operation`, each operation on its own, and
 `Name` changes one name:
 
 ```go
