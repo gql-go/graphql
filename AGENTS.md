@@ -366,12 +366,13 @@ Apply what holds, reply to what does not with the reason, and run the tests
 again.
 
 Once a comment of an automated reviewer is fixed or answered, resolve its
-thread; leave the threads of people to them. Only the pull request's author
-and people with write access can resolve a thread; anyone else asks one of
-them. PR-Agent passes a thread that someone else resolved to its next review
-as dismissed, so it does not raise the finding again unless the code makes it
-worse. List the unresolved threads, with the link to the first comment of
-each, and resolve one by its id with:
+thread; leave the threads of people to them. A pull request merges only when
+all its review threads are resolved. Only the pull request's author and people
+with write access can resolve a thread; anyone else asks one of them. PR-Agent
+passes a thread that someone else resolved to its next review as dismissed, so
+it does not raise the finding again unless the code makes it worse. List the
+unresolved threads, with the link to the first comment of each, and resolve
+one by its id with:
 
 ```sh
 pr=123  # the pull request number
