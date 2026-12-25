@@ -368,6 +368,14 @@ To let clients clear a field, give it a type that holds a null. On the
 `Resolve` path the resolver reads the arguments as usual, and `ArgsAsGiven`
 there decodes a `null` to the zero value, as everywhere else.
 
+Where the argument is optional, `Create` and `Update` accept such a `null`
+and decode it to the zero value: with `Note string` tagged `input?`,
+`createProduct(note: null)` gives `Note` the value `""`. There a `null`
+means the same as leaving the field out, which also gives the zero value:
+a create has no stored value to lose, and an update replaces the whole
+record. Only a patch tells the two apart, where `null` would clear a stored
+value, so only a patch refuses it.
+
 ## One resolver for every model
 
 Since the object type of a model is the same wherever it appears, its
