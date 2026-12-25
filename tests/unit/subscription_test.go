@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
@@ -1110,6 +1111,12 @@ func TestSubscribe_ErrorsCarryFieldLocationAndPath(t *testing.T) {
 						return nil, nil
 					},
 				},
+				"located": {
+					Type: graphql.String,
+					Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+						return nil, gqlerrors.NewError("already located", nil, "", nil, []int{}, nil)
+					},
+				},
 			},
 		}),
 	})
@@ -1131,6 +1138,11 @@ func TestSubscribe_ErrorsCarryFieldLocationAndPath(t *testing.T) {
 		{
 			query: `subscription { empty }`,
 			want:  `{"data":null,"errors":[{"message":"no field result","locations":[{"line":1,"column":16}],"path":["empty"]}]}`,
+		},
+		{
+			// A *gqlerrors.Error is kept as it is, as for field resolvers.
+			query: `subscription { located }`,
+			want:  `{"data":null,"errors":[{"message":"already located","locations":[]}]}`,
 		},
 	}
 	for _, tt := range tests {
