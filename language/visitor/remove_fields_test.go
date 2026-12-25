@@ -221,3 +221,29 @@ func TestVisit_RemoveInValueNode(t *testing.T) {
 		t.Errorf("result = %v, want Kind Wrapper and Inner nil", m)
 	}
 }
+
+// mapNode is a node of a named map type, which convertMap does not take.
+type mapNode map[string]interface{}
+
+func (n mapNode) GetKind() string       { return "MapNode" }
+func (n mapNode) GetLoc() *ast.Location { return nil }
+
+// TestVisit_RemoveInMapNodePanics checks that a removal in a node that is
+// neither a struct nor a map[string]interface{} panics with the error of the
+// conversion to a map, as for other values that are not nodes.
+func TestVisit_RemoveInMapNodePanics(t *testing.T) {
+	defer func() {
+		r := recover()
+		err, ok := r.(error)
+		if !ok || err.Error() != "input is not a struct or pointer to struct" {
+			t.Errorf("recovered %v, want the conversion error", r)
+		}
+	}()
+	visitor.Visit(mapNode{"Inner": ast.NewName(&ast.Name{Value: "x"})}, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Name: {Kind: func(visitor.VisitFuncParams) (string, interface{}) {
+				return visitor.ActionUpdate, nil
+			}},
+		},
+	}, visitor.KeyMap{"MapNode": {"Inner"}, kinds.Name: {}})
+}

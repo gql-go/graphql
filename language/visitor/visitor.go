@@ -944,9 +944,10 @@ func clearNodeField(node interface{}, name string) interface{} {
 	}
 	v := reflect.ValueOf(node)
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		// convertMap fails only for a nil pointer or a value that is not a
-		// struct, and neither has fields that an edit could reach.
-		m, _ := convertMap(node)
+		m, err := convertMap(node)
+		if err != nil {
+			panic(err)
+		}
 		m[name] = nil
 		return m
 	}
