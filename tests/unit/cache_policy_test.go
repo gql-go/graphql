@@ -22,6 +22,9 @@ type cacheCalls struct {
 	me, flag, countries, echo, fails, bump, slow, nan atomic.Int64
 	// slowGate, when set, is called by the slow field before it returns.
 	slowGate func()
+	// nanValue, when set, is what the nan field returns instead of a
+	// channel.
+	nanValue interface{}
 }
 
 // cacheSchema returns a schema whose fields carry the cache hints the tests
@@ -112,7 +115,18 @@ func cacheSchema(t testing.TB, calls *cacheCalls) graphql.Schema {
 			CacheHint: shared(time.Hour),
 			Resolve: func(graphql.ResolveParams) (interface{}, error) {
 				calls.nan.Add(1)
+				if calls.nanValue != nil {
+					return calls.nanValue, nil
+				}
 				return make(chan int), nil
+			},
+		},
+		"kind": {
+			Type:      graphql.String,
+			Args:      graphql.FieldConfigArgument{"v": {Type: cacheRaw}},
+			CacheHint: shared(time.Hour),
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return p.Args["v"], nil
 			},
 		},
 		"slow": {
@@ -146,10 +160,13 @@ func cacheSchema(t testing.TB, calls *cacheCalls) graphql.Schema {
 type cacheCallerKey struct{}
 
 // cacheRaw is a scalar that serializes any value as it is, including one
-// that JSON cannot encode.
+// that JSON cannot encode, and whose variable values become the name of
+// their Go type.
 var cacheRaw = graphql.NewScalar(graphql.ScalarConfig{
-	Name:      "Raw",
-	Serialize: func(value interface{}) interface{} { return value },
+	Name:         "Raw",
+	Serialize:    func(value interface{}) interface{} { return value },
+	ParseValue:   func(value interface{}) interface{} { return fmt.Sprintf("%T", value) },
+	ParseLiteral: func(value ast.Value) interface{} { return value.GetValue() },
 })
 
 var cacheFilter = graphql.NewInputObject(graphql.InputObjectConfig{

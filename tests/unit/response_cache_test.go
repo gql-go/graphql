@@ -25,6 +25,8 @@ type cacheStore struct {
 	setErr   error
 	getPanic bool
 	setPanic bool
+	// getGate, when set, is called by Get before it reads.
+	getGate func()
 }
 
 func newCacheStore() *cacheStore {
@@ -32,6 +34,12 @@ func newCacheStore() *cacheStore {
 }
 
 func (s *cacheStore) Get(_ context.Context, key string) ([]byte, bool, error) {
+	s.mu.Lock()
+	gate := s.getGate
+	s.mu.Unlock()
+	if gate != nil {
+		gate()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gets++
@@ -278,9 +286,16 @@ func TestResponseCache_NotCached(t *testing.T) {
 		name   string
 		config graphql.ResponseCacheConfig
 		params graphql.Params
+		calls  *cacheCalls
 		want   graphql.ResponseCacheStats
 		errors bool
 	}{
+		{
+			name:   "a result that panics when encoded",
+			params: graphql.Params{RequestString: `{ nan }`},
+			calls:  &cacheCalls{nanValue: cachePanicsInJSON{}},
+			want:   graphql.ResponseCacheStats{Misses: 2},
+		},
 		{
 			name:   "a mutation",
 			params: graphql.Params{RequestString: `mutation { bump }`},
@@ -388,7 +403,10 @@ func TestResponseCache_NotCached(t *testing.T) {
 			store := newCacheStore()
 			c.config.Store = store
 			cache := newResponseCache(t, c.config)
-			c.params.Schema = cacheSchema(t, &cacheCalls{})
+			if c.calls == nil {
+				c.calls = &cacheCalls{}
+			}
+			c.params.Schema = cacheSchema(t, c.calls)
 			c.params.ResponseCache = cache
 			for range 2 {
 				result := graphql.Do(c.params)
@@ -417,6 +435,60 @@ func TestResponseCache_AllowRootAndNoLimit(t *testing.T) {
 	graphql.Do(params)
 	if !graphql.Do(params).FromCache() {
 		t.Error("a request with a root was not cached with AllowRoot")
+	}
+}
+
+// Values that encode to the same JSON may be coerced differently by a
+// scalar, so their Go types keep them apart.
+func TestResponseCache_VariablesOfAnotherGoType(t *testing.T) {
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore()})
+	do := func(value interface{}) (string, bool) {
+		result := graphql.Do(graphql.Params{
+			Schema: cacheSchema(t, &cacheCalls{}), RequestString: `query ($v: Raw) { kind(v: $v) }`,
+			VariableValues: map[string]interface{}{"v": value}, ResponseCache: cache,
+		})
+		return cacheJSON(t, result), result.FromCache()
+	}
+	if got, _ := do(1); got != `{"data":{"kind":"int"}}` {
+		t.Errorf("int: %s", got)
+	}
+	if got, fromCache := do(float64(1)); got != `{"data":{"kind":"float64"}}` || fromCache {
+		t.Errorf("float64: %s, from the cache: %v", got, fromCache)
+	}
+	if got, fromCache := do(1); got != `{"data":{"kind":"int"}}` || !fromCache {
+		t.Errorf("int again: %s, from the cache: %v", got, fromCache)
+	}
+	// Strings that differ only in bytes that are not UTF-8, which JSON
+	// would write alike.
+	do("ÿ")
+	if _, fromCache := do("þ"); fromCache {
+		t.Error("another invalid byte hit")
+	}
+	// Inside lists and maps too.
+	do([]interface{}{map[string]interface{}{"a": 1}, nil})
+	if _, fromCache := do([]interface{}{map[string]interface{}{"a": float64(1)}, nil}); fromCache {
+		t.Error("a nested value of another type hit")
+	}
+	if _, fromCache := do([]interface{}{map[string]interface{}{"a": 1}, nil}); !fromCache {
+		t.Error("the same nested value missed")
+	}
+}
+
+// A resolver can tell no root from an empty map, so the two do not share
+// an entry.
+func TestResponseCache_NilAndEmptyRoot(t *testing.T) {
+	schema := cacheSchema(t, &cacheCalls{})
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore()})
+	plan := cachePlan(t, &schema, `{ countries { code } }`)
+	do := func(root interface{}) bool {
+		return graphql.ExecutePlan(plan, graphql.ExecuteParams{Root: root, ResponseCache: cache}).FromCache()
+	}
+	do(nil)
+	if do(map[string]interface{}{}) {
+		t.Error("an empty map as the root hit the entry of no root")
+	}
+	if !do(map[string]interface{}{}) || !do(nil) {
+		t.Error("the same root missed")
 	}
 }
 
@@ -764,6 +836,47 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 		}
 	})
 
+	t.Run("single flight shares one lookup of a stored result", func(t *testing.T) {
+		calls := &cacheCalls{}
+		schema := cacheSchema(t, calls)
+		store := newCacheStore()
+		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, SingleFlight: true})
+		params := graphql.Params{Schema: schema, RequestString: `{ countries { code } }`, ResponseCache: cache}
+		graphql.Do(params)
+
+		arrived, release := make(chan struct{}, n), make(chan struct{})
+		store.mu.Lock()
+		store.gets = 0
+		store.getGate = func() {
+			arrived <- struct{}{}
+			<-release
+		}
+		store.mu.Unlock()
+		results := make([]*graphql.Result, n)
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() { results[i] = graphql.Do(params) })
+		}
+		<-arrived
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+		wg.Wait()
+		for _, result := range results {
+			if got := cacheJSON(t, result); got != `{"data":{"countries":[{"code":"BR"},{"code":"PT"}]}}` || !result.FromCache() {
+				t.Errorf("result = %s, from the cache: %v", got, result.FromCache())
+			}
+			// Every result holds bytes of its own.
+			raw := result.Data.(json.RawMessage)
+			for i := range raw {
+				raw[i] = 'x'
+			}
+		}
+		stats := cache.Stats()
+		if store.gets != 1 || stats.Hits != 1 || stats.Shared != n-1 || calls.countries.Load() != 1 {
+			t.Errorf("%d lookups, stats = %+v, want 1 lookup, 1 hit and %d shared", store.gets, stats, n-1)
+		}
+	})
+
 	t.Run("a result that cannot be cached is not shared", func(t *testing.T) {
 		calls := &cacheCalls{}
 		gate := newCacheGate(calls, n)
@@ -827,6 +940,8 @@ func TestResponseCache_ConcurrentIdenticalMisses(t *testing.T) {
 // cacheExtension counts the hooks it receives and adds a result.
 type cacheExtension struct {
 	executions, fields, results int
+	// finish, when set, runs as the execution finish hook.
+	finish func(context.Context, *graphql.Result)
 }
 
 func (e *cacheExtension) Init(ctx context.Context, _ *graphql.Params) context.Context { return ctx }
@@ -839,7 +954,11 @@ func (e *cacheExtension) ValidationDidStart(ctx context.Context) (context.Contex
 }
 func (e *cacheExtension) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
 	e.executions++
-	return ctx, func(*graphql.Result) {}
+	return ctx, func(result *graphql.Result) {
+		if e.finish != nil {
+			e.finish(ctx, result)
+		}
+	}
 }
 func (e *cacheExtension) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
 	e.fields++
@@ -877,6 +996,36 @@ func TestResponseCache_ExtensionsRunOnAHit(t *testing.T) {
 	}
 	if _, value := store.only(t); string(value) != `{"flag":true}` {
 		t.Errorf("stored %s, want only the data", value)
+	}
+}
+
+// A hook may change the data for its request, such as to add something of
+// the caller's. The cache keeps the data as execution gave it, and the hook
+// runs again on a hit.
+func TestResponseCache_StoresDataBeforeTheHooks(t *testing.T) {
+	extension := &cacheExtension{finish: func(ctx context.Context, result *graphql.Result) {
+		if data, ok := result.Data.(map[string]interface{}); ok {
+			data["seenBy"] = ctx.Value(cacheCallerKey{})
+		}
+	}}
+	schema := cacheSchema(t, &cacheCalls{})
+	schema.AddExtensions(extension)
+	store := newCacheStore()
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: store, DecodeHits: true})
+	do := func(caller string) *graphql.Result {
+		return graphql.Do(graphql.Params{
+			Schema: schema, RequestString: `{ echo(v: 1) }`, Context: cacheCtx(caller, ""), ResponseCache: cache,
+		})
+	}
+	if got := cacheJSON(t, do("ana")); got != `{"data":{"echo":1,"seenBy":"ana"},"extensions":{"counter":1}}` {
+		t.Errorf("miss = %s", got)
+	}
+	if _, value := store.only(t); string(value) != `{"echo":1}` {
+		t.Errorf("stored %s, want the data before the hook", value)
+	}
+	hit := do("bia")
+	if got := cacheJSON(t, hit); got != `{"data":{"echo":1,"seenBy":"bia"},"extensions":{"counter":2}}` || !hit.FromCache() {
+		t.Errorf("hit = %s, from the cache: %v", got, hit.FromCache())
 	}
 }
 

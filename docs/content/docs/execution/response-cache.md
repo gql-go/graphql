@@ -172,7 +172,9 @@ The key is a SHA-256, in hexadecimal, of:
 - the document, as the plan cache fingerprints it, so that layout does not
   matter, and the operation name;
 - the variables the operation declares, whatever the order of their keys,
-  including the literals that normalization turns into variables;
+  including the literals that normalization turns into variables. Values of
+  different Go types, such as `int(1)` and `float64(1)`, are kept apart,
+  since a scalar may coerce them differently;
 - each scope level of the policy, with the string of its function;
 - the string `Version` returns.
 
@@ -195,10 +197,14 @@ resolver returns keeps reaching the old entries until their `MaxAge`.
 - An operation nested deeper than `parser.DefaultMaxDepth`, 1000 levels,
   whatever `ParseOptions.MaxDepth` allowed.
 
-The stored value is the JSON of `Data` and nothing else. Extension data
-belongs to its request: the execution hooks and `GetResult` of extensions run
-on a hit as on a miss, so that tracing opened in `Init` still closes, and only
-`ResolveFieldDidStart` does not, since no field is resolved.
+The stored value is the JSON of `Data` as execution gave it, and nothing
+else. Extension data belongs to its request: the execution hooks and
+`GetResult` of extensions run on a hit as on a miss, so that tracing opened in
+`Init` still closes, and only `ResolveFieldDidStart` does not, since no field
+is resolved. An execution finish hook that changes `Data` changes it for its
+request only: the cache keeps the data from before the hooks, and the hook
+receives it again on a hit, as a `json.RawMessage` unless `DecodeHits` is
+set.
 
 ## The result of a hit
 
@@ -241,9 +247,9 @@ memory and refresh them at a short interval.
 
 ## Concurrent identical requests
 
-With `SingleFlight`, identical requests that miss at the same time in one
-process share one execution: the others wait for it, or for their own
-context, and receive a copy of its encoded result. When that result cannot be
+With `SingleFlight`, identical requests that arrive at the same time in one
+process share one lookup and, on a miss, one execution: the others wait for
+it, or for their own context, and receive a copy of its encoded result. When that result cannot be
 cached, each of them executes. It is off by default, because the waiting
 requests take the latency of the first one and receive data read inside its
 transaction.

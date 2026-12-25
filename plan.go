@@ -766,11 +766,13 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	}
 	var cached *cachedRequest
 	defer func() {
-		// After the hooks, whose errors keep a result out of the cache,
-		// and even when one of them panics, so that requests waiting for
-		// this one are released.
+		// Encoded before the hooks, which may change the data for this
+		// request alone, and stored after them, since their errors keep a
+		// result out of the cache, even when one of them panics, so that
+		// requests waiting for this one are released.
 		if cached != nil {
 			defer func() { cached.finish(result) }()
+			cached.snapshot(result)
 		}
 		extErrs := executionFinishFn(result)
 		if len(extErrs) != 0 {

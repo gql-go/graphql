@@ -60,10 +60,11 @@ type ResponseCacheConfig struct {
 	// stays the same.
 	Namespace string
 
-	// SingleFlight makes identical requests that miss at the same time, in
-	// this process, share one execution: the others wait for it, or for
-	// their own context, and receive a copy of its encoded result. When
-	// that result cannot be cached, each one executes.
+	// SingleFlight makes identical requests that arrive at the same time,
+	// in this process, share one lookup and, on a miss, one execution: the
+	// others wait for it, or for their own context, and receive a copy of
+	// its encoded result. When that result cannot be cached, each one
+	// executes.
 	SingleFlight bool
 
 	// MaxValueBytes is the largest encoded result that is stored. Zero
@@ -167,8 +168,9 @@ type ResponseCacheStats struct {
 
 // ResponseCache serves the results of queries from a store the application
 // provides, as the cache hints of the schema allow. Only queries without
-// errors are cached, under a key made of the schema, the document, the
-// operation name, the variables, the scopes of the request and the version.
+// errors are cached, as execution gave them, before the hooks of extensions,
+// under a key made of the schema, the document, the operation name, the
+// variables, the scopes of the request and the version.
 // Enable it with Params.ResponseCache or ExecuteParams.ResponseCache. It is
 // safe for concurrent use. Schemas with the same SDL share entries, so those
 // whose resolvers differ need caches with different Namespaces.
@@ -189,12 +191,14 @@ type ResponseCache struct {
 	flights   map[string]*cacheFlight
 }
 
-// cacheFlight is a miss that identical requests wait for. value is its
-// encoded result, nil when it cannot be shared, and is set before done is
-// closed.
+// cacheFlight is a lookup and, on a miss, an execution that identical
+// requests wait for. value is the encoded result they copy, nil when there is
+// none to share, and is set before done is closed. waiters counts them, under
+// the cache's flightsMu.
 type cacheFlight struct {
-	done  chan struct{}
-	value []byte
+	done    chan struct{}
+	value   []byte
+	waiters int
 }
 
 const (
@@ -298,6 +302,9 @@ type cachedRequest struct {
 	noStore bool
 	// flight is the flight this request leads, if any.
 	flight *cacheFlight
+	// encoded is the data of the result as execution gave it, nil when it
+	// cannot be cached.
+	encoded []byte
 }
 
 // begin looks up the request of p, to be executed with plan. It returns the
@@ -328,6 +335,8 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	writeKeyPart(h, string(schema[:]))
 	writeKeyPart(h, string(info.document[:]))
 	writeKeyPart(h, plan.operationName)
+	// A resolver can tell no root from the empty map Do gives by default.
+	writeKeyPart(h, strconv.FormatBool(p.Root == nil))
 
 	variables, err := encodeCacheVariables(plan, p.Args)
 	if err != nil {
@@ -368,6 +377,36 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	key := hex.EncodeToString(h.Sum(nil))
 	request := &cachedRequest{cache: c, ctx: ctx, key: key, decision: decision}
 
+	if c.config.SingleFlight {
+		// Joined before the lookup: a request that looked up first could
+		// miss, find the flight gone, and execute what was just stored.
+		c.flightsMu.Lock()
+		flight, waiting := c.flights[key]
+		if waiting {
+			flight.waiters++
+		} else {
+			request.flight = &cacheFlight{done: make(chan struct{})}
+			c.flights[key] = request.flight
+		}
+		c.flightsMu.Unlock()
+		if waiting {
+			select {
+			case <-flight.done:
+			case <-caller.Done():
+				// Execution reports the context's error.
+				return nil, request
+			}
+			if flight.value != nil {
+				// A copy, so that no two results hold the same bytes.
+				if result, err := c.resultOf(bytes.Clone(flight.value)); err == nil {
+					c.decide(ctx, &c.shared, CacheOutcomeShared, decision)
+					return result, nil
+				}
+			}
+			return nil, request
+		}
+	}
+
 	value, found, err := c.get(ctx, key)
 	if err != nil {
 		c.storeErrors.Add(1)
@@ -378,6 +417,7 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	if found {
 		result, err := c.resultOf(value)
 		if err == nil {
+			request.release(value, true)
 			c.decide(ctx, &c.hits, CacheOutcomeHit, decision)
 			return result, nil
 		}
@@ -385,73 +425,78 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 		c.storeErrors.Add(1)
 		request.decision.Err = err
 	}
-	if !c.config.SingleFlight {
-		return nil, request
-	}
-
-	c.flightsMu.Lock()
-	flight, waiting := c.flights[key]
-	if !waiting {
-		request.flight = &cacheFlight{done: make(chan struct{})}
-		c.flights[key] = request.flight
-	}
-	c.flightsMu.Unlock()
-	if !waiting {
-		return nil, request
-	}
-	select {
-	case <-flight.done:
-	case <-caller.Done():
-		// Execution reports the context's error.
-		return nil, request
-	}
-	if flight.value != nil {
-		// A copy, so that no two results hold the same bytes.
-		if result, err := c.resultOf(bytes.Clone(flight.value)); err == nil {
-			c.decide(ctx, &c.shared, CacheOutcomeShared, decision)
-			return result, nil
-		}
-	}
 	return nil, request
 }
 
-// finish stores result, the outcome of executing r, when it may be cached,
-// and releases the requests that wait for it.
-func (r *cachedRequest) finish(result *Result) {
+// release ends the flight r leads, if any, and gives value to the requests
+// that wait for it. held tells that a result holds value, so that they get
+// a copy of it.
+func (r *cachedRequest) release(value []byte, held bool) {
+	if r.flight == nil {
+		return
+	}
 	c := r.cache
-	var value []byte
-	defer func() {
-		if r.flight != nil {
-			r.flight.value = value
-			c.flightsMu.Lock()
-			delete(c.flights, r.key)
-			c.flightsMu.Unlock()
-			close(r.flight.done)
+	c.flightsMu.Lock()
+	delete(c.flights, r.key)
+	waiters := r.flight.waiters
+	c.flightsMu.Unlock()
+	if waiters > 0 && value != nil {
+		if held {
+			value = bytes.Clone(value)
 		}
-		c.decide(r.ctx, &c.misses, CacheOutcomeMiss, r.decision)
-	}()
+		r.flight.value = value
+	}
+	close(r.flight.done)
+}
+
+// snapshot encodes the data of result as execution gave it, before the
+// hooks of extensions, which may change it for this request alone.
+func (r *cachedRequest) snapshot(result *Result) {
 	if result == nil || len(result.Errors) != 0 || result.Data == nil {
 		return
 	}
-	encoded, err := json.Marshal(result.Data)
+	encoded, err := encodeCacheData(result.Data)
 	if err != nil {
 		r.decision.Err = err
 		return
 	}
-	if c.config.MaxValueBytes > 0 && len(encoded) > c.config.MaxValueBytes {
+	if limit := r.cache.config.MaxValueBytes; limit > 0 && len(encoded) > limit {
 		return
 	}
-	value = encoded
-	if r.noStore {
-		return
+	r.encoded = encoded
+}
+
+// finish stores what snapshot encoded, unless result, the outcome of
+// executing r and of the hooks, has errors, and releases the requests that
+// wait for it, after storing, so that none of them misses.
+func (r *cachedRequest) finish(result *Result) {
+	c := r.cache
+	value := r.encoded
+	if result == nil || len(result.Errors) != 0 {
+		value = nil
 	}
-	if err := c.set(r.ctx, r.key, encoded, r.decision.Policy.MaxAge); err != nil {
-		c.storeErrors.Add(1)
-		r.decision.Err = err
-		return
+	if value != nil && !r.noStore {
+		if err := c.set(r.ctx, r.key, value, r.decision.Policy.MaxAge); err != nil {
+			c.storeErrors.Add(1)
+			r.decision.Err = err
+		} else {
+			c.stored.Add(1)
+			r.decision.Stored = true
+		}
 	}
-	c.stored.Add(1)
-	r.decision.Stored = true
+	r.release(value, false)
+	c.decide(r.ctx, &c.misses, CacheOutcomeMiss, r.decision)
+}
+
+// encodeCacheData encodes the data of a result, which may hold a value of
+// the application that panics in its MarshalJSON.
+func encodeCacheData(data interface{}) (encoded []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			encoded, err = nil, fmt.Errorf("graphql: response cache: encoding the result panicked: %v", r)
+		}
+	}()
+	return json.Marshal(data)
 }
 
 // decide counts a request and reports it to OnDecision.
@@ -558,8 +603,8 @@ func hasRoot(root interface{}) bool {
 }
 
 // encodeCacheVariables encodes the variables the operation of plan declares,
-// those that normalization added included, as JSON, whose object keys are
-// sorted. Other entries of args do not change the result.
+// those that normalization added included, whatever the order of their
+// keys. Other entries of args do not change the result.
 func encodeCacheVariables(plan *Plan, args map[string]interface{}) (encoded []byte, err error) {
 	// A value of the caller's may panic in its MarshalJSON.
 	defer func() {
@@ -578,7 +623,53 @@ func encodeCacheVariables(plan *Plan, args map[string]interface{}) (encoded []by
 			declared[name] = value
 		}
 	}
-	return json.Marshal(declared)
+	var b bytes.Buffer
+	if err := writeCacheValue(&b, declared); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// writeCacheValue writes value with the Go type of each value that is not a
+// map or a list: values that encode to the same JSON, such as int(1) and
+// float64(1), may be coerced differently by a scalar. Its work is linear in
+// the value, plus the sorting of the keys of each map.
+func writeCacheValue(b *bytes.Buffer, value interface{}) error {
+	switch value := value.(type) {
+	case nil:
+		b.WriteString("n;")
+	case string:
+		// As it is: JSON would write every invalid byte the same way.
+		fmt.Fprintf(b, "s%d:%s", len(value), value)
+	case map[string]interface{}:
+		keys := make([]string, 0, len(value))
+		for key := range value {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		fmt.Fprintf(b, "{%d;", len(keys))
+		for _, key := range keys {
+			fmt.Fprintf(b, "%d:%s", len(key), key)
+			if err := writeCacheValue(b, value[key]); err != nil {
+				return err
+			}
+		}
+	case []interface{}:
+		fmt.Fprintf(b, "[%d;", len(value))
+		for _, item := range value {
+			if err := writeCacheValue(b, item); err != nil {
+				return err
+			}
+		}
+	default:
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(b, "%T %d:", value, len(encoded))
+		b.Write(encoded)
+	}
+	return nil
 }
 
 // writeKeyPart writes part with its length, so that no two lists of parts
