@@ -123,7 +123,9 @@ node instead.
 **Who is affected:** code with an object whose `Interfaces` is of an
 unknown type, or lists something that is not an interface, and that builds a
 schema with it after the object's fields were defined again, for example
-after an `AddFieldConfig`.
+after an `AddFieldConfig`; and code with an object whose fields are invalid,
+such as one without fields, that builds a schema with it after reading its
+interfaces once its fields were read.
 
 **What changed:** the error, such as `Unknown Object.Interfaces type: int`,
 stays: `Error` returns it and every `NewSchema` or `AppendType` with the
