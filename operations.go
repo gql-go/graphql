@@ -38,12 +38,14 @@ type OperationConfig[A, R any] struct {
 	Args FieldConfigArgument
 	// Metadata is the Metadata of the field.
 	Metadata Metadata
-	Handle   func(OperationParams[A]) (R, error)
-	Resolve  FieldResolveFn
+	// CacheHint is the CacheHint of the field.
+	CacheHint *CacheHint
+	Handle    func(OperationParams[A]) (R, error)
+	Resolve   FieldResolveFn
 }
 
 func (c *OperationConfig[A, R]) zero() bool {
-	return c.Name == "" && c.Type == nil && c.Args == nil && c.Metadata.values == nil &&
+	return c.Name == "" && c.Type == nil && c.Args == nil && c.Metadata.values == nil && c.CacheHint == nil &&
 		c.Handle == nil && c.Resolve == nil
 }
 
@@ -69,11 +71,12 @@ func (c *OperationConfig[A, R]) check(role string) error {
 // and the arguments of A for op, or for no operation when op is zero.
 func (c *OperationConfig[A, R]) field(reg *TypeRegistry, output func() Output, op Operation) *Field {
 	field := &Field{
-		Name:     c.Name,
-		Type:     c.Type,
-		Args:     c.Args,
-		Metadata: c.Metadata,
-		Resolve:  c.Resolve,
+		Name:      c.Name,
+		Type:      c.Type,
+		Args:      c.Args,
+		Metadata:  c.Metadata,
+		CacheHint: c.CacheHint,
+		Resolve:   c.Resolve,
 	}
 	if field.Type == nil {
 		field.Type = output()

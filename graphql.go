@@ -76,6 +76,13 @@ type Params struct {
 	// request: a positive value is the limit and a negative one removes it.
 	// Zero keeps the schema's.
 	MaxConcurrency int
+
+	// ResponseCache, when set, serves the result of a query from the cache
+	// when the cache policy of its plan allows it, and stores the result of
+	// one it executes. It works through plans: without PlanCache, Do uses a
+	// normalizing plan cache that the ResponseCache owns, and a request
+	// larger than the plan cache accepts is not cached.
+	ResponseCache *ResponseCache
 }
 
 func Do(p Params) *Result {
@@ -98,6 +105,9 @@ func do(p Params) *Result {
 		return &Result{
 			Errors: extErrs,
 		}
+	}
+	if p.ResponseCache != nil && p.PlanCache == nil {
+		p.PlanCache = p.ResponseCache.plans
 	}
 	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
 		p.RequestString = request

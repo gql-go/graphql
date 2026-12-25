@@ -115,16 +115,16 @@ func ConnectionOf[T any](reg *TypeRegistry, config ConnectionOfConfig) *Object {
 	edge := NewObject(ObjectConfig{
 		Name: edgeName,
 		Fields: Fields{
-			"node":   &Field{Type: item},
-			"cursor": &Field{Type: NewNonNull(String)},
+			"node":   &Field{Type: item, cacheTransparent: true},
+			"cursor": &Field{Type: NewNonNull(String), cacheTransparent: true},
 		},
 	})
 	connection := NewObject(ObjectConfig{
 		Name: name,
 		Fields: Fields{
-			"edges":      &Field{Type: NewList(edge)},
-			"pageInfo":   &Field{Type: NewNonNull(pageInfo)},
-			"totalCount": &Field{Type: Int},
+			"edges":      &Field{Type: NewList(edge), cacheTransparent: true},
+			"pageInfo":   &Field{Type: NewNonNull(pageInfo), cacheTransparent: true},
+			"totalCount": &Field{Type: Int, cacheTransparent: true},
 		},
 	})
 	reg.connections[t] = connection
@@ -148,10 +148,10 @@ func (reg *TypeRegistry) connectionPageInfo() (*Object, error) {
 	reg.pageInfo = NewObject(ObjectConfig{
 		Name: name,
 		Fields: Fields{
-			"hasNextPage":     &Field{Type: NewNonNull(Boolean)},
-			"hasPreviousPage": &Field{Type: NewNonNull(Boolean)},
-			"startCursor":     &Field{Type: String},
-			"endCursor":       &Field{Type: String},
+			"hasNextPage":     &Field{Type: NewNonNull(Boolean), cacheTransparent: true},
+			"hasPreviousPage": &Field{Type: NewNonNull(Boolean), cacheTransparent: true},
+			"startCursor":     &Field{Type: String, cacheTransparent: true},
+			"endCursor":       &Field{Type: String, cacheTransparent: true},
 		},
 	})
 	reg.names[name] = k

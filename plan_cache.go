@@ -500,6 +500,7 @@ func doCached(p *Params, c *PlanCache) *Result {
 		Context:       p.Context,
 
 		MaxConcurrency: p.MaxConcurrency,
+		ResponseCache:  p.ResponseCache,
 	})
 }
 

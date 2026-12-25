@@ -37,6 +37,8 @@ type TypedFieldConfig[S, A, R any] struct {
 	DeprecationReason string
 	Description       string
 	Metadata          Metadata
+	// CacheHint is the CacheHint of the Field.
+	CacheHint *CacheHint
 	// Concurrency is the Concurrency of the Field.
 	Concurrency FieldConcurrency
 }
@@ -54,6 +56,7 @@ func TypedField[S, A, R any](config TypedFieldConfig[S, A, R]) *Field {
 		DeprecationReason: config.DeprecationReason,
 		Description:       config.Description,
 		Metadata:          config.Metadata,
+		CacheHint:         config.CacheHint,
 		Concurrency:       config.Concurrency,
 	}
 	argsType := reflect.TypeFor[A]()

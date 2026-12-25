@@ -183,6 +183,8 @@ type ObjectOfConfig struct {
 	Fields      Fields
 	Omit        []string
 	Metadata    Metadata
+	// CacheHint is the CacheHint of the object's ObjectConfig.
+	CacheHint *CacheHint
 	// Object is a ready object type for the Go type, used wherever it
 	// appears; the other fields stay empty with it. Its resolvers receive the
 	// value of a field of the Go type as the field declares it, a pointer or
@@ -327,7 +329,7 @@ func ObjectOf[T any](reg *TypeRegistry, config ObjectOfConfig) *Object {
 	}
 	k := typeKey{t: t}
 	configured := config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
-		config.Fields != nil || config.Omit != nil || config.Metadata.values != nil || config.Object != nil
+		config.Fields != nil || config.Omit != nil || config.Metadata.values != nil || config.CacheHint != nil || config.Object != nil
 	if configured || config.Name != "" && config.Name != reg.name(k) {
 		// The error is in the type ObjectOf returns.
 		_ = reg.configureObject(t, config)
@@ -472,7 +474,7 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 		k := typeKey{t: t}
 		config.Object = nil
 		if config.Name != "" || config.Description != "" || config.Interfaces != nil || config.IsTypeOf != nil ||
-			config.Fields != nil || config.Omit != nil || config.Metadata.values != nil {
+			config.Fields != nil || config.Omit != nil || config.Metadata.values != nil || config.CacheHint != nil {
 			// A ready object gives fields, so the types that promoted the
 			// derived ones cannot keep them.
 			return reg.refuseWithReaders(k, fmt.Errorf("graphql: %v: a ready Object has its own name, description, fields and the rest; leave the other fields of ObjectOfConfig empty", t))
@@ -678,6 +680,7 @@ func (reg *TypeRegistry) object(t reflect.Type) *Object {
 		IsTypeOf:    config.IsTypeOf,
 		Fields:      fields,
 		Metadata:    config.Metadata,
+		CacheHint:   config.CacheHint,
 	})
 	reg.objects[t] = object
 	reg.names[name] = k

@@ -375,6 +375,10 @@ type ObjectConfig struct {
 	// introspection.
 	Metadata Metadata `json:"-"`
 
+	// CacheHint is the cache hint of the fields of the object that have
+	// none of their own, for a ResponseCache. Nil gives them no hint.
+	CacheHint *CacheHint `json:"-"`
+
 	// AllowThunkFieldAdditions makes AddFieldConfig add fields to an object
 	// whose Fields is a FieldsThunk, instead of ignoring them. The thunk
 	// still runs when the fields are first read, and not again for later
@@ -441,6 +445,11 @@ func (gt *Object) Description() string {
 // Metadata returns the metadata given in the Object's config.
 func (gt *Object) Metadata() Metadata {
 	return gt.typeConfig.Metadata
+}
+
+// CacheHint returns the cache hint given in the Object's config.
+func (gt *Object) CacheHint() *CacheHint {
+	return gt.typeConfig.CacheHint
 }
 func (gt *Object) String() string {
 	return gt.PrivateName
@@ -822,6 +831,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			Name:              fieldName,
 			Description:       field.Description,
 			Metadata:          field.Metadata,
+			CacheHint:         field.CacheHint,
 			Concurrency:       field.Concurrency,
 			BatchResolve:      field.BatchResolve,
 			MaxBatch:          field.MaxBatch,
@@ -830,6 +840,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			Subscribe:         field.Subscribe,
 			DeprecationReason: field.DeprecationReason,
 			sdlDeprecation:    field.sdlDeprecation,
+			cacheTransparent:  field.cacheTransparent,
 		}
 
 		fieldDef.Args = []*Argument{}
@@ -1006,6 +1017,11 @@ type Field struct {
 	// introspection.
 	Metadata Metadata `json:"-"`
 
+	// CacheHint tells a ResponseCache how long the value of the field may
+	// be served and who may share it. Nil takes the hint of the object type
+	// that declares the field.
+	CacheHint *CacheHint `json:"-"`
+
 	// Concurrency tells whether the resolver runs in a goroutine of its
 	// own. The zero value follows SchemaConfig.Concurrency.
 	Concurrency FieldConcurrency `json:"-"`
@@ -1023,6 +1039,11 @@ type Field struct {
 	// check, set by TypedField, validates the Go types of the field against
 	// its arguments when the field is defined.
 	check func(parent Named, name string, args []*Argument) error
+
+	// cacheTransparent marks a field of a type the library derives around
+	// the value of another field, such as a page: it does not restrict the
+	// cache policy, which the field that returns the type decides.
+	cacheTransparent bool
 }
 
 type FieldConfigArgument map[string]*ArgumentConfig
@@ -1058,12 +1079,18 @@ type FieldDefinition struct {
 	// Metadata is the metadata of the field's Field config.
 	Metadata Metadata `json:"-"`
 
+	// CacheHint is the CacheHint of the field's Field config.
+	CacheHint *CacheHint `json:"-"`
+
 	// Concurrency is the Concurrency of the field's Field config.
 	Concurrency FieldConcurrency `json:"-"`
 
 	// BatchResolve and MaxBatch are those of the field's Field config.
 	BatchResolve BatchResolveFn `json:"-"`
 	MaxBatch     int            `json:"-"`
+
+	// cacheTransparent is that of the field's Field config.
+	cacheTransparent bool
 }
 
 type FieldArgument struct {
