@@ -16,11 +16,17 @@ func NullIf[T any](resolve FieldResolveFn, absent func(T) bool) FieldResolveFn {
 		if err != nil || result == nil {
 			return result, err
 		}
-		value, ok := result.(T)
-		if !ok {
+		// A function to call later and a batched call are the executor's,
+		// even when T is an interface that every value satisfies.
+		if _, batched := result.(*batchCall); batched {
 			return result, nil
 		}
-		if v := reflect.ValueOf(result); v.Kind() == reflect.Pointer && v.IsNil() {
+		v := reflect.ValueOf(result)
+		if v.Kind() == reflect.Func || v.Kind() == reflect.Pointer && v.IsNil() {
+			return result, nil
+		}
+		value, ok := result.(T)
+		if !ok {
 			return result, nil
 		}
 		if absent(value) {

@@ -148,3 +148,83 @@ func TestNullIf_ValueAndError(t *testing.T) {
 		t.Errorf("got %v, %v, predicate called %v; want the value and the error as returned", got, err, called)
 	}
 }
+
+// The executor's own values, a function to call later and a batched call,
+// pass through even when T is an interface every value satisfies.
+func TestNullIf_AnyLeavesExecutorValues(t *testing.T) {
+	called := 0
+	anything := func(any) bool {
+		called++
+		return true
+	}
+	got, cities := nullIfDo(t, nil, graphql.NullIf(returning(func() (interface{}, error) { return nullIfAddress{ID: "a3"}, nil }, nil), anything), `{ customer { address { id city } } }`)
+	if want := `{"data":{"customer":{"address":{"city":"","id":"a3"}}}}`; got != want || cities != 1 || called != 0 {
+		t.Errorf("deferred: got %s, cities %d, predicate %d", got, cities, called)
+	}
+
+	address := graphql.NewObject(graphql.ObjectConfig{Name: "Address", Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.String}}})
+	customer := graphql.NewObject(graphql.ObjectConfig{Name: "Customer", Fields: graphql.Fields{
+		"address": &graphql.Field{Type: address, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			results := make([]graphql.BatchResult, len(calls))
+			for i := range calls {
+				results[i] = graphql.BatchResult{Value: nullIfAddress{ID: "b"}}
+			}
+			return results
+		}},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"customers": &graphql.Field{Type: graphql.NewList(customer), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []nullIfCustomer{{}, {}}, nil
+			}},
+		}}),
+		FieldMiddleware: []graphql.FieldMiddleware{func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			if parent.Name() == "Customer" {
+				return graphql.NullIf(next, anything), nil
+			}
+			return next, nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called = 0
+	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ customers { address { id } } }`}))
+	if want := `{"data":{"customers":[{"address":{"id":"b"}},{"address":{"id":"b"}}]}}`; string(out) != want || called != 0 {
+		t.Errorf("batched: got %s, predicate %d", out, called)
+	}
+}
+
+// NullIf wraps the resolver that field middleware receives, here the
+// default resolver, and a panic in the predicate is a field error.
+func TestNullIf_Middleware(t *testing.T) {
+	run := func(absent func(nullIfAddress) bool) string {
+		address := graphql.NewObject(graphql.ObjectConfig{Name: "Address", Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.String}}})
+		customer := graphql.NewObject(graphql.ObjectConfig{Name: "Customer", Fields: graphql.Fields{"address": &graphql.Field{Type: address}}})
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"customer": &graphql.Field{Type: customer, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+					return nullIfCustomer{}, nil
+				}},
+			}}),
+			FieldMiddleware: []graphql.FieldMiddleware{func(parent *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+				if field.Name == "address" {
+					return graphql.NullIf(next, absent), nil
+				}
+				return next, nil
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ customer { address { id } } }`}))
+		return string(out)
+	}
+	if got, want := run(emptyID), `{"data":{"customer":{"address":null}}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	got := run(func(nullIfAddress) bool { panic("boom") })
+	if want := `{"data":{"customer":{"address":null}},"errors":[{"message":"boom","locations":[{"line":1,"column":14}],"path":["customer","address"]}]}`; got != want {
+		t.Errorf("panic: got %s, want %s", got, want)
+	}
+}
