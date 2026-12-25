@@ -117,3 +117,19 @@ not a node.
 
 **How to adjust:** nothing, unless the code read that map: read the edited
 node instead.
+
+### An object's interfaces error stays after its fields are defined again
+
+**Who is affected:** code with an object whose `Interfaces` is of an
+unknown type, or lists something that is not an interface, and that builds a
+schema with it after the object's fields were defined again, for example
+after an `AddFieldConfig`.
+
+**What changed:** the error, such as `Unknown Object.Interfaces type: int`,
+stays: `Error` returns it and every `NewSchema` or `AppendType` with the
+object fails with it, as for an interface. Before, defining the fields again
+cleared it, so a later `NewSchema` accepted the object and ignored its
+`Interfaces`.
+
+**How to adjust:** give `Interfaces` a `[]*graphql.Interface` or a
+`graphql.InterfacesThunk` that returns interfaces.

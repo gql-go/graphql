@@ -340,8 +340,8 @@ type Object struct {
 	interfaces atomic.Pointer[[]*Interface]
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
-	// derivedErr is an error of ObjectOf, which building the fields and
-	// interfaces must not clear.
+	// derivedErr is an error of ObjectOf or of the interfaces, which
+	// building the fields and interfaces must not clear.
 	derivedErr error
 }
 
@@ -750,7 +750,7 @@ func (gt *Object) Interfaces() []*Interface {
 	case nil:
 	default:
 		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
-		gt.fields.recordError(&gt.err, &gt.derivedErr, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
+		gt.fields.setDerivedError(&gt.err, &gt.derivedErr, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
 		gt.interfaces.Store(new([]*Interface))
 		return nil
 	}
@@ -758,7 +758,13 @@ func (gt *Object) Interfaces() []*Interface {
 	// Concurrent callers may each define them, from the same config; the
 	// last one published is kept.
 	interfaces, err := defineInterfaces(gt, configInterfaces)
-	gt.fields.recordError(&gt.err, &gt.derivedErr, err)
+	// The interfaces are defined once, so their error is kept apart from the
+	// fields', which a later definition of the fields records again.
+	if err != nil {
+		gt.fields.setDerivedError(&gt.err, &gt.derivedErr, err)
+	} else {
+		gt.fields.recordError(&gt.err, &gt.derivedErr, nil)
+	}
 	gt.interfaces.Store(&interfaces)
 	return interfaces
 }

@@ -3412,3 +3412,37 @@ func TestInputObjectAddFieldConfigThunkFailsWhileAdding(t *testing.T) {
 		t.Errorf("fields = %v, error = %v, want late and added", fields, input.Error())
 	}
 }
+
+// TestObjectInterfacesErrorSurvivesFieldDefinition checks that an error of
+// an object's interfaces stays after its fields are defined again, so that
+// every NewSchema with the object rejects it.
+func TestObjectInterfacesErrorSurvivesFieldDefinition(t *testing.T) {
+	tests := []struct {
+		name       string
+		interfaces interface{}
+	}{
+		{name: "unknown type", interfaces: 42},
+		{name: "nil interface", interfaces: []*graphql.Interface{nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query := graphql.NewObject(graphql.ObjectConfig{
+				Name:       "Query",
+				Interfaces: tt.interfaces,
+				Fields:     graphql.Fields{"a": {Type: graphql.String}},
+			})
+			_, first := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+			if first == nil {
+				t.Fatal("NewSchema accepted the object")
+			}
+			query.AddFieldConfig("b", &graphql.Field{Type: graphql.String})
+			query.Fields()
+			if err := query.Error(); err == nil || err.Error() != first.Error() {
+				t.Errorf("Error() after defining the fields again = %v, want %v", err, first)
+			}
+			if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != first.Error() {
+				t.Errorf("second NewSchema error = %v, want %v", err, first)
+			}
+		})
+	}
+}
