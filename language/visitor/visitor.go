@@ -917,10 +917,15 @@ func isSlice(value interface{}) bool {
 }
 
 // isRemoval reports whether value, returned with ActionUpdate, removes the
-// node: nil, or a nil pointer such as (*ast.StringValue)(nil).
+// node: nil, or a nil pointer to a node such as (*ast.StringValue)(nil). A
+// nil pointer of another type is a value, as any other value that is not a
+// node.
 func isRemoval(value interface{}) bool {
 	if value == nil {
 		return true
+	}
+	if _, ok := value.(ast.Node); !ok {
+		return false
 	}
 	v := reflect.ValueOf(value)
 	return v.Kind() == reflect.Pointer && v.IsNil()

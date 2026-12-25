@@ -166,3 +166,27 @@ func findMap(v interface{}, match func(map[string]interface{}) bool) map[string]
 	}
 	return nil
 }
+
+// TestVisit_NilPointerOfOtherTypeIsAValue checks that a nil pointer of a type
+// that is not a node, returned with ActionUpdate, is a value, as any other
+// value that is not a node, and not a removal.
+func TestVisit_NilPointerOfOtherTypeIsAValue(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ hello(name: "a") }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := visitor.Visit(doc, &visitor.VisitorOptions{
+		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.StringValue: {Leave: func(visitor.VisitFuncParams) (string, interface{}) {
+				return visitor.ActionUpdate, (*string)(nil)
+			}},
+		},
+	}, nil)
+	argument := findMap(edited, func(m map[string]interface{}) bool {
+		_, ok := m["Value"].(*string)
+		return ok
+	})
+	if argument == nil {
+		t.Errorf("no argument holding the *string in %v", edited)
+	}
+}
