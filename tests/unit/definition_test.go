@@ -3546,3 +3546,19 @@ func TestInterfacesPublishedWithTheirError(t *testing.T) {
 		}
 	}
 }
+
+// TestObjectOfErrorSurvivesInterfacesError checks that an object derived
+// with ObjectOf keeps its own error when its interfaces fail too.
+func TestObjectOfErrorSurvivesInterfacesError(t *testing.T) {
+	obj := graphql.ObjectOf[ofEmpty](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{
+		Interfaces: []*graphql.Interface{nil},
+	})
+	const want = "graphql: unit_test.ofEmpty has no field to derive"
+	obj.Interfaces()
+	if err := obj.Error(); err == nil || err.Error() != want {
+		t.Errorf("Error() = %v, want %q", err, want)
+	}
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: obj}); err == nil || err.Error() != want {
+		t.Errorf("NewSchema error = %v, want %q", err, want)
+	}
+}

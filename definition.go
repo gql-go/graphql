@@ -656,7 +656,8 @@ func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
 
 // publishInterfaces stores interfaces in *published and records err, when
 // not nil, in *errp and *derivedp, as an error that defining the fields does
-// not clear, and returns the interfaces stored. Concurrent callers may each
+// not clear, unless *derivedp already holds one, such as an error of
+// ObjectOf. It returns the interfaces stored. Concurrent callers may each
 // define the interfaces; the first to publish wins, so that the list and its
 // error always come from the same definition.
 func (c *fieldsCache[M]) publishInterfaces(published *atomic.Pointer[[]*Interface], errp, derivedp *error, interfaces []*Interface, err error) []*Interface {
@@ -665,7 +666,7 @@ func (c *fieldsCache[M]) publishInterfaces(published *atomic.Pointer[[]*Interfac
 	if stored := published.Load(); stored != nil {
 		return *stored
 	}
-	if err != nil {
+	if err != nil && *derivedp == nil {
 		*errp, *derivedp = err, err
 	}
 	published.Store(&interfaces)
