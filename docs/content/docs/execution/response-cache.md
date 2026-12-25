@@ -270,10 +270,16 @@ memory and refresh them at a short interval.
 
 With `SingleFlight`, identical requests that arrive at the same time in one
 process share one lookup and, on a miss, one execution: the others wait for
-it, or for their own context, and receive a copy of its encoded result. When that result cannot be
-cached, each of them executes. It is off by default, because the waiting
-requests take the latency of the first one and receive data read inside its
-transaction.
+it, or for their own context, and receive a copy of its encoded result. When
+that result cannot be cached, each of them executes.
+
+A request that arrives while the first one runs the execution finish hooks of
+extensions does not wait for it, and executes: a hook may run the same request
+itself. A **resolver** must not: a resolver that runs the request it is part
+of, and waits for it, waits for itself.
+
+It is off by default, because the waiting requests take the latency of the
+first one and receive data read inside its transaction.
 
 ## Observing the cache
 

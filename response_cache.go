@@ -473,7 +473,7 @@ func (r *cachedRequest) release(value []byte, held bool) {
 	}
 	c := r.cache
 	c.flightsMu.Lock()
-	delete(c.flights, r.key)
+	r.leave()
 	waiters := r.flight.waiters
 	c.flightsMu.Unlock()
 	if waiters > 0 && value != nil {
@@ -485,9 +485,26 @@ func (r *cachedRequest) release(value []byte, held bool) {
 	close(r.flight.done)
 }
 
+// leave takes the flight r leads out of the flights, so that no request
+// joins it, unless a later one already took its place. The caller holds
+// flightsMu.
+func (r *cachedRequest) leave() {
+	if r.cache.flights[r.key] == r.flight {
+		delete(r.cache.flights, r.key)
+	}
+}
+
 // snapshot encodes the data of result as execution gave it, before the
 // hooks of extensions, which may change it for this request alone.
 func (r *cachedRequest) snapshot(result *Result) {
+	// No request joins the flight from here on: a hook that ran this same
+	// request would wait for it, while it waits for the hook. Those that
+	// joined already are released after the hooks.
+	if r.flight != nil {
+		r.cache.flightsMu.Lock()
+		r.leave()
+		r.cache.flightsMu.Unlock()
+	}
 	if result == nil || len(result.Errors) != 0 || result.Data == nil {
 		return
 	}

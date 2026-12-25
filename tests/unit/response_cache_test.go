@@ -1072,6 +1072,41 @@ func TestResponseCache_ConcurrentIdenticalRequests(t *testing.T) {
 		cacheStats(t, cache, graphql.ResponseCacheStats{Misses: n})
 	})
 
+	// The leader waits for its hooks before it releases the flight, so a
+	// hook that ran the same request and joined it would wait forever; in
+	// a bubble that is a deadlock, which fails the test.
+	bubble("a hook that runs the same request does not wait for it", func(t *testing.T, ctx context.Context) {
+		type nested struct{}
+		calls := &cacheCalls{}
+		schema := cacheSchema(t, calls)
+		cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore(), SingleFlight: true, AllowExtensions: true})
+		var inner *graphql.Result
+		schema.AddExtensions(&cacheExtension{finish: func(ctx context.Context, _ *graphql.Result) {
+			if ctx.Value(nested{}) != nil {
+				return
+			}
+			inner = graphql.Do(graphql.Params{
+				Schema: schema, RequestString: `{ countries { code } }`,
+				Context: context.WithValue(ctx, nested{}, true), ResponseCache: cache,
+			})
+		}})
+		outer := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ countries { code } }`, Context: ctx, ResponseCache: cache})
+		const want = `{"countries":[{"code":"BR"},{"code":"PT"}]}`
+		for name, result := range map[string]*graphql.Result{"outer": outer, "inner": inner} {
+			if data, _ := json.Marshal(result.Data); string(data) != want || result.FromCache() {
+				t.Errorf("%s = %s, from the cache: %v", name, data, result.FromCache())
+			}
+		}
+		if calls.countries.Load() != 2 {
+			t.Errorf("the resolver ran %d times, want once for each request", calls.countries.Load())
+		}
+		cacheStats(t, cache, graphql.ResponseCacheStats{Misses: 2, Stored: 2})
+		// The flight is gone: the next request is served from the store.
+		if !graphql.Do(graphql.Params{Schema: schema, RequestString: `{ countries { code } }`, Context: ctx, ResponseCache: cache}).FromCache() {
+			t.Error("the request after them missed")
+		}
+	})
+
 	bubble("a follower stops waiting when its context ends", func(t *testing.T, ctx context.Context) {
 		calls := &cacheCalls{}
 		gate := newCacheGate(calls, n)
