@@ -313,7 +313,9 @@ Divergences from the specification:
 
 - Union definitions without members, and type definitions without a field
   list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
-- Errors without a location leave out `locations`. ([#120](https://github.com/gql-go/graphql/issues/120))
+- Errors without a location leave out `locations`. In the next release as an
+  opt-in, `graphql.ResultJSON`; whether it becomes the default is part of
+  [#233](https://github.com/gql-go/graphql/issues/233). ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. ([#149](https://github.com/gql-go/graphql/issues/149))
 - Decide which opt-in behaviours, such as the specification's coercion of
@@ -325,6 +327,8 @@ Divergences from the specification:
 ### 5. Performance
 
 - Batching (DataLoader) dispatched by the executor. In the next release. ([#34](https://github.com/gql-go/graphql/issues/34))
+- An optional response cache for queries, with storage, caller scope and
+  invalidation supplied by the application. ([#500](https://github.com/gql-go/graphql/issues/500))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 

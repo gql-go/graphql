@@ -334,13 +334,19 @@ how to use the library and link there instead of repeating signatures.
   separate session. Fix or answer each finding before pushing,
   and state the result in the pull request description.
 - [PR-Agent](https://github.com/The-PR-Agent/pr-agent) reviews each pull
-  request to `master`, except those opened by bots, once: when it is opened
-  or marked ready for review, not on later pushes. Someone with write access
-  to the repository asks for a fresh review with a `/review` comment, and for
-  answers about the change with `/ask "..."`; comments from others are
-  ignored. It runs in the `PR-Agent` workflow, with the review rules in
-  `.pr_agent.toml` and this file as context. Its review is advisory: it is
-  not a required check and does not replace a maintainer's approval.
+  request to `master` from a branch of this repository, except those opened
+  by bots, once: when it is opened or marked ready for review, or on a later
+  push if those events could not run it, as when it was opened with
+  conflicts. Someone with write access to the repository asks for a fresh
+  review with a `/review` comment, and for answers about the change with
+  `/ask "..."`; comments from others are ignored. It runs in the `PR-Agent`
+  workflow, with the review rules in `.pr_agent.toml` and this file as
+  context. Its review is advisory: it is not a required check and does not
+  replace a maintainer's approval.
+- A pull request from a fork gets no automatic review. GitHub blocks
+  `pull_request_target` by default in public repositories, so the workflow
+  uses `pull_request`, which gives a fork's pull request no secrets; a
+  maintainer asks for its review with a `/review` comment.
 - Address each review comment, from people or automated reviewers, with a
   change or a reply explaining why not.
 
@@ -359,6 +365,42 @@ file before applying it, since a reviewer may propose a change that breaks
 compatibility, changes an inherited test case or alters default behaviour.
 Apply what holds, reply to what does not with the reason, and run the tests
 again.
+
+Once a comment of an automated reviewer is fixed or answered, resolve its
+thread; leave the threads of people to them. A pull request merges only when
+all its review threads are resolved. Only the pull request's author and people
+with write access can resolve a thread; anyone else asks one of them. PR-Agent
+passes a thread that someone else resolved to its next review as dismissed, so
+it does not raise the finding again unless the code makes it worse. List the
+unresolved threads, with the link to the first comment of each, and resolve
+one by its id with:
+
+```sh
+pr=123  # the pull request number
+gh api graphql --paginate -F n="$pr" -f query='query($n: Int!, $endCursor: String) {
+  repository(owner: "gql-go", name: "graphql") {
+    pullRequest(number: $n) {
+      reviewThreads(first: 100, after: $endCursor) {
+        nodes { id isResolved comments(first: 1) { nodes { author { login } url } } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) |
+  "\(.id) \(.comments.nodes[0].author.login) \(.comments.nodes[0].url)"'
+
+thread=PRRT_xxx  # an id printed above
+gh api graphql -f id="$thread" -f query='mutation($id: ID!) {
+  resolveReviewThread(input: {threadId: $id}) { thread { isResolved } }
+}'
+```
+
+PR-Agent's summary lists its findings as active until a complete review runs
+again: after a round of fixes, push them and then comment `/review` once,
+which marks the findings it no longer reports as resolved. Only someone with
+write access can request it; a contributor without it asks a maintainer to.
+In Git Bash on Windows, run `gh` with `MSYS_NO_PATHCONV=1`, or the shell turns
+`/review` into a path.
 
 ## Code review rules
 

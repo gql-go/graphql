@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -470,6 +471,103 @@ func ExampleRegisterMutations() {
 	// {"data":{"createTask":{"id":2,"note":null,"title":"Review"}}}
 	// {"data":{"patchTask":{"note":null,"title":"Write"}}}
 	// {"data":{"patchTask":null},"errors":[{"message":"no task 9","locations":[{"line":1,"column":12}],"path":["patchTask"]}]}
+}
+
+type examplePageArgs struct {
+	Offset int `gql:"default:0"`
+	Limit  int `gql:"default:2"`
+}
+
+// The Page operation of RegisterQueries returns a page object type of
+// PageOf. The handler fills a Page, whose total is null when nil.
+func ExamplePageOf() {
+	products := []exampleProduct{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[exampleProduct, graphql.NoArgs, examplePageArgs]{
+			Page: graphql.OperationConfig[examplePageArgs, graphql.Page[exampleProduct]]{
+				Name: "products",
+				Handle: func(p graphql.OperationParams[examplePageArgs]) (graphql.Page[exampleProduct], error) {
+					if p.Input.Offset < 0 || p.Input.Limit < 0 {
+						return graphql.Page[exampleProduct]{}, errors.New("offset and limit must be non-negative")
+					}
+					start := min(p.Input.Offset, len(products))
+					end := start + min(p.Input.Limit, len(products)-start)
+					return graphql.Page[exampleProduct]{
+						Items:       products[start:end],
+						HasNextPage: end < len(products),
+					}, nil
+				},
+			},
+		})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`{ products { items { name } hasNextPage totalCount } }`,
+		`{ products(offset: 2) { items { name } hasNextPage } }`,
+		`{ products(limit: -1) { hasNextPage } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	fmt.Println(fields["products"].Type)
+	// Output:
+	// {"data":{"products":{"hasNextPage":true,"items":[{"name":"Lamp"},{"name":"Desk"}],"totalCount":null}}}
+	// {"data":{"products":{"hasNextPage":false,"items":[{"name":"Chair"}]}}}
+	// {"data":{"products":null},"errors":[{"message":"offset and limit must be non-negative","locations":[{"line":1,"column":3}],"path":["products"]}]}
+	// exampleProductPage
+}
+
+type exampleConnectionArgs struct {
+	graphql.ConnectionArgs
+}
+
+// The Connection operation of RegisterQueries returns a connection of the
+// GraphQL Cursor Connections Specification. ConnectionFromSlice pages a slice
+// with the arguments first, after, last and before, and offset cursors that
+// graphql-relay-js reads too.
+func ExampleConnectionFromSlice() {
+	products := []exampleProduct{{1, "Lamp"}, {2, "Desk"}, {3, "Chair"}}
+	fields := graphql.Fields{}
+	err := graphql.RegisterQueries(fields, graphql.NewTypeRegistry(),
+		graphql.QueriesConfig[exampleProduct, graphql.NoArgs, exampleConnectionArgs]{
+			Connection: graphql.OperationConfig[exampleConnectionArgs, graphql.Connection[exampleProduct]]{
+				Name: "products",
+				Handle: func(p graphql.OperationParams[exampleConnectionArgs]) (graphql.Connection[exampleProduct], error) {
+					return graphql.ConnectionFromSlice(products, p.Input.ConnectionArgs)
+				},
+			},
+		})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{
+		`{ products(first: 2) { edges { node { name } } pageInfo { hasNextPage endCursor } } }`,
+		`{ products(first: 2, after: "YXJyYXljb25uZWN0aW9uOjE=") { edges { node { name } } pageInfo { hasNextPage } } }`,
+	} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	// Output:
+	// {"data":{"products":{"edges":[{"node":{"name":"Lamp"}},{"node":{"name":"Desk"}}],"pageInfo":{"endCursor":"YXJyYXljb25uZWN0aW9uOjE=","hasNextPage":true}}}}
+	// {"data":{"products":{"edges":[{"node":{"name":"Chair"}}],"pageInfo":{"hasNextPage":false}}}}
 }
 
 func ExampleParams_parseOptions() {

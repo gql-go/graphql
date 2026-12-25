@@ -1,28 +1,41 @@
 name: PR-Agent
 
-# Reviews a pull request to master when it is opened or marked ready for
-# review, and again when someone with write access comments /review on it; it
-# also answers /ask "..." questions about it. Pushes do not trigger a review:
-# the model is billed per request. The review rules live in .pr_agent.toml.
+# Reviews a pull request to master from a branch of this repository once, on
+# the first event that can run it, and any pull request when someone with
+# write access comments /review on it; it also answers /ask "..." questions
+# about it. The model is billed per request, so a push reaches the model only
+# while the pull request has no review. The review rules live in .pr_agent.toml.
 
 on:
-  # Runs the workflow from the base branch with its secrets. Safe only because
-  # no step checks out or runs the pull request's code.
-  pull_request_target:
-    types: [opened, ready_for_review]
+  # pull_request, not pull_request_target, which GitHub blocks by default in
+  # public repositories. Pull requests from forks get no secrets on this
+  # event, so they are reviewed only on a /review comment. synchronize covers
+  # a pull request opened with conflicts, which gets no run until a push
+  # resolves them.
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
     branches: [master]
   issue_comment:
     types: [created]
 
 permissions: {}
 
+# Automatic runs of one pull request wait for each other, so that the second
+# sees the first one's review and skips; requests never wait.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-agent-{0}', github.event.pull_request.number) || format('pr-agent-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
-  review:
-    name: Review
-    # A cheap filter before the job starts; for a comment, the first step
-    # checks the command and the sender's permission exactly.
+  # Decides whether to review, outside the pr-agent environment, so that a
+  # run that skips leaves no deployment and holds no environment secret.
+  check:
+    name: Check
+    # A cheap filter before the job starts; for a comment, the step checks the
+    # command and the sender's permission exactly.
     if: >-
-      (github.event_name == 'pull_request_target' &&
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
         !github.event.pull_request.draft &&
         github.event.pull_request.user.type != 'Bot') ||
       (github.event_name == 'issue_comment' &&
@@ -31,19 +44,12 @@ jobs:
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
         (startsWith(github.event.comment.body, '/review') || startsWith(github.event.comment.body, '/ask')))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # The AWS role trusts only tokens issued to this environment.
-    environment: pr-agent
-    # Automatic runs of one pull request wait for each other, so that the
-    # second sees the first one's review and skips; requests never wait.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request_target' && format('pr-agent-{0}', github.event.pull_request.number) || format('pr-agent-run-{0}', github.run_id) }}
-      cancel-in-progress: false
+    timeout-minutes: 5
     permissions:
-      contents: read
-      id-token: write
-      issues: write
-      pull-requests: write
+      issues: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
     steps:
       - name: Check the request
         id: check
@@ -55,7 +61,7 @@ jobs:
           SENDER: ${{ github.event.comment.user.login }}
           BODY: ${{ github.event.comment.body }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # One automatic review per pull request, so that toggling draft
             # and ready cannot run up the bill; /review asks for more.
             reviews=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
@@ -80,9 +86,24 @@ jobs:
             *) echo "::notice::$SENDER has $permission access; PR-Agent runs only for write access."; echo "run=false" >>"$GITHUB_OUTPUT" ;;
           esac
 
+  review:
+    name: Review
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The AWS role trusts only tokens issued to this environment. It accepts
+    # any branch, since pull_request runs on the pull request's branch; fork
+    # runs never reach it, because they get no OIDC token.
+    environment: pr-agent
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+      pull-requests: write
+    steps:
       - name: Configure AWS credentials
         id: aws
-        if: steps.check.outputs.run == 'true'
         # v6.3.3, pinned by commit because this step can obtain the role.
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
@@ -95,7 +116,6 @@ jobs:
       # The pinned image is the 0.51.0 release of the action's runtime. The
       # action reads the pull request through the API and checks out no code.
       - name: Run PR-Agent
-        if: steps.check.outputs.run == 'true'
         uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,7 +134,7 @@ jobs:
           config.repo_context_files: '["AGENTS.md"]'
           config.repo_context_max_lines: '900'
           litellm.drop_params: 'true'
-          github_action_config.pr_actions: '["opened", "ready_for_review"]'
+          github_action_config.pr_actions: '["opened", "ready_for_review", "synchronize"]'
           github_action_config.auto_review: 'true'
           github_action_config.auto_describe: 'false'
           github_action_config.auto_improve: 'false'

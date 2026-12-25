@@ -737,3 +737,36 @@ func TestUsagePattern_LegacyPackages(t *testing.T) {
 		}
 	})
 }
+
+// TestUsagePattern_EditedErrorsWithResultJSON pins the edits that
+// applications make to gqlerrors.FormattedError before sending a result,
+// changing Message and clearing Locations, when the result is encoded with
+// graphql.ResultJSON.
+func TestUsagePattern_EditedErrorsWithResultJSON(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query",
+		Fields: graphql.Fields{"fail": {
+			Type: graphql.String,
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, errors.New("internal detail")
+			},
+		}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ fail }`})
+	if len(result.Errors) != 1 || len(result.Errors[0].Locations) == 0 {
+		t.Fatalf("errors = %v, want one located error", result.Errors)
+	}
+	result.Errors[0].Message = "something went wrong"
+	result.Errors[0].Locations = nil
+	got, err := json.Marshal(graphql.ResultJSON(result))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"data":{"fail":null},"errors":[{"message":"something went wrong","path":["fail"]}]}`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

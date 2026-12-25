@@ -821,3 +821,231 @@ func TestRegisterMutations_PatchNullNilKinds(t *testing.T) {
 		t.Error("null string: want an error")
 	}
 }
+
+type opPageArgs struct {
+	Offset int `json:"offset" gql:"default:0"`
+	Limit  int `json:"limit" gql:"default:2"`
+}
+
+func opPage(p graphql.OperationParams[opPageArgs]) (graphql.Page[opProduct], error) {
+	end := min(p.Input.Offset+p.Input.Limit, len(opProducts))
+	total := len(opProducts)
+	return graphql.Page[opProduct]{
+		Items:       opProducts[min(p.Input.Offset, end):end],
+		HasNextPage: end < len(opProducts),
+		TotalCount:  &total,
+	}, nil
+}
+
+func TestRegisterQueries_Page(t *testing.T) {
+	fields := graphql.Fields{}
+	reg := graphql.NewTypeRegistry()
+	err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opProduct, opGetArgs, opPageArgs]{
+		List: graphql.OperationConfig[opPageArgs, []opProduct]{
+			Name: "productList",
+			Handle: func(graphql.OperationParams[opPageArgs]) ([]opProduct, error) {
+				return opProducts, nil
+			},
+		},
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opProduct]]{Name: "products", Handle: opPage},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fields["products"].Type; got != graphql.PageOf[opProduct](reg, graphql.PageOfConfig{}) {
+		t.Errorf("Page type = %v, want the nullable page of PageOf", got)
+	}
+	if got := fields["productList"].Type.String(); got != "[opProduct!]" {
+		t.Errorf("List type = %v", got)
+	}
+	if got := opArgsString(fields["products"].Args); got != "limit: Int!, offset: Int!" {
+		t.Errorf("Page args = %s", got)
+	}
+	schema := opSchema(t, fields)
+	cases := []struct{ query, want string }{
+		{`{ products { items { id } hasNextPage totalCount } }`, `{"data":{"products":{"hasNextPage":true,"items":[{"id":1},{"id":2}],"totalCount":3}}}`},
+		{`{ products(offset: 2) { items { name } hasNextPage } }`, `{"data":{"products":{"hasNextPage":false,"items":[{"name":"Chair"}]}}}`},
+		{`{ products(offset: 5) { items { name } } }`, `{"data":{"products":{"items":[]}}}`},
+	}
+	for _, c := range cases {
+		if got := opDo(t, schema, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+	}
+
+	err = graphql.RegisterQueries(graphql.Fields{}, reg, graphql.QueriesConfig[opProduct, opGetArgs, opPageArgs]{
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opProduct]]{Handle: opPage},
+	})
+	if err == nil || !strings.Contains(err.Error(), "the Page field has no name") {
+		t.Errorf("err = %v, want a Page config error", err)
+	}
+}
+
+// One page resolver serves two models, which it finds in the metadata of
+// the field, since the type it returns is the page.
+func TestRegisterQueries_PageSharedResolver(t *testing.T) {
+	const modelKey = "model"
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		model, ok := graphql.MetadataValue[reflect.Type](p.Info.FieldMetadata(), modelKey)
+		switch {
+		case !ok:
+			return nil, errors.New("no model")
+		case model == reflect.TypeFor[opCategory]():
+			return graphql.Page[opCategory]{Items: []opCategory{{1, "Home"}}}, nil
+		}
+		return graphql.Page[opProduct]{Items: opProducts[:1], HasNextPage: true}, nil
+	}
+	fields := graphql.Fields{}
+	reg := graphql.NewTypeRegistry()
+	meta := func(model reflect.Type) graphql.Metadata {
+		return graphql.NewMetadata(map[string]interface{}{modelKey: model})
+	}
+	if err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opProduct, graphql.NoArgs, opPageArgs]{
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opProduct]]{Name: "products", Metadata: meta(reflect.TypeFor[opProduct]()), Resolve: resolve},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opCategory, graphql.NoArgs, opPageArgs]{
+		Page: graphql.OperationConfig[opPageArgs, graphql.Page[opCategory]]{Name: "categories", Metadata: meta(reflect.TypeFor[opCategory]()), Resolve: resolve},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fields["products"].Type.Name() != "opProductPage" || fields["categories"].Type.Name() != "opCategoryPage" {
+		t.Errorf("page types = %v, %v", fields["products"].Type, fields["categories"].Type)
+	}
+	got := opDo(t, opSchema(t, fields), `{ products { items { name } hasNextPage } categories { items { title } hasNextPage } }`)
+	want := `{"data":{"categories":{"hasNextPage":false,"items":[{"title":"Home"}]},"products":{"hasNextPage":true,"items":[{"name":"Lamp"}]}}}`
+	if got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
+type opConnArgs struct {
+	graphql.ConnectionArgs
+	Search *string `json:"search"`
+}
+
+type opConnBase struct{ graphql.ConnectionArgs }
+
+// The fields of ConnectionArgs reach the arguments through embedded structs
+// and pointers, but not through a named field or past a field that shadows
+// them.
+func TestRegisterQueries_ConnectionArgsShapes(t *testing.T) {
+	type nested struct{ opConnBase }
+	type pointer struct{ *graphql.ConnectionArgs }
+	type named struct {
+		graphql.ConnectionArgs `json:"page"`
+	}
+	type shadowed struct {
+		graphql.ConnectionArgs
+		First string
+	}
+	type hidden struct {
+		graphql.ConnectionArgs `gql:"-"`
+	}
+	resolve := func(graphql.ResolveParams) (interface{}, error) { return nil, nil }
+	accepted := func(err error) bool { return err == nil }
+	refused := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "do not embed ConnectionArgs")
+	}
+	register := func(t *testing.T, ok func(error) bool, err error, fields graphql.Fields) {
+		t.Helper()
+		if !ok(err) {
+			t.Fatalf("err = %v", err)
+		}
+		if err == nil && opArgsString(fields["c"].Args) != "after: String, before: String, first: Int, last: Int" {
+			t.Errorf("args = %s", opArgsString(fields["c"].Args))
+		}
+	}
+	t.Run("nested", func(t *testing.T) {
+		fields := graphql.Fields{}
+		register(t, accepted, graphql.RegisterQueries(fields, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, nested]{
+			Connection: graphql.OperationConfig[nested, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), fields)
+	})
+	t.Run("pointer", func(t *testing.T) {
+		fields := graphql.Fields{}
+		register(t, accepted, graphql.RegisterQueries(fields, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, pointer]{
+			Connection: graphql.OperationConfig[pointer, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), fields)
+	})
+	t.Run("named", func(t *testing.T) {
+		register(t, refused, graphql.RegisterQueries(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, named]{
+			Connection: graphql.OperationConfig[named, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), nil)
+	})
+	t.Run("shadowed", func(t *testing.T) {
+		register(t, refused, graphql.RegisterQueries(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, shadowed]{
+			Connection: graphql.OperationConfig[shadowed, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), nil)
+	})
+	t.Run("hidden", func(t *testing.T) {
+		register(t, refused, graphql.RegisterQueries(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.QueriesConfig[opProduct, graphql.NoArgs, hidden]{
+			Connection: graphql.OperationConfig[hidden, graphql.Connection[opProduct]]{Name: "c", Resolve: resolve},
+		}), nil)
+	})
+}
+
+func TestRegisterQueries_Connection(t *testing.T) {
+	fields := graphql.Fields{}
+	reg := graphql.NewTypeRegistry()
+	err := graphql.RegisterQueries(fields, reg, graphql.QueriesConfig[opProduct, graphql.NoArgs, opConnArgs]{
+		Connection: graphql.OperationConfig[opConnArgs, graphql.Connection[opProduct]]{
+			Name: "products",
+			Handle: func(p graphql.OperationParams[opConnArgs]) (graphql.Connection[opProduct], error) {
+				var found []opProduct
+				for _, product := range opProducts {
+					if p.Input.Search == nil || strings.Contains(product.Name, *p.Input.Search) {
+						found = append(found, product)
+					}
+				}
+				return graphql.ConnectionFromSlice(found, p.Input.ConnectionArgs)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fields["products"].Type; got != graphql.ConnectionOf[opProduct](reg, graphql.ConnectionOfConfig{}) {
+		t.Errorf("Connection type = %v, want the nullable connection of ConnectionOf", got)
+	}
+	if got := opArgsString(fields["products"].Args); got != "after: String, before: String, first: Int, last: Int, search: String" {
+		t.Errorf("Connection args = %s", got)
+	}
+	schema := opSchema(t, fields)
+	cases := []struct{ query, want string }{
+		{`{ products(first: 2) { edges { node { id } } pageInfo { hasNextPage endCursor } } }`,
+			`{"data":{"products":{"edges":[{"node":{"id":1}},{"node":{"id":2}}],"pageInfo":{"endCursor":"YXJyYXljb25uZWN0aW9uOjE=","hasNextPage":true}}}}`},
+		{`{ products(first: 2, after: "YXJyYXljb25uZWN0aW9uOjE=") { edges { node { name } } pageInfo { hasNextPage } } }`,
+			`{"data":{"products":{"edges":[{"node":{"name":"Chair"}}],"pageInfo":{"hasNextPage":false}}}}`},
+		{`{ products(search: "a", last: 1) { edges { node { name } } pageInfo { hasPreviousPage } } }`,
+			`{"data":{"products":{"edges":[{"node":{"name":"Chair"}}],"pageInfo":{"hasPreviousPage":true}}}}`},
+		{`{ products(after: "x") { edges { cursor } } }`,
+			`{"data":{"products":null},"errors":[{"message":"graphql: invalid cursor \"x\"","locations":[{"line":1,"column":3}],"path":["products"]}]}`},
+	}
+	for _, c := range cases {
+		if got := opDo(t, schema, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+	}
+
+	resolve := func(graphql.ResolveParams) (interface{}, error) { return nil, nil }
+	err = graphql.RegisterQueries(graphql.Fields{}, reg, graphql.QueriesConfig[opProduct, graphql.NoArgs, opPageArgs]{
+		Connection: graphql.OperationConfig[opPageArgs, graphql.Connection[opProduct]]{Name: "products", Resolve: resolve},
+	})
+	if want := "the arguments of field products, unit_test.opPageArgs, do not embed ConnectionArgs"; err == nil || err.Error() != "graphql: "+want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	err = graphql.RegisterQueries(graphql.Fields{}, reg, graphql.QueriesConfig[opProduct, graphql.NoArgs, int]{
+		Connection: graphql.OperationConfig[int, graphql.Connection[opProduct]]{Name: "products", Resolve: resolve},
+	})
+	if err == nil || !strings.Contains(err.Error(), "int, do not embed ConnectionArgs") {
+		t.Errorf("err = %v, want arguments that are not a struct refused", err)
+	}
+	err = graphql.RegisterQueries(graphql.Fields{}, reg, graphql.QueriesConfig[opProduct, graphql.NoArgs, opConnArgs]{
+		Connection: graphql.OperationConfig[opConnArgs, graphql.Connection[opProduct]]{Resolve: resolve},
+	})
+	if err == nil || !strings.Contains(err.Error(), "the Connection field has no name") {
+		t.Errorf("err = %v, want a Connection config error", err)
+	}
+}
