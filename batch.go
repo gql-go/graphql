@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -23,11 +24,12 @@ type BatchResult struct {
 // and fails every call too.
 type BatchResolveFn func(calls []ResolveParams) []BatchResult
 
-// batchKey identifies a batch: the calls of one field at one depth of the
-// result.
+// batchKey identifies a batch: the calls of one field, or the keys of one
+// loader, at one depth of the result.
 type batchKey struct {
-	field *FieldDefinition
-	depth int
+	field  *FieldDefinition
+	loader interface{}
+	depth  int
 }
 
 // batch gathers the calls of a field until the execution reaches their
@@ -41,9 +43,19 @@ type batch struct {
 	parent     Composite
 	concurrent bool
 	calls      []ResolveParams
-	called     bool
-	size       int
-	parts      []batchPart
+	// load holds the keys of a loader's batch, which has no calls.
+	load   loadBatch
+	called bool
+	size   int
+	parts  []batchPart
+}
+
+// loadBatch is the batch of a loader, as batch calls it: count is the
+// number of its keys, and fetch fetches those from from to to.
+type loadBatch interface {
+	count() int
+	maxBatch() int
+	fetch(from, to int) []resolved
 }
 
 // batchPart is one call of a batch resolver: results is what each of its
@@ -51,7 +63,21 @@ type batch struct {
 type batchPart struct {
 	ready   chan struct{}
 	results []resolved
+	// A part waits for its turn, and a concurrent one for a place, before
+	// it runs. taken is closed when a waiter of the part runs it instead,
+	// such as a fetch of an earlier part, or a resolver with the place the
+	// part waits for; state, partWaiting until then, tells who runs it.
+	taken    chan struct{}
+	state    atomic.Int32
+	calls    []ResolveParams
+	from, to int
 }
+
+const (
+	partWaiting int32 = iota
+	partRunByExecution
+	partRunByWaiter
+)
 
 // batchCall is what the resolver of a batch field returns to the executor,
 // through the field middleware of the schema: a place in a batch, which
@@ -73,6 +99,21 @@ type batching struct {
 	// them by depth in the order they were opened.
 	open    map[batchKey]*batch
 	byDepth [][]*batch
+	// loaders holds the state of each Loader used in the execution.
+	loaders map[interface{}]interface{}
+}
+
+// openBatch adds b to the open batches, for the execution to call it when
+// it reaches its depth. The caller holds the lock.
+func (batching *batching) openBatch(b *batch) {
+	if batching.open == nil {
+		batching.open = map[batchKey]*batch{}
+	}
+	batching.open[b.key] = b
+	for len(batching.byDepth) <= b.key.depth {
+		batching.byDepth = append(batching.byDepth, nil)
+	}
+	batching.byDepth[b.key.depth] = append(batching.byDepth[b.key.depth], b)
 }
 
 // batchTicket is what the executor gives a call of a batch field, in its
@@ -138,14 +179,7 @@ func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, err
 	b := batching.open[key]
 	if b == nil {
 		b = &batch{exec: eCtx, key: key, parent: p.Info.ParentType, concurrent: ticket.concurrent}
-		if batching.open == nil {
-			batching.open = map[batchKey]*batch{}
-		}
-		batching.open[key] = b
-		for len(batching.byDepth) <= key.depth {
-			batching.byDepth = append(batching.byDepth, nil)
-		}
-		batching.byDepth[key.depth] = append(batching.byDepth[key.depth], b)
+		batching.openBatch(b)
 	}
 	b.calls = append(b.calls, p)
 	return &batchCall{batch: b, index: len(b.calls) - 1}, nil
@@ -222,47 +256,87 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 	}
 	calls := b.calls
 	b.calls = nil
-	b.size = len(calls)
-	if limit := b.key.field.MaxBatch; limit > 0 && limit < b.size {
+	n, limit := len(calls), 0
+	if b.load != nil {
+		n, limit = b.load.count(), b.load.maxBatch()
+	} else {
+		limit = b.key.field.MaxBatch
+	}
+	b.size = n
+	if limit > 0 && limit < b.size {
 		b.size = limit
 	}
-	for from := 0; from < len(calls); from += b.size {
+	for from := 0; from < n; from += b.size {
 		b.parts = append(b.parts, batchPart{
 			ready:   make(chan struct{}),
-			results: make([]resolved, min(b.size, len(calls)-from)),
+			results: make([]resolved, min(b.size, n-from)),
+			calls:   calls,
+			from:    from,
+			to:      min(from+b.size, n),
+			taken:   make(chan struct{}),
 		})
 	}
 	batching.mu.Unlock()
 
-	for i := range b.parts {
-		from := i * b.size
-		b.callPart(&b.parts[i], calls[from:min(from+b.size, len(calls))], concurrent, ctx)
+	// A fetch that leaves its goroutine through runtime.Goexit stops this
+	// loop: the parts it did not reach fail, so that their waiters return.
+	next := 0
+	defer func() {
+		for ; next < len(b.parts); next++ {
+			part := &b.parts[next]
+			if part.state.CompareAndSwap(partWaiting, partRunByExecution) {
+				for i := range part.results {
+					part.results[i].err = errResolverExited
+				}
+				part.calls = nil
+				close(part.ready)
+			}
+		}
+	}()
+	for ; next < len(b.parts); next++ {
+		b.callPart(&b.parts[next], concurrent, ctx)
 	}
 	return nil
 }
 
-// callPart calls the batch resolver of b for calls and closes the part with
-// their results, which are read only once it is closed. When ctx has ended,
-// the calls fail with its error instead.
-func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool, ctx context.Context) {
+// resolvePart calls the batch resolver of b for calls[from:to], or the fetch
+// function of its loader for its keys from from to to.
+func (b *batch) resolvePart(calls []ResolveParams, from, to int) []resolved {
+	if b.load != nil {
+		return b.load.fetch(from, to)
+	}
+	// Capped, so that a batch resolver that appends to its calls cannot
+	// write over those of the next part.
+	return callBatchResolver(b.key.field, b.parent, calls[from:to:to])
+}
+
+// callPart calls the batch resolver of b for the calls of part, or fetches
+// its keys, and closes the part with their results, which are read only once
+// it is closed. When ctx has ended, the calls fail with its error instead.
+func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) {
 	eCtx := b.exec
 	fail := func(err error) {
 		for i := range part.results {
 			part.results[i].err = gqlerrors.FormatError(err)
 		}
+		part.calls = nil
 		close(part.ready)
 	}
 	if !concurrent {
+		// A fetch of an earlier part may have waited for this one and run
+		// it already.
+		if !part.state.CompareAndSwap(partWaiting, partRunByExecution) {
+			return
+		}
 		if err := ctx.Err(); err != nil {
 			fail(err)
 			return
 		}
-		copy(part.results, callBatchResolver(b.key.field, b.parent, calls))
-		close(part.ready)
+		b.runPart(part)
 		return
 	}
-	if err := eCtx.acquire(); err != nil {
-		fail(err)
+	taken, err := eCtx.acquireUnless(part.taken)
+	if taken {
 		return
 	}
 	c := &eCtx.concurrency
@@ -270,23 +344,74 @@ func (b *batch) callPart(part *batchPart, calls []ResolveParams, concurrent bool
 	if c.limit <= 0 {
 		slots = nil
 	}
-	go func() {
-		// A resolver may also leave through runtime.Goexit; see
-		// resolveConcurrently.
-		for i := range part.results {
-			part.results[i].err = errResolverExited
+	free := func() {
+		if slots != nil {
+			<-slots
 		}
-		defer func() {
-			close(part.ready)
-			if slots != nil {
-				<-slots
-			}
-			if total != nil {
-				<-total
-			}
-		}()
-		copy(part.results, callBatchResolver(b.key.field, b.parent, calls))
+		if total != nil {
+			<-total
+		}
+	}
+	if !part.state.CompareAndSwap(partWaiting, partRunByExecution) {
+		// A waiter took the part once the place was there.
+		if err == nil {
+			free()
+		}
+		return
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	go func() {
+		defer free()
+		b.runPart(part)
 	}()
+}
+
+// runPart calls the batch resolver, or the fetch function, for part on the
+// calling goroutine, and closes the part with the results.
+func (b *batch) runPart(part *batchPart) {
+	// A resolver may also leave through runtime.Goexit; see
+	// resolveConcurrently.
+	for i := range part.results {
+		part.results[i].err = errResolverExited
+	}
+	defer func() {
+		// A batch call that field middleware keeps must not keep the calls.
+		part.calls = nil
+		close(part.ready)
+	}()
+	copy(part.results, b.resolvePart(part.calls, part.from, part.to))
+}
+
+// takeIfWaiting runs the part of call on the calling goroutine when it has
+// not started, since the caller may hold what it waits for.
+func (call *batchCall) takeIfWaiting(waiter *executionContext) {
+	ready, _, err := call.result(waiter)
+	if err != nil {
+		return
+	}
+	select {
+	case <-ready:
+	default:
+		call.take(waiter)
+	}
+}
+
+// take runs the part of call on the calling goroutine when the part has not
+// started, for a waiter that may hold what the part waits for: its turn, as
+// a fetch of an earlier part of the batch, or a place, as a resolver in a
+// goroutine of its own. It reports whether it ran it.
+func (call *batchCall) take(waiter *executionContext) bool {
+	b := call.batch
+	part := &b.parts[call.index/b.size]
+	if part.taken == nil || waiter.callerContext.Err() != nil || !part.state.CompareAndSwap(partWaiting, partRunByWaiter) {
+		return false
+	}
+	close(part.taken)
+	b.runPart(part)
+	return true
 }
 
 // result returns where the result of call is, once ready is closed. A
@@ -301,6 +426,79 @@ func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r 
 	}
 	part := &b.parts[call.index/b.size]
 	return part.ready, &part.results[call.index%b.size], nil
+}
+
+// errLoadCycle fails a field whose value is a place in a batch that, through
+// the values loaded, waits for itself.
+var errLoadCycle = errors.New("graphql: a loaded value waits for itself")
+
+// loadChain holds the places in batches that one value went through, to
+// stop at a cycle instead of waiting forever. A short chain is searched in
+// order; a long one, past loadChainScan places, through a set.
+type loadChain struct {
+	list []batchCall
+	set  map[batchCall]struct{}
+}
+
+const loadChainScan = 16
+
+func (c *loadChain) empty() bool { return len(c.list) == 0 }
+
+func (c *loadChain) visit(call *batchCall) error {
+	place := batchCall{batch: call.batch, index: call.index}
+	if c.set != nil {
+		if _, ok := c.set[place]; ok {
+			return errLoadCycle
+		}
+		c.set[place] = struct{}{}
+		return nil
+	}
+	for _, seen := range c.list {
+		if seen == place {
+			return errLoadCycle
+		}
+	}
+	c.list = append(c.list, place)
+	if len(c.list) > loadChainScan {
+		c.set = make(map[batchCall]struct{}, 2*len(c.list))
+		for _, seen := range c.list {
+			c.set[seen] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// follow waits for the value that r leads to when r holds a place in a
+// batch, as Loader.Load returns for a key whose value is another key's. A
+// waiter that may hold a place, the function of Thunk, sets taking: it runs
+// each part it waits for that still waits for a place, as for its first.
+func (eCtx *executionContext) follow(r resolved, chain *loadChain, first *batchCall, taking bool) (resolved, error) {
+	for !r.panicked {
+		loaded, ok := r.value.(*batchCall)
+		if !ok {
+			break
+		}
+		if r.err != nil {
+			// With an error, the place in a batch is not a value.
+			r.value = nil
+			break
+		}
+		// The chain is kept only once a value leads to another place.
+		if chain.empty() && first != nil {
+			_ = chain.visit(first)
+		}
+		if err := chain.visit(loaded); err != nil {
+			return resolved{}, err
+		}
+		if taking {
+			loaded.takeIfWaiting(eCtx)
+		}
+		var err error
+		if r, err = eCtx.receive(nil, loaded); err != nil {
+			return resolved{}, err
+		}
+	}
+	return r, nil
 }
 
 // resolveBatched returns the function that waits for the result of call, a

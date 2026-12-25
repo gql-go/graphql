@@ -1212,3 +1212,33 @@ func TestBatchResolve_RetainedCallAfterCanceledWaiter(t *testing.T) {
 		t.Errorf("second errors %v, want none", second.Errors)
 	}
 }
+
+// A batch resolver that appends to the calls it receives does not change the
+// calls of the next part of a batch that MaxBatch divides.
+func TestBatchResolve_AppendsToItsCalls(t *testing.T) {
+	book := graphql.NewObject(graphql.ObjectConfig{Name: "Book", Fields: graphql.Fields{
+		"title": &graphql.Field{
+			Type:     graphql.String,
+			MaxBatch: 1,
+			BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				results := make([]graphql.BatchResult, len(calls))
+				for i, call := range calls {
+					results[i].Value = call.Source
+				}
+				_ = append(calls, graphql.ResolveParams{Source: "intruder"})
+				return results
+			},
+		},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"books": &graphql.Field{Type: graphql.NewList(book), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []string{"dune", "emma"}, nil
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ books { title } }`})
+	if got := dataJSON(t, result); got != `{"books":[{"title":"dune"},{"title":"emma"}]}` || len(result.Errors) > 0 {
+		t.Errorf("data = %s, %v", got, result.Errors)
+	}
+}

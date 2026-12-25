@@ -123,6 +123,13 @@ func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefin
 // allowed to start. It returns the error of the caller's context when that
 // ends first.
 func (eCtx *executionContext) acquire() error {
+	_, err := eCtx.acquireUnless(nil)
+	return err
+}
+
+// acquireUnless is acquire that gives up when taken is closed first, and
+// then reports it, holding no place.
+func (eCtx *executionContext) acquireUnless(taken <-chan struct{}) (bool, error) {
 	c := &eCtx.concurrency
 	done := eCtx.callerContext.Done()
 	if c.limit > 0 {
@@ -132,7 +139,9 @@ func (eCtx *executionContext) acquire() error {
 		select {
 		case c.slots <- struct{}{}:
 		case <-done:
-			return eCtx.callerContext.Err()
+			return false, eCtx.callerContext.Err()
+		case <-taken:
+			return true, nil
 		}
 	}
 	if c.total != nil {
@@ -142,7 +151,12 @@ func (eCtx *executionContext) acquire() error {
 			if c.limit > 0 {
 				<-c.slots
 			}
-			return eCtx.callerContext.Err()
+			return false, eCtx.callerContext.Err()
+		case <-taken:
+			if c.limit > 0 {
+				<-c.slots
+			}
+			return true, nil
 		}
 	}
 	// A place that was free is taken even when the context has ended.
@@ -153,9 +167,9 @@ func (eCtx *executionContext) acquire() error {
 		if c.total != nil {
 			<-c.total
 		}
-		return err
+		return false, err
 	}
-	return nil
+	return false, nil
 }
 
 // resolved is what a concurrent resolver returned, or the value it panicked
@@ -185,8 +199,9 @@ func (h *concurrentHook) call(eCtx *executionContext, value interface{}, err err
 }
 
 // ErrFieldDiscarded is the error that the ResolveFieldFinishFunc of an
-// extension receives for a concurrent field, or a field with a
-// BatchResolve, whose result the execution did not wait for, since the
+// extension receives for a concurrent field, a field with a BatchResolve,
+// or a field whose resolver returned what Loader.Load returned, whose
+// result the execution did not wait for, since the
 // failure of another field replaced by null the value it was part of. Its
 // resolver may still be running.
 var ErrFieldDiscarded = errors.New("graphql: the field is not in the result, and its resolver was not waited for")
@@ -315,6 +330,12 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 		}
 	}()
 	r, err := eCtx.receive(result, call)
+	// A concurrent resolver, or a batch resolver, may resolve to what
+	// Loader.Load returned: the field's value is the value loaded.
+	if err == nil {
+		var chain loadChain
+		r, err = eCtx.follow(r, &chain, call, false)
+	}
 	if err != nil {
 		hook.call(eCtx, nil, err)
 		panic(gqlerrors.FormatError(err))

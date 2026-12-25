@@ -326,7 +326,7 @@ Divergences from the specification:
 
 ### 5. Performance
 
-- Batching (DataLoader) dispatched by the executor. ([#34](https://github.com/gql-go/graphql/issues/34))
+- Batching (DataLoader) dispatched by the executor. In the next release. ([#34](https://github.com/gql-go/graphql/issues/34))
 - An optional response cache for queries, with storage, caller scope and
   invalidation supplied by the application. ([#500](https://github.com/gql-go/graphql/issues/500))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))

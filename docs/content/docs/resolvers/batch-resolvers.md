@@ -53,7 +53,9 @@ A batch is every call of one field at one level of the result:
   `author` is known only once `sequel` is.
 - Each field is its own batch: `author` and `publisher` of the same books are
   two calls, one for each field. The same key asked for twice is in the batch
-  twice; remove the repetition in the batch resolver when it matters.
+  twice; remove the repetition in the batch resolver when it matters, or use
+  a [loader]({{< relref "loaders" >}}), which fetches the keys of every field
+  of a level together, each once.
 - The order of the calls in a batch is not part of the contract: it follows
   the order in which the executor reached them. Rely on the position of each
   call, which is the position of its result.
