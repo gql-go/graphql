@@ -33,7 +33,7 @@ func mergeNames(args graphql.FieldConfigArgument) []string {
 func TestMergeArgs_Compose(t *testing.T) {
 	reg := graphql.NewTypeRegistry()
 	existing := graphql.FieldConfigArgument{
-		"includeArchived": {Type: graphql.Boolean, DefaultValue: false, Description: "Include archived products."},
+		"includeArchived": {Type: graphql.Boolean, DefaultValue: true, Description: "Include archived products."},
 	}
 	args, err := graphql.MergeArgs(graphql.ArgsOf[mergeSearchArgs](reg), graphql.ArgsOf[mergePageArgs](reg), existing)
 	if err != nil {
@@ -66,7 +66,7 @@ func TestMergeArgs_Compose(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ products(search: "lamp", offset: 3) }`}))
-	if got, want := string(out), `{"data":{"products":"lamp 20 3 false"}}`; got != want {
+	if got, want := string(out), `{"data":{"products":"lamp 20 3 true"}}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
@@ -122,7 +122,7 @@ func TestMergeArgs_Errors(t *testing.T) {
 		want   string
 	}{
 		{"same pointer", []graphql.FieldConfigArgument{{"a": shared}, {"a": shared}}, "graphql: MergeArgs: arguments given by more than one group: a"},
-		{"identical", []graphql.FieldConfigArgument{{"a": {Type: graphql.Int}}, {"a": {Type: graphql.Int}}}, "arguments given by more than one group: a"},
+		{"identical", []graphql.FieldConfigArgument{{"a": {Type: graphql.Int}}, {"a": {Type: graphql.Int}}}, "graphql: MergeArgs: arguments given by more than one group: a"},
 		{"case sensitive", []graphql.FieldConfigArgument{{"a": {Type: graphql.Int}}, {"A": {Type: graphql.Int}}}, ""},
 		{"sorted, once each", []graphql.FieldConfigArgument{
 			{"z": {Type: graphql.Int}, "b": {Type: graphql.Int}},
@@ -145,7 +145,7 @@ func TestMergeArgs_Errors(t *testing.T) {
 					}
 					return
 				}
-				if err == nil || !strings.Contains(err.Error(), c.want) || args != nil {
+				if err == nil || err.Error() != c.want || args != nil {
 					t.Fatalf("%v, %v; want %q and no result", args, err, c.want)
 				}
 			}

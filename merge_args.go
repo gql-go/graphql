@@ -9,8 +9,8 @@ import (
 // MergeArgs returns a new map with the arguments of every group, each
 // ArgumentConfig copied, so that changing the result or one of its arguments
 // leaves the groups as they are. The copy is shallow: types, default values
-// and Metadata stay shared with the groups. Nil and empty groups add nothing,
-// and no group returns an empty map.
+// and Metadata stay shared with the groups. Nil and empty groups add nothing;
+// with no groups, MergeArgs returns an empty, writable map.
 //
 // A name given by more than one group is an error, even with the same
 // definition or the same ArgumentConfig, since no group takes precedence; so
