@@ -3412,3 +3412,152 @@ func TestInputObjectAddFieldConfigThunkFailsWhileAdding(t *testing.T) {
 		t.Errorf("fields = %v, error = %v, want late and added", fields, input.Error())
 	}
 }
+
+// TestObjectInterfacesErrorSurvivesFieldDefinition checks that an error of
+// an object's interfaces stays after its fields are defined again, so that
+// every NewSchema with the object rejects it.
+func TestObjectInterfacesErrorSurvivesFieldDefinition(t *testing.T) {
+	tests := []struct {
+		name       string
+		interfaces interface{}
+	}{
+		{name: "unknown type", interfaces: 42},
+		{name: "nil interface", interfaces: []*graphql.Interface{nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query := graphql.NewObject(graphql.ObjectConfig{
+				Name:       "Query",
+				Interfaces: tt.interfaces,
+				Fields:     graphql.Fields{"a": {Type: graphql.String}},
+			})
+			_, first := graphql.NewSchema(graphql.SchemaConfig{Query: query})
+			if first == nil {
+				t.Fatal("NewSchema accepted the object")
+			}
+			query.AddFieldConfig("b", &graphql.Field{Type: graphql.String})
+			query.Fields()
+			if err := query.Error(); err == nil || err.Error() != first.Error() {
+				t.Errorf("Error() after defining the fields again = %v, want %v", err, first)
+			}
+			if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != first.Error() {
+				t.Errorf("second NewSchema error = %v, want %v", err, first)
+			}
+		})
+	}
+}
+
+// TestObjectFieldsErrorSurvivesInterfaces checks that defining an object's
+// interfaces without error keeps the error of its fields.
+func TestObjectFieldsErrorSurvivesInterfaces(t *testing.T) {
+	obj := graphql.NewObject(graphql.ObjectConfig{Name: "Empty", Fields: graphql.Fields{}})
+	obj.Fields()
+	want := obj.Error()
+	if want == nil {
+		t.Fatal("an object without fields has no error")
+	}
+	obj.Interfaces()
+	if err := obj.Error(); err == nil || err.Error() != want.Error() {
+		t.Errorf("Error() after defining the interfaces = %v, want %v", err, want)
+	}
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: obj}); err == nil {
+		t.Error("NewSchema accepted an object without fields")
+	}
+}
+
+// TestInterfacesPublishedWithTheirError checks that when concurrent callers
+// define the interfaces of an object or interface from a thunk that returns
+// different lists, the interfaces and their error come from the same
+// definition, the first one published.
+func TestInterfacesPublishedWithTheirError(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Node",
+		Fields: graphql.Fields{"id": {Type: graphql.ID}},
+	})
+	kinds := []struct {
+		name  string
+		build func(graphql.InterfacesThunk) (interfaces func() []*graphql.Interface, err func() error)
+	}{
+		{name: "object", build: func(thunk graphql.InterfacesThunk) (func() []*graphql.Interface, func() error) {
+			obj := graphql.NewObject(graphql.ObjectConfig{
+				Name:       "Item",
+				Fields:     graphql.Fields{"id": {Type: graphql.ID}},
+				Interfaces: thunk,
+			})
+			return obj.Interfaces, obj.Error
+		}},
+		{name: "interface", build: func(thunk graphql.InterfacesThunk) (func() []*graphql.Interface, func() error) {
+			iface := graphql.NewInterface(graphql.InterfaceConfig{
+				Name:       "Entity",
+				Fields:     graphql.Fields{"id": {Type: graphql.ID}},
+				Interfaces: thunk,
+			})
+			return iface.Interfaces, iface.Error
+		}},
+	}
+	orders := []struct {
+		name       string
+		slow, fast []*graphql.Interface
+		wantLen    int
+		wantErr    bool
+	}{
+		{name: "valid list first", slow: []*graphql.Interface{nil}, fast: []*graphql.Interface{node}, wantLen: 1},
+		{name: "failing list first", slow: []*graphql.Interface{node}, fast: []*graphql.Interface{nil}, wantErr: true},
+	}
+	for _, kind := range kinds {
+		for _, tt := range orders {
+			t.Run(kind.name+"/"+tt.name, func(t *testing.T) {
+				entered, release := make(chan struct{}), make(chan struct{})
+				var mu sync.Mutex
+				calls := 0
+				interfaces, typeErr := kind.build(func() []*graphql.Interface {
+					mu.Lock()
+					calls++
+					n := calls
+					mu.Unlock()
+					if n == 1 {
+						close(entered)
+						<-release
+						return tt.slow
+					}
+					return tt.fast
+				})
+				slow := make(chan []*graphql.Interface, 1)
+				go func() {
+					slow <- interfaces()
+				}()
+				<-entered
+				published := interfaces()
+				close(release)
+				if got := <-slow; len(got) != len(published) {
+					t.Errorf("slow Interfaces() = %v, want the first published, %v", got, published)
+				}
+				if got := interfaces(); len(got) != len(published) {
+					t.Errorf("Interfaces() = %v after both definitions, want the first published, %v", got, published)
+				}
+				if len(published) != tt.wantLen {
+					t.Errorf("first published Interfaces() = %v, want %d interfaces", published, tt.wantLen)
+				}
+				if err := typeErr(); (err != nil) != tt.wantErr {
+					t.Errorf("Error() = %v, want error: %v", err, tt.wantErr)
+				}
+			})
+		}
+	}
+}
+
+// TestObjectOfErrorSurvivesInterfacesError checks that an object derived
+// with ObjectOf keeps its own error when its interfaces fail too.
+func TestObjectOfErrorSurvivesInterfacesError(t *testing.T) {
+	obj := graphql.ObjectOf[ofEmpty](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{
+		Interfaces: []*graphql.Interface{nil},
+	})
+	const want = "graphql: unit_test.ofEmpty has no field to derive"
+	obj.Interfaces()
+	if err := obj.Error(); err == nil || err.Error() != want {
+		t.Errorf("Error() = %v, want %q", err, want)
+	}
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: obj}); err == nil || err.Error() != want {
+		t.Errorf("NewSchema error = %v, want %q", err, want)
+	}
+}
