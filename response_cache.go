@@ -81,13 +81,11 @@ type ResponseCacheConfig struct {
 	// result.
 	AllowRoot bool
 
-	// AllowExtensions caches requests of a schema that has extensions.
-	// Their execution finish hooks run on a result served from the cache
-	// too, and receive Data as it was before any hook changed it, as a
-	// json.RawMessage unless DecodeHits is set. Without AllowExtensions
-	// such requests are not cached and are counted in
-	// ResponseCacheStats.Misconfigured. Set it when no hook changes Data,
-	// or when those that do handle that form.
+	// AllowExtensions caches requests of a schema that has extensions,
+	// which are otherwise counted in ResponseCacheStats.Misconfigured. Set
+	// it when every execution finish hook that changes Data handles a
+	// cached result: the data from before the hooks, as a json.RawMessage
+	// unless DecodeHits is set.
 	AllowExtensions bool
 
 	// DecodeHits makes Result.Data of a result served from the cache a
