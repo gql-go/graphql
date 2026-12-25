@@ -182,7 +182,7 @@ for range results {
 |-------|--------|
 | Syntax, validation or variable error, such as more than one root field | One result with the error; the stream ends. |
 | `ExecuteSubscription`, which does not validate, gets an operation that does not select exactly one root field | `Subscription must select exactly one top level field.`, at the selection set; the stream ends. |
-| `Subscribe` returns an error, or `nil, nil` | One result with the error, without location or path ([#149](https://github.com/gql-go/graphql/issues/149)); the stream ends. |
+| `Subscribe` returns an error, or `nil, nil` | One result with the error, which has the field's location and path, as a field error does; the stream ends. |
 | `Subscribe` panics | One result with the error; the stream ends. |
 | The field has no `Subscribe` function | `the subscription function "name" is not defined`. |
 | A field fails while executing an event | That event's result has the error, as in a query; the stream goes on. |

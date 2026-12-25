@@ -50,3 +50,23 @@ it is.
 
 **How to adjust:** nothing, unless the code relied on such an edit being
 ignored: stop returning `ActionUpdate` for those nodes.
+
+### Subscribe errors have the field's location and path
+
+**Who is affected:** code or clients that read the errors of a subscription
+whose field's `Subscribe` function returns an error, or returns `nil, nil`.
+
+**What changed:** the error has the subscription field's location and
+`path`, with the field's response key, as a field error does and as
+`graphql-js` reports it, for example:
+
+```json
+{"data":null,"errors":[{"message":"not allowed","locations":[{"line":1,"column":16}],"path":["onEvent"]}]}
+```
+
+Before, it had an empty `locations` list and no `path`. The message and the
+extensions are unchanged.
+
+**How to adjust:** nothing, unless the code told these errors apart by their
+missing location or path, or compares the whole error, as a snapshot test
+does: update the expected error.

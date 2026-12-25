@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -1077,5 +1078,71 @@ func TestSubscribeRootValue(t *testing.T) {
 	}
 	if source != want {
 		t.Fatalf("Subscribe received Source = %#v, want the Root %#v", source, want)
+	}
+}
+
+// forbiddenSubscribeError is an error with extensions, as an application returns.
+type forbiddenSubscribeError struct{}
+
+func (forbiddenSubscribeError) Error() string { return "not allowed" }
+func (forbiddenSubscribeError) Extensions() map[string]interface{} {
+	return map[string]interface{}{"code": "FORBIDDEN"}
+}
+
+func TestSubscribe_ErrorsCarryFieldLocationAndPath(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name:   "Query",
+			Fields: graphql.Fields{"a": {Type: graphql.String}},
+		}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Subscription",
+			Fields: graphql.Fields{
+				"denied": {
+					Type: graphql.String,
+					Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+						return nil, forbiddenSubscribeError{}
+					},
+				},
+				"empty": {
+					Type: graphql.String,
+					Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+						return nil, nil
+					},
+				},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		query string
+		want  string
+	}{
+		{
+			query: `subscription { denied }`,
+			want:  `{"data":null,"errors":[{"message":"not allowed","locations":[{"line":1,"column":16}],"path":["denied"],"extensions":{"code":"FORBIDDEN"}}]}`,
+		},
+		{
+			query: `subscription { alias: denied }`,
+			want:  `{"data":null,"errors":[{"message":"not allowed","locations":[{"line":1,"column":16}],"path":["alias"],"extensions":{"code":"FORBIDDEN"}}]}`,
+		},
+		{
+			query: `subscription { empty }`,
+			want:  `{"data":null,"errors":[{"message":"no field result","locations":[{"line":1,"column":16}],"path":["empty"]}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			result := <-graphql.Subscribe(graphql.Params{Schema: schema, RequestString: tt.query})
+			got, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
 	}
 }

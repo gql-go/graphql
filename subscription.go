@@ -220,9 +220,11 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Context: p.Context,
 			exec:    exeContext,
 		})
+		// As graphql-js does, the error of the field's Subscribe function
+		// carries the field's locations and path, like a field error.
 		if err != nil {
 			send(&Result{
-				Errors: gqlerrors.FormatErrors(err),
+				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
 			})
 
 			return
@@ -230,7 +232,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 
 		if fieldResult == nil {
 			send(&Result{
-				Errors: gqlerrors.FormatErrors(fmt.Errorf("no field result")),
+				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(fmt.Errorf("no field result"), FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
 			})
 
 			return
