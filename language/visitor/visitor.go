@@ -288,6 +288,8 @@ Loop:
 						} else {
 							nodeSlice[edit.Key.(int)-editOffset] = edit.Value
 						}
+					} else if isRemoval(edit.Value) {
+						node = clearNodeField(node, edit.Key.(string))
 					} else {
 						var isConvertMap bool
 						// check if edit.Value implements ast.Node or []ast.Node.
@@ -912,6 +914,52 @@ func isSlice(value interface{}) bool {
 		return true
 	}
 	return false
+}
+
+// isRemoval reports whether value, returned with ActionUpdate, removes the
+// node: nil, or a nil pointer to a node such as (*ast.StringValue)(nil). A
+// nil pointer of another type is a value, as any other value that is not a
+// node.
+func isRemoval(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	if _, ok := value.(ast.Node); !ok {
+		return false
+	}
+	v := reflect.ValueOf(value)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+// clearNodeField sets the field name of node, a pointer to a struct, to the
+// zero value when the field holds a pointer, interface, slice or map, and
+// returns node. A node that is a map, as an earlier edit makes, gets nil
+// under name; any other node, such as a struct value that implements
+// ast.Node outside this module, is turned into such a map, as for other
+// values that are not nodes.
+func clearNodeField(node interface{}, name string) interface{} {
+	if m, ok := node.(map[string]interface{}); ok {
+		m[name] = nil
+		return m
+	}
+	v := reflect.ValueOf(node)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		m, err := convertMap(node)
+		if err != nil {
+			panic(err)
+		}
+		m[name] = nil
+		return m
+	}
+	// A name that is no field gives an invalid value, whose kind matches no
+	// case.
+	switch field := v.Elem().FieldByName(name); field.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+		if field.CanSet() {
+			field.Set(reflect.Zero(field.Type()))
+		}
+	}
+	return node
 }
 
 func isStructNode(node interface{}) bool {
