@@ -3465,16 +3465,37 @@ func TestObjectFieldsErrorSurvivesInterfaces(t *testing.T) {
 	}
 }
 
-// TestObjectInterfacesPublishedWithTheirError checks that when concurrent
-// callers define an object's interfaces from a thunk that returns different
-// lists, the interfaces and their error come from the same definition, the
-// first one published.
-func TestObjectInterfacesPublishedWithTheirError(t *testing.T) {
+// TestInterfacesPublishedWithTheirError checks that when concurrent callers
+// define the interfaces of an object or interface from a thunk that returns
+// different lists, the interfaces and their error come from the same
+// definition, the first one published.
+func TestInterfacesPublishedWithTheirError(t *testing.T) {
 	node := graphql.NewInterface(graphql.InterfaceConfig{
 		Name:   "Node",
 		Fields: graphql.Fields{"id": {Type: graphql.ID}},
 	})
-	tests := []struct {
+	kinds := []struct {
+		name  string
+		build func(graphql.InterfacesThunk) (interfaces func() []*graphql.Interface, err func() error)
+	}{
+		{name: "object", build: func(thunk graphql.InterfacesThunk) (func() []*graphql.Interface, func() error) {
+			obj := graphql.NewObject(graphql.ObjectConfig{
+				Name:       "Item",
+				Fields:     graphql.Fields{"id": {Type: graphql.ID}},
+				Interfaces: thunk,
+			})
+			return obj.Interfaces, obj.Error
+		}},
+		{name: "interface", build: func(thunk graphql.InterfacesThunk) (func() []*graphql.Interface, func() error) {
+			iface := graphql.NewInterface(graphql.InterfaceConfig{
+				Name:       "Entity",
+				Fields:     graphql.Fields{"id": {Type: graphql.ID}},
+				Interfaces: thunk,
+			})
+			return iface.Interfaces, iface.Error
+		}},
+	}
+	orders := []struct {
 		name       string
 		slow, fast []*graphql.Interface
 		wantLen    int
@@ -3483,15 +3504,13 @@ func TestObjectInterfacesPublishedWithTheirError(t *testing.T) {
 		{name: "valid list first", slow: []*graphql.Interface{nil}, fast: []*graphql.Interface{node}, wantLen: 1},
 		{name: "failing list first", slow: []*graphql.Interface{node}, fast: []*graphql.Interface{nil}, wantErr: true},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			entered, release := make(chan struct{}), make(chan struct{})
-			var mu sync.Mutex
-			calls := 0
-			obj := graphql.NewObject(graphql.ObjectConfig{
-				Name:   "Item",
-				Fields: graphql.Fields{"id": {Type: graphql.ID}},
-				Interfaces: graphql.InterfacesThunk(func() []*graphql.Interface {
+	for _, kind := range kinds {
+		for _, tt := range orders {
+			t.Run(kind.name+"/"+tt.name, func(t *testing.T) {
+				entered, release := make(chan struct{}), make(chan struct{})
+				var mu sync.Mutex
+				calls := 0
+				interfaces, typeErr := kind.build(func() []*graphql.Interface {
 					mu.Lock()
 					calls++
 					n := calls
@@ -3502,28 +3521,28 @@ func TestObjectInterfacesPublishedWithTheirError(t *testing.T) {
 						return tt.slow
 					}
 					return tt.fast
-				}),
-			})
-			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				obj.Interfaces()
-			}()
-			<-entered
-			published := obj.Interfaces()
-			close(release)
-			wg.Wait()
+				})
+				var wg sync.WaitGroup
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					interfaces()
+				}()
+				<-entered
+				published := interfaces()
+				close(release)
+				wg.Wait()
 
-			if got := obj.Interfaces(); len(got) != len(published) {
-				t.Errorf("Interfaces() = %v after both definitions, want the first published, %v", got, published)
-			}
-			if len(published) != tt.wantLen {
-				t.Errorf("first published Interfaces() = %v, want %d interfaces", published, tt.wantLen)
-			}
-			if err := obj.Error(); (err != nil) != tt.wantErr {
-				t.Errorf("Error() = %v, want error: %v", err, tt.wantErr)
-			}
-		})
+				if got := interfaces(); len(got) != len(published) {
+					t.Errorf("Interfaces() = %v after both definitions, want the first published, %v", got, published)
+				}
+				if len(published) != tt.wantLen {
+					t.Errorf("first published Interfaces() = %v, want %d interfaces", published, tt.wantLen)
+				}
+				if err := typeErr(); (err != nil) != tt.wantErr {
+					t.Errorf("Error() = %v, want error: %v", err, tt.wantErr)
+				}
+			})
+		}
 	}
 }
