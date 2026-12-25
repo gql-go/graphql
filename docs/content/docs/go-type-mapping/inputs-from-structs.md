@@ -177,6 +177,69 @@ so an argument can also be added or replaced in it directly. For `ArgsOf[*T]`, d
 [`TypedField`]({{< relref "../resolvers/resolve-functions#typed-fields" >}}),
 the same struct is the arguments type parameter.
 
+## Composing argument groups
+
+A field often takes several groups of arguments, such as a search filter and
+pagination, some derived with `ArgsOf` and some written by hand to keep an
+existing API. `graphql.MergeArgs` (`v0.20.0`) composes them into a new map:
+
+```go
+type SearchArgs struct {
+	Search *string
+}
+
+type PaginationArgs struct {
+	Limit  int `gql:"default:20"`
+	Offset int `gql:"default:0"`
+}
+
+args, err := graphql.MergeArgs(
+	graphql.ArgsOf[SearchArgs](reg),
+	graphql.ArgsOf[PaginationArgs](reg),
+)
+if err != nil {
+	return err
+}
+
+queryFields["products"] = &graphql.Field{
+	Type:    graphql.NewList(productType),
+	Args:    args,
+	Resolve: resolveProducts,
+}
+```
+
+The field takes `search`, `limit` and `offset`, and each group stays
+available to other fields. A struct that embeds the groups' structs decodes
+them all with `ArgsAs`.
+
+A name that more than one group gives is an error, even when the definitions
+are the same: no group takes precedence, so an argument is never replaced by
+accident. A nil `ArgumentConfig` is an error too. The error names the
+duplicate arguments and then the nil ones, each list sorted. To give one field a different argument on purpose, compose
+groups that do not overlap and change the argument in the result, where the
+field is defined:
+
+```go
+existingArgs := graphql.FieldConfigArgument{
+	"includeArchived": {Type: graphql.Boolean, DefaultValue: false},
+}
+
+args, err := graphql.MergeArgs(existingArgs, graphql.ArgsOf[PaginationArgs](reg))
+if err != nil {
+	return err
+}
+// This field includes archived products by default.
+args["includeArchived"].DefaultValue = true
+```
+
+Other fields that use `existingArgs` keep `false`: the result is a new map,
+and each `ArgumentConfig` in it is a copy, so adding, removing or changing
+its arguments leaves the groups as they are. The copy is shallow: the types,
+the values inside a default value, such as a map or a slice, and the
+`Metadata` of an argument stay shared with the group, so change those by
+replacing them rather than in place. `graphql.NewSchema` validates the
+composed arguments as any others.
+
 ## Configuration
 
 `InputOfConfig.Input` gives a Go type an input object written by hand, used
