@@ -102,8 +102,9 @@ call.
 
 **Who is affected:** code that calls `visitor.Visit` with a function that
 returns `visitor.ActionUpdate` and `nil`, or a nil pointer to a node such as
-`(*ast.Name)(nil)`, for a node held in a field that is not a list, such as the value of an argument, the default
-value of a variable or the name of an operation.
+`(*ast.Name)(nil)`, for a node held in a field that is not a list, such as
+the value of an argument, the default value of a variable or the name of an
+operation.
 
 **What changed:** the node is removed: the field is left empty and `Visit`
 returns the edited document, as the language tools guide describes and as
