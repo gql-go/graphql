@@ -14,6 +14,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
@@ -842,7 +843,7 @@ func TestResponseCache_StoreErrorsFallBackToExecution(t *testing.T) {
 			key, _ := store.only(t)
 			// Cut short, empty, and JSON that is not the data of an
 			// operation.
-			for _, bad := range []string{`{"countries":`, ``, `[]`} {
+			for _, bad := range []string{`{"countries":`, ``, `[]`, `{} {}`, `{}}`} {
 				store.values[key] = []byte(bad)
 				result := graphql.Do(params)
 				if got := cacheJSON(t, result); got != want || result.FromCache() {
@@ -853,7 +854,7 @@ func TestResponseCache_StoreErrorsFallBackToExecution(t *testing.T) {
 					t.Errorf("%q was not replaced", bad)
 				}
 			}
-			cacheStats(t, cache, graphql.ResponseCacheStats{Hits: 3, Misses: 4, Stored: 4, StoreErrors: 3})
+			cacheStats(t, cache, graphql.ResponseCacheStats{Hits: 5, Misses: 6, Stored: 6, StoreErrors: 5})
 		}
 	})
 }
@@ -1261,6 +1262,26 @@ func TestResponseCache_ExecutePlanAndExecute(t *testing.T) {
 	}
 	if calls.countries.Load() != 1 {
 		t.Errorf("the resolver ran %d times, want 1", calls.countries.Load())
+	}
+}
+
+// A document built by hand may hold a variable definition that is nil,
+// which execution skips; so does the key.
+func TestResponseCache_NilVariableDefinition(t *testing.T) {
+	schema := cacheSchema(t, &cacheCalls{})
+	cache := newResponseCache(t, graphql.ResponseCacheConfig{Store: newCacheStore()})
+	doc, err := parser.Parse(parser.ParseParams{Source: `query ($v: Int) { echo(v: $v) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation := doc.Definitions[0].(*ast.OperationDefinition)
+	operation.VariableDefinitions = append(operation.VariableDefinitions, nil)
+	params := graphql.ExecuteParams{Schema: schema, AST: doc, Args: map[string]interface{}{"v": 3}, ResponseCache: cache}
+	if result := graphql.Execute(params); cacheJSON(t, result) != `{"data":{"echo":3}}` {
+		t.Fatalf("result = %s", cacheJSON(t, result))
+	}
+	if !graphql.Execute(params).FromCache() {
+		t.Error("the second call missed")
 	}
 }
 

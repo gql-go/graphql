@@ -258,6 +258,12 @@ func TestCachePolicy_InvalidDocuments(t *testing.T) {
 		}
 	}
 
+	// A field of an object type without a selection set has nothing to
+	// walk below it.
+	if policy := cachePlan(t, &schema, `{ me }`).CachePolicy(); policy.Blocker != "" || policy.MaxAge != time.Minute {
+		t.Errorf("a field without its selection set: %+v", policy)
+	}
+
 	// A node without a name, which only a document built by hand has.
 	doc, err := parser.Parse(parser.ParseParams{Source: `{ countries { code } ...F }`})
 	if err != nil {

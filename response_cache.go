@@ -530,18 +530,26 @@ func (c *ResponseCache) decide(ctx context.Context, counter *atomic.Uint64, outc
 // store may return anything, and invalid JSON would fail the encoding of the
 // whole response.
 func (c *ResponseCache) resultOf(value []byte) (*Result, error) {
+	invalid := errors.New("graphql: response cache: the stored value is not a JSON object")
 	// The data of an operation is an object.
-	if len(value) == 0 || value[0] != '{' || !json.Valid(value) {
-		return nil, errors.New("graphql: response cache: the stored value is not a JSON object")
+	if len(value) == 0 || value[0] != '{' {
+		return nil, invalid
 	}
 	if !c.config.DecodeHits {
+		if !json.Valid(value) {
+			return nil, invalid
+		}
 		return &Result{Data: json.RawMessage(value), fromCache: true}, nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(value))
 	decoder.UseNumber()
 	var data interface{}
 	if err := decoder.Decode(&data); err != nil {
-		return nil, err
+		return nil, invalid
+	}
+	// Nothing may follow the object.
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, invalid
 	}
 	return &Result{Data: data, fromCache: true}, nil
 }
