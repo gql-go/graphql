@@ -229,6 +229,33 @@ func ExampleArgsOf_defaults() {
 	// {"data":{"__type":{"fields":[{"args":[{"defaultValue":"\"name\"","description":"Sort order; name by default.","name":"orderBy"},{"defaultValue":"10","description":"","name":"size"}]}]}}}
 }
 
+type exampleSearchArgs struct {
+	Search string `gql:"?"`
+}
+
+// MergeArgs composes a derived group and a hand-written one into a new map,
+// whose arguments can change without changing the groups; a name that two
+// groups give is an error.
+func ExampleMergeArgs() {
+	reg := graphql.NewTypeRegistry()
+	existing := graphql.FieldConfigArgument{
+		"includeArchived": {Type: graphql.Boolean, DefaultValue: false},
+	}
+	args, err := graphql.MergeArgs(graphql.ArgsOf[exampleSearchArgs](reg), existing)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	args["includeArchived"].DefaultValue = true
+	fmt.Println(slices.Sorted(maps.Keys(args)), args["includeArchived"].DefaultValue, existing["includeArchived"].DefaultValue)
+
+	_, err = graphql.MergeArgs(existing, graphql.FieldConfigArgument{"includeArchived": {Type: graphql.Boolean}})
+	fmt.Println(err)
+	// Output:
+	// [includeArchived search] true false
+	// graphql: MergeArgs: arguments given by more than one group: includeArchived
+}
+
 type exampleCents int64
 
 type exampleState string
