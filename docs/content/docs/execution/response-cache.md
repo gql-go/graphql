@@ -176,7 +176,9 @@ The key is a SHA-256, in hexadecimal, of:
 - the variables the operation declares, whatever the order of their keys,
   including the literals that normalization turns into variables. Values of
   different Go types, such as `int(1)` and `float64(1)`, are kept apart,
-  since a scalar may coerce them differently;
+  since a scalar may coerce them differently. A value of a Go type of your
+  own, passed as a variable by code that calls `Do`, is told apart by that
+  type and its JSON: state that its JSON does not show is not in the key;
 - the `MaxAge` of the policy, so that a hint you shorten does not reach the
   entries stored for the longer time;
 - each scope level of the policy, with the string of its function;

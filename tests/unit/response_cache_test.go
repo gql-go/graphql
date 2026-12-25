@@ -14,6 +14,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -142,6 +143,23 @@ func cacheStats(t *testing.T, cache *graphql.ResponseCache, want graphql.Respons
 	t.Helper()
 	if got := cache.Stats(); got != want {
 		t.Errorf("stats = %+v\n       want %+v", got, want)
+	}
+}
+
+// The cache keeps its own copy of the scope functions.
+func TestNewResponseCache_CopiesScopes(t *testing.T) {
+	scopes := cacheScopes()
+	cache, err := graphql.NewResponseCache(graphql.ResponseCacheConfig{Store: newCacheStore(), Scopes: scopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(scopes)
+	params := graphql.Params{
+		Schema: cacheSchema(t, &cacheCalls{}), RequestString: `{ flag }`, Context: cacheCtx("ana", "t1"), ResponseCache: cache,
+	}
+	graphql.Do(params)
+	if !graphql.Do(params).FromCache() {
+		t.Error("clearing the caller's map removed the cache's scope functions")
 	}
 }
 
@@ -482,6 +500,15 @@ func TestResponseCache_VariablesOfAnotherGoType(t *testing.T) {
 	if _, fromCache := do("þ"); fromCache {
 		t.Error("another invalid byte hit")
 	}
+	// A nil list and an empty one.
+	do([]interface{}(nil))
+	if _, fromCache := do([]interface{}{}); fromCache {
+		t.Error("an empty list hit the entry of a nil one")
+	}
+	do(map[string]interface{}(nil))
+	if _, fromCache := do(map[string]interface{}{}); fromCache {
+		t.Error("an empty map hit the entry of a nil one")
+	}
 	// Inside lists and maps too.
 	do([]interface{}{map[string]interface{}{"a": 1}, nil})
 	if _, fromCache := do([]interface{}{map[string]interface{}{"a": float64(1)}, nil}); fromCache {
@@ -599,7 +626,10 @@ func TestResponseCache_NilAndEmptyRoot(t *testing.T) {
 	if do(map[string]interface{}{}) {
 		t.Error("an empty map as the root hit the entry of no root")
 	}
-	if !do(map[string]interface{}{}) || !do(nil) {
+	if do(map[string]interface{}(nil)) {
+		t.Error("a nil map as the root hit the entry of an empty one")
+	}
+	if !do(map[string]interface{}{}) || !do(nil) || !do(map[string]interface{}(nil)) {
 		t.Error("the same root missed")
 	}
 }
@@ -1208,10 +1238,18 @@ func TestResponseCache_ExecutePlanAndExecute(t *testing.T) {
 	if !graphql.ExecutePlan(plan, graphql.ExecuteParams{ResponseCache: cache}).FromCache() {
 		t.Error("ExecutePlan missed")
 	}
-	// Execute plans the same document again and reaches the same entry.
+	// Another plan of the same document reaches the same entry, and so
+	// does Execute, which plans it on every call.
 	other := cachePlan(t, &schema, `{ countries { code } }`)
 	if !graphql.ExecutePlan(other, graphql.ExecuteParams{ResponseCache: cache}).FromCache() {
 		t.Error("another plan of the same document missed")
+	}
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ countries { code } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, ResponseCache: cache}).FromCache() {
+		t.Error("Execute missed")
 	}
 	if calls.countries.Load() != 1 {
 		t.Errorf("the resolver ran %d times, want 1", calls.countries.Load())

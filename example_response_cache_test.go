@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -74,11 +75,11 @@ func ExampleResponseCache() {
 			},
 		},
 		Version: func(_ context.Context, selection graphql.CacheSelection) (string, error) {
-			version := ""
+			var version strings.Builder
 			for _, name := range selection.Types {
-				version += fmt.Sprintf("%s=%d;", name, versions[name])
+				fmt.Fprintf(&version, "%s=%d;", name, versions[name])
 			}
-			return version, nil
+			return version.String(), nil
 		},
 	})
 	if err != nil {

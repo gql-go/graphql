@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -224,6 +225,8 @@ func NewResponseCache(config ResponseCacheConfig) (*ResponseCache, error) {
 			return nil, fmt.Errorf("graphql: NewResponseCache: the function of scope %q is nil", level)
 		}
 	}
+	// The cache's own, so that the caller may change its map afterwards.
+	config.Scopes = maps.Clone(config.Scopes)
 	if config.MaxValueBytes == 0 {
 		config.MaxValueBytes = defaultResponseCacheMaxValueBytes
 	}
@@ -340,8 +343,9 @@ func (c *ResponseCache) begin(ctx, caller context.Context, plan *Plan, p *Execut
 	// A hint whose MaxAge changed does not reach entries stored for the
 	// time it gave before.
 	writeKeyPart(h, strconv.FormatInt(int64(info.policy.MaxAge), 10))
-	// A resolver can tell no root from the empty map Do gives by default.
-	writeKeyPart(h, strconv.FormatBool(p.Root == nil))
+	// A resolver can tell no root, the nil map Do gives by default and an
+	// empty map apart.
+	writeKeyPart(h, rootKind(p.Root))
 
 	variables, err := encodeCacheVariables(plan, p.Args)
 	if err != nil {
@@ -604,6 +608,17 @@ func (c *ResponseCache) schemaFingerprint(schema *Schema) [sha256.Size]byte {
 	return sum
 }
 
+// rootKind names what a root that carries no value is.
+func rootKind(root interface{}) string {
+	if m, ok := root.(map[string]interface{}); ok && m == nil {
+		return "nil map"
+	}
+	if root == nil {
+		return "none"
+	}
+	return "value"
+}
+
 // hasRoot reports whether root carries a value: the default root of Do, an
 // empty map, does not.
 func hasRoot(root interface{}) bool {
@@ -657,6 +672,11 @@ func writeCacheValue(b *bytes.Buffer, value interface{}, depth int) error {
 		// As it is: JSON would write every invalid byte the same way.
 		fmt.Fprintf(b, "s%d:%s", len(value), value)
 	case map[string]interface{}:
+		// A scalar can tell a nil map or list from an empty one.
+		if value == nil {
+			b.WriteString("nil{;")
+			return nil
+		}
 		keys := make([]string, 0, len(value))
 		for key := range value {
 			keys = append(keys, key)
@@ -670,6 +690,10 @@ func writeCacheValue(b *bytes.Buffer, value interface{}, depth int) error {
 			}
 		}
 	case []interface{}:
+		if value == nil {
+			b.WriteString("nil[;")
+			return nil
+		}
 		fmt.Fprintf(b, "[%d;", len(value))
 		for _, item := range value {
 			if err := writeCacheValue(b, item, depth+1); err != nil {
