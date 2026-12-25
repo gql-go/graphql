@@ -3522,17 +3522,16 @@ func TestInterfacesPublishedWithTheirError(t *testing.T) {
 					}
 					return tt.fast
 				})
-				var wg sync.WaitGroup
-				wg.Add(1)
+				slow := make(chan []*graphql.Interface, 1)
 				go func() {
-					defer wg.Done()
-					interfaces()
+					slow <- interfaces()
 				}()
 				<-entered
 				published := interfaces()
 				close(release)
-				wg.Wait()
-
+				if got := <-slow; len(got) != len(published) {
+					t.Errorf("slow Interfaces() = %v, want the first published, %v", got, published)
+				}
 				if got := interfaces(); len(got) != len(published) {
 					t.Errorf("Interfaces() = %v after both definitions, want the first published, %v", got, published)
 				}
