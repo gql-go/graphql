@@ -75,6 +75,10 @@ pointer. Other combinations are not converted: in the default lenient mode a
 `String` field given an `*int` returns the pointer's address, such as
 `"0x154fe0a3e580"`.
 
+A struct value is always an object, even one the application considers
+absent, such as an address with an empty key; see
+[Returning null for absent objects]({{< relref "resolve-functions#returning-null-for-absent-objects" >}}).
+
 ## Embedded structs
 
 Models often embed a common struct, such as one with an ID and timestamps.

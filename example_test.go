@@ -842,6 +842,51 @@ func ExampleArgsAs() {
 	// {"data":{"updateBook":{"pages":412,"subtitle":null,"title":"Dune Messiah"}}}
 }
 
+type exampleAddress struct {
+	ID   string `json:"id"`
+	City string `json:"city"`
+}
+
+type exampleCustomer struct {
+	Name    string         `json:"name"`
+	Address exampleAddress `json:"address"`
+}
+
+// An address with an empty ID is the application's way of saying there is
+// none: NullIf turns it into null, and keeps an address with an ID.
+func ExampleNullIf() {
+	address := graphql.NewObject(graphql.ObjectConfig{Name: "Address", Fields: graphql.Fields{
+		"id":   &graphql.Field{Type: graphql.String},
+		"city": &graphql.Field{Type: graphql.String},
+	}})
+	customer := graphql.NewObject(graphql.ObjectConfig{Name: "Customer", Fields: graphql.Fields{
+		"name": &graphql.Field{Type: graphql.String},
+		"address": &graphql.Field{
+			Type: address,
+			Resolve: graphql.NullIf(graphql.DefaultResolveFn, func(a exampleAddress) bool {
+				return a.ID == ""
+			}),
+		},
+	}})
+	customers := []exampleCustomer{{Name: "Ann", Address: exampleAddress{ID: "a1"}}, {Name: "Bob"}}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"customers": &graphql.Field{
+				Type:    graphql.NewList(customer),
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return customers, nil },
+			},
+		}}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{ customers { name address { id city } } }`}))
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"customers":[{"address":{"city":"","id":"a1"},"name":"Ann"},{"address":null,"name":"Bob"}]}}
+}
+
 // A resolver of a Book field reads its parent without a type assertion.
 func ExampleSourceAs() {
 	resolveTitle := func(p graphql.ResolveParams) (interface{}, error) {
