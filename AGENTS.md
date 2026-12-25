@@ -368,10 +368,10 @@ again.
 Once a comment of an automated reviewer is fixed or answered, resolve its
 thread; leave the threads of people to them. Only the pull request's author
 and people with write access can resolve a thread; anyone else asks one of
-them. PR-Agent passes a thread that
-someone else resolved to its next review as dismissed, so it does not raise
-the finding again unless the code makes it worse. List the unresolved threads,
-with the link to the first comment of each, and resolve one by its id with:
+them. PR-Agent passes a thread that someone else resolved to its next review
+as dismissed, so it does not raise the finding again unless the code makes it
+worse. List the unresolved threads, with the link to the first comment of
+each, and resolve one by its id with:
 
 ```sh
 pr=123  # the pull request number
@@ -394,11 +394,11 @@ gh api graphql -f id="$thread" -f query='mutation($id: ID!) {
 ```
 
 PR-Agent's summary lists its findings as active until a complete review runs
-again: after a round of fixes, comment `/review` once, which marks the
-findings it no longer reports as resolved. Only someone with write access can
-request it; a contributor without it asks a maintainer to. In Git Bash on
-Windows, run `gh` with `MSYS_NO_PATHCONV=1`, or the shell turns `/review`
-into a path.
+again: after a round of fixes, push them and then comment `/review` once,
+which marks the findings it no longer reports as resolved. Only someone with
+write access can request it; a contributor without it asks a maintainer to.
+In Git Bash on Windows, run `gh` with `MSYS_NO_PATHCONV=1`, or the shell turns
+`/review` into a path.
 
 ## Code review rules
 
