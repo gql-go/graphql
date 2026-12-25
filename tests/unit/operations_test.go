@@ -1049,3 +1049,63 @@ func TestRegisterQueries_Connection(t *testing.T) {
 		t.Errorf("err = %v, want a Connection config error", err)
 	}
 }
+
+// Delete takes the keys of the model and returns the deleted record, or
+// null when nothing matched.
+func TestRegisterMutations_Delete(t *testing.T) {
+	store := &opItemStore{items: map[int]opItem{1: {ID: 1, Name: "Lamp"}}}
+	fields := graphql.Fields{}
+	reg := graphql.NewTypeRegistry()
+	err := graphql.RegisterMutations(fields, reg, graphql.MutationsConfig[opItem]{
+		Delete: graphql.OperationConfig[opItem, *opItem]{
+			Name: "deleteItem",
+			Handle: func(p graphql.OperationParams[opItem]) (*opItem, error) {
+				item, ok := store.items[p.Input.ID]
+				if !ok {
+					return nil, nil
+				}
+				delete(store.items, item.ID)
+				return &item, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := opArgsString(fields["deleteItem"].Args), opArgsString(graphql.ArgsOf[opItem](reg, graphql.Delete)); got != want || got != "id: Int!" {
+		t.Errorf("args = %s, want %s and id: Int!", got, want)
+	}
+	if got := fields["deleteItem"].Type.String(); got != "opItem" {
+		t.Errorf("type = %s, want opItem", got)
+	}
+	schema := opMutationSchema(t, fields)
+	cases := []struct{ query, want string }{
+		{`mutation { deleteItem(id: 1) { id name } }`, `{"data":{"deleteItem":{"id":1,"name":"Lamp"}}}`},
+		{`mutation { deleteItem(id: 1) { id } }`, `{"data":{"deleteItem":null}}`},
+	}
+	for _, c := range cases {
+		if got := opDo(t, schema, c.query); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.query, got, c.want)
+		}
+	}
+	if _, err := fields["deleteItem"].Resolve(graphql.ResolveParams{Args: map[string]interface{}{"id": "one"}}); err == nil {
+		t.Error("an id that does not fit decoded")
+	}
+
+	resolve := func(p graphql.ResolveParams) (interface{}, error) { return opItem{ID: 7}, nil }
+	raw := graphql.Fields{}
+	if err := graphql.RegisterMutations(raw, graphql.NewTypeRegistry(), graphql.MutationsConfig[opItem]{
+		Delete: graphql.OperationConfig[opItem, *opItem]{Name: "deleteItem", Resolve: resolve},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := opDo(t, opMutationSchema(t, raw), `mutation { deleteItem(id: 7) { id } }`); got != `{"data":{"deleteItem":{"id":7}}}` {
+		t.Errorf("raw delete: %s", got)
+	}
+	err = graphql.RegisterMutations(graphql.Fields{}, graphql.NewTypeRegistry(), graphql.MutationsConfig[opItem]{
+		Delete: graphql.OperationConfig[opItem, *opItem]{Resolve: resolve},
+	})
+	if err == nil || !strings.Contains(err.Error(), "the Delete field has no name") {
+		t.Errorf("err = %v, want a Delete config error", err)
+	}
+}

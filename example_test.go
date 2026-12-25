@@ -291,7 +291,7 @@ type ShopOrder struct {
 // nullability they give.
 func ExampleArgsOf_operations() {
 	reg := graphql.NewTypeRegistry()
-	for _, op := range []graphql.Operation{graphql.Create, graphql.Update, graphql.Patch} {
+	for _, op := range []graphql.Operation{graphql.Create, graphql.Update, graphql.Patch, graphql.Delete} {
 		args := graphql.ArgsOf[ShopOrder](reg, op)
 		var list []string
 		for _, name := range slices.Sorted(maps.Keys(args)) {
@@ -304,6 +304,7 @@ func ExampleArgsOf_operations() {
 	// Create [customer: String! email: String! note: String]
 	// Update [email: String id: String! note: String]
 	// Patch [email: String id: String! note: String]
+	// Delete [id: String!]
 	// PatchShopOrderInput
 }
 

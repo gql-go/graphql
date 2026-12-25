@@ -1488,6 +1488,75 @@ func TestOperationInputs_KeyField(t *testing.T) {
 	}
 }
 
+type OpDeleteModel struct {
+	ID     int     `gql:"key"`
+	Tenant string  `gql:"key;default:\"main\""`
+	Name   string  `gql:"input"`
+	Note   *string `gql:"update"`
+}
+
+type OpOrderKey struct {
+	Shop   string `gql:"input"`
+	Number int    `gql:"input"`
+}
+
+type OpOrderModel struct {
+	Key  OpOrderKey `gql:"key"`
+	Name string     `gql:"input"`
+}
+
+type OpNoKeyModel struct {
+	Name string `gql:"input"`
+}
+
+// The input of Delete has the keys only, all required and without defaults.
+func TestOperationInputs_Delete(t *testing.T) {
+	reg := graphql.NewTypeRegistry()
+	if got := argTypes(t, graphql.ArgsOf[OpDeleteModel](reg, graphql.Delete)); len(got) != 2 || got["id"] != "Int!" || got["tenant"] != "String!" {
+		t.Errorf("delete args: %v", got)
+	}
+	if arg := graphql.ArgsOf[OpDeleteModel](reg, graphql.Delete)["tenant"]; arg == nil {
+		t.Error("delete args are missing tenant")
+	} else if arg.DefaultValue != nil {
+		t.Errorf("tenant default = %v, want none", arg.DefaultValue)
+	}
+	input := graphql.InputOf[OpDeleteModel](reg, graphql.InputOfConfig{Operation: graphql.Delete})
+	if input.Name() != "DeleteOpDeleteModelInput" || len(input.Fields()) != 2 {
+		t.Errorf("delete input %s with %v", input.Name(), sortedKeys(input.Fields()))
+	}
+	if graphql.Delete.String() != "Delete" {
+		t.Errorf("Delete.String() = %q", graphql.Delete.String())
+	}
+
+	// A struct key takes the input it has in Update.
+	deleteKey := graphql.ArgsOf[OpOrderModel](reg, graphql.Delete)
+	if got := argTypes(t, deleteKey); len(got) != 1 || got["key"] != "UpdateOpOrderKeyInput!" {
+		t.Errorf("delete args of a struct key: %v", got)
+	}
+	deleteArg := deleteKey["key"]
+	updateArg := graphql.ArgsOf[OpOrderModel](reg, graphql.Update)["key"]
+	if deleteArg == nil || updateArg == nil {
+		t.Error("delete or update is missing the key argument")
+	} else if graphql.GetNamed(deleteArg.Type) != graphql.GetNamed(updateArg.Type) {
+		t.Error("delete and update take different key types")
+	}
+
+	hooked := graphql.NewTypeRegistry()
+	hooked.KeyField = tagKey
+	if got := argTypes(t, graphql.ArgsOf[OpModel](hooked, graphql.Delete)); len(got) != 1 || got["id"] != "Int!" {
+		t.Errorf("delete args by KeyField: %v", got)
+	}
+
+	invalid := graphql.ArgsOf[OpNoKeyModel](reg, graphql.Delete)["invalid"]
+	if invalid == nil {
+		t.Fatal("a model without keys derived delete arguments")
+	}
+	invalid.Type.(*graphql.InputObject).Fields()
+	if err := invalid.Type.Error(); err == nil || !strings.Contains(err.Error(), "mark the keys of unit_test.OpNoKeyModel with key") {
+		t.Errorf("err = %v, want the keys asked for", err)
+	}
+}
+
 // Null wrappers embed a database null type, as null libraries define them.
 type nwString struct{ sql.NullString }
 
