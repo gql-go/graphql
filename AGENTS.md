@@ -368,28 +368,35 @@ again.
 Once a comment of an automated reviewer is fixed or answered, resolve its
 thread; leave the threads of people to them. PR-Agent passes a thread that
 someone else resolved to its next review as dismissed, so it does not raise
-the finding again unless the code makes it worse. List the threads and
-resolve one by its id with:
+the finding again unless the code makes it worse. List the unresolved threads,
+with the link to the first comment of each, and resolve one by its id with:
 
 ```sh
-gh api graphql -F n=<number> -f query='query($n: Int!) {
+pr=123  # the pull request number
+gh api graphql --paginate -F n="$pr" -f query='query($n: Int!, $endCursor: String) {
   repository(owner: "gql-go", name: "graphql") {
     pullRequest(number: $n) {
-      reviewThreads(first: 100) {
-        nodes { id isResolved path comments(first: 1) { nodes { author { login } } } }
+      reviewThreads(first: 100, after: $endCursor) {
+        nodes { id isResolved comments(first: 1) { nodes { author { login } url } } }
+        pageInfo { hasNextPage endCursor }
       }
     }
   }
-}'
-gh api graphql -f id=<thread id> -f query='mutation($id: ID!) {
+}' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) |
+  "\(.id) \(.comments.nodes[0].author.login) \(.comments.nodes[0].url)"'
+
+thread=PRRT_xxx  # an id printed above
+gh api graphql -f id="$thread" -f query='mutation($id: ID!) {
   resolveReviewThread(input: {threadId: $id}) { thread { isResolved } }
 }'
 ```
 
 PR-Agent's summary lists its findings as active until a complete review runs
 again: after a round of fixes, comment `/review` once, which marks the
-findings it no longer reports as resolved. In Git Bash on Windows, run `gh`
-with `MSYS_NO_PATHCONV=1`, or the shell turns `/review` into a path.
+findings it no longer reports as resolved. Only someone with write access can
+request it; a contributor without it asks a maintainer to. In Git Bash on
+Windows, run `gh` with `MSYS_NO_PATHCONV=1`, or the shell turns `/review`
+into a path.
 
 ## Code review rules
 
