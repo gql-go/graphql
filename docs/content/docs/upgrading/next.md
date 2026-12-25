@@ -131,5 +131,10 @@ object fails with it, as for an interface. Before, defining the fields again
 cleared it, so a later `NewSchema` accepted the object and ignored its
 `Interfaces`.
 
+Likewise, defining the interfaces of an object no longer clears an error of
+its fields, such as an object without fields, which `NewSchema` accepted when
+its interfaces had been read after its fields.
+
 **How to adjust:** give `Interfaces` a `[]*graphql.Interface` or a
-`graphql.InterfacesThunk` that returns interfaces.
+`graphql.InterfacesThunk` that returns interfaces, and give every object at
+least one valid field.
