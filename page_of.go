@@ -61,9 +61,9 @@ func PageOf[T any](reg *TypeRegistry, config PageOfConfig) *Object {
 	page := NewObject(ObjectConfig{
 		Name: name,
 		Fields: Fields{
-			"items":       &Field{Type: NewNonNull(NewList(NewNonNull(item)))},
-			"hasNextPage": &Field{Type: NewNonNull(Boolean)},
-			"totalCount":  &Field{Type: Int},
+			"items":       &Field{Type: NewNonNull(NewList(NewNonNull(item))), cacheTransparent: true},
+			"hasNextPage": &Field{Type: NewNonNull(Boolean), cacheTransparent: true},
+			"totalCount":  &Field{Type: Int, cacheTransparent: true},
 		},
 	})
 	reg.pages[t] = page

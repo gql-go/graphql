@@ -14,6 +14,16 @@ type Result struct {
 	Data       interface{}                `json:"data"`
 	Errors     []gqlerrors.FormattedError `json:"errors,omitempty"`
 	Extensions map[string]interface{}     `json:"extensions,omitempty"`
+
+	// fromCache tells that a ResponseCache gave Data.
+	fromCache bool
+}
+
+// FromCache reports whether a ResponseCache gave the data of r, from its
+// store or from an identical request that ran at the same time, instead of
+// an execution of this request.
+func (r *Result) FromCache() bool {
+	return r != nil && r.fromCache
 }
 
 // HasErrors just a simple function to help you decide if the result has errors or not

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
@@ -50,6 +51,12 @@ type Plan struct {
 	// which happens at execute time (concurrently across fields) the
 	// first time each concrete type is encountered for an abstract field.
 	abstractMu sync.Mutex
+
+	// document and operationName are what the plan was made from, and cache
+	// holds what a ResponseCache needs of them, computed on first use.
+	document      *ast.Document
+	operationName string
+	cache         atomic.Pointer[planCacheInfo]
 }
 
 // selectionPlan is a pre-collected, source-ordered list of fields to
@@ -173,6 +180,9 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 		fragments:  fragments,
 		rootType:   rootType,
 		isMutation: operation.GetOperation() == ast.OperationTypeMutation,
+
+		document:      doc,
+		operationName: operationName,
 	}
 	plan.directiveVars = directiveVariables(operation, fragments)
 	if len(plan.directiveVars) == 0 {
@@ -754,13 +764,26 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if execCtx == nil {
 		execCtx = ctx
 	}
+	var cached *cachedRequest
 	defer func() {
+		// After the hooks, whose errors keep a result out of the cache,
+		// and even when one of them panics, so that requests waiting for
+		// this one are released.
+		if cached != nil {
+			defer func() { cached.finish(result) }()
+		}
 		extErrs := executionFinishFn(result)
 		if len(extErrs) != 0 {
 			result.Errors = append(result.Errors, extErrs...)
 		}
 		addExtensionResults(&p, result)
 	}()
+	if p.ResponseCache != nil {
+		var hit *Result
+		if hit, cached = p.ResponseCache.begin(execCtx, ctx, plan, &p); hit != nil {
+			return hit
+		}
+	}
 
 	resultChannel := make(chan *Result, 2)
 	go func() {

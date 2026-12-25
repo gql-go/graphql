@@ -30,6 +30,12 @@ type ExecuteParams struct {
 	// execution: a positive value is the limit and a negative one removes
 	// it. Zero keeps the schema's.
 	MaxConcurrency int
+
+	// ResponseCache, when set, serves the result of a query from the cache
+	// when the cache policy of its plan allows it, and stores the result of
+	// one it executes. Execute plans, and so computes the policy, on every
+	// call; ExecutePlan and Do with a plan cache compute it once.
+	ResponseCache *ResponseCache
 }
 
 // Execute runs an operation against a schema. Behavior is unchanged

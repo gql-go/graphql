@@ -2,7 +2,7 @@
 title: Subscriptions
 description: "Define GraphQL subscriptions in Go, run them with graphql.Subscribe and end the stream cleanly."
 url: /docs/subscriptions/
-weight: 7
+weight: 8
 next: /docs/serving-over-http
 ---
 
