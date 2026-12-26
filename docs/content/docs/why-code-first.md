@@ -1,14 +1,15 @@
 ---
 title: Why code-first
-description: "Why define a GraphQL schema in Go code instead of generating Go from a schema file: no generator, no generated files, the whole language at hand."
+description: "Why define a GraphQL schema in Go code instead of generating Go from a schema file: no generator, no generated files, no dependencies outside the standard library, the whole language at hand."
 weight: 2
 next: /docs/schema
 ---
 
 Your schema is not a file that a tool turns into Go. It **is** Go: every type,
 field and resolver is a value your program builds, with the whole language at
-hand. No generator to install, no generated files to commit, nothing to keep in
-sync. Write Go, run `go build`, ship. The
+hand. No generator to install, no generated files to commit, no dependencies
+outside the standard library, nothing to keep in sync. Write Go, run
+`go build`, ship. The
 [complete program](#complete-program) at the end puts it all together.
 
 ## It is just Go
@@ -51,6 +52,20 @@ to a type is a change to Go code: `go build` and `go vet` check it, and review
 shows only the lines you wrote. There is no tool to install, no step to
 remember before committing and no generated copy to fall out of sync. A new
 contributor clones the repository and runs `go test ./...`.
+
+## Only the standard library
+
+`github.com/gql-go/graphql` depends on nothing outside the Go standard library:
+its `go.mod` has no `require` line. Adding it brings no other module into your
+project.
+
+A generator often travels with company. It is a command-line program with
+requirements of its own, such as a CLI framework, a template engine, a
+configuration parser and a file watcher, and when the runtime package that the
+generated code imports lives in the same module, they all enter your module
+graph. From then on they can add work to your dependency scans, license reviews
+and dependency updates. Here there is nothing to audit beyond this
+module and the Go toolchain you already trust.
 
 ## Schemas that follow your data
 
