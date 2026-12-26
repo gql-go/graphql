@@ -1,11 +1,13 @@
 package integration_test
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/visitor"
@@ -229,5 +231,93 @@ func TestDoValidationRulesAfterGet(t *testing.T) {
 	r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery, PlanCache: cache, ValidationRules: depthTwo})
 	if len(r.Errors) != 1 || r.Data != nil {
 		t.Fatalf("the entry stored by Get was reused with rules: %+v", r)
+	}
+}
+
+// extensionResult is a hookExtension that adds a result.
+type extensionResult struct{ hookExtension }
+
+func (e *extensionResult) HasResult() bool                       { return true }
+func (e *extensionResult) GetResult(context.Context) interface{} { return "added" }
+
+// A rule that changes the schema it validates against changes the one the
+// request runs with, with a plan cache or without.
+func TestDo_ValidationRuleChangesTheSchema(t *testing.T) {
+	for name, cache := range map[string]*graphql.PlanCache{
+		"no cache": nil,
+		"cache":    graphql.NewPlanCache(graphql.PlanCacheOptions{}),
+	} {
+		schema := mustSchema(t, graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}}),
+		})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`, PlanCache: cache, ValidationRules: []graphql.ValidationRuleFn{
+			func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+				ctx.Schema().AddExtensions(&extensionResult{hookExtension{where: map[string]bool{}}})
+				return &graphql.ValidationRuleInstance{}
+			},
+		}})
+		if got := result.Extensions["hooks"]; got != "added" {
+			t.Errorf("%s: extension result = %v, want added", name, got)
+		}
+	}
+}
+
+// finishHook is a keptParams that calls finish when validation finishes.
+type finishHook struct {
+	keptParams
+	finish func()
+}
+
+func (e *finishHook) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+
+func (e *finishHook) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) { e.finish() }
+}
+
+// With an extension that keeps the parameters, a rule receives their schema,
+// not a copy: what changes one of them changes the other.
+func TestDo_ValidationRuleSharesTheSchemaWithExtensions(t *testing.T) {
+	added := &extensionResult{hookExtension{where: map[string]bool{}}}
+	for _, tt := range []struct {
+		name         string
+		cached       bool
+		rule, finish func(kept, given *graphql.Schema)
+	}{
+		{name: "rule changes the kept parameters", rule: func(kept, _ *graphql.Schema) { kept.AddExtensions(added) }},
+		{name: "rule changes the kept parameters, cached", cached: true, rule: func(kept, _ *graphql.Schema) { kept.AddExtensions(added) }},
+		{name: "finish hook changes the schema of the rule", finish: func(_, given *graphql.Schema) { given.AddExtensions(added) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var given *graphql.Schema
+			ext := &finishHook{keptParams: keptParams{hookExtension: hookExtension{where: map[string]bool{}}}}
+			ext.finish = func() {
+				if tt.finish != nil {
+					tt.finish(&ext.params.Schema, given)
+				}
+			}
+			params := graphql.Params{
+				Schema: mustSchema(t, graphql.SchemaConfig{
+					Extensions: []graphql.Extension{ext},
+					Query:      graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}}),
+				}),
+				RequestString: `{ a }`,
+				ValidationRules: []graphql.ValidationRuleFn{func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+					given = ctx.Schema()
+					if tt.rule != nil {
+						tt.rule(&ext.params.Schema, given)
+					}
+					return &graphql.ValidationRuleInstance{}
+				}},
+			}
+			if tt.cached {
+				params.PlanCache = graphql.NewPlanCache(graphql.PlanCacheOptions{})
+			}
+			result := graphql.Do(params)
+			if got := result.Extensions["hooks"]; got != "added" || len(result.Errors) > 0 {
+				t.Errorf("extension result = %v, want added; errors %v", got, result.Errors)
+			}
+		})
 	}
 }

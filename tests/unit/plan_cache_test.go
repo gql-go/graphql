@@ -380,6 +380,40 @@ func TestPlanCacheNormalizeKeepsTheOperationName(t *testing.T) {
 	}
 }
 
+// A schema without a record of its types, which NewSchema always makes, is
+// known by its address: two of them passed to Do by value never share an
+// entry, whatever the memory their copies were in.
+func TestPlanCache_SchemaWithoutTypesIsNotShared(t *testing.T) {
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for range 3 {
+		graphql.Do(graphql.Params{Schema: graphql.Schema{}, RequestString: `{ a }`, PlanCache: cache})
+	}
+	if hits, misses := cache.HitsMisses(); hits != 0 || misses != 3 {
+		t.Errorf("hits, misses = %d, %d; want 0, 3", hits, misses)
+	}
+}
+
+// A cached request without extensions keeps its parameters on the stack: a
+// pointer to them that escapes anywhere on that path costs an allocation of
+// several hundred bytes for each request.
+func TestDo_CachedRequestAllocations(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector allocates")
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "a", nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := graphql.Params{Schema: schema, RequestString: `{ a }`, PlanCache: graphql.NewPlanCache(graphql.PlanCacheOptions{})}
+	if got := testing.AllocsPerRun(100, func() { graphql.Do(params) }); got > 8 {
+		t.Errorf("allocations = %v, want at most 8", got)
+	}
+}
+
 // A resolver that changes the contents of its literal arguments does not change
 // what later requests served by the same plan receive.
 func TestPlanCache_ArgumentsAreNotShared(t *testing.T) {

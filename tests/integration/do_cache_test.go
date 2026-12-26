@@ -224,6 +224,51 @@ func TestDo_PlanCacheConcurrent(t *testing.T) {
 	}
 }
 
+// keptParams is a hookExtension that keeps the parameters its Init hook
+// receives and changes them in a later hook.
+type keptParams struct {
+	hookExtension
+	params *graphql.Params
+}
+
+func (e *keptParams) Init(ctx context.Context, p *graphql.Params) context.Context {
+	e.params = p
+	return ctx
+}
+
+func (e *keptParams) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) { e.params.VariableValues = map[string]interface{}{"t": "changed"} }
+}
+
+// An extension may keep the parameters that Init receives: what it changes in
+// them later is what the request runs with.
+func TestDo_ExtensionKeepsParams(t *testing.T) {
+	for name, cache := range map[string]*graphql.PlanCache{
+		"no cache": nil,
+		"cache":    graphql.NewPlanCache(graphql.PlanCacheOptions{}),
+	} {
+		schema := mustSchema(t, graphql.SchemaConfig{
+			Extensions: []graphql.Extension{&keptParams{hookExtension: hookExtension{where: map[string]bool{}}}},
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"echo": {
+					Type:    graphql.String,
+					Args:    graphql.FieldConfigArgument{"text": {Type: graphql.String}},
+					Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["text"], nil },
+				},
+			}}),
+		})
+		for range 2 {
+			result := graphql.Do(graphql.Params{
+				Schema: schema, RequestString: `query ($t: String) { echo(text: $t) }`,
+				VariableValues: map[string]interface{}{"t": "sent"}, PlanCache: cache,
+			})
+			if got := dataJSON(t, result); got != `{"echo":"changed"}` || len(result.Errors) > 0 {
+				t.Errorf("%s: data = %s, %v", name, got, result.Errors)
+			}
+		}
+	}
+}
+
 func BenchmarkDo_RepeatedQuery(b *testing.B) {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
