@@ -63,9 +63,9 @@ them; see [Scalars and enums from Go types]({{< relref "../go-type-mapping/scala
 `Int64` and `Uint64` take an integer or a decimal string. JavaScript and many
 JSON decoders hold numbers as a `float64`, which is exact only below 2^53, so
 clients read larger values with a decoder that keeps every digit and send them
-as strings. A number in a variable that is in the range of the scalar, but not
-below 2^53 in magnitude, is an error that asks for a string, since it may have
-been rounded before the scalar receives it:
+as strings. A `float64` in a variable that is not below 2^53 in magnitude, and
+that an integer of the scalar may have been rounded to, is an error that asks
+for a string:
 
 ```text
 Int64 cannot represent 9007199254740992 exactly as a number; send it as a string

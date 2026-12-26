@@ -335,3 +335,25 @@ func TestJSON_VariableWithoutAName(t *testing.T) {
 		}
 	}
 }
+
+// Execute leaves out an argument whose literal has a variable without a name,
+// and runs the rest of a document built by hand.
+func TestJSON_ExecuteVariableWithoutAName(t *testing.T) {
+	for _, scalar := range []*graphql.Scalar{graphql.JSON, graphql.JSONObject} {
+		schema := typedSchema(t, graphql.Fields{"f": {
+			Type:    graphql.Int,
+			Args:    graphql.FieldConfigArgument{"v": {Type: scalar}},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) { return len(p.Args), nil },
+		}})
+		document, err := parser.Parse(parser.ParseParams{Source: `{ f(v: {a: 1}) other: f(v: {a: 1}) }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+		field.Arguments[0].Value.(*ast.ObjectValue).Fields[0].Value = ast.NewVariable(&ast.Variable{})
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+		if want := map[string]interface{}{"f": 0, "other": 1}; len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+			t.Errorf("%s: got %v, %v; want %v", scalar.Name(), result.Data, result.Errors, want)
+		}
+	}
+}

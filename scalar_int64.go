@@ -14,9 +14,10 @@ import (
 
 // Int64 is a scalar for signed 64-bit integers, for a schema that opts in to
 // it. It serializes as a JSON number and takes an integer or a decimal string
-// as input, giving resolvers an int64. A number in a variable that is in range
-// but not below 2^53 in magnitude is an error that asks for a string, since
-// decoding JSON may have rounded it; a json.Number and a literal are exact.
+// as input, giving resolvers an int64. A float64 in a variable that is not
+// below 2^53 in magnitude, and that an int64 may have been rounded to when the
+// JSON was decoded, is an error that asks for a string; a json.Number and a
+// literal are exact.
 var Int64 = NewScalar(ScalarConfig{
 	Name: "Int64",
 	Description: "The `Int64` scalar type represents signed 64-bit whole numeric values. " +
