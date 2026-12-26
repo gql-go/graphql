@@ -412,8 +412,8 @@ func (c *PlanCache) store(gen planCacheSchemaKey, key planCacheKey, pr PlanResul
 // parse and validation hooks see the result the cache keeps, as they would
 // see the work.
 //
-// It must not let p escape; see doRequest.
-func doCached(p *Params, c *PlanCache) *Result {
+// It must not let p escape, and shared is &p.Schema or nil; see doRequest.
+func doCached(p *Params, shared *Schema, c *PlanCache) *Result {
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
@@ -469,7 +469,11 @@ func doCached(p *Params, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 	if !hit {
-		pr = validateAndPlan(copySchema(&p.Schema), doc, p.OperationName, p.ValidationRules, p.ValidationOptions)
+		schema := shared
+		if schema == nil {
+			schema = copySchema(&p.Schema)
+		}
+		pr = validateAndPlan(schema, doc, p.OperationName, p.ValidationRules, p.ValidationOptions)
 		pr.parsedWith = p.ParseOptions
 		pr.validatedWith = rulesID(p.ValidationRules)
 		pr.validatedWithin = p.ValidationOptions

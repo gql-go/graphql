@@ -110,7 +110,7 @@ func do(p Params) *Result {
 	// Init hooks may change p, but the request is the one Do was given.
 	request := p.RequestString
 	if len(p.Schema.extensions) == 0 {
-		return doRequest(&p, request)
+		return doRequest(&p, nil, request)
 	}
 
 	// run init on the extensions, which may keep the parameters: only then
@@ -123,18 +123,19 @@ func do(p Params) *Result {
 			Errors: extErrs,
 		}
 	}
-	return doRequest(params, request)
+	return doRequest(params, &params.Schema, request)
 }
 
 // doRequest is do after the Init hooks of the extensions. It must not let p
-// escape, so that a request without extensions keeps it on the stack.
-func doRequest(p *Params, request string) *Result {
+// escape, so that a request without extensions keeps it on the stack. shared
+// is &p.Schema when extensions may have kept p, and nil otherwise.
+func doRequest(p *Params, shared *Schema, request string) *Result {
 	if p.ResponseCache != nil && p.PlanCache == nil {
 		p.PlanCache = p.ResponseCache.plans
 	}
 	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
 		p.RequestString = request
-		return doCached(p, p.PlanCache)
+		return doCached(p, shared, p.PlanCache)
 	}
 	source := source.NewSource(&source.Source{
 		Body: []byte(request),
@@ -178,10 +179,15 @@ func doRequest(p *Params, request string) *Result {
 	}
 
 	// validate document
-	schema := copySchema(&p.Schema)
+	schema := shared
+	if schema == nil {
+		schema = copySchema(&p.Schema)
+	}
 	validationResult := validateDocument(schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
-	// A rule may have changed the schema it was given.
-	p.Schema = *schema
+	if shared == nil {
+		// A rule may have changed the schema it was given.
+		p.Schema = *schema
+	}
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
