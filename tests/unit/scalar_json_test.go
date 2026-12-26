@@ -316,3 +316,22 @@ func TestJSON_ObjectFieldWithoutAName(t *testing.T) {
 		t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
 	}
 }
+
+// A variable without a name, which only a document built by hand has, makes
+// the literal invalid.
+func TestJSON_VariableWithoutAName(t *testing.T) {
+	object := func(value ast.Value) ast.Value {
+		return ast.NewObjectValue(&ast.ObjectValue{Fields: []*ast.ObjectField{
+			ast.NewObjectField(&ast.ObjectField{Name: ast.NewName(&ast.Name{Value: "a"}), Value: value}),
+		}})
+	}
+	for _, scalar := range []*graphql.Scalar{graphql.JSON, graphql.JSONObject} {
+		for name, variable := range map[string]*ast.Variable{"no name": ast.NewVariable(&ast.Variable{}), "nil": nil} {
+			for place, literal := range map[string]ast.Value{"literal": variable, "field": object(variable)} {
+				if got := scalar.ParseLiteral(literal); got != nil {
+					t.Errorf("%s, %s variable as the %s: got %v, want nil", scalar.Name(), name, place, got)
+				}
+			}
+		}
+	}
+}

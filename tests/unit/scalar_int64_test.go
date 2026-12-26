@@ -75,15 +75,33 @@ func TestInt64_Input(t *testing.T) {
 		{"unsigned variable maybe rounded", graphql.Uint64, uint64Var, `{"v": 18446744073709551615}`, nil, "Uint64 cannot represent 18446744073709552000 exactly as a number; send it as a string"},
 		{"unsigned literal minus zero", graphql.Uint64, `{ echo(v: -0) }`, "", uint64(0), ""},
 		{"unsigned negative", graphql.Uint64, uint64Var, `{"v": -1}`, nil, `Expected type "Uint64", found "-1".`},
+		{"variable maybe rounded negative", graphql.Int64, int64Var, `{"v": -9007199254740993}`, nil, "Int64 cannot represent -9007199254740992 exactly as a number; send it as a string"},
+		{"variable string negative", graphql.Int64, int64Var, `{"v": "-9007199254740993"}`, int64(-9007199254740993), ""},
+		{"variable minus one", graphql.Int64, int64Var, `{"v": -1}`, int64(-1), ""},
+		{"variable max", graphql.Int64, int64Var, `{"v": 9223372036854775807}`, nil, "Int64 cannot represent 9223372036854776000 exactly as a number; send it as a string"},
+		{"variable min", graphql.Int64, int64Var, `{"v": -9223372036854775808}`, nil, "Int64 cannot represent -9223372036854776000 exactly as a number; send it as a string"},
+		{"variable above the range", graphql.Int64, int64Var, `{"v": 9223372036854777856}`, nil, `Expected type "Int64", found "9.223372036854778e+18".`},
+		{"variable below the range", graphql.Int64, int64Var, `{"v": -9223372036854777856}`, nil, `Expected type "Int64", found "-9.223372036854778e+18".`},
+		{"variable far above the range", graphql.Int64, int64Var, `{"v": 1e30}`, nil, `Expected type "Int64", found "1e+30".`},
+		{"unsigned variable maybe rounded at 2^53", graphql.Uint64, uint64Var, `{"v": 9007199254740993}`, nil, "Uint64 cannot represent 9007199254740992 exactly as a number; send it as a string"},
+		{"unsigned variable above the range", graphql.Uint64, uint64Var, `{"v": 18446744073709555712}`, nil, `Expected type "Uint64", found "1.8446744073709556e+19".`},
+		{"unsigned variable far above the range", graphql.Uint64, uint64Var, `{"v": 1e30}`, nil, `Expected type "Uint64", found "1e+30".`},
+		{"unsigned variable large negative", graphql.Uint64, uint64Var, `{"v": -9007199254740993}`, nil, `Expected type "Uint64", found "-9.007199254740992e+15".`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			out, got := scalarEcho(t, c.scalar, c.query, c.variables)
 			var response struct {
-				Errors []struct{ Message string }
+				Errors []struct {
+					Message   string
+					Locations []struct{ Line int }
+				}
 			}
 			if err := json.Unmarshal([]byte(out), &response); err != nil {
 				t.Fatal(err)
+			}
+			if strings.HasPrefix(c.wantErr, "Expected type") && (len(response.Errors) != 1 || len(response.Errors[0].Locations) != 1) {
+				t.Errorf("response %s; want one error with its location", out)
 			}
 			if c.wantErr == "" {
 				if len(response.Errors) != 0 || got != c.want {
@@ -95,6 +113,17 @@ func TestInt64_Input(t *testing.T) {
 				t.Errorf("resolver got %v, response %s; want the error %q", got, out, c.wantErr)
 			}
 		})
+	}
+}
+
+// An infinity is no integer, however large the type.
+func TestInt64_InfiniteValue(t *testing.T) {
+	for _, scalar := range []*graphql.Scalar{graphql.Int64, graphql.Uint64} {
+		for _, value := range []interface{}{math.Inf(1), math.Inf(-1), float32(math.Inf(1))} {
+			if got := scalar.ParseValue(value); got != nil {
+				t.Errorf("%s.ParseValue(%v) = %v, want nil", scalar.Name(), value, got)
+			}
+		}
 	}
 }
 

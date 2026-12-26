@@ -14,9 +14,9 @@ import (
 
 // Int64 is a scalar for signed 64-bit integers, for a schema that opts in to
 // it. It serializes as a JSON number and takes an integer or a decimal string
-// as input, giving resolvers an int64. A number in a variable that is not
-// below 2^53 in magnitude is an error that asks for a string, since decoding
-// JSON may have rounded it; a json.Number and a literal are exact.
+// as input, giving resolvers an int64. A number in a variable that is in range
+// but not below 2^53 in magnitude is an error that asks for a string, since
+// decoding JSON may have rounded it; a json.Number and a literal are exact.
 var Int64 = NewScalar(ScalarConfig{
 	Name: "Int64",
 	Description: "The `Int64` scalar type represents signed 64-bit whole numeric values. " +
@@ -93,14 +93,14 @@ func parseIntegerLiteral[T int64 | uint64](valueAST ast.Value, parse func(string
 // convertInteger converts an integer, a float with a whole value, a decimal
 // string or a pointer to one of them.
 func convertInteger[T int64 | uint64](value interface{}, parse func(string) (T, error)) (T, error) {
-	text, err := integerText(value)
+	text, err := integerText[T](value)
 	if err != nil {
 		return 0, err
 	}
 	return parse(text)
 }
 
-func integerText(value interface{}) (string, error) {
+func integerText[T int64 | uint64](value interface{}) (string, error) {
 	v := reflect.ValueOf(value)
 	if v.Kind() == reflect.Pointer {
 		v = v.Elem()
@@ -125,7 +125,7 @@ func integerText(value interface{}) (string, error) {
 		}
 		f := v.Float()
 		switch {
-		case f != math.Trunc(f):
+		case f != math.Trunc(f), !mayBeRounded[T](f):
 			return "", errNotInteger
 		case math.Abs(f) >= bound:
 			return "", errRoundedInteger
@@ -141,6 +141,16 @@ func integerText(value interface{}) (string, error) {
 		}
 	}
 	return "", errNotInteger
+}
+
+// mayBeRounded reports whether an integer of type T converts to f, exactly or
+// rounded. The largest integer of each type rounds up to the upper limit.
+func mayBeRounded[T int64 | uint64](f float64) bool {
+	var zero T
+	if zero-1 > 0 {
+		return f >= 0 && f <= 1<<64
+	}
+	return f >= -1<<63 && f <= 1<<63
 }
 
 // describeScalarValue writes a value for an error as JSON does, or its type
