@@ -131,7 +131,7 @@ The handler is the place to add work around execution:
   [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}).
 - **Caching** the parsed and validated document of repeated queries, with
   a [`PlanCache`]({{< relref "execution/query-plans" >}}), which `graphql.Do` takes
-  in `Params.PlanCache`.
+  in `Params.PlanCache` and `gql-go/handler` in `Config.PlanCache`.
 - **Validation rules of your own**, such as a depth limit, by running the
   parse, validate and execute steps yourself, as in
   [Adding rules]({{< relref "execution/validation#adding-rules" >}}).
@@ -186,6 +186,7 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. The handler has already read the body, so `r.Body` is empty unless `RestoreRequestBody` is set; the fields of a form body are in `r.FormValue`. |
 | `RestoreRequestBody` | Leaves `r.Body` readable from the start after the handler has read a JSON or `application/graphql` body, for `RootObjectFn` and the code around the handler. It is restored once: a reader that consumes it, such as `RootObjectFn`, leaves it empty for the next unless it restores it in turn. A form body is still consumed (`v0.5.0`). |
+| `PlanCache` | Passed to `graphql.Do` in `Params.PlanCache` for every request, so that a query the cache still holds skips validation and planning; see [Query plans and caching]({{< relref "execution/query-plans" >}}). Nil, the default, plans every request (`v0.5.0`). |
 | `FormatErrorFn` | Replaces each error with the one it returns. It receives an `error`: for errors in the document and in resolvers, a `*gqlerrors.Error` with `Locations`, `Path` and, for resolvers, `OriginalError`; other errors, such as an empty request, are plain errors, so use `errors.As` rather than a type assertion. The location and path reach the client only if the function copies them. |
 | `ResultCallbackFn` | Called after a JSON response is written, with the request's params, the result and the encoded body; not when GraphiQL or Playground is served. For a rejected mutation, `params.RootObject` is nil, since `RootObjectFn` does not run (`v0.4.2`, `v0.3.3`). |
 
