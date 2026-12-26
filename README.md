@@ -293,18 +293,18 @@ any other item leaves the list.
 - A context of its own for each event of a subscription. ([#521](https://github.com/gql-go/graphql/issues/521))
 - A validation rule that rejects the use of deprecated fields, arguments
   and enum values. ([#518](https://github.com/gql-go/graphql/issues/518))
-- A schema built from an introspection result, to print, compare and
-  validate against a remote schema. ([#523](https://github.com/gql-go/graphql/issues/523))
+- A schema built from an introspection result, to print a remote schema,
+  compare it and validate documents against it. ([#523](https://github.com/gql-go/graphql/issues/523))
 
 ### 3. Security
 
 - Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
-- A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
 - Persisted and trusted documents: execute only operations registered in
   advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
 - An option to keep panic details out of the errors sent to clients. ([#73](https://github.com/gql-go/graphql/issues/73))
 - An option to disable field suggestions in validation errors. ([#74](https://github.com/gql-go/graphql/issues/74))
 - Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
+- A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
 
 ### 4. Specification catch-up
 
