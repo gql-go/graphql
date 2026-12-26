@@ -23,6 +23,156 @@ values and serializes strings, booleans, and numbers. The default type
 resolver recognizes `__typename` in a `map[string]interface{}` and can use
 the object types' `IsTypeOf` predicates.
 
+The program below declares a union, a custom scalar and a field with an
+argument in SDL, and supplies the Go code for each of them. The fields of
+`Book` and `Film` have no resolver, so the default resolver reads them from
+the structs by their `json` tags.
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
+)
+
+const sdl = `
+scalar Date
+
+type Book {
+  title: String!
+  published: Date!
+}
+
+type Film {
+  title: String!
+  released: Date!
+}
+
+union Item = Book | Film
+
+type Query {
+  "Items that came out on or after a date."
+  items(since: Date!): [Item!]!
+}
+`
+
+type Book struct {
+	Title     string    `json:"title"`
+	Published time.Time `json:"published"`
+}
+
+type Film struct {
+	Title    string    `json:"title"`
+	Released time.Time `json:"released"`
+}
+
+func date(year int, month time.Month, day int) time.Time {
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+// parseDate returns nil for a value that is not a date, which rejects the
+// request.
+func parseDate(value interface{}) interface{} {
+	s, ok := value.(string)
+	if !ok {
+		return nil
+	}
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return nil
+	}
+	return t
+}
+
+func items(p graphql.ResolveParams) (interface{}, error) {
+	since := p.Args["since"].(time.Time)
+	found := []interface{}{}
+	for _, b := range []Book{
+		{Title: "Dune", Published: date(1965, time.August, 1)},
+		{Title: "Neuromancer", Published: date(1984, time.July, 1)},
+	} {
+		if !b.Published.Before(since) {
+			found = append(found, b)
+		}
+	}
+	for _, f := range []Film{
+		{Title: "Alien", Released: date(1979, time.May, 25)},
+	} {
+		if !f.Released.Before(since) {
+			found = append(found, f)
+		}
+	}
+	return found, nil
+}
+
+func main() {
+	schema, err := graphql.BuildSchema(sdl, graphql.BuildSchemaOptions{
+		Fields: map[string]map[string]graphql.SDLFieldResolver{
+			"Query": {"items": {Resolve: items}},
+		},
+		ResolveTypes: map[string]graphql.ResolveTypeFn{
+			"Item": func(p graphql.ResolveTypeParams) *graphql.Object {
+				name := "Film"
+				if _, ok := p.Value.(Book); ok {
+					name = "Book"
+				}
+				return p.Info.Schema.Type(name).(*graphql.Object)
+			},
+		},
+		Scalars: map[string]graphql.ScalarConfig{
+			"Date": {
+				Serialize: func(value interface{}) interface{} {
+					if t, ok := value.(time.Time); ok {
+						return t.Format(time.DateOnly)
+					}
+					return nil
+				},
+				ParseValue: parseDate,
+				ParseLiteral: func(value ast.Value) interface{} {
+					if s, ok := value.(*ast.StringValue); ok {
+						return parseDate(s.Value)
+					}
+					return nil
+				},
+			},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	result := graphql.Do(graphql.Params{
+		Schema: schema,
+		RequestString: `{
+			items(since: "1970-01-01") {
+				... on Book { title published }
+				... on Film { title released }
+			}
+		}`,
+	})
+	data, err := json.Marshal(result)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(data))
+}
+```
+
+Running it prints:
+
+```json
+{"data":{"items":[{"published":"1984-07-01","title":"Neuromancer"},{"released":"1979-05-25","title":"Alien"}]}}
+```
+
+A key in `Fields`, `ResolveTypes`, `IsTypeOf` or `Scalars` that the SDL does
+not declare is an error, so a misspelled name fails when the schema is built.
+
 Errors from SDL validation carry source locations. To validate an SDL
 document without constructing a schema, use
 [`ValidateSDL`]({{< relref "../execution/validation#validating-sdl" >}}).
