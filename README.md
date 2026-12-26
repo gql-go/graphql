@@ -292,6 +292,13 @@ any other item leaves the list.
 - The information a resolver needs reachable in one call: arguments of
   directives applied to the field, argument definitions, the operation
   type. ([#175](https://github.com/gql-go/graphql/issues/175))
+- Middleware around the execution of an operation, to run it inside a
+  transaction or replace its result. ([#520](https://github.com/gql-go/graphql/issues/520))
+- A context of its own for each event of a subscription. ([#521](https://github.com/gql-go/graphql/issues/521))
+- A validation rule that rejects the use of deprecated fields, arguments
+  and enum values. ([#518](https://github.com/gql-go/graphql/issues/518))
+- A schema built from an introspection result, to print a remote schema,
+  compare it and validate documents against it. ([#523](https://github.com/gql-go/graphql/issues/523))
 
 ### 3. Security
 
@@ -301,6 +308,7 @@ any other item leaves the list.
 - An option to keep panic details out of the errors sent to clients. ([#73](https://github.com/gql-go/graphql/issues/73))
 - An option to disable field suggestions in validation errors. ([#74](https://github.com/gql-go/graphql/issues/74))
 - Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
+- A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
 
 ### 4. Specification catch-up
 
@@ -335,6 +343,10 @@ Divergences from the specification:
   invalidation supplied by the application. In the next release. ([#500](https://github.com/gql-go/graphql/issues/500))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
+- Fewer allocations in the executor. ([#522](https://github.com/gql-go/graphql/issues/522))
+- A lower fixed cost for executing a small operation. ([#526](https://github.com/gql-go/graphql/issues/526))
+- Cheaper validation and planning of small documents. ([#527](https://github.com/gql-go/graphql/issues/527))
+- Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
 
 ### 6. Go ergonomics
 
@@ -360,6 +372,10 @@ Divergences from the specification:
 - File uploads with multipart requests, in `gql-go/handler`. ([handler#15](https://github.com/gql-go/handler/issues/15))
 - The raw body of form-urlencoded requests available to `RootObjectFn`, in
   `gql-go/handler`. ([handler#31](https://github.com/gql-go/handler/issues/31))
+- Connection controls for the WebSocket transport (init payload,
+  keep-alive, limits), in `gql-go/handler`. ([handler#46](https://github.com/gql-go/handler/issues/46))
+- A decision on the legacy `graphql-ws` WebSocket subprotocol, in
+  `gql-go/handler`. ([handler#45](https://github.com/gql-go/handler/issues/45))
 
 ### 8. Documentation
 
