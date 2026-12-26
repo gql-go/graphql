@@ -149,9 +149,10 @@ interfaces once its fields were read.
 
 **What changed:** the error, such as `Unknown Object.Interfaces type: int`,
 stays: `Error` returns it and every `NewSchema` or `AppendType` with the
-object fails with it, as for an interface. Before, defining the fields again
-cleared it, so a later `NewSchema` accepted the object and ignored its
-`Interfaces`.
+object fails with it, as for an interface. An error of `ObjectOf`, such as a
+struct with no field to derive, is still the one reported when the object
+has both. Before, defining the fields again cleared the interfaces error, so
+a later `NewSchema` accepted the object and ignored its `Interfaces`.
 
 Likewise, defining the interfaces of an object no longer clears an error of
 its fields, such as an object without fields, which `NewSchema` accepted when

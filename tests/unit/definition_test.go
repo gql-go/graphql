@@ -3507,7 +3507,9 @@ func TestInterfacesPublishedWithTheirError(t *testing.T) {
 	for _, kind := range kinds {
 		for _, tt := range orders {
 			t.Run(kind.name+"/"+tt.name, func(t *testing.T) {
-				entered, release := make(chan struct{}), make(chan struct{})
+				entered, released := make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(released) })
+				defer release()
 				var mu sync.Mutex
 				calls := 0
 				interfaces, typeErr := kind.build(func() []*graphql.Interface {
@@ -3517,19 +3519,35 @@ func TestInterfacesPublishedWithTheirError(t *testing.T) {
 					mu.Unlock()
 					if n == 1 {
 						close(entered)
-						<-release
+						<-released
 						return tt.slow
 					}
 					return tt.fast
 				})
-				slow := make(chan []*graphql.Interface, 1)
-				go func() {
-					slow <- interfaces()
-				}()
-				<-entered
-				published := interfaces()
-				close(release)
-				if got := <-slow; len(got) != len(published) {
+				read := func() <-chan []*graphql.Interface {
+					result := make(chan []*graphql.Interface, 1)
+					go func() { result <- interfaces() }()
+					return result
+				}
+				wait := func(caller string, result <-chan []*graphql.Interface) []*graphql.Interface {
+					t.Helper()
+					select {
+					case got := <-result:
+						return got
+					case <-time.After(10 * time.Second):
+						t.Fatalf("the %s call of Interfaces() did not return", caller)
+						return nil
+					}
+				}
+				slow := read()
+				select {
+				case <-entered:
+				case <-time.After(10 * time.Second):
+					t.Fatal("Interfaces() did not call the thunk")
+				}
+				published := wait("fast", read())
+				release()
+				if got := wait("slow", slow); len(got) != len(published) {
 					t.Errorf("slow Interfaces() = %v, want the first published, %v", got, published)
 				}
 				if got := interfaces(); len(got) != len(published) {
