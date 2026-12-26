@@ -115,6 +115,10 @@ type executionContext struct {
 	concurrency concurrency
 	batching    batching
 
+	// compoundArgs holds the compound literal arguments that this request
+	// coerced; see staticArguments.
+	compoundArgs map[literalArguments]map[string]interface{}
+
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
