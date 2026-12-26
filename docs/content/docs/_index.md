@@ -19,7 +19,7 @@ Changes to valid behaviour are opt-in.
 
 {{< cards >}}
   {{< card link="getting-started" title="Getting started" icon="play" subtitle="Install the library, define a first schema and run a query against it." >}}
-  {{< card link="why-code-first" title="Why code-first" icon="light-bulb" subtitle="The schema as Go code: composed with functions, built at runtime, tested without a server, and no generate step." >}}
+  {{< card link="why-code-first" title="Why code-first" icon="light-bulb" subtitle="The schema as Go code: composed with functions, built at runtime, tested without a server, no generate step and no dependencies outside the standard library." >}}
 {{< /cards >}}
 
 ## Schema
