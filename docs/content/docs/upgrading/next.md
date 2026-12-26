@@ -117,3 +117,23 @@ not a node.
 
 **How to adjust:** nothing, unless the code read that map: read the edited
 node instead.
+
+### A request whose context never ends runs on the caller's goroutine
+
+**Who is affected:** code that calls `Do`, `Execute` or `ExecutePlan` without
+a context, or with one that never ends, such as `context.Background()`, and
+whose resolvers call `runtime.Goexit`, usually through `t.FailNow` or
+`t.Fatal` in a test, or depend on which goroutine they run on.
+
+**What changed:** such a request runs on the goroutine of its caller instead
+of a new one, which makes small requests about three times as fast. A resolver
+that calls `runtime.Goexit` therefore ends the goroutine that called `Do`, so
+`t.Fatal` in a resolver stops the test. Before, `Do` returned a result with
+`data` set to `null` and no error. With a context that may end, `Do` still
+returns, and the result has the error `graphql: the resolver ended its
+goroutine without returning`. An event of a subscription still runs in a
+goroutine of its own, whatever the context: its result has the same error,
+and the subscription goes on.
+
+**How to adjust:** nothing, unless a resolver relies on ending only its own
+request: return an error instead of calling `runtime.Goexit`.

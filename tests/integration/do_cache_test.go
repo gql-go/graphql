@@ -256,6 +256,40 @@ func BenchmarkDo_RepeatedQuery(b *testing.B) {
 	}
 }
 
+// BenchmarkDo_OneField measures the fixed cost of a request: one field that
+// returns a string, served by the plan cache, with a context that is never
+// done, and with one that may be, as a server's request context is, with and
+// without waiting for the resolvers.
+func BenchmarkDo_OneField(b *testing.B) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"hello": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return "world", nil
+			}},
+		}}),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	cancellable, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		wait bool
+	}{{"background", context.Background(), false}, {"cancellable", cancellable, false}, {"waiting", cancellable, true}} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ hello }`, Context: c.ctx, PlanCache: cache, WaitForResolvers: c.wait}); len(result.Errors) > 0 {
+					b.Fatal(result.Errors)
+				}
+			}
+		})
+	}
+}
+
 // One cache serves Get and Do: a request that Get cached, a malformed one
 // included, gives Do its usual result and hooks.
 func TestDo_PlanCacheSharedWithGet(t *testing.T) {

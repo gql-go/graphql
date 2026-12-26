@@ -140,6 +140,54 @@ Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 },
 ```
 
+## Waiting for the resolvers
+
+A resolver that does not watch the context is still running when `Do` returns
+the context's error, which is a problem when the caller then releases what the
+resolver uses, such as a database transaction that it rolls back. With
+`WaitForResolvers` (`v0.20.0`), `Do` returns only once what it started has
+returned:
+
+```go
+tx, err := db.BeginTx(context.Background(), nil)
+if err != nil {
+	return nil, err
+}
+defer tx.Rollback() // does nothing after Commit
+result := graphql.Do(graphql.Params{
+	Schema:           schema,
+	RequestString:    query,
+	Context:          WithTx(r.Context(), tx),
+	WaitForResolvers: true,
+})
+if result.HasErrors() {
+	return result, nil // no resolver uses tx any more: it can be rolled back
+}
+return result, tx.Commit()
+```
+
+- It waits for resolvers, concurrent ones included, batch resolvers and the
+  fetches of loaders, also when the failure of another field discarded their
+  result. It does not wait for a goroutine that a resolver starts.
+- The result is the one `Do` returns without it: when the context has ended,
+  its error alone, and no resolver starts after that. The resolvers that were
+  running finish, side effects included, and so do the functions that
+  resolvers had returned, which are still called.
+- `Do` no longer returns at the deadline of the context, but when the running
+  resolvers return, and never does if one of them never returns. Resolvers
+  that watch the context, as above, keep that wait short. The failure of
+  another field does not end the context, so a resolver whose result it
+  discarded is waited for in full: do not have it wait for a `cancel` that
+  runs after `Do`, and give its work a deadline of its own.
+- The execution runs on the goroutine that called `Do`, which makes small
+  requests faster: a context that may end otherwise needs a goroutine that
+  `Do` can leave behind. A context that never ends, such as
+  `context.Background()`, needs none either way.
+
+`ExecuteParams` has the same field. `Subscribe` returns its channel at once, and
+applies the field to each event: the resolvers have returned once the channel
+is closed, so read it until then before releasing what they use.
+
 ## Complete program
 
 {{% details title="main.go" closed="true" %}}
