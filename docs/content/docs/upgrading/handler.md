@@ -12,8 +12,9 @@ The behaviour changes of each release of
 ### A request answered with the GraphiQL page is executed once
 
 **Who is affected:** applications with `GraphiQL: true`, for requests that
-carry a query and an `Accept` header with `text/html` and without
-`application/json`, which the handler answers with the GraphiQL page.
+carry a query, no `raw` query parameter and an `Accept` header with
+`text/html` and without `application/json`, which the handler answers with the
+GraphiQL page.
 
 **What changed:** the handler executed such a request twice, once for the
 response and once to fill the page, so a mutation sent this way ran twice, and
