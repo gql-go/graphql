@@ -9,6 +9,24 @@ The behaviour changes of each release of
 
 ## Next release
 
+### A request answered with the GraphiQL page is executed once
+
+**Who is affected:** applications with `GraphiQL: true`, for requests that
+carry a query, no `raw` query parameter and an `Accept` header with
+`text/html` and without `application/json`, which the handler answers with the
+GraphiQL page.
+
+**What changed:** the handler executed such a request twice, once for the
+response and once to fill the page, so a mutation sent this way ran twice, and
+the result shown in the page did not go through `FormatErrorFn`. The request
+is now executed once, and the page shows the result with the errors that
+`FormatErrorFn` formatted.
+
+**How to adjust:** no configuration change is needed. Update tests that
+counted resolver calls to expect the calls of one execution of the operation,
+and tests that checked the errors in the page to expect the output of
+`FormatErrorFn`.
+
 ### gql-go/handler requires gql-go/graphql v0.19.1 or later
 
 **Who is affected:** applications that build with a version of
