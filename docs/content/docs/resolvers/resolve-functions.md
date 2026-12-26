@@ -297,6 +297,66 @@ When a non-null field fails, the fields of the same parent that come after it
 are not resolved, and their errors are not reported
 ([#126](https://github.com/gql-go/graphql/issues/126)).
 
+## Returning null for absent objects
+
+A struct value is always an object, so a model that holds an optional
+relationship as a struct value, such as an `Address` with an empty `ID` for a
+customer without one, returns an object where the application means none.
+`graphql.NullIf` (`v0.20.0`) wraps a resolver and returns `null` when a
+predicate of the application says the result is absent:
+
+```go
+type Address struct {
+	ID   string
+	City string
+}
+
+type Customer struct {
+	ShippingAddress Address `json:"shippingAddress"`
+}
+
+customerFields["shippingAddress"] = &graphql.Field{
+	Type: addressType,
+	Resolve: graphql.NullIf(graphql.DefaultResolveFn, func(address Address) bool {
+		return address.ID == ""
+	}),
+}
+```
+
+An address with an empty `ID` becomes `shippingAddress: null`, and the
+resolvers of its fields do not run; one with an `ID` and an empty `City` stays
+an object. The predicate is the only rule: other zero-valued fields remain
+data. It wraps any resolver the same way, such as one that marks a lookup that
+found nothing:
+
+```go
+productFields["supplier"] = &graphql.Field{
+	Type: supplierType,
+	Resolve: graphql.NullIf(catalog.ResolveSupplier, func(supplier *Supplier) bool {
+		return !supplier.Found
+	}),
+}
+```
+
+The predicate runs only on a result that holds its type: of that exact type
+for a concrete type, or implementing it for an interface type. A result of
+another type is returned as it is: `NullIf[Address]` never runs for a
+resolver that returns an `*Address`, so give the predicate the type the
+resolver returns. That lets an interface or union field return different
+types on purpose. An
+error, a `nil` result and a nil pointer skip the predicate too, and so do a
+function the resolver returns for the executor to call later and the result of
+a [batch resolver]({{< relref "batch-resolvers" >}}); normalize those where
+their final value is produced. On a non-null field, a `null` from the
+predicate is an error that propagates to the parent, as for any resolver.
+
+`NullIf` applies to the fields that use it. With a default resolver configured
+for the schema, wrap the `next` resolver that
+[field middleware]({{< relref "field-middleware" >}}) receives instead of
+`DefaultResolveFn`. When the model can change, a pointer field, `nil` for an
+absent relationship, or a resolver that returns `nil` gives `null` without a
+predicate.
+
 ## Testing resolvers
 
 Resolve functions are plain Go functions, and `ResolveParams` and `ResolveInfo`
