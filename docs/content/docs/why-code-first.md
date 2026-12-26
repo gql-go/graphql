@@ -63,8 +63,8 @@ A generator often travels with company. It is a command-line program with
 requirements of its own, such as a CLI framework, a template engine, a
 configuration parser and a file watcher, and when the runtime package that the
 generated code imports lives in the same module, they all enter your module
-graph. From then on they show up in dependency scans, license reviews and every
-dependency update you approve. Here there is nothing to audit beyond this
+graph. From then on they can add work to your dependency scans, license reviews
+and dependency updates. Here there is nothing to audit beyond this
 module and the Go toolchain you already trust.
 
 ## Schemas that follow your data
