@@ -884,15 +884,17 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		callerContext:  ctx,
 	}
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
+	if p.WaitForResolvers {
+		// After the hooks below, which may end the context of a discarded
+		// field that its resolver waits for.
+		defer eCtx.concurrency.running.Wait()
+	}
 	// Before out is sent, so that the errors of the hooks are in it.
 	defer func() {
 		reported := len(eCtx.Errors)
 		eCtx.finishDiscarded()
 		out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
 	}()
-	if p.WaitForResolvers {
-		defer eCtx.concurrency.running.Wait()
-	}
 
 	root, err := plan.rootFor(variableValues)
 	if err != nil {

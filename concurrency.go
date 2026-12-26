@@ -207,7 +207,7 @@ func (h *concurrentHook) call(eCtx *executionContext, value interface{}, err err
 // or a field whose resolver returned what Loader.Load returned, whose
 // result the execution did not wait for, since the
 // failure of another field replaced by null the value it was part of. Its
-// resolver may still be running, unless WaitForResolvers is set.
+// resolver may still be running.
 var ErrFieldDiscarded = errors.New("graphql: the field is not in the result, and its resolver was not waited for")
 
 var errResolverExited = errors.New("graphql: the resolver ended its goroutine without returning")

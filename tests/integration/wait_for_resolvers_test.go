@@ -192,6 +192,44 @@ func TestWaitForResolvers_DiscardedField(t *testing.T) {
 	}
 }
 
+// fieldContexts is a hookExtension that gives each field a context that ends
+// with its finish hook.
+type fieldContexts struct{ hookExtension }
+
+func (e *fieldContexts) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	return ctx, func(interface{}, error) { cancel() }
+}
+
+// The finish hook of a discarded field runs before WaitForResolvers waits
+// for its resolver, which may wait for what the hook does.
+func TestWaitForResolvers_DiscardedFieldHook(t *testing.T) {
+	var finished atomic.Bool
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Extensions: []graphql.Extension{&fieldContexts{}},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"waits": {Type: graphql.String, Concurrency: graphql.FieldConcurrencyOn, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				select {
+				case <-p.Context.Done():
+					finished.Store(true)
+				case <-time.After(5 * time.Second):
+				}
+				return nil, nil
+			}},
+			"fails": {Type: graphql.NewNonNull(graphql.String), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, errors.New("failed")
+			}},
+		}}),
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ waits fails }`, WaitForResolvers: true})
+	if !finished.Load() {
+		t.Error("the finish hook did not release the discarded resolver before the wait")
+	}
+	if got, want := errorList(result), []string{"failed at [fails]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("errors = %q, want %q", got, want)
+	}
+}
+
 // A request runs on the goroutine of its caller when nothing may have to
 // leave a resolver behind: its context never ends, or it waits for them.
 func TestExecution_Goroutine(t *testing.T) {
