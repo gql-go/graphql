@@ -178,7 +178,8 @@ return result, tx.Commit()
   that watch the context, as above, keep that wait short. The failure of
   another field does not end the context, so a resolver whose result it
   discarded is waited for in full: do not have it wait for a `cancel` that
-  runs after `Do`, and give its work a deadline of its own.
+  runs after `Do` or in the `ExecutionFinishFunc` of an extension, and give
+  its work a deadline of its own.
 - The execution runs on the goroutine that called `Do`, which makes small
   requests faster: a context that may end otherwise needs a goroutine that
   `Do` can leave behind. A context that never ends, such as
