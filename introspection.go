@@ -1,7 +1,6 @@
 package graphql
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -1013,19 +1012,10 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 	}
 
 	if ttype == JSON || ttype == JSONObject {
-		if node := literalFromJSON(ttype.(*Scalar), value); node != nil {
+		if node := literalFromJSON(ttype.(*Scalar), value, check); node != nil {
 			return node
 		}
-		if check {
-			return unrepresentableValue
-		}
-		// The JSON, or why there is none: fmt never ends on a map that
-		// contains itself, and prints pointers as addresses.
-		text, err := json.Marshal(value)
-		if err != nil {
-			text = []byte(err.Error())
-		}
-		return ast.NewStringValue(&ast.StringValue{Value: string(text)})
+		return unrepresentableValue
 	}
 
 	// ID is printed as given: its Serialize turns an int into a string, and

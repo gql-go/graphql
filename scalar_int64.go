@@ -143,14 +143,14 @@ func integerText(value interface{}) (string, error) {
 	return "", errNotInteger
 }
 
-// describeScalarValue writes a value for an error as JSON does, or with its
-// Go format when it has no JSON.
+// describeScalarValue writes a value for an error as JSON does, or its type
+// when it has no JSON, since fmt never ends on a map that contains itself.
 func describeScalarValue(value interface{}) string {
-	if f, ok := value.(float64); ok && !math.IsInf(f, 0) && !math.IsNaN(f) {
+	if f, ok := value.(float64); ok {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
 	if text, err := json.Marshal(value); err == nil {
 		return string(text)
 	}
-	return fmt.Sprintf("%v", value)
+	return fmt.Sprintf("a value of type %T", value)
 }

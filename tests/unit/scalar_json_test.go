@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 const jsonDocument = `{"a": [1, 2.5, "x", true, null], "b": {"c": {}}, "d": []}`
@@ -145,11 +147,19 @@ func TestJSON_SerializeDepth(t *testing.T) {
 		{"brackets in a string", json.RawMessage(`"\"` + strings.Repeat("[", 6000) + `"`), false},
 	} {
 		schema := typedSchema(t, graphql.Fields{"v": {Type: graphql.JSON, Resolve: func(graphql.ResolveParams) (interface{}, error) { return c.value, nil }}})
-		if got := typedDo(t, schema, nil, `{ v }`); strings.HasPrefix(got, `{"data":{"v":null},"errors":[{"message":"JSON cannot represent value: nested more than 5000 levels deep"`) != c.fails {
-			t.Errorf("%s: got %.200s", c.name, got)
+		want := `{"data":{"v":null},"errors":[{"message":"JSON cannot represent value: nested more than 5000 levels deep"`
+		if !c.fails {
+			want = `{"data":{"v":` + string(c.value.(json.RawMessage)) + `}}`
+		}
+		if got := typedDo(t, schema, nil, `{ v }`); got != want && (!c.fails || !strings.HasPrefix(got, want)) {
+			t.Errorf("%s: got %.200s, want %.200s", c.name, got, want)
 		}
 	}
 }
+
+type panickingJSON struct{}
+
+func (panickingJSON) MarshalJSON() ([]byte, error) { panic("no JSON") }
 
 // Defaults print as literals of the scalar in the schema and in
 // introspection, and one that has none is left out.
@@ -169,8 +179,10 @@ func TestJSON_Defaults(t *testing.T) {
 		}{1}, `{a: 1}`},
 		{"key that is not a name", map[string]interface{}{"content-type": "x"}, ""},
 		{"inner key that is not a name", []interface{}{map[string]interface{}{"": 1}}, ""},
+		{"panics", panickingJSON{}, ""},
 		{"no JSON", map[string]interface{}{"f": func() {}}, ""},
 		{"number out of range", json.RawMessage(`1E400`), ""},
+		{"inner number out of range", json.RawMessage(`{"a": 1E400}`), ""},
 	} {
 		schema := typedSchema(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"v": {Type: graphql.JSON, DefaultValue: c.value}}}})
 		field, defaultValue := "  f(v: JSON): Int", "null"
@@ -265,10 +277,13 @@ func TestJSON_DefaultChanges(t *testing.T) {
 		from, to interface{}
 		want     string
 	}{
-		{"without a literal", header("x"), header("y"), `from "{\"content-type\":\"x\"}" to "{\"content-type\":\"y\"}"`},
+		{"without a literal", header("x"), header("y"), `from {"content-type": "x"} to {"content-type": "y"}`},
 		{"with a literal", map[string]interface{}{"a": "x"}, map[string]interface{}{"a": "y"}, `from {a: "x"} to {a: "y"}`},
 		{"the same", header("x"), header("x"), ""},
+		{"to a string with its JSON", header("x"), `{"content-type":"x"}`, `to "{\"content-type\":\"x\"}"`},
+		{"number out of range", json.RawMessage(`1E400`), json.RawMessage(`1E401`), "from 1E400 to 1E401"},
 		{"equal pointers", pointer("x"), pointer("x"), ""},
+		{"panics", panickingJSON{}, 1, "from no JSON to 1"},
 		{"contains itself", cyclic, map[string]interface{}{"a": 1}, "to {a: 1}"},
 		{"without JSON", map[string]interface{}{"f": math.NaN()}, map[string]interface{}{"f": 1}, "to {f: 1}"},
 	} {
@@ -279,5 +294,25 @@ func TestJSON_DefaultChanges(t *testing.T) {
 		if len(changes) != 1 || c.want == "" || !strings.Contains(changes[0].Description, c.want) {
 			t.Errorf("%s: got %v, want %q", c.name, changes, c.want)
 		}
+	}
+}
+
+// An object field without a name, which only a document built by hand has,
+// makes the literal invalid.
+func TestJSON_ObjectFieldWithoutAName(t *testing.T) {
+	schema := typedSchema(t, graphql.Fields{"f": {
+		Type:    graphql.JSON,
+		Args:    graphql.FieldConfigArgument{"v": {Type: graphql.JSON}},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) { return len(p.Args), nil },
+	}})
+	document, err := parser.Parse(parser.ParseParams{Source: `{ f(v: {a: 1}) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Arguments[0].Value.(*ast.ObjectValue).Fields[0].Name = nil
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+	if want := map[string]interface{}{"f": 0}; len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
 	}
 }

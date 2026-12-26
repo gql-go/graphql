@@ -153,6 +153,8 @@ func TestInt64_Serialize(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", c.name, got, want)
 		}
 	}
+	cyclic := map[string]interface{}{}
+	cyclic["self"] = cyclic
 	for _, c := range []struct {
 		name   string
 		scalar *graphql.Scalar
@@ -165,6 +167,7 @@ func TestInt64_Serialize(t *testing.T) {
 		{"rounded float", graphql.Int64, float64(1 << 60), "Int64 cannot represent value: 1152921504606847000"},
 		{"rounded float32", graphql.Int64, float32(1 << 24), "Int64 cannot represent value: 16777216"},
 		{"infinity", graphql.Int64, math.Inf(1), "Int64 cannot represent value: +Inf"},
+		{"contains itself", graphql.Int64, cyclic, "Int64 cannot represent value: a value of type map[string]interface {}"},
 		{"boolean", graphql.Int64, true, "Int64 cannot represent value: true"},
 		{"text", graphql.Int64, "abc", `Int64 cannot represent value: \"abc\"`},
 	} {

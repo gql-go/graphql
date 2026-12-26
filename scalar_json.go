@@ -147,29 +147,37 @@ func jsonDepth(text []byte) int {
 	return deepest
 }
 
-// literalFromJSON returns the literal of a default value of a JSON scalar, or
-// nil when it has none: a value without JSON, or an object with a key that is
-// not a GraphQL name.
-func literalFromJSON(scalar *Scalar, value interface{}) ast.Value {
-	if catchPanic(func() { value = scalar.Serialize(value) }) != nil {
+// literalFromJSON returns the literal of a default value of a JSON scalar.
+// With check, it returns nil when there is none: a value without JSON, or an
+// object with a key that is not a GraphQL name. Without check, it returns a
+// node that prints as a text to compare, which may not be valid GraphQL.
+func literalFromJSON(scalar *Scalar, value interface{}, check bool) ast.Value {
+	var text []byte
+	var err error
+	if panicked := catchPanic(func() { text, err = json.Marshal(value) }); panicked != nil {
+		err = panicked
+	}
+	if check && (err != nil || catchPanic(func() { scalar.Serialize(value) }) != nil) {
 		return nil
 	}
-	text, _ := json.Marshal(value) // Serialize checked that it encodes
+	if err != nil {
+		return ast.NewEnumValue(&ast.EnumValue{Value: err.Error()})
+	}
 	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.UseNumber()
 	var decoded interface{}
 	_ = decoder.Decode(&decoded) // json.Marshal wrote it
-	return literalFromDecodedJSON(decoded)
+	return literalFromDecodedJSON(decoded, check)
 }
 
-func literalFromDecodedJSON(value interface{}) ast.Value {
+func literalFromDecodedJSON(value interface{}, check bool) ast.Value {
 	switch value := value.(type) {
 	case bool:
 		return ast.NewBooleanValue(&ast.BooleanValue{Value: value})
 	case string:
 		return ast.NewStringValue(&ast.StringValue{Value: value})
 	case json.Number:
-		if _, err := value.Float64(); err != nil {
+		if _, err := value.Float64(); err != nil && check {
 			return nil
 		}
 		if strings.ContainsAny(string(value), ".eE") {
@@ -179,7 +187,7 @@ func literalFromDecodedJSON(value interface{}) ast.Value {
 	case []interface{}:
 		items := make([]ast.Value, len(value))
 		for i, item := range value {
-			if items[i] = literalFromDecodedJSON(item); items[i] == nil {
+			if items[i] = literalFromDecodedJSON(item, check); items[i] == nil {
 				return nil
 			}
 		}
@@ -187,9 +195,15 @@ func literalFromDecodedJSON(value interface{}) ast.Value {
 	case map[string]interface{}:
 		fields := make([]*ast.ObjectField, 0, len(value))
 		for _, name := range slices.Sorted(maps.Keys(value)) {
-			item := literalFromDecodedJSON(value[name])
-			if item == nil || !NameRegExp.MatchString(name) {
+			item := literalFromDecodedJSON(value[name], check)
+			if item == nil {
 				return nil
+			}
+			if !NameRegExp.MatchString(name) {
+				if check {
+					return nil
+				}
+				name = strconv.Quote(name)
 			}
 			fields = append(fields, ast.NewObjectField(&ast.ObjectField{
 				Name:  ast.NewName(&ast.Name{Value: name}),
@@ -238,6 +252,9 @@ func jsonFromLiteral(name string, valueAST ast.Value) (interface{}, error) {
 	case *ast.ObjectValue:
 		object := make(map[string]interface{}, len(valueAST.Fields))
 		for _, field := range valueAST.Fields {
+			if field == nil || field.Name == nil {
+				return nil, errJSONLiteral
+			}
 			value, err := jsonFromLiteral(name, field.Value)
 			if err != nil {
 				return nil, err
