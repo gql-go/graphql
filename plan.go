@@ -112,8 +112,8 @@ type argPlan struct {
 	// so the resolver can mutate without aliasing the plan.
 	static map[string]interface{}
 
-	// compound lists the arguments whose literal gave static a value other
-	// than a number, a string or a boolean, whose contents a resolver could
+	// compound lists the arguments whose literal gave static a value that
+	// holds a reference, such as a map, whose contents a resolver could
 	// change: each request coerces its own, on first use.
 	compound []*Argument
 
@@ -605,16 +605,35 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 		if arg.Name == nil {
 			continue
 		}
-		switch reflect.ValueOf(static[arg.Name.Value]).Kind() {
-		case reflect.Invalid, reflect.Bool, reflect.String,
-			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
-			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
-		default:
+		if value := static[arg.Name.Value]; value != nil && holdsReference(reflect.TypeOf(value)) {
 			plan.compound = append(plan.compound, argumentNamed(argDefs, arg.Name.Value))
 		}
 	}
 	return plan
+}
+
+// holdsReference reports whether a copy of a value of type t may share memory
+// with the original, going by the type alone: a nil pointer counts, and so
+// does the *Location of a time.Time.
+func holdsReference(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return false
+	case reflect.Array:
+		return holdsReference(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if holdsReference(t.Field(i).Type) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 // literalArguments identifies the arguments written in a document for a field
