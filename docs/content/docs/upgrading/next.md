@@ -137,3 +137,27 @@ and the subscription goes on.
 
 **How to adjust:** nothing, unless a resolver relies on ending only its own
 request: return an error instead of calling `runtime.Goexit`.
+
+### An object's interfaces error stays after its fields are defined again
+
+**Who is affected:** code with an object whose `Interfaces` is of an
+unknown type, or lists something that is not an interface, and that builds a
+schema with it after the object's fields were defined again, for example
+after an `AddFieldConfig`; and code with an object whose fields are invalid,
+such as one without fields, that builds a schema with it after reading its
+interfaces once its fields were read.
+
+**What changed:** the error, such as `Unknown Object.Interfaces type: int`,
+stays: `Error` returns it and every `NewSchema` or `AppendType` with the
+object fails with it, as for an interface. An error of `ObjectOf`, such as a
+struct with no field to derive, is still the one reported when the object
+has both. Before, defining the fields again cleared the interfaces error, so
+a later `NewSchema` accepted the object and ignored its `Interfaces`.
+
+Likewise, defining the interfaces of an object no longer clears an error of
+its fields, such as an object without fields, which `NewSchema` accepted when
+its interfaces had been read after its fields.
+
+**How to adjust:** give `Interfaces` a `[]*graphql.Interface` or a
+`graphql.InterfacesThunk` that returns interfaces, and give every object at
+least one valid field.

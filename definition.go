@@ -340,8 +340,8 @@ type Object struct {
 	interfaces atomic.Pointer[[]*Interface]
 	// Interim alternative to throwing an error during schema definition at run-time
 	err error
-	// derivedErr is an error of ObjectOf, which building the fields and
-	// interfaces must not clear.
+	// derivedErr is an error of ObjectOf or of the interfaces, which
+	// building the fields and interfaces must not clear.
 	derivedErr error
 }
 
@@ -549,7 +549,7 @@ type fieldsCache[M any] struct {
 	// rejected holds the errors of the fields that AddFieldConfig left out,
 	// by field name. It is a pointer so that the types stay comparable.
 	rejected *fieldRejections
-	// lastErr is the error that defining the fields or interfaces last
+	// lastErr is the error that defining the fields last
 	// recorded, so that clearing a rejection can restore it.
 	lastErr error
 }
@@ -634,24 +634,31 @@ func (c *fieldsCache[M]) getSettled(config interface{}, errp, derivedp *error, d
 	return fields
 }
 
-// recordError sets *errp to err, or to the error that defining the type
-// does not clear, when there is one.
-func (c *fieldsCache[M]) recordError(errp, derivedp *error, err error) {
-	c.configMu.Lock()
-	defer c.configMu.Unlock()
-	c.lastErr = err
-	if persistent := c.persistentError(derivedp); persistent != nil {
-		err = persistent
-	}
-	*errp = err
-}
-
 // setDerivedError sets *errp and *derivedp, the errors of a derived type, to
 // err at once.
 func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	*errp, *derivedp = err, err
+}
+
+// publishInterfaces stores interfaces in *published and records err, when
+// not nil, in *errp and *derivedp, as an error that defining the fields does
+// not clear, unless *derivedp already holds one, such as an error of
+// ObjectOf. It returns the interfaces stored. Concurrent callers may each
+// define the interfaces; the first to publish wins, so that the list and its
+// error always come from the same definition.
+func (c *fieldsCache[M]) publishInterfaces(published *atomic.Pointer[[]*Interface], errp, derivedp *error, interfaces []*Interface, err error) []*Interface {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if stored := published.Load(); stored != nil {
+		return *stored
+	}
+	if err != nil && *derivedp == nil {
+		*errp, *derivedp = err, err
+	}
+	published.Store(&interfaces)
+	return interfaces
 }
 
 // rejectAddition reports whether err, the error of the field name that
@@ -671,7 +678,7 @@ func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err 
 		delete(c.rejected.errs, name)
 		c.rejected.names = slices.DeleteFunc(c.rejected.names, func(n string) bool { return n == name })
 		// The error of the type falls back to the one that defining the
-		// fields or interfaces last recorded.
+		// fields last recorded.
 		*errp = c.persistentError(derivedp)
 		if *errp == nil {
 			*errp = c.lastErr
@@ -750,17 +757,12 @@ func (gt *Object) Interfaces() []*Interface {
 	case nil:
 	default:
 		//nolint:staticcheck // ST1005: the message is inherited and callers may match it.
-		gt.fields.recordError(&gt.err, &gt.derivedErr, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
-		gt.interfaces.Store(new([]*Interface))
+		gt.fields.publishInterfaces(&gt.interfaces, &gt.err, &gt.derivedErr, nil, fmt.Errorf("Unknown Object.Interfaces type: %T", gt.typeConfig.Interfaces))
 		return nil
 	}
 
-	// Concurrent callers may each define them, from the same config; the
-	// last one published is kept.
 	interfaces, err := defineInterfaces(gt, configInterfaces)
-	gt.fields.recordError(&gt.err, &gt.derivedErr, err)
-	gt.interfaces.Store(&interfaces)
-	return interfaces
+	return gt.fields.publishInterfaces(&gt.interfaces, &gt.err, &gt.derivedErr, interfaces, err)
 }
 
 func (gt *Object) Error() error {
@@ -1255,20 +1257,19 @@ func (it *Interface) Interfaces() []*Interface {
 		configInterfaces = iface
 	case nil:
 	default:
-		it.fields.setDerivedError(&it.err, &it.interfacesErr, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
-		it.interfaces.Store(new([]*Interface))
+		it.fields.publishInterfaces(&it.interfaces, &it.err, &it.interfacesErr, nil, fmt.Errorf("unknown Interface.Interfaces type: %T", it.typeConfig.Interfaces))
 		return nil
 	}
+	var err error
 	interfaces := []*Interface{}
 	for _, iface := range configInterfaces {
 		if iface == nil {
-			it.fields.setDerivedError(&it.err, &it.interfacesErr, invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface))
+			err = invariantf(false, `%v may only implement Interface types, it cannot implement: %v.`, it, iface)
 			break
 		}
 		interfaces = append(interfaces, iface)
 	}
-	it.interfaces.Store(&interfaces)
-	return interfaces
+	return it.fields.publishInterfaces(&it.interfaces, &it.err, &it.interfacesErr, interfaces, err)
 }
 
 func (it *Interface) String() string {
