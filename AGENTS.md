@@ -404,11 +404,11 @@ for a review, after pushing, only when:
 - the pull request has no PR-Agent review yet and gets no automatic one, such
   as when it comes from a fork, was opened by a bot or targets a `release-*`
   branch;
-- since its last PR-Agent review, the pull request got code changes other than
-  fixes to review findings, fixes to failing checks and updates from its base
-  branch;
-- since its last PR-Agent review, the approach stated in the pull request
-  description was replaced by another, even when a review asked for it.
+- since the commit PR-Agent last reviewed, the pull request got code changes
+  other than fixes to review findings, fixes to failing checks and updates from
+  its base branch;
+- since the commit PR-Agent last reviewed, the implementation approach was
+  replaced by another, even when a review asked for it.
 
 Any other fix to a finding does not count, whatever its size. When in doubt,
 ask the person you are working for whether they want a review; do not decide
