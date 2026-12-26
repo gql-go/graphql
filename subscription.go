@@ -63,6 +63,8 @@ func Subscribe(p Params) chan *Result {
 		Args:           p.VariableValues,
 		Context:        p.Context,
 		MaxConcurrency: p.MaxConcurrency,
+
+		WaitForResolvers: p.WaitForResolvers,
 	})
 }
 
@@ -91,7 +93,10 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Args:          p.Args,
 			Context:       p.Context,
 
-			MaxConcurrency: p.MaxConcurrency,
+			MaxConcurrency:   p.MaxConcurrency,
+			WaitForResolvers: p.WaitForResolvers,
+			// An event must not end the goroutine that serves the next.
+			ownGoroutine: true,
 		})
 	}
 	var resultChannel = make(chan *Result)

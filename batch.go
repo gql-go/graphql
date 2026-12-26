@@ -363,7 +363,9 @@ func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) 
 		fail(err)
 		return
 	}
+	c.running.Add(1)
 	go func() {
+		defer c.running.Done()
 		defer free()
 		b.runPart(part)
 	}()

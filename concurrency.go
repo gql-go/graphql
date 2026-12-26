@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
@@ -88,6 +89,9 @@ type concurrency struct {
 	// started are the concurrent fields whose finish hook has not been
 	// called.
 	started []*concurrentHook
+	// running counts the goroutines of the execution's resolvers, batch
+	// resolvers and fetches.
+	running sync.WaitGroup
 }
 
 // setConcurrency takes the settings of the schema, with requested, an
@@ -242,7 +246,9 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		slots = nil
 	}
 	result := make(chan resolved, 1)
+	c.running.Add(1)
 	go func() {
+		defer c.running.Done()
 		// A resolver may also leave through runtime.Goexit, as a test
 		// helper that fails does; the execution must not wait for it.
 		r := resolved{err: errResolverExited}

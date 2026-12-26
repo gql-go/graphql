@@ -787,80 +787,129 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 		}
 	}
 
-	resultChannel := make(chan *Result, 2)
-	go func() {
-		out := &Result{}
+	ended := ctx.Done()
+	if p.WaitForResolvers {
+		ended = nil
 		defer func() {
-			if err := recover(); err != nil {
-				if e, ok := err.(error); ok {
-					out.Errors = append(out.Errors, gqlerrors.FormatError(e))
-				} else {
-					out.Errors = append(out.Errors, gqlerrors.FormatError(fmt.Errorf("%v", err)))
-				}
+			// The result of a context that ended is its error, as below.
+			if err := ctx.Err(); err != nil {
+				*result = Result{Errors: gqlerrors.FormatErrors(err)}
 			}
-			resultChannel <- out
 		}()
+	}
+	if ended == nil && !p.ownGoroutine {
+		result = &Result{}
+		runPlan(result, plan, &p, ctx, execCtx, nil)
+		return result
+	}
 
-		// The caller already has the context's error; resolvers do not run.
-		if err := ctx.Err(); err != nil {
-			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
-			return
-		}
-
-		// Plan is bound to plan.schema (sub-plans, abstractAlternatives,
-		// and field defs were resolved against it). Use that same schema
-		// here so variable coercion and abstract-type resolution stay
-		// consistent with what the plan was built against — p.Schema is
-		// ignored to avoid silent drift if the caller passes a rebuilt
-		// schema with the same shape but different *Object pointers.
-		execSchema := *plan.schema
-		variableValues, err := getVariableValues(execSchema, plan.operation.GetVariableDefinitions(), p.Args)
-		if err != nil {
-			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
-			return
-		}
-
-		eCtx := &executionContext{
-			Schema:         execSchema,
-			Fragments:      plan.fragments,
-			Root:           p.Root,
-			Operation:      plan.operation,
-			VariableValues: variableValues,
-			Context:        execCtx,
-			plan:           plan,
-			rawVariables:   p.Args,
-			callerContext:  ctx,
-		}
-		eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
-		// Before out is sent, so that the errors of the hooks are in it.
-		defer func() {
-			reported := len(eCtx.Errors)
-			eCtx.finishDiscarded()
-			out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
-		}()
-
-		root, err := plan.rootFor(variableValues)
-		if err != nil {
-			out.Errors = append(out.Errors, gqlerrors.FormatError(err))
-			return
-		}
-		// A mutation completes each root field, the functions in its result
-		// included, before it resolves the next one. A query resolves every
-		// field and then calls the functions, one level after the other.
-		data := executePlannedFields(eCtx, root, p.Root, plan.rootType, nil, plan.isMutation)
-		eCtx.callPending()
-		out.Data = data
-		out.Errors = append(out.Errors, eCtx.Errors...)
+	// The context may end while a resolver that does not watch it runs, so
+	// the plan runs in a goroutine that can be left behind, or that a
+	// resolver can end alone.
+	resultChannel := make(chan *Result, 1)
+	go func() {
+		growStack(0)
+		runPlan(&Result{}, plan, &p, ctx, execCtx, resultChannel)
 	}()
 
 	select {
-	case <-ctx.Done():
-		r := &Result{}
-		r.Errors = append(r.Errors, gqlerrors.FormatError(ctx.Err()))
-		return r
+	case <-ended:
+		return &Result{Errors: gqlerrors.FormatErrors(ctx.Err())}
 	case r := <-resultChannel:
 		return r
 	}
+}
+
+// growStack makes room on the stack of a new goroutine for a small request at
+// once, while there is little to copy, instead of doubling it, and copying
+// what it holds, as the execution goes deeper.
+//
+//go:noinline
+func growStack(i int) byte {
+	var frame [5 << 10]byte
+	return frame[i]
+}
+
+// runPlan runs plan on the calling goroutine and fills out with the result,
+// also when a panic, or runtime.Goexit in a resolver, ends the execution. It
+// then sends out to done, unless done is nil. ctx is the caller's context and
+// execCtx the one resolvers receive.
+func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Context, done chan<- *Result) {
+	exited := true
+	defer func() {
+		if err := recover(); err != nil {
+			if e, ok := err.(error); ok {
+				out.Errors = append(out.Errors, gqlerrors.FormatError(e))
+			} else {
+				out.Errors = append(out.Errors, gqlerrors.FormatError(fmt.Errorf("%v", err)))
+			}
+		} else if exited {
+			out.Errors = append(out.Errors, gqlerrors.FormatError(errResolverExited))
+		}
+		if done != nil {
+			done <- out
+		}
+	}()
+
+	// The caller already has the context's error; resolvers do not run.
+	if err := ctx.Err(); err != nil {
+		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+		exited = false
+		return
+	}
+
+	// Plan is bound to plan.schema (sub-plans, abstractAlternatives,
+	// and field defs were resolved against it). Use that same schema
+	// here so variable coercion and abstract-type resolution stay
+	// consistent with what the plan was built against — p.Schema is
+	// ignored to avoid silent drift if the caller passes a rebuilt
+	// schema with the same shape but different *Object pointers.
+	execSchema := *plan.schema
+	variableValues, err := getVariableValues(execSchema, plan.operation.GetVariableDefinitions(), p.Args)
+	if err != nil {
+		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+		exited = false
+		return
+	}
+
+	eCtx := &executionContext{
+		Schema:         execSchema,
+		Fragments:      plan.fragments,
+		Root:           p.Root,
+		Operation:      plan.operation,
+		VariableValues: variableValues,
+		Context:        execCtx,
+		plan:           plan,
+		rawVariables:   p.Args,
+		callerContext:  ctx,
+	}
+	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
+	if p.WaitForResolvers {
+		// After the hooks below, which may end the context of a discarded
+		// field that its resolver waits for.
+		defer eCtx.concurrency.running.Wait()
+	}
+	// Before out is sent, so that the errors of the hooks are in it.
+	defer func() {
+		reported := len(eCtx.Errors)
+		eCtx.finishDiscarded()
+		out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
+	}()
+
+	root, err := plan.rootFor(variableValues)
+	if err != nil {
+		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+		exited = false
+		return
+	}
+	// A mutation completes each root field, the functions in its result
+	// included, before it resolves the next one. A query resolves every
+	// field and then calls the functions, one level after the other.
+	data := executePlannedFields(eCtx, root, p.Root, plan.rootType, nil, plan.isMutation)
+	eCtx.callPending()
+	out.Data = data
+	out.Errors = append(out.Errors, eCtx.Errors...)
+	exited = false
 }
 
 // executePlannedSelection runs one selection plan against a parent

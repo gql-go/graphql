@@ -77,6 +77,17 @@ type Params struct {
 	// Zero keeps the schema's.
 	MaxConcurrency int
 
+	// WaitForResolvers makes Do return only once every resolver, batch
+	// resolver and loader fetch it started has returned, also when Context
+	// ends or the failure of another field, which does not end Context,
+	// discards their results. No resolver starts once Context has ended, but
+	// the functions that resolvers returned are still called; the result is
+	// then the error of Context, as without it. A resolver that never returns
+	// blocks the call. Goroutines that a resolver starts are not waited for.
+	// In a subscription, the resolvers have returned once the channel of its
+	// results is closed.
+	WaitForResolvers bool
+
 	// ResponseCache, when set, serves the result of a query from the cache
 	// when the cache policy of its plan allows it, and stores the result of
 	// one it executes. It works through plans: without PlanCache, Do uses a
@@ -184,7 +195,8 @@ func do(p Params) *Result {
 		Args:          p.VariableValues,
 		Context:       p.Context,
 
-		MaxConcurrency: p.MaxConcurrency,
+		MaxConcurrency:   p.MaxConcurrency,
+		WaitForResolvers: p.WaitForResolvers,
 	})
 }
 
