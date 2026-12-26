@@ -350,6 +350,8 @@ Divergences from the specification:
   [#233](https://github.com/gql-go/graphql/issues/233). ([#120](https://github.com/gql-go/graphql/issues/120))
 - Errors from a subscription's `Subscribe` function carry the field's
   location and path. In the next release. ([#149](https://github.com/gql-go/graphql/issues/149))
+- The result of a request error has no `data` entry. ([#559](https://github.com/gql-go/graphql/issues/559))
+- The fields of a response follow the order of the request. ([#560](https://github.com/gql-go/graphql/issues/560))
 - Decide which opt-in behaviours, such as the specification's coercion of
   `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
@@ -367,6 +369,8 @@ Divergences from the specification:
 - A lower fixed cost for executing a small operation. ([#526](https://github.com/gql-go/graphql/issues/526))
 - Cheaper validation and planning of small documents. ([#527](https://github.com/gql-go/graphql/issues/527))
 - Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
+- Fields derived by `ObjectOf` kept off the concurrent resolvers. ([#561](https://github.com/gql-go/graphql/issues/561))
+- A subscription planned once instead of for each event. ([#562](https://github.com/gql-go/graphql/issues/562))
 
 ### 6. Go ergonomics
 
