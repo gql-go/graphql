@@ -3538,3 +3538,38 @@ func TestFunctionsInAValueAFunctionNulledAreNotCalled(t *testing.T) {
 		}
 	}
 }
+
+// Fields of a document built by hand may share an argument node and differ in
+// the others.
+func TestExecute_FieldsThatShareAnArgumentNode(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"l": {Type: graphql.NewList(graphql.Int)}, "x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return fmt.Sprint(p.Args), nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `{ a: f(l: [1], x: 1) b: f(l: [1], x: 2) c: f(l: [1]) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections
+	shared := fields[0].(*ast.Field).Arguments[0]
+	for _, field := range fields {
+		field.(*ast.Field).Arguments[0] = shared
+	}
+	// The third field also shares the start of the first one's slice.
+	fields[2].(*ast.Field).Arguments = fields[0].(*ast.Field).Arguments[:1]
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+	want := map[string]interface{}{"a": "map[l:[1] x:1]", "b": "map[l:[1] x:2]", "c": "map[l:[1]]"}
+	if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
+	}
+}

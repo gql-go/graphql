@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -376,5 +377,136 @@ func TestPlanCacheNormalizeKeepsTheOperationName(t *testing.T) {
 		if want := map[string]interface{}{"name": c.want}; !reflect.DeepEqual(r.Data, want) || len(r.Errors) > 0 {
 			t.Errorf("%s = %v, %v; want %v", c.query, r.Data, r.Errors, want)
 		}
+	}
+}
+
+// A resolver that changes the contents of its literal arguments does not change
+// what later requests served by the same plan receive.
+func TestPlanCache_ArgumentsAreNotShared(t *testing.T) {
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Filter", Fields: graphql.InputObjectConfigFieldMap{
+		"tags": {Type: graphql.NewList(graphql.String)},
+	}})
+	type options struct{ Word string }
+	words := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Words",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(v ast.Value) interface{} { return []string{v.GetValue().(string)} },
+	})
+	pointer := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Options",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(v ast.Value) interface{} { return &options{Word: v.GetValue().(string)} },
+	})
+	type box struct{ Words []string }
+	value := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Box",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(v ast.Value) interface{} { return box{Words: []string{v.GetValue().(string)}} },
+	})
+	change := func(p graphql.ResolveParams) (interface{}, error) {
+		received := ""
+		if filter, ok := p.Args["filter"].(map[string]interface{}); ok {
+			received = fmt.Sprint(filter)
+			filter["tags"].([]interface{})[0] = "changed"
+			filter["added"] = true
+		}
+		if list, ok := p.Args["words"].([]string); ok {
+			received = fmt.Sprint(list)
+			list[0] = "changed"
+		}
+		if o, ok := p.Args["options"].(*options); ok {
+			received = o.Word
+			o.Word = "changed"
+		}
+		if b, ok := p.Args["box"].(box); ok {
+			received = b.Words[0]
+			b.Words[0] = "changed"
+		}
+		return received, nil
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type:    graphql.String,
+				Args:    graphql.FieldConfigArgument{"filter": {Type: input}, "words": {Type: words}, "options": {Type: pointer}, "box": {Type: value}},
+				Resolve: change,
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	want := map[string]interface{}{"a": "map[tags:[x]]", "b": "[x]", "c": "x", "d": "x"}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				result := graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: `{ a: f(filter: {tags: ["x"]}) b: f(words: "x") c: f(options: "x") d: f(box: "x") }`})
+				if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+					t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// Literal arguments are coerced once for a request however many times the field
+// runs, and a default value is passed as it is, even one that holds itself.
+func TestPlanCache_ArgumentsAreCoercedOnce(t *testing.T) {
+	parsed := 0
+	bag := graphql.NewScalar(graphql.ScalarConfig{
+		Name:       "Bag",
+		Serialize:  func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} {
+			parsed++
+			return map[string]interface{}{}
+		},
+	})
+	cyclic := map[string]interface{}{}
+	cyclic["self"] = cyclic
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"f": {
+			Type: graphql.Boolean,
+			Args: graphql.FieldConfigArgument{"given": {Type: bag}, "omitted": {Type: bag, DefaultValue: cyclic}},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				omitted := p.Args["omitted"].(map[string]interface{})
+				return reflect.ValueOf(omitted).Pointer() == reflect.ValueOf(cyclic).Pointer(), nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"items": {Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) { return make([]int, 50), nil }},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	run := func() {
+		result := graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: `{ items { f(given: {}) } }`})
+		if len(result.Errors) != 0 {
+			t.Fatal(result.Errors)
+		}
+		for _, i := range result.Data.(map[string]interface{})["items"].([]interface{}) {
+			if i.(map[string]interface{})["f"] != true {
+				t.Fatal("the default value was copied")
+			}
+		}
+	}
+	run()
+	parsed = 0
+	run()
+	if parsed != 1 {
+		t.Errorf("a request served by the cache parsed the literal %d times, want 1", parsed)
 	}
 }

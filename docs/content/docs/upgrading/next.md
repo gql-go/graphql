@@ -137,3 +137,30 @@ and the subscription goes on.
 
 **How to adjust:** nothing, unless a resolver relies on ending only its own
 request: return an error instead of calling `runtime.Goexit`.
+
+### Literal arguments of a cached plan are not shared between requests
+
+**Who is affected:**
+
+- Resolvers that change the contents of a list, an input object or a custom
+  scalar's value, such as a map, in `p.Args`.
+- Custom scalars whose `ParseLiteral` returns anything but a number, a string
+  or a boolean, or that are used in a field that has a list, an input object or
+  such a scalar among its literal arguments.
+
+**What changed:** each request coerces such literals for itself, so a change
+that a resolver makes to them is not seen by other requests. Before, a plan
+that ran more than once kept one value, and every request with the same query
+received it with the changes of the earlier ones. `ParseLiteral` runs once more
+for each request for these arguments, in addition to validation and planning,
+also without a plan cache.
+
+Within one request, the calls of a field, such as those for the items of a
+list, still share the value, as they share the value of a variable. A field of
+a fragment that is spread in several places now shares it among those places
+too. A default value, that of an input object's field included, is still the
+one in the schema, shared by every request.
+
+**How to adjust:** a resolver that changes the contents of its arguments copies
+them first. A `ParseLiteral` that is slow or has side effects takes into
+account that it runs one more time for each request.

@@ -105,12 +105,17 @@ type fieldPlan struct {
 // argPlan separates static arg values (resolvable once, at plan
 // time) from dynamic ones (referenced via variables). The common
 // case — all literal args, or no args — yields a fully-built `static`
-// map and skips getArgumentValues at execute time entirely.
+// map and skips getArgumentValues at execute time, except when compound is set.
 type argPlan struct {
 	// static holds the resolved arg map for the all-literals case.
 	// Read-only; the executor copies before handing to the resolver
 	// so the resolver can mutate without aliasing the plan.
 	static map[string]interface{}
+
+	// compound is set when a literal gave static a value other than a number,
+	// a string or a boolean, whose contents a resolver could change: each
+	// request coerces its own, on first use.
+	compound bool
 
 	// hasVariables forces the executor to fall through to the
 	// runtime getArgumentValues path. This is correct but slower; the
@@ -595,7 +600,50 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 	if len(static) == 0 {
 		static = nil
 	}
-	return argPlan{static: static, fieldDefArgs: argDefs, argASTs: argASTs}
+	plan := argPlan{static: static, fieldDefArgs: argDefs, argASTs: argASTs}
+	for _, arg := range argASTs {
+		if arg.Name == nil {
+			continue
+		}
+		switch reflect.ValueOf(static[arg.Name.Value]).Kind() {
+		case reflect.Invalid, reflect.Bool, reflect.String,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		default:
+			plan.compound = true
+		}
+	}
+	return plan
+}
+
+// literalArguments identifies the arguments written in a document for a field
+// by their slice, since a document built by hand may use one argument node in
+// several fields, and by the first argument the field defines.
+type literalArguments struct {
+	written **ast.Argument
+	count   int
+	defined *Argument
+}
+
+// staticArguments returns the arguments of a plan without variables, whose
+// compound values are the request's own and not the plan's. Every use of the
+// same literals in one request shares them, as uses of a variable share its
+// value.
+func (eCtx *executionContext) staticArguments(plan *argPlan) map[string]interface{} {
+	if !plan.compound {
+		return plan.static
+	}
+	key := literalArguments{written: &plan.argASTs[0], count: len(plan.argASTs), defined: plan.fieldDefArgs[0]}
+	args, ok := eCtx.compoundArgs[key]
+	if !ok {
+		args = getArgumentValues(plan.fieldDefArgs, plan.argASTs, nil)
+		if eCtx.compoundArgs == nil {
+			eCtx.compoundArgs = map[literalArguments]map[string]interface{}{}
+		}
+		eCtx.compoundArgs[key] = args
+	}
+	return args
 }
 
 // astHasVariables walks the argument AST tree looking for any
@@ -1219,7 +1267,7 @@ func (eCtx *executionContext) stopIfCallerDone() {
 
 // resolvePlannedField mirrors resolveField but uses the plan's
 // pre-resolved fieldDef + pre-coerced static args + pre-decided
-// returnType. Pure-literal arguments skip getArgumentValues entirely;
+// returnType. Pure-literal arguments come from staticArguments;
 // variable-bearing args fall through to the existing per-request
 // coercion.
 func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath, serial bool) (result interface{}, ok bool) {
@@ -1253,8 +1301,9 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	case fp.args.static != nil:
 		// Resolvers may mutate the args map; copy to keep the plan's
 		// static map immutable across requests.
-		args = make(map[string]interface{}, len(fp.args.static))
-		for k, v := range fp.args.static {
+		static := eCtx.staticArguments(&fp.args)
+		args = make(map[string]interface{}, len(static))
+		for k, v := range static {
 			args[k] = v
 		}
 	default:
