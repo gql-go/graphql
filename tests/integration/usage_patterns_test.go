@@ -770,3 +770,42 @@ func TestUsagePattern_EditedErrorsWithResultJSON(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// TestAppendType_InterfacesErrorAfterFieldsDefinedAgain checks that
+// AppendType rejects an object whose interfaces are invalid after its fields
+// were defined again, and leaves the schema as it was.
+func TestAppendType_InterfacesErrorAfterFieldsDefinedAgain(t *testing.T) {
+	tests := []struct {
+		name       string
+		interfaces interface{}
+		want       string
+	}{
+		{name: "unknown type", interfaces: 42, want: "Unknown Object.Interfaces type: int"},
+		{name: "nil interface", interfaces: []*graphql.Interface{nil}, want: "Late may only implement Interface types, it cannot implement: <nil>."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+				Name:   "Query",
+				Fields: graphql.Fields{"a": {Type: graphql.String}},
+			})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			late := graphql.NewObject(graphql.ObjectConfig{
+				Name:       "Late",
+				Interfaces: tt.interfaces,
+				Fields:     graphql.Fields{"a": {Type: graphql.String}},
+			})
+			late.Interfaces()
+			late.AddFieldConfig("b", &graphql.Field{Type: graphql.String})
+			late.Fields()
+			if err := schema.AppendType(late); err == nil || err.Error() != tt.want {
+				t.Errorf("AppendType error = %v, want %q", err, tt.want)
+			}
+			if schema.Type("Late") != nil {
+				t.Error("the rejected type was added to the schema")
+			}
+		})
+	}
+}
