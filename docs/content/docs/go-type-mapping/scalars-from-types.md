@@ -37,6 +37,18 @@ graphql.ConfigureType[time.Time](reg, graphql.ScalarOfConfig{Scalar: dateScalar}
 graphql.ConfigureType[Status](reg, graphql.EnumOfConfig[Status]{Enum: statusEnum})
 ```
 
+The library's `Int64`, `Uint64`, `JSON` and `JSONObject`
+([64-bit integers and JSON]({{< relref "../schema/custom-scalars#64-bit-integers-and-json" >}}),
+`v0.20.0`) are ready scalars too. Once configured, every `int64` field is an
+`Int64` instead of an `Int`, and a map field, which has no GraphQL type of its
+own, is a `JSONObject`:
+
+```go
+graphql.ConfigureType[int64](reg, graphql.ScalarOfConfig{Scalar: graphql.Int64})
+graphql.ConfigureType[uint64](reg, graphql.ScalarOfConfig{Scalar: graphql.Uint64})
+graphql.ConfigureType[map[string]interface{}](reg, graphql.ScalarOfConfig{Scalar: graphql.JSONObject})
+```
+
 A ready type has its own name and description, so `Name` and `Description`
 stay empty. An enum from `TypedEnum[T]`, whose values are of a Go type, must
 have the configured Go type as `T`; it is also the way to give each value a

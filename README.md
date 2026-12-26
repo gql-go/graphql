@@ -374,8 +374,8 @@ Divergences from the specification:
 
 ### 6. Go ergonomics
 
-- Built-in `JSON` and `Int64` scalars, and a companion package with common
-  ones (`UUID`, `Decimal`, `Date`). ([#38](https://github.com/gql-go/graphql/issues/38))
+- Built-in `Int64`, `Uint64`, `JSON` and `JSONObject` scalars. In the next
+  release. ([#38](https://github.com/gql-go/graphql/issues/38))
 - An option to serialize values that implement `encoding.TextMarshaler`
   through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
 - Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))

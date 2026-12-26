@@ -159,7 +159,9 @@ override this.
 
 `Int` is 32 bits in GraphQL. An `int64` or `uint` larger than that has no
 valid serialization; the [strict serialization mode]({{< relref "../execution/serialization" >}})
-reports it.
+reports it. Configure `int64` and `uint64` with the `Int64` and `Uint64`
+scalars (`v0.20.0`) to hold their whole range, as described in
+[Scalars and enums from Go types]({{< relref "scalars-from-types#ready-scalars-and-enums" >}}).
 
 A Go type with no GraphQL counterpart, such as a map or a slice type that
 contains itself, makes the type invalid, with an error that names the field, as

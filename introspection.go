@@ -846,6 +846,10 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 		// Note: we're not checking that the result is non-null.
 		// This function is not responsible for validating the input value.
 		val := astFromValueSeen(value, ttype.OfType, compoundScalars, check, seen)
+		if _, isNull := val.(*ast.NullValue); isNull && check && (ttype.OfType == JSON || ttype.OfType == JSONObject) {
+			// A value whose JSON is null, such as a nil map.
+			return unrepresentableValue
+		}
 		return val
 	}
 	if isNullish(value) {
@@ -1005,6 +1009,13 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 			}))
 		}
 		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
+	}
+
+	if ttype == JSON || ttype == JSONObject {
+		if node := literalFromJSON(ttype.(*Scalar), value, check); node != nil {
+			return node
+		}
+		return unrepresentableValue
 	}
 
 	// ID is printed as given: its Serialize turns an int into a string, and

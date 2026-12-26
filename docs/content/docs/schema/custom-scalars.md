@@ -30,6 +30,72 @@ in the signed 32-bit range; `Float` requires a finite value.
 `DateTime` is not part of the specification; it is inherited from
 `graphql-go/graphql`.
 
+## 64-bit integers and JSON
+
+Four more scalars come with the library (`v0.20.0`), which a schema has only
+when it uses them:
+
+| Scalar       | In responses | In `p.Args` |
+|--------------|--------------|-------------|
+| `Int64`      | a number | `int64` |
+| `Uint64`     | a number | `uint64` |
+| `JSON`       | any JSON value | the value as `encoding/json` decodes it into an `interface{}` |
+| `JSONObject` | a JSON object | `map[string]interface{}` |
+
+```go
+"event": &graphql.Field{
+	Type: eventType,
+	Args: graphql.FieldConfigArgument{
+		"id":      {Type: graphql.NewNonNull(graphql.Int64)},
+		"options": {Type: graphql.JSONObject},
+	},
+	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		id := p.Args["id"].(int64)
+		options, _ := p.Args["options"].(map[string]interface{})
+		return findEvent(p.Context, id, options)
+	},
+},
+```
+
+In a type derived from a struct, they apply to the Go types configured with
+them; see [Scalars and enums from Go types]({{< relref "../go-type-mapping/scalars-from-types#ready-scalars-and-enums" >}}).
+
+`Int64` and `Uint64` take an integer or a decimal string. JavaScript and many
+JSON decoders hold numbers as a `float64`, which is exact only below 2^53, so
+clients read larger values with a decoder that keeps every digit and send them
+as strings. A number in a variable that is not below 2^53 is an error, since
+it may have been rounded before the scalar receives it:
+
+```text
+Int64 cannot represent 9007199254740992 exactly as a number; send it as a string
+```
+
+An integer written in the query is exact, and so is a variable decoded with
+`json.Decoder.UseNumber`. A result that is not an integer in the range of the
+scalar is a field error, and so is a `float64` that is not below 2^53. A result
+that is itself `NaN` is `null`, as for the other scalars.
+
+`JSON` and `JSONObject` give a resolver the same value for a literal, such as
+`options: {tags: ["new"], limit: 10}`, and for a variable; the numbers of a
+literal are `float64`. A literal cannot contain variables, such as
+`{limit: $limit}`
+([#553](https://github.com/gql-go/graphql/issues/553)), or enum values: send
+the whole value as one variable.
+
+Copy a value before changing it. In one request, the calls of a field share the
+value of its argument, as do the places that spread the same fragment and the
+fields that use the same variable; a default value is shared by every request.
+
+A resolver returns any value that `encoding/json` encodes: a map, a struct, a
+`json.RawMessage`. One that it cannot encode, such as a map with a function or
+a `NaN` in it, or one nested more than 5000 levels deep, is a field error, and
+so is a value other than an object for `JSONObject`. A value whose JSON is
+`null`, such as a nil map, is a GraphQL `null`, and so is a result that is
+itself `NaN`.
+
+Clients select no fields inside a `JSON` value, and the schema does not
+describe it, so prefer an object type for data whose shape is known.
+
 ## Defining a scalar
 
 `graphql.NewScalar` takes three functions:
@@ -306,5 +372,3 @@ Running it prints:
 
 The repository has another example in
 [`examples/custom-scalar-type`](https://github.com/gql-go/graphql/tree/master/examples/custom-scalar-type).
-Common scalars such as `JSON` and `Int64` are planned as part of the library
-([#38](https://github.com/gql-go/graphql/issues/38)).
