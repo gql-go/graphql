@@ -56,8 +56,8 @@ contributor clones the repository and runs `go test ./...`.
 ## Only the standard library
 
 `github.com/gql-go/graphql` depends on nothing outside the Go standard library:
-its `go.mod` has no `require` line. Adding it to your project adds one module
-to `go.sum`, not a module graph.
+its `go.mod` has no `require` line. Adding it brings no other module into your
+project.
 
 A generator often travels with company. It is a command-line program with
 requirements of its own, such as a CLI framework, a template engine, a

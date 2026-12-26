@@ -80,8 +80,8 @@ explains where the line is drawn and why.
 go get github.com/gql-go/graphql
 ```
 
-The module depends only on the Go standard library, so this adds a single
-module to your `go.sum`; see
+The module depends only on the Go standard library, so it brings no other
+module into your project; see
 [Why code-first](https://gql-go.github.io/graphql/docs/why-code-first/#only-the-standard-library).
 
 The example below defines a schema with a single `hello` field and runs a query
