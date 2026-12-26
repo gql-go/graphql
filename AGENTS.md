@@ -404,12 +404,24 @@ for a review, after pushing, only when:
 - the pull request has no PR-Agent review yet and gets no automatic one, such
   as when it comes from a fork, was opened by a bot or targets a `release-*`
   branch;
-- the change differs substantially from what was reviewed, such as a new
-  approach or new files with code; fixes to review comments do not count.
+- since the commit PR-Agent last reviewed, the pull request got code changes
+  other than fixes to review findings, fixes to failing checks and updates from
+  its base branch;
+- since the commit PR-Agent last reviewed, the implementation approach was
+  replaced by another, even when a review asked for it.
 
-Only someone with write access can request it; a contributor without it asks
-a maintainer to. In Git Bash on Windows, run `gh` with `MSYS_NO_PATHCONV=1`,
-or the shell turns `/review` into a path.
+Any other fix to a finding does not count, whatever its size. When in doubt,
+ask the person you are working for whether they want a review; do not decide
+alone.
+
+PR-Agent's review comment records the commit it last reviewed as `head_sha`,
+in the hidden `last_run` data. For the last two conditions, wait until no more
+changes are planned, the checks pass and all threads are resolved, then ask
+once for everything since that commit, not after each push.
+
+Only someone with write access can request a review; a contributor without it
+asks a maintainer to. In Git Bash on Windows, run `gh` with
+`MSYS_NO_PATHCONV=1`, or the shell turns `/review` into a path.
 
 ## Code review rules
 
