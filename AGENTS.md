@@ -414,9 +414,14 @@ Any other fix to a finding does not count, whatever its size. When in doubt,
 ask the person you are working for whether they want a review; do not decide
 alone.
 
+PR-Agent's review comment records the commit it last reviewed as `head_sha`,
+in the hidden `last_run` data. For the last two conditions, wait until no more
+changes are planned, the checks pass and all threads are resolved, then ask
+once for everything since that commit, not after each push.
+
 Only someone with write access can request a review; a contributor without it
-asks a maintainer to. In Git Bash on Windows, run `gh` with `MSYS_NO_PATHCONV=1`,
-or the shell turns `/review` into a path.
+asks a maintainer to. In Git Bash on Windows, run `gh` with
+`MSYS_NO_PATHCONV=1`, or the shell turns `/review` into a path.
 
 ## Code review rules
 
