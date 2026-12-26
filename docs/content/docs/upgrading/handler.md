@@ -9,7 +9,21 @@ The behaviour changes of each release of
 
 ## Next release
 
-No changes yet.
+### A request answered with the GraphiQL page is executed once
+
+**Who is affected:** applications with `GraphiQL: true`, for requests that
+carry a query and an `Accept` header with `text/html` and without
+`application/json`, which the handler answers with the GraphiQL page.
+
+**What changed:** the handler executed such a request twice, once for the
+response and once to fill the page, so a mutation sent this way ran twice, and
+the result shown in the page did not go through `FormatErrorFn`. The request
+is now executed once, and the page shows the result with the errors that
+`FormatErrorFn` formatted.
+
+**How to adjust:** nothing to change. Resolvers that counted calls, or tests
+that expected the unformatted errors in the page, see one call and the
+formatted errors.
 
 ## v0.4.1 and v0.3.2
 
