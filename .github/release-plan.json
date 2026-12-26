@@ -21,8 +21,9 @@
     {"name": "Response cache", "required": false, "issues": [500]},
     {"name": "Visitor removals in non-slice fields", "required": false, "issues": [506]},
     {"name": "Interfaces errors across field definitions", "required": false, "issues": [507]},
-    {"name": "Literal arguments of cached plans", "required": false, "issues": [558]}
+    {"name": "Literal arguments of cached plans", "required": false, "issues": [558]},
+    {"name": "Literal arguments without references", "required": true, "issues": [576]}
   ],
   "dependencies": {"449": [450], "451": [450], "475": [449], "476": [450]},
-  "stabilization": []
+  "stabilization": [576]
 }
