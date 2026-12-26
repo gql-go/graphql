@@ -3573,3 +3573,87 @@ func TestExecute_FieldsThatShareAnArgumentNode(t *testing.T) {
 		t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
 	}
 }
+
+// An argument node without a name, which only a document built by hand has, is
+// ignored, and each request still coerces the list after it.
+func TestExecutePlan_ArgumentNodeWithoutAName(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"l": {Type: graphql.NewList(graphql.Int)}, "x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					received := fmt.Sprint(p.Args)
+					p.Args["l"].([]interface{})[0] = 99
+					return received, nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `{ f(x: 1, l: [1]) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Arguments[0].Name = nil
+	plan, err := graphql.PlanQuery(&schema, document, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]interface{}{"f": "map[l:[1]]"}
+	for range 2 {
+		result := graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema})
+		if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+			t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
+		}
+	}
+}
+
+// A literal that gives no value when a request coerces it leaves its argument
+// out, instead of the value that the plan kept.
+func TestExecutePlan_LiteralWithoutAValueForTheRequest(t *testing.T) {
+	valid := true
+	bag := graphql.NewScalar(graphql.ScalarConfig{
+		Name:       "Bag",
+		Serialize:  func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} {
+			if !valid {
+				return nil
+			}
+			return map[string]interface{}{"a": 1}
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"bag": {Type: bag}, "x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return fmt.Sprint(p.Args), nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `{ f(bag: "b", x: 1) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := graphql.PlanQuery(&schema, document, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"map[bag:map[a:1] x:1]", "map[x:1]"} {
+		result := graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema})
+		if data, _ := result.Data.(map[string]interface{}); len(result.Errors) != 0 || data["f"] != want {
+			t.Errorf("got %v, %v; want %s", result.Data, result.Errors, want)
+		}
+		valid = false
+	}
+}
