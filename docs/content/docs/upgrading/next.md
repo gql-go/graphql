@@ -169,8 +169,7 @@ least one valid field.
 - Resolvers that change the contents of a list, an input object or a custom
   scalar's value, such as a map, in `p.Args`.
 - Custom scalars whose `ParseLiteral` returns anything but a number, a string
-  or a boolean, or that are used in a field that has a list, an input object or
-  such a scalar among its literal arguments.
+  or a boolean, or that are used inside a list or an input object.
 
 **What changed:** each request coerces such literals for itself, so a change
 that a resolver makes to them is not seen by other requests. Before, a plan

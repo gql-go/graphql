@@ -461,7 +461,7 @@ func TestPlanCache_ArgumentsAreNotShared(t *testing.T) {
 // Literal arguments are coerced once for a request however many times the field
 // runs, and a default value is passed as it is, even one that holds itself.
 func TestPlanCache_ArgumentsAreCoercedOnce(t *testing.T) {
-	parsed := 0
+	parsed, named := 0, 0
 	bag := graphql.NewScalar(graphql.ScalarConfig{
 		Name:       "Bag",
 		Serialize:  func(v interface{}) interface{} { return v },
@@ -471,15 +471,24 @@ func TestPlanCache_ArgumentsAreCoercedOnce(t *testing.T) {
 			return map[string]interface{}{}
 		},
 	})
+	name := graphql.NewScalar(graphql.ScalarConfig{
+		Name:       "Name",
+		Serialize:  func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} { return v },
+		ParseLiteral: func(v ast.Value) interface{} {
+			named++
+			return v.GetValue()
+		},
+	})
 	cyclic := map[string]interface{}{}
 	cyclic["self"] = cyclic
 	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
 		"f": {
 			Type: graphql.Boolean,
-			Args: graphql.FieldConfigArgument{"given": {Type: bag}, "omitted": {Type: bag, DefaultValue: cyclic}},
+			Args: graphql.FieldConfigArgument{"given": {Type: bag}, "name": {Type: name}, "omitted": {Type: bag, DefaultValue: cyclic}},
 			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 				omitted := p.Args["omitted"].(map[string]interface{})
-				return reflect.ValueOf(omitted).Pointer() == reflect.ValueOf(cyclic).Pointer(), nil
+				return p.Args["name"] == "x" && p.Args["given"] != nil && reflect.ValueOf(omitted).Pointer() == reflect.ValueOf(cyclic).Pointer(), nil
 			},
 		},
 	}})
@@ -493,20 +502,23 @@ func TestPlanCache_ArgumentsAreCoercedOnce(t *testing.T) {
 	}
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
 	run := func() {
-		result := graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: `{ items { f(given: {}) } }`})
+		result := graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: `{ items { f(given: {}, name: "x") } }`})
 		if len(result.Errors) != 0 {
 			t.Fatal(result.Errors)
 		}
 		for _, i := range result.Data.(map[string]interface{})["items"].([]interface{}) {
 			if i.(map[string]interface{})["f"] != true {
-				t.Fatal("the default value was copied")
+				t.Fatal("an argument is missing, or the default value was copied")
 			}
 		}
 	}
 	run()
-	parsed = 0
+	parsed, named = 0, 0
 	run()
 	if parsed != 1 {
 		t.Errorf("a request served by the cache parsed the literal %d times, want 1", parsed)
+	}
+	if named != 0 {
+		t.Errorf("a request served by the cache parsed the literal of a string %d times, want 0", named)
 	}
 }

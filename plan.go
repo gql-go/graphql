@@ -105,17 +105,17 @@ type fieldPlan struct {
 // argPlan separates static arg values (resolvable once, at plan
 // time) from dynamic ones (referenced via variables). The common
 // case — all literal args, or no args — yields a fully-built `static`
-// map and skips getArgumentValues at execute time, except when compound is set.
+// map and skips getArgumentValues at execute time, except for those in compound.
 type argPlan struct {
 	// static holds the resolved arg map for the all-literals case.
 	// Read-only; the executor copies before handing to the resolver
 	// so the resolver can mutate without aliasing the plan.
 	static map[string]interface{}
 
-	// compound is set when a literal gave static a value other than a number,
-	// a string or a boolean, whose contents a resolver could change: each
-	// request coerces its own, on first use.
-	compound bool
+	// compound lists the arguments whose literal gave static a value other
+	// than a number, a string or a boolean, whose contents a resolver could
+	// change: each request coerces its own, on first use.
+	compound []*Argument
 
 	// hasVariables forces the executor to fall through to the
 	// runtime getArgumentValues path. This is correct but slower; the
@@ -611,7 +611,7 @@ func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
 			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
 		default:
-			plan.compound = true
+			plan.compound = append(plan.compound, argumentNamed(argDefs, arg.Name.Value))
 		}
 	}
 	return plan
@@ -631,13 +631,24 @@ type literalArguments struct {
 // same literals in one request shares them, as uses of a variable share its
 // value.
 func (eCtx *executionContext) staticArguments(plan *argPlan) map[string]interface{} {
-	if !plan.compound {
+	if len(plan.compound) == 0 {
 		return plan.static
 	}
 	key := literalArguments{written: &plan.argASTs[0], count: len(plan.argASTs), defined: plan.fieldDefArgs[0]}
 	args, ok := eCtx.compoundArgs[key]
 	if !ok {
-		args = getArgumentValues(plan.fieldDefArgs, plan.argASTs, nil)
+		own := getArgumentValues(plan.compound, plan.argASTs, nil)
+		args = make(map[string]interface{}, len(plan.static))
+		for name, value := range plan.static {
+			args[name] = value
+		}
+		for _, def := range plan.compound {
+			if value, ok := own[def.PrivateName]; ok {
+				args[def.PrivateName] = value
+			} else {
+				delete(args, def.PrivateName)
+			}
+		}
 		if eCtx.compoundArgs == nil {
 			eCtx.compoundArgs = map[literalArguments]map[string]interface{}{}
 		}
