@@ -549,7 +549,7 @@ type fieldsCache[M any] struct {
 	// rejected holds the errors of the fields that AddFieldConfig left out,
 	// by field name. It is a pointer so that the types stay comparable.
 	rejected *fieldRejections
-	// lastErr is the error that defining the fields or interfaces last
+	// lastErr is the error that defining the fields last
 	// recorded, so that clearing a rejection can restore it.
 	lastErr error
 }
@@ -634,18 +634,6 @@ func (c *fieldsCache[M]) getSettled(config interface{}, errp, derivedp *error, d
 	return fields
 }
 
-// recordError sets *errp to err, or to the error that defining the type
-// does not clear, when there is one.
-func (c *fieldsCache[M]) recordError(errp, derivedp *error, err error) {
-	c.configMu.Lock()
-	defer c.configMu.Unlock()
-	c.lastErr = err
-	if persistent := c.persistentError(derivedp); persistent != nil {
-		err = persistent
-	}
-	*errp = err
-}
-
 // setDerivedError sets *errp and *derivedp, the errors of a derived type, to
 // err at once.
 func (c *fieldsCache[M]) setDerivedError(errp, derivedp *error, err error) {
@@ -690,7 +678,7 @@ func (c *fieldsCache[M]) rejectAddition(errp, derivedp *error, name string, err 
 		delete(c.rejected.errs, name)
 		c.rejected.names = slices.DeleteFunc(c.rejected.names, func(n string) bool { return n == name })
 		// The error of the type falls back to the one that defining the
-		// fields or interfaces last recorded.
+		// fields last recorded.
 		*errp = c.persistentError(derivedp)
 		if *errp == nil {
 			*errp = c.lastErr

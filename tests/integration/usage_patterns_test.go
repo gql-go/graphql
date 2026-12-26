@@ -773,7 +773,7 @@ func TestUsagePattern_EditedErrorsWithResultJSON(t *testing.T) {
 
 // TestAppendType_InterfacesErrorAfterFieldsDefinedAgain checks that
 // AppendType rejects an object whose interfaces are invalid after its fields
-// were defined again, and leaves the schema as it was.
+// were defined again, and does not add it to the schema.
 func TestAppendType_InterfacesErrorAfterFieldsDefinedAgain(t *testing.T) {
 	tests := []struct {
 		name       string
