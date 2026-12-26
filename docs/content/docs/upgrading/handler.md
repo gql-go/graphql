@@ -22,9 +22,10 @@ the result shown in the page did not go through `FormatErrorFn`. The request
 is now executed once, and the page shows the result with the errors that
 `FormatErrorFn` formatted.
 
-**How to adjust:** nothing to change. Resolvers that counted calls, or tests
-that expected the unformatted errors in the page, see one call and the
-formatted errors.
+**How to adjust:** no configuration change is needed. Update tests that
+counted resolver calls to expect the calls of one execution of the operation,
+and tests that checked the errors in the page to expect the output of
+`FormatErrorFn`.
 
 ### gql-go/handler requires gql-go/graphql v0.19.1 or later
 
