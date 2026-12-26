@@ -346,7 +346,7 @@ func TestParser_ParsesMultiByteCharacters_UnicodeText(t *testing.T) {
 }
 
 func TestParser_ParsesKitchenSink(t *testing.T) {
-	b, err := os.ReadFile("../../testdata/kitchen-sink.graphql")
+	b, err := os.ReadFile("../testdata/kitchen-sink.graphql")
 	if err != nil {
 		t.Fatalf("unable to load kitchen-sink.graphql")
 	}

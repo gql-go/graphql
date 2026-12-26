@@ -194,7 +194,7 @@ func TestParseCostIsLinear(t *testing.T) {
 // FuzzParse parses documents, executable and type system: no document may
 // make the parser panic, or take more time or memory than its budget.
 func FuzzParse(f *testing.F) {
-	for _, name := range []string{"../../testdata/kitchen-sink.graphql", "../../testdata/schema-kitchen-sink.graphql"} {
+	for _, name := range []string{"../testdata/kitchen-sink.graphql", "../testdata/schema-kitchen-sink.graphql"} {
 		body, err := os.ReadFile(name)
 		if err != nil {
 			f.Fatal(err)
