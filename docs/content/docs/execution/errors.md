@@ -43,7 +43,7 @@ an [error presenter](#presenting-errors) works.
 
 The specification leaves `locations` out of an error that has none, as
 `graphql-js` does; `json.Marshal(result)` writes an empty list instead, or
-`null` for a `FormattedError` built with nil `Locations`. To send the response in the
+`null` for a `FormattedError` built with nil `Locations`. To send the errors in the
 form of the specification, encode `graphql.ResultJSON(result)` (`v0.20.0`)
 instead of `result`. It encodes the same data, errors and extensions, and leaves
 `locations` out of each error that has none:

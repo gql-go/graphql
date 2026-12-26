@@ -251,6 +251,31 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   (`BuildSchema`), [print a schema as SDL](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/#print-the-schema-as-sdl)
   (`PrintSchema`) and [detect breaking and dangerous changes](https://gql-go.github.io/graphql/docs/schema/inspecting-a-schema/#compare-schemas-for-compatibility)
   (`FindBreakingChanges`, `FindDangerousChanges`).
+- [Queries and mutations of a model](https://gql-go.github.io/graphql/docs/schema/queries-and-mutations/):
+  `RegisterQueries` and `RegisterMutations` add its lookup, list, create,
+  update, patch and delete fields in one call, with
+  [pages](https://gql-go.github.io/graphql/docs/schema/queries-and-mutations/#paged-queries)
+  and [Relay cursor connections](https://gql-go.github.io/graphql/docs/schema/queries-and-mutations/#cursor-connections),
+  and [`MergeArgs`](https://gql-go.github.io/graphql/docs/schema/inputs-from-structs/#composing-argument-groups)
+  composes groups of arguments.
+- [Loaders](https://gql-go.github.io/graphql/docs/resolvers/loaders/):
+  a generic `Loader` that fetches the keys requested by any field at one level
+  of the result in one call, and keeps them for the request.
+- A [response cache](https://gql-go.github.io/graphql/docs/response-cache/):
+  opt-in `CacheHint`s and `Params.ResponseCache`, to serve the result of a
+  query from a store that the application provides.
+- [`Int64`, `Uint64`, `JSON` and `JSONObject`](https://gql-go.github.io/graphql/docs/schema/custom-scalars/#64-bit-integers-and-json)
+  scalars.
+- [`NullIf`](https://gql-go.github.io/graphql/docs/resolvers/resolve-functions/#returning-null-for-absent-objects),
+  to return `null` for an absent object, and
+  [`CompletionConfig.NilMapAsNull`](https://gql-go.github.io/graphql/docs/resolvers/resolve-functions/#return-values),
+  to complete a nil map as `null`.
+- [`WaitForResolvers`](https://gql-go.github.io/graphql/docs/resolvers/context/#waiting-for-the-resolvers):
+  `Do` returns only once the resolvers it started have returned.
+- [`AllowThunkFieldAdditions`](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#types-that-refer-to-each-other):
+  `AddFieldConfig` on objects and input objects whose fields are a thunk.
+- [`ResultJSON`](https://gql-go.github.io/graphql/docs/execution/errors/#formattederror):
+  encodes a result without the empty `locations` of errors that have none.
 
 ## Roadmap
 
@@ -343,26 +368,17 @@ and `deprecationReason` on directives.
 
 Divergences from the specification:
 
-- Union definitions without members, and type definitions without a field
-  list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
-- Errors without a location leave out `locations`. In the next release as an
-  opt-in, `graphql.ResultJSON`; whether it becomes the default is part of
-  [#233](https://github.com/gql-go/graphql/issues/233). ([#120](https://github.com/gql-go/graphql/issues/120))
-- Errors from a subscription's `Subscribe` function carry the field's
-  location and path. In the next release. ([#149](https://github.com/gql-go/graphql/issues/149))
+- Type definitions without a field list. ([#117](https://github.com/gql-go/graphql/issues/117))
 - The result of a request error has no `data` entry. ([#559](https://github.com/gql-go/graphql/issues/559))
 - An option for the fields of a response to follow the order of the request. ([#560](https://github.com/gql-go/graphql/issues/560))
 - Decide which opt-in behaviours, such as the specification's coercion of
-  `null`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
+  `null` and errors without an empty `locations`, become the default. ([#233](https://github.com/gql-go/graphql/issues/233))
 
 - A conformance suite ported from the `graphql-js` tests, to measure and
   protect specification compliance. ([#32](https://github.com/gql-go/graphql/issues/32))
 
 ### 5. Performance
 
-- Batching (DataLoader) dispatched by the executor. In the next release. ([#34](https://github.com/gql-go/graphql/issues/34))
-- An optional response cache for queries, with storage, caller scope and
-  invalidation supplied by the application. In the next release. ([#500](https://github.com/gql-go/graphql/issues/500))
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 - Fewer allocations in the executor. ([#522](https://github.com/gql-go/graphql/issues/522))
@@ -374,10 +390,6 @@ Divergences from the specification:
 
 ### 6. Go ergonomics
 
-- Built-in `Int64`, `Uint64`, `JSON` and `JSONObject` scalars. In the next
-  release. ([#38](https://github.com/gql-go/graphql/issues/38))
-- An option to serialize values that implement `encoding.TextMarshaler`
-  through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
 - Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 - A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
 - Text decoded into the value of a database null type whose `Scan` rejects
@@ -417,8 +429,7 @@ Divergences from the specification:
 
 ### 8. Documentation
 
-- Doc comments for every exported symbol, and Go examples instead of the
-  JavaScript ones in `definition.go`. ([#46](https://github.com/gql-go/graphql/issues/46), [#45](https://github.com/gql-go/graphql/issues/45))
+- Doc comments for every exported symbol. ([#46](https://github.com/gql-go/graphql/issues/46))
 - Examples of using the library with third-party packages, such as an HTTP
   framework or a storage library, without depending on them. ([#256](https://github.com/gql-go/graphql/issues/256))
 
