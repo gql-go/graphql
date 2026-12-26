@@ -273,9 +273,9 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 - [`WaitForResolvers`](https://gql-go.github.io/graphql/docs/resolvers/context/#waiting-for-the-resolvers):
   `Do` returns only once the resolvers it started have returned.
 - [`AllowThunkFieldAdditions`](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#types-that-refer-to-each-other):
-  `AddFieldConfig` on types whose fields are a thunk.
+  `AddFieldConfig` on objects and input objects whose fields are a thunk.
 - [`ResultJSON`](https://gql-go.github.io/graphql/docs/execution/errors/#formattederror):
-  a result encoded as the specification describes, without empty `locations`.
+  encodes a result without the empty `locations` of errors that have none.
 
 ## Roadmap
 
@@ -368,8 +368,7 @@ and `deprecationReason` on directives.
 
 Divergences from the specification:
 
-- Union definitions without members, and type definitions without a field
-  list. ([#63](https://github.com/gql-go/graphql/issues/63), [#117](https://github.com/gql-go/graphql/issues/117))
+- Type definitions without a field list. ([#117](https://github.com/gql-go/graphql/issues/117))
 - The result of a request error has no `data` entry. ([#559](https://github.com/gql-go/graphql/issues/559))
 - An option for the fields of a response to follow the order of the request. ([#560](https://github.com/gql-go/graphql/issues/560))
 - Decide which opt-in behaviours, such as the specification's coercion of
@@ -391,8 +390,6 @@ Divergences from the specification:
 
 ### 6. Go ergonomics
 
-- An option to serialize values that implement `encoding.TextMarshaler`
-  through `MarshalText`. ([#69](https://github.com/gql-go/graphql/issues/69))
 - Typed channels returned by `Subscribe` stream their events. ([#151](https://github.com/gql-go/graphql/issues/151))
 - A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
 - Text decoded into the value of a database null type whose `Scan` rejects
@@ -432,8 +429,7 @@ Divergences from the specification:
 
 ### 8. Documentation
 
-- Doc comments for every exported symbol, and Go examples instead of the
-  JavaScript ones in `definition.go`. ([#46](https://github.com/gql-go/graphql/issues/46), [#45](https://github.com/gql-go/graphql/issues/45))
+- Doc comments for every exported symbol. ([#46](https://github.com/gql-go/graphql/issues/46))
 - Examples of using the library with third-party packages, such as an HTTP
   framework or a storage library, without depending on them. ([#256](https://github.com/gql-go/graphql/issues/256))
 
