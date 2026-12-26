@@ -109,27 +109,39 @@ func Do(p Params) *Result {
 func do(p Params) *Result {
 	// Init hooks may change p, but the request is the one Do was given.
 	request := p.RequestString
+	if len(p.Schema.extensions) == 0 {
+		return doRequest(&p, request)
+	}
 
-	// run init on the extensions
-	extErrs := handleExtensionsInits(&p)
+	// run init on the extensions, which may keep the parameters: only then
+	// are they copied to the heap
+	params := new(Params)
+	*params = p
+	extErrs := handleExtensionsInits(params)
 	if len(extErrs) != 0 {
 		return &Result{
 			Errors: extErrs,
 		}
 	}
+	return doRequest(params, request)
+}
+
+// doRequest is do after the Init hooks of the extensions. It must not let p
+// escape, so that a request without extensions keeps it on the stack.
+func doRequest(p *Params, request string) *Result {
 	if p.ResponseCache != nil && p.PlanCache == nil {
 		p.PlanCache = p.ResponseCache.plans
 	}
 	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
 		p.RequestString = request
-		return doCached(&p, p.PlanCache)
+		return doCached(p, p.PlanCache)
 	}
 	source := source.NewSource(&source.Source{
 		Body: []byte(request),
 		Name: "GraphQL request",
 	})
 
-	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
+	extErrs, parseFinishFn := handleExtensionsParseDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{
 			Errors: extErrs,
@@ -158,7 +170,7 @@ func do(p Params) *Result {
 	}
 
 	// notify extensions about the start of the validation
-	extErrs, validationFinishFn := handleExtensionsValidationDidStart(&p)
+	extErrs, validationFinishFn := handleExtensionsValidationDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{
 			Errors: extErrs,
@@ -166,7 +178,10 @@ func do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
+	schema := copySchema(&p.Schema)
+	validationResult := validateDocument(schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
+	// A rule may have changed the schema it was given.
+	p.Schema = *schema
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions

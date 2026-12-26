@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"testing"
@@ -229,5 +230,33 @@ func TestDoValidationRulesAfterGet(t *testing.T) {
 	r := graphql.Do(graphql.Params{Schema: schema, RequestString: deepQuery, PlanCache: cache, ValidationRules: depthTwo})
 	if len(r.Errors) != 1 || r.Data != nil {
 		t.Fatalf("the entry stored by Get was reused with rules: %+v", r)
+	}
+}
+
+// extensionResult is a hookExtension that adds a result.
+type extensionResult struct{ hookExtension }
+
+func (e *extensionResult) HasResult() bool                       { return true }
+func (e *extensionResult) GetResult(context.Context) interface{} { return "added" }
+
+// A rule that changes the schema it validates against changes the one the
+// request runs with, with a plan cache or without.
+func TestDo_ValidationRuleChangesTheSchema(t *testing.T) {
+	for name, cache := range map[string]*graphql.PlanCache{
+		"no cache": nil,
+		"cache":    graphql.NewPlanCache(graphql.PlanCacheOptions{}),
+	} {
+		schema := mustSchema(t, graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}}),
+		})
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`, PlanCache: cache, ValidationRules: []graphql.ValidationRuleFn{
+			func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+				ctx.Schema().AddExtensions(&extensionResult{hookExtension{where: map[string]bool{}}})
+				return &graphql.ValidationRuleInstance{}
+			},
+		}})
+		if got := result.Extensions["hooks"]; got != "added" {
+			t.Errorf("%s: extension result = %v, want added", name, got)
+		}
 	}
 }

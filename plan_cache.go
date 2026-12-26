@@ -149,7 +149,17 @@ func schemaGeneration(schema *Schema) planCacheSchemaKey {
 	if schema == nil {
 		return planCacheSchemaKey{}
 	}
-	key := planCacheSchemaKey{types: schema, extensions: len(schema.extensions)}
+	key := typesGeneration(schema)
+	if key.types == nil {
+		key.types = schema
+	}
+	return key
+}
+
+// typesGeneration is schemaGeneration that leaves types nil for a schema
+// without a record of its types, and does not let schema escape.
+func typesGeneration(schema *Schema) planCacheSchemaKey {
+	key := planCacheSchemaKey{extensions: len(schema.extensions)}
 	if schema.possibleTypes != nil {
 		if names := schema.possibleTypes.names.Load(); names != nil {
 			key.types = names
@@ -401,6 +411,8 @@ func (c *PlanCache) store(gen planCacheSchemaKey, key planCacheKey, pr PlanResul
 // and planning, and parsing unless the cache normalizes, and the extensions'
 // parse and validation hooks see the result the cache keeps, as they would
 // see the work.
+//
+// It must not let p escape; see doRequest.
 func doCached(p *Params, c *PlanCache) *Result {
 	extErrs, parseFinishFn := handleExtensionsParseDidStart(p)
 	if len(extErrs) != 0 {
@@ -415,7 +427,11 @@ func doCached(p *Params, c *PlanCache) *Result {
 		synthArgs map[string]interface{}
 		parseErr  error
 	)
-	gen := schemaGeneration(&p.Schema)
+	gen := typesGeneration(&p.Schema)
+	if gen.types == nil {
+		// An address on the stack could be that of another schema later.
+		gen.types = copySchema(&p.Schema)
+	}
 	reuse := c.reusable(p.RequestString, p.ParseOptions, rulesID(p.ValidationRules), p.ValidationOptions)
 	// Rules of the caller's may read the literals that normalization turns
 	// into variables, so with them the request is cached as it is.
@@ -424,7 +440,7 @@ func doCached(p *Params, c *PlanCache) *Result {
 		// parsed on every call.
 		doc, parseErr = parseRequest(p.RequestString, p.ParseOptions)
 		if parseErr == nil {
-			normDoc, args, normKey, normErr := normalizedKey(&p.Schema, doc, p.RequestString, p.OperationName)
+			normDoc, args, normKey, normErr := normalizedKey(copySchema(&p.Schema), doc, p.RequestString, p.OperationName)
 			// A document that cannot be normalized is run as it is, uncached.
 			if normErr == nil {
 				doc, synthArgs, key, cached = normDoc, args, planCacheKey{normalized: true, operation: p.OperationName, query: normKey}, true
@@ -453,7 +469,7 @@ func doCached(p *Params, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 	if !hit {
-		pr = validateAndPlan(&p.Schema, doc, p.OperationName, p.ValidationRules, p.ValidationOptions)
+		pr = validateAndPlan(copySchema(&p.Schema), doc, p.OperationName, p.ValidationRules, p.ValidationOptions)
 		pr.parsedWith = p.ParseOptions
 		pr.validatedWith = rulesID(p.ValidationRules)
 		pr.validatedWithin = p.ValidationOptions
@@ -503,6 +519,12 @@ func doCached(p *Params, c *PlanCache) *Result {
 		WaitForResolvers: p.WaitForResolvers,
 		ResponseCache:    p.ResponseCache,
 	})
+}
+
+// copySchema returns a copy of schema on the heap, for what may keep it.
+func copySchema(schema *Schema) *Schema {
+	c := *schema
+	return &c
 }
 
 // copyErrors returns a copy of errs whose slices and maps can be changed
