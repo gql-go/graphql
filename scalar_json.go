@@ -263,6 +263,9 @@ func jsonFromLiteral(name string, valueAST ast.Value) (interface{}, error) {
 		}
 		return object, nil
 	case *ast.Variable:
+		if valueAST == nil || valueAST.Name == nil {
+			return nil, errJSONLiteral
+		}
 		panic(fmt.Errorf("a %s literal cannot contain variables, such as $%s; send the whole value as one variable", name, valueAST.Name.Value))
 	}
 	return nil, errJSONLiteral
