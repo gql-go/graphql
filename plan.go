@@ -807,9 +807,11 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	// the plan runs in a goroutine that can be left behind, or that a
 	// resolver can end alone.
 	resultChannel := make(chan *Result, 1)
+	// A copy, so that p stays on the stack of a request that runs above.
+	params := p
 	go func() {
 		growStack(0)
-		runPlan(&Result{}, plan, &p, ctx, execCtx, resultChannel)
+		runPlan(&Result{}, plan, &params, ctx, execCtx, resultChannel)
 	}()
 
 	select {

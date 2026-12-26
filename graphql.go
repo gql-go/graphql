@@ -109,27 +109,40 @@ func Do(p Params) *Result {
 func do(p Params) *Result {
 	// Init hooks may change p, but the request is the one Do was given.
 	request := p.RequestString
+	if len(p.Schema.extensions) == 0 {
+		return doRequest(&p, nil, request)
+	}
 
-	// run init on the extensions
-	extErrs := handleExtensionsInits(&p)
+	// run init on the extensions, which may keep the parameters: only then
+	// are they copied to the heap
+	params := new(Params)
+	*params = p
+	extErrs := handleExtensionsInits(params)
 	if len(extErrs) != 0 {
 		return &Result{
 			Errors: extErrs,
 		}
 	}
+	return doRequest(params, &params.Schema, request)
+}
+
+// doRequest is do after the Init hooks of the extensions. It must not let p
+// escape, so that a request without extensions keeps it on the stack. shared
+// is &p.Schema when extensions may have kept p, and nil otherwise.
+func doRequest(p *Params, shared *Schema, request string) *Result {
 	if p.ResponseCache != nil && p.PlanCache == nil {
 		p.PlanCache = p.ResponseCache.plans
 	}
 	if p.PlanCache != nil && p.PlanCache.shouldCache(len(request)) {
 		p.RequestString = request
-		return doCached(&p, p.PlanCache)
+		return doCached(p, shared, p.PlanCache)
 	}
 	source := source.NewSource(&source.Source{
 		Body: []byte(request),
 		Name: "GraphQL request",
 	})
 
-	extErrs, parseFinishFn := handleExtensionsParseDidStart(&p)
+	extErrs, parseFinishFn := handleExtensionsParseDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{
 			Errors: extErrs,
@@ -158,7 +171,7 @@ func do(p Params) *Result {
 	}
 
 	// notify extensions about the start of the validation
-	extErrs, validationFinishFn := handleExtensionsValidationDidStart(&p)
+	extErrs, validationFinishFn := handleExtensionsValidationDidStart(p)
 	if len(extErrs) != 0 {
 		return &Result{
 			Errors: extErrs,
@@ -166,7 +179,15 @@ func do(p Params) *Result {
 	}
 
 	// validate document
-	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
+	schema := shared
+	if schema == nil {
+		schema = copySchema(&p.Schema)
+	}
+	validationResult := validateDocument(schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
+	if shared == nil {
+		// A rule may have changed the schema it was given.
+		p.Schema = *schema
+	}
 
 	if !validationResult.IsValid {
 		// run validation finish functions for extensions
