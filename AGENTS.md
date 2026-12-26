@@ -395,12 +395,21 @@ gh api graphql -f id="$thread" -f query='mutation($id: ID!) {
 }'
 ```
 
-PR-Agent's summary lists its findings as active until a complete review runs
-again: after a round of fixes, push them and then comment `/review` once,
-which marks the findings it no longer reports as resolved. Only someone with
-write access can request it; a contributor without it asks a maintainer to.
-In Git Bash on Windows, run `gh` with `MSYS_NO_PATHCONV=1`, or the shell turns
-`/review` into a path.
+Do not comment `/review` after each round of fixes: every request is billed,
+merging depends on the threads and not on PR-Agent's summary, and the review
+before each push already covers the fixes. The summary keeps listing resolved
+findings as active until a complete review runs again; leave it that way. Ask
+for a review, after pushing, only when:
+
+- the pull request has no PR-Agent review yet and gets no automatic one, such
+  as when it comes from a fork, was opened by a bot or targets a `release-*`
+  branch;
+- the change differs substantially from what was reviewed, such as a new
+  approach or new files with code; fixes to review comments do not count.
+
+Only someone with write access can request it; a contributor without it asks
+a maintainer to. In Git Bash on Windows, run `gh` with `MSYS_NO_PATHCONV=1`,
+or the shell turns `/review` into a path.
 
 ## Code review rules
 
