@@ -299,6 +299,22 @@ any other item leaves the list.
   and enum values. ([#518](https://github.com/gql-go/graphql/issues/518))
 - A schema built from an introspection result, to print a remote schema,
   compare it and validate documents against it. ([#523](https://github.com/gql-go/graphql/issues/523))
+- Errors classified by kind, with optional codes and the rule name on
+  validation errors. ([#532](https://github.com/gql-go/graphql/issues/532))
+- The `extensions` of a request available to resolvers, and resolvers that
+  add to the `extensions` of the response. ([#533](https://github.com/gql-go/graphql/issues/533))
+- Declarative authorization, with guards on fields and object types. ([#537](https://github.com/gql-go/graphql/issues/537))
+- An analysis stage that sees the planned operation with its coerced
+  variables. ([#542](https://github.com/gql-go/graphql/issues/542))
+- Directives applied to schema definitions in code, and printed in the
+  SDL. ([#543](https://github.com/gql-go/graphql/issues/543))
+- The data resolved so far returned when an execution reaches its
+  deadline. ([#545](https://github.com/gql-go/graphql/issues/545))
+- The hooks and helpers that tracing needs: batch and type resolution
+  hooks, an operation signature, values kept out of logs. ([#546](https://github.com/gql-go/graphql/issues/546))
+- The document and schema utilities that tools need, such as separating
+  operations and extending a schema. ([#548](https://github.com/gql-go/graphql/issues/548))
+- Hooks that change fields and types while a schema is built. ([#550](https://github.com/gql-go/graphql/issues/550))
 
 ### 3. Security
 
@@ -309,6 +325,10 @@ any other item leaves the list.
 - An option to disable field suggestions in validation errors. ([#74](https://github.com/gql-go/graphql/issues/74))
 - Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
 - A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
+- An error presenter that hides errors not marked as safe for clients. ([#534](https://github.com/gql-go/graphql/issues/534))
+- More opt-in limits (directives, repeated fields, document size, result
+  size) and a preset with a report-only mode. ([#544](https://github.com/gql-go/graphql/issues/544))
+- An option to limit the size of the request body, in `gql-go/handler`. ([handler#47](https://github.com/gql-go/handler/issues/47))
 
 ### 4. Specification catch-up
 
@@ -358,6 +378,18 @@ Divergences from the specification:
 - A typed `Subscribe` for `TypedField`. ([#208](https://github.com/gql-go/graphql/issues/208))
 - Text decoded into the value of a database null type whose `Scan` rejects
   it, as for a date literal. ([#263](https://github.com/gql-go/graphql/issues/263))
+- Page size limits, extra fields and keyset helpers for connections and
+  pages. ([#535](https://github.com/gql-go/graphql/issues/535))
+- `LoadMany`, keyed and grouped fetch functions and statistics for
+  `Loader`. ([#536](https://github.com/gql-go/graphql/issues/536))
+- Validation of arguments and input fields before the resolver runs. ([#538](https://github.com/gql-go/graphql/issues/538))
+- Unions, interfaces and `oneOf` inputs derived from Go types. ([#539](https://github.com/gql-go/graphql/issues/539))
+- Expected errors returned as data, from Go error types. ([#540](https://github.com/gql-go/graphql/issues/540))
+- The `Node` interface, the `node` and `nodes` fields and typed global
+  IDs. ([#541](https://github.com/gql-go/graphql/issues/541))
+- Utilities for testing a schema and its resolvers. ([#547](https://github.com/gql-go/graphql/issues/547))
+- In-process topics for subscriptions. ([#549](https://github.com/gql-go/graphql/issues/549))
+- Order and filter inputs derived from Go structs. ([#551](https://github.com/gql-go/graphql/issues/551))
 
 ### 7. Ecosystem
 
@@ -376,6 +408,8 @@ Divergences from the specification:
   keep-alive, limits), in `gql-go/handler`. ([handler#46](https://github.com/gql-go/handler/issues/46))
 - A decision on the legacy `graphql-ws` WebSocket subprotocol, in
   `gql-go/handler`. ([handler#45](https://github.com/gql-go/handler/issues/45))
+- Operational controls in `gql-go/handler`: timeout, concurrency cap,
+  preflight for queries, batches and HTTP caching. ([handler#49](https://github.com/gql-go/handler/issues/49))
 
 ### 8. Documentation
 
