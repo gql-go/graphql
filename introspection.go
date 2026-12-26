@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -846,6 +847,10 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 		// Note: we're not checking that the result is non-null.
 		// This function is not responsible for validating the input value.
 		val := astFromValueSeen(value, ttype.OfType, compoundScalars, check, seen)
+		if _, isNull := val.(*ast.NullValue); isNull && check && (ttype.OfType == JSON || ttype.OfType == JSONObject) {
+			// A value whose JSON is null, such as a nil map.
+			return unrepresentableValue
+		}
 		return val
 	}
 	if isNullish(value) {
@@ -1005,6 +1010,22 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 			}))
 		}
 		return ast.NewObjectValue(&ast.ObjectValue{Fields: objectFields})
+	}
+
+	if ttype == JSON || ttype == JSONObject {
+		if node := literalFromJSON(ttype.(*Scalar), value); node != nil {
+			return node
+		}
+		if check {
+			return unrepresentableValue
+		}
+		// The JSON, or why there is none: fmt never ends on a map that
+		// contains itself, and prints pointers as addresses.
+		text, err := json.Marshal(value)
+		if err != nil {
+			text = []byte(err.Error())
+		}
+		return ast.NewStringValue(&ast.StringValue{Value: string(text)})
 	}
 
 	// ID is printed as given: its Serialize turns an int into a string, and

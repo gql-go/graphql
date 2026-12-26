@@ -842,6 +842,47 @@ func ExampleArgsAs() {
 	// {"data":{"updateBook":{"pages":412,"subtitle":null,"title":"Dune Messiah"}}}
 }
 
+type exampleEvent struct {
+	ID      int64                  `json:"id"`
+	Payload map[string]interface{} `json:"payload"`
+}
+
+// Configured with ready scalars, every int64 field keeps its 64 bits, where
+// Int has 32, and a map field, which has no type of its own, is a JSON object.
+func ExampleJSONObject() {
+	reg := graphql.NewTypeRegistry()
+	for _, err := range []error{
+		graphql.ConfigureType[int64](reg, graphql.ScalarOfConfig{Scalar: graphql.Int64}),
+		graphql.ConfigureType[map[string]interface{}](reg, graphql.ScalarOfConfig{Scalar: graphql.JSONObject}),
+	} {
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"event": &graphql.Field{
+				Type: graphql.ObjectOf[exampleEvent](reg, graphql.ObjectOfConfig{Name: "Event"}),
+				Args: graphql.ArgsOf[exampleEvent](reg),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return graphql.ArgsAs[exampleEvent](p)
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		event(id: "9007199254740993", payload: {tags: ["new"]}) { id payload }
+	}`}))
+	fmt.Println(string(out))
+	// Output:
+	// {"data":{"event":{"id":9007199254740993,"payload":{"tags":["new"]}}}}
+}
+
 type exampleAddress struct {
 	ID   string `json:"id"`
 	City string `json:"city"`

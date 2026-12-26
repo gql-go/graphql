@@ -22,15 +22,30 @@ func parseJSONNumber(number json.Number) (float64, bool) {
 }
 
 // jsonNumberToInt reports the value of number when it is exactly an integer
-// that fits in 32 bits, such as "7", "1.0" or "1e2". The check is done on the
-// decimal digits, not on a float64, so that "1.0000000000000001" is rejected.
+// that fits in 32 bits, such as "7", "1.0" or "1e2".
 func jsonNumberToInt(number json.Number) (int, bool) {
 	s := string(number)
 	if n, err := strconv.ParseInt(s, 10, 32); err == nil {
 		return int(n), true
 	}
-	if !json.Valid([]byte(s)) {
+	digits, ok := jsonNumberDigits(number, 10)
+	if !ok {
 		return 0, false
+	}
+	n, err := strconv.ParseInt(digits, 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// jsonNumberDigits returns number as a plain decimal integer when it is
+// exactly one of up to maxDigits digits. The check is done on the decimal
+// digits, not on a float64, so that "1.0000000000000001" is rejected.
+func jsonNumberDigits(number json.Number, maxDigits int64) (string, bool) {
+	s := string(number)
+	if !json.Valid([]byte(s)) {
+		return "", false
 	}
 	negative := strings.HasPrefix(s, "-")
 	s = strings.TrimPrefix(s, "-")
@@ -48,23 +63,19 @@ func jsonNumberToInt(number json.Number) (int, bool) {
 	digits := strings.TrimLeft(intPart+fracPart, "0")
 	trimmed := strings.TrimRight(digits, "0")
 	if trimmed == "" {
-		return 0, true
+		return "0", true
 	}
 	if exp == 1<<41 {
-		return 0, false
+		return "", false
 	}
 	shift := exp - int64(len(fracPart)) + int64(len(digits)-len(trimmed))
-	if shift < 0 || int64(len(trimmed))+shift > 10 {
-		return 0, false
+	if shift < 0 || int64(len(trimmed))+shift > maxDigits {
+		return "", false
 	}
 	if negative {
 		trimmed = "-" + trimmed
 	}
-	n, err := strconv.ParseInt(trimmed+strings.Repeat("0", int(shift)), 10, 32)
-	if err != nil {
-		return 0, false
-	}
-	return int(n), true
+	return trimmed + strings.Repeat("0", int(shift)), true
 }
 
 // As per the GraphQL Spec, Integers are only treated as valid when a valid
