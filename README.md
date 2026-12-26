@@ -328,6 +328,7 @@ any other item leaves the list.
 - An error presenter that hides errors not marked as safe for clients. ([#534](https://github.com/gql-go/graphql/issues/534))
 - More opt-in limits (directives, repeated fields, document size, result
   size) and a preset with a report-only mode. ([#544](https://github.com/gql-go/graphql/issues/544))
+- An option to limit the size of the request body, in `gql-go/handler`. ([handler#47](https://github.com/gql-go/handler/issues/47))
 
 ### 4. Specification catch-up
 
@@ -407,7 +408,6 @@ Divergences from the specification:
   keep-alive, limits), in `gql-go/handler`. ([handler#46](https://github.com/gql-go/handler/issues/46))
 - A decision on the legacy `graphql-ws` WebSocket subprotocol, in
   `gql-go/handler`. ([handler#45](https://github.com/gql-go/handler/issues/45))
-- An option to limit the size of the request body, in `gql-go/handler`. ([handler#47](https://github.com/gql-go/handler/issues/47))
 - Operational controls in `gql-go/handler`: timeout, concurrency cap,
   preflight for queries, batches and HTTP caching. ([handler#49](https://github.com/gql-go/handler/issues/49))
 
