@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -18,14 +19,22 @@ func (r argsResolver) Resolve(p graphql.ResolveParams) (interface{}, error) { re
 // Whatever receives the arguments of a field without arguments gets a map
 // that is empty, not nil, and its own to change.
 func TestResolveParams_ArgsOfAFieldWithoutArguments(t *testing.T) {
-	calls := 0
+	// kept are the maps of the calls, as a resolver may keep them.
+	var kept []map[string]interface{}
 	resolve := func(p graphql.ResolveParams) (interface{}, error) {
-		calls++
 		if p.Args == nil || len(p.Args) != 0 {
 			t.Errorf("Args = %#v, want an empty map", p.Args)
 		}
-		p.Args["changed"] = true
+		p.Args["call"] = len(kept)
+		kept = append(kept, p.Args)
 		return "v", nil
+	}
+	batch := func(batched []graphql.ResolveParams) []graphql.BatchResult {
+		results := make([]graphql.BatchResult, len(batched))
+		for i, p := range batched {
+			results[i].Value, results[i].Err = resolve(p)
+		}
+		return results
 	}
 	item := func(field graphql.Field) *graphql.Object {
 		field.Type = graphql.String
@@ -42,6 +51,7 @@ func TestResolveParams_ArgsOfAFieldWithoutArguments(t *testing.T) {
 	source := map[string]interface{}{"a": "v", "b": "v"}
 	for name, schema := range map[string]graphql.Schema{
 		"resolver":                    list(source, item(graphql.Field{Resolve: resolve}), graphql.SchemaConfig{}),
+		"batch resolver":              list(source, item(graphql.Field{BatchResolve: batch}), graphql.SchemaConfig{}),
 		"FieldResolver":               list(argsResolver{resolve}, item(graphql.Field{}), graphql.SchemaConfig{}),
 		"pointer to a FieldResolver":  list(&argsResolver{resolve}, item(graphql.Field{}), graphql.SchemaConfig{}),
 		"default resolver of its own": list(source, item(graphql.Field{}), graphql.SchemaConfig{DefaultResolver: graphql.DefaultResolverConfig{Resolve: resolve}}),
@@ -55,7 +65,7 @@ func TestResolveParams_ArgsOfAFieldWithoutArguments(t *testing.T) {
 		}}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			calls = 0
+			kept = nil
 			cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
 			for range 2 {
 				result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { a b } }`, PlanCache: cache})
@@ -63,8 +73,13 @@ func TestResolveParams_ArgsOfAFieldWithoutArguments(t *testing.T) {
 					t.Errorf("data = %s, errors = %v", got, result.Errors)
 				}
 			}
-			if calls != 8 {
-				t.Errorf("%d calls, want 8", calls)
+			if len(kept) != 8 {
+				t.Errorf("%d calls, want 8", len(kept))
+			}
+			for i, args := range kept {
+				if len(args) != 1 || args["call"] != i {
+					t.Errorf("the map of call %d holds %v, want only its own number", i, args)
+				}
 			}
 		})
 	}
@@ -124,6 +139,35 @@ func executorSchema(t testing.TB) graphql.Schema {
 	}})})
 }
 
+// The default resolver reads the fields of structs by their json tag, of
+// types that hold a null included.
+func TestDo_ValuesOfDefaultResolvedFields(t *testing.T) {
+	type item struct {
+		Name    string         `json:"full_name"`
+		Total   int            `json:"count"`
+		Share   float64        `json:"ratio"`
+		Comment *string        `json:"note"`
+		Present sql.NullString `json:"set"`
+		Absent  sql.NullString `json:"not_set"`
+	}
+	schema := mustSchema(t, graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"items": {
+			Type: graphql.NewList(graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+				"full_name": {Type: graphql.String}, "count": {Type: graphql.Int}, "ratio": {Type: graphql.Float},
+				"note": {Type: graphql.String}, "set": {Type: nullStringScalar}, "not_set": {Type: nullStringScalar},
+			}})),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return []item{{Name: "a", Total: 100_000, Share: 1.5, Present: sql.NullString{String: "s", Valid: true}}}, nil
+			},
+		},
+	}})})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { full_name count ratio note set not_set } }`})
+	want := `{"items":[{"count":100000,"full_name":"a","not_set":null,"note":null,"ratio":1.5,"set":"value:s"}]}`
+	if got := dataJSON(t, result); got != want || len(result.Errors) > 0 {
+		t.Errorf("data = %s, errors = %v; want %s", got, result.Errors, want)
+	}
+}
+
 // A field that the default resolver reads from a struct costs one
 // allocation, that of its value as an interface.
 func TestDo_AllocationsOfADefaultResolvedField(t *testing.T) {
@@ -164,7 +208,11 @@ func BenchmarkExecutor(b *testing.B) {
 		b.Run(d.name+"/json", func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := json.Marshal(graphql.Do(params)); err != nil {
+				result := graphql.Do(params)
+				if len(result.Errors) > 0 {
+					b.Fatal(result.Errors)
+				}
+				if _, err := json.Marshal(result); err != nil {
 					b.Fatal(err)
 				}
 			}
