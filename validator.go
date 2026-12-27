@@ -1,7 +1,6 @@
 package graphql
 
 import (
-	"errors"
 	"reflect"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -124,7 +123,7 @@ func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestor
 			opts.FixedVisitFuncs = true
 		}
 		if instance.Name != "" {
-			nameErrors(context.errors[reported:], instance.Name)
+			nameErrors(context, reported, instance.Name)
 		}
 		visitors = append(visitors, opts)
 	}
@@ -752,12 +751,15 @@ func applicationRule(opts *visitor.VisitorOptions, context *ValidationContext, n
 	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
 }
 
-// nameErrors gives name to errs, which a rule of the application reported when
-// it was created. The error that ends validation is of no rule.
-func nameErrors(errs []gqlerrors.FormattedError, name string) {
+// nameErrors gives name to the errors of context after the first reported ones,
+// which a rule of the application reported when it was created. The last one of
+// a validation that has ended is its limit, of no rule.
+func nameErrors(context *ValidationContext, reported int, name string) {
+	errs := context.errors[reported:]
+	if context.aborted && len(errs) > 0 {
+		errs = errs[:len(errs)-1]
+	}
 	for i := range errs {
-		if !errors.Is(errs[i], ErrMaxErrors) {
-			errkind.Set(&errs[i], int(gqlerrors.KindValidation), name)
-		}
+		errkind.Set(&errs[i], int(gqlerrors.KindValidation), name)
 	}
 }

@@ -61,9 +61,10 @@ for _, err := range result.Errors {
 ```
 
 The kind is that of this result: an error from a nested `graphql.Do` that a
-resolver returns is `KindResolver`. It is set before the hooks of the
-extensions and the [error presenter](#presenting-errors) receive the error, and
-does not appear in the response. A document rejected for its size keeps the kind
+resolver returns is `KindResolver`. The [error presenter](#presenting-errors)
+receives errors with their kind, and so do the hooks of the extensions that
+receive the errors of validation or a result; the hook that ends parsing gets the
+error of the parser itself. The kind does not appear in the response. A document rejected for its size keeps the kind
 of the stage that rejected it, and matches `gqlerrors.ErrLimit`; see
 [Parser limits]({{< relref "do-and-execute#parser-limits" >}}). The error that
 `parser.Parse` or `graphql.PlanQuery` returns is not in a result, so it has no

@@ -506,7 +506,8 @@ func TestErrorRules_Custom(t *testing.T) {
 func TestErrorRules_TooManyErrors(t *testing.T) {
 	schema := kindsSchema(t, graphql.SchemaConfig{})
 	atOnce := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
-		ctx.ReportError(errors.New("first"))
+		// The limit of another validation, which this one did not reach.
+		ctx.ReportError(fmt.Errorf("first: %w", graphql.ErrMaxErrors))
 		ctx.ReportError(errors.New("second"))
 		return &graphql.ValidationRuleInstance{Name: "AtOnce"}
 	}

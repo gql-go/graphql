@@ -10,6 +10,7 @@ import (
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/testutil"
 )
 
 // Each error gets the code of its kind, and one that has a code keeps it.
@@ -109,4 +110,19 @@ func TestWithExtensions(t *testing.T) {
 	if len(outer) != 1 {
 		t.Errorf("WithExtensions changed the map it was given: %v", outer)
 	}
+}
+
+// A resolver may add the extensions of each item of a list to one error.
+func TestWithExtensions_CostOfManyLayers(t *testing.T) {
+	testutil.ExpectLinearCost(t, 1000, func(n int) func() {
+		err := errors.New("cause")
+		for i := range n {
+			err = graphql.WithExtensions(err, map[string]interface{}{fmt.Sprint(i): i})
+		}
+		return func() {
+			if got := len(gqlerrors.FormatError(err).Extensions); got != n {
+				t.Fatalf("%d extensions, want %d", got, n)
+			}
+		}
+	})
 }

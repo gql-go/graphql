@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
@@ -71,11 +72,11 @@ func errorCode(err gqlerrors.FormattedError) string {
 
 // WithExtensions returns an error that wraps err and adds extensions to those
 // that err already reports in the "extensions" entry of its response error;
-// for a key in both, extensions wins. It returns nil when err is nil. The map
-// must not be changed afterwards.
+// for a key in both, extensions wins. It returns err itself when it is nil or
+// extensions is empty. The map must not be changed afterwards.
 func WithExtensions(err error, extensions map[string]interface{}) error {
-	if err == nil {
-		return nil
+	if err == nil || len(extensions) == 0 {
+		return err
 	}
 	return &extendedError{err: err, extensions: extensions}
 }
@@ -89,13 +90,21 @@ func (e *extendedError) Error() string { return e.err.Error() }
 
 func (e *extendedError) Unwrap() error { return e.err }
 
+// Extensions merges the layers in one pass, since a resolver may add one for
+// each item of a list.
 func (e *extendedError) Extensions() map[string]interface{} {
-	inner := gqlerrors.FormatError(e.err).Extensions
-	if len(inner) == 0 {
-		return e.extensions
+	layers := []*extendedError{e}
+	for {
+		inner, ok := layers[len(layers)-1].err.(*extendedError)
+		if !ok {
+			break
+		}
+		layers = append(layers, inner)
 	}
-	merged := make(map[string]interface{}, len(inner)+len(e.extensions))
-	maps.Copy(merged, inner)
-	maps.Copy(merged, e.extensions)
+	merged := map[string]interface{}{}
+	maps.Copy(merged, gqlerrors.FormatError(layers[len(layers)-1].err).Extensions)
+	for _, layer := range slices.Backward(layers) {
+		maps.Copy(merged, layer.extensions)
+	}
 	return merged
 }
