@@ -48,12 +48,6 @@ type batch struct {
 	called bool
 	size   int
 	parts  []batchPart
-
-	// handler is told about a panic of the batch. It is that of the execution
-	// that calls it, which is not exec for a call that field middleware kept
-	// from another request; handlerCtx is then the context of that request.
-	handler    PanicHandler
-	handlerCtx context.Context
 }
 
 // loadBatch is the batch of a loader, as batch calls it: count is the
@@ -77,6 +71,16 @@ type batchPart struct {
 	state    atomic.Int32
 	calls    []ResolveParams
 	from, to int
+	// report is where a panic of the part is reported, nil without a handler.
+	report *panicReport
+}
+
+// close lets the waiters of the part read its results. A batch call that
+// field middleware keeps must not keep the calls, nor the context of the
+// request that ran them.
+func (part *batchPart) close() {
+	part.calls, part.report = nil, nil
+	close(part.ready)
 }
 
 const (
@@ -269,9 +273,13 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 		}
 	}
 	b.called = true
-	b.handler = waiter.panicHandler
-	if waiter != b.exec {
-		b.handlerCtx = waiter.callerContext
+	var report *panicReport
+	if waiter.panicHandler != nil {
+		report = &panicReport{handler: waiter.panicHandler}
+		// For a call that field middleware kept from another request.
+		if waiter != b.exec {
+			report.ctx = waiter.callerContext
+		}
 	}
 	if batching.open[b.key] == b {
 		delete(batching.open, b.key)
@@ -296,6 +304,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 			from:    from,
 			to:      min(from+b.size, n),
 			taken:   make(chan struct{}),
+			report:  report,
 		})
 	}
 	batching.mu.Unlock()
@@ -310,8 +319,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 				for i := range part.results {
 					part.results[i] = resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 				}
-				part.calls = nil
-				close(part.ready)
+				part.close()
 			}
 		}
 	}()
@@ -321,16 +329,20 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 	return nil
 }
 
-// resolvePart calls the batch resolver of b for calls[from:to], or the fetch
-// function of its loader for its keys from from to to.
-func (b *batch) resolvePart(calls []ResolveParams, from, to int) []resolved {
-	report := panicReport{handler: b.handler, ctx: b.handlerCtx}
+// resolvePart calls the batch resolver of b for the calls of part, or the
+// fetch function of its loader for its keys.
+func (b *batch) resolvePart(part *batchPart) []resolved {
+	var report panicReport
+	if part.report != nil {
+		report = *part.report
+	}
+	from, to := part.from, part.to
 	if b.load != nil {
 		return b.load.fetch(from, to, report)
 	}
 	// Capped, so that a batch resolver that appends to its calls cannot
 	// write over those of the next part.
-	return callBatchResolver(b.key.field, b.parent, calls[from:to:to], report)
+	return callBatchResolver(b.key.field, b.parent, part.calls[from:to:to], report)
 }
 
 // callPart calls the batch resolver of b for the calls of part, or fetches
@@ -342,8 +354,7 @@ func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) 
 		for i := range part.results {
 			part.results[i] = resolved{err: gqlerrors.FormatError(err), kind: gqlerrors.KindContext}
 		}
-		part.calls = nil
-		close(part.ready)
+		part.close()
 	}
 	if !concurrent {
 		// A fetch of an earlier part may have waited for this one and run
@@ -402,12 +413,8 @@ func (b *batch) runPart(part *batchPart) {
 	for i := range part.results {
 		part.results[i] = resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 	}
-	defer func() {
-		// A batch call that field middleware keeps must not keep the calls.
-		part.calls = nil
-		close(part.ready)
-	}()
-	copy(part.results, b.resolvePart(part.calls, part.from, part.to))
+	defer part.close()
+	copy(part.results, b.resolvePart(part))
 }
 
 // takeIfWaiting runs the part of call on the calling goroutine when it has

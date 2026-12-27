@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
@@ -555,4 +556,43 @@ func TestPanicHandler_CallOfAnotherRequest(t *testing.T) {
 	if len(result.Errors) != 1 || len(first.take()) != 0 {
 		t.Errorf("errors %v; want one, reported to the second request alone", result.Errors)
 	}
+}
+
+func TestPanicHandler_KeptCallReleasesTheContext(t *testing.T) {
+	loader := graphql.NewLoaderWithConfig(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		return make([]graphql.LoaderResult[string], len(keys))
+	}, graphql.LoaderConfig{NoCache: true})
+	var kept *graphql.ResolveParams
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				if kept == nil {
+					kept = &p
+				}
+				return loader.Load(*kept, "a")
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func() weak.Pointer[[64]byte] {
+		value := new([64]byte)
+		ctx := context.WithValue(context.Background(), panicContextKey{}, value)
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`, Context: ctx,
+			PanicHandler: func(context.Context, graphql.PanicInfo) {}})
+		if len(result.Errors) != 0 {
+			t.Fatalf("errors: %v", result.Errors)
+		}
+		return weak.Make(value)
+	}
+	request()
+	second := request()
+	for i := 0; i < 10 && second.Value() != nil; i++ {
+		runtime.GC()
+	}
+	if second.Value() != nil {
+		t.Error("the call kept from the first request keeps the context of the second")
+	}
+	runtime.KeepAlive(kept)
 }
