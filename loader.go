@@ -171,7 +171,7 @@ func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
 		}
 	}
 	if b == nil {
-		b = &batch{exec: eCtx, key: bk, concurrent: l.concurrent(eCtx), load: &loaderBatch[K, V]{loader: l, exec: eCtx, ctx: p.Context, index: map[K]int{}}}
+		b = &batch{exec: eCtx, key: bk, concurrent: l.concurrent(eCtx), load: &loaderBatch[K, V]{loader: l, ctx: p.Context, index: map[K]int{}}}
 		batching.openBatch(b)
 	}
 	lb := b.load.(*loaderBatch[K, V])
@@ -299,7 +299,6 @@ func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, eCtx *executionC
 // keys loaded, in order, and the context of the first Load.
 type loaderBatch[K comparable, V any] struct {
 	loader *Loader[K, V]
-	exec   *executionContext
 	ctx    context.Context
 	keys   []K
 	index  map[K]int
@@ -310,12 +309,12 @@ type loaderBatch[K comparable, V any] struct {
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 
-func (lb *loaderBatch[K, V]) fetch(from, to int) []resolved {
+func (lb *loaderBatch[K, V]) fetch(from, to int, eCtx *executionContext) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
 	var path *ResponsePath
 	if len(lb.paths) > from {
 		path = lb.paths[from]
 	}
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], lb.exec, path)
+	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], eCtx, path)
 }

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
@@ -461,5 +463,72 @@ func TestPanicHandler_ContextOfTheField(t *testing.T) {
 				t.Errorf("%s, %s: the handler did not get the context of the field, once: %v", name, field, log.ctxs)
 			}
 		}
+	}
+}
+
+// A handler that ends its goroutine, as one that calls t.Fatal does, leaves the
+// execution as it is.
+func TestPanicHandler_Goexit(t *testing.T) {
+	exit := func(context.Context, graphql.PanicInfo) { runtime.Goexit() }
+	for name, concurrency := range map[string]graphql.ConcurrencyConfig{"serial": {}, "concurrent": {Resolvers: true, MaxPerRequest: 1}} {
+		schema := panicSchema(t, graphql.SchemaConfig{PanicHandler: exit, Concurrency: concurrency})
+		for _, c := range []struct {
+			query     string
+			variables map[string]interface{}
+			want      string
+		}{
+			{`{ ok a: resolver b: resolver }`, nil, "resolver"},
+			{`{ items { loaded batched } }`, nil, ""},
+			{`query($b: Broken) { takes(b: $b) }`, map[string]interface{}{"b": 1}, "parse value"},
+		} {
+			done := make(chan *graphql.Result, 1)
+			go func() {
+				done <- graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, VariableValues: c.variables})
+			}()
+			select {
+			case result := <-done:
+				if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, c.want) {
+					t.Errorf("%s, %s: got %v", name, c.query, result.Errors)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s, %s: the execution did not end", name, c.query)
+			}
+		}
+	}
+}
+
+// A batch call that middleware kept from another request is run by, and
+// reported to, the request that waits for it.
+func TestPanicHandler_CallOfAnotherRequest(t *testing.T) {
+	var kept *graphql.ResolveParams
+	fail := false
+	keep := func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			if kept == nil {
+				kept = &p
+			}
+			return next(*kept)
+		}, nil
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.String, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				if fail {
+					panic("batch")
+				}
+				return make([]graphql.BatchResult, len(calls))
+			}},
+		}}),
+		FieldMiddleware: []graphql.FieldMiddleware{keep},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := &panicLog{}, &panicLog{}
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`, PanicHandler: first.handle})
+	fail = true
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`, PanicHandler: second.handle})
+	if len(result.Errors) != 1 || len(first.take()) != 0 || len(second.take()) != 1 {
+		t.Errorf("errors %v; want one, reported to the second request alone", result.Errors)
 	}
 }

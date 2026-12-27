@@ -16,9 +16,9 @@ import (
 // error of the result. The hooks of extensions and a ParseLiteral that panics
 // in validation are not reported.
 //
-// It is called once for each panic, on the goroutine that panicked, so it may
-// run concurrently, and after the call returned when its context ended first.
-// A panic in it is ignored.
+// It is called once for each panic, in a goroutine that the execution waits
+// for. It may run concurrently, and after the call returned when its context
+// ended first. A panic in it, or runtime.Goexit, is ignored.
 type PanicHandler func(ctx context.Context, p PanicInfo)
 
 // PanicInfo describes a panic to a PanicHandler.
@@ -26,7 +26,8 @@ type PanicInfo struct {
 	// Value is what the code panicked with.
 	Value interface{}
 
-	// Stack is the stack of the goroutine, as debug.Stack formats it.
+	// Stack is the stack of the goroutine that panicked, as debug.Stack
+	// formats it.
 	Stack []byte
 
 	// Path is the response path of the field. It is that of the first field
@@ -66,10 +67,16 @@ func reportPanic(ctx context.Context, handler PanicHandler, r interface{}, path 
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		func() {
+		info := PanicInfo{Value: r, Stack: debug.Stack(), Path: path.AsArray()}
+		done := make(chan struct{})
+		// In a goroutine of its own, since runtime.Goexit, as t.Fatal in a
+		// test, would end this one before the execution has its result.
+		go func() {
+			defer close(done)
 			defer func() { _ = recover() }()
-			handler(ctx, PanicInfo{Value: r, Stack: debug.Stack(), Path: path.AsArray()})
+			handler(ctx, info)
 		}()
+		<-done
 	}
 	return raised{value: r, kind: gqlerrors.KindPanic}
 }
