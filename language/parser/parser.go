@@ -1011,15 +1011,13 @@ func parseSchemaDefinitionOrExtension(parser *Parser, extension bool) (ast.Node,
 	if err != nil {
 		return nil, err
 	}
-	operationTypesI, err := parseSDLBlock(parser, parseOperationTypeDefinition, extension && len(directives) > 0, true)
+	operationTypes, err := parseSDLBlock[*ast.OperationTypeDefinition](parser, parseOperationTypeDefinition, extension && len(directives) > 0, true)
 	if err != nil {
 		return nil, err
 	}
-	operationTypes := []*ast.OperationTypeDefinition{}
-	for _, op := range operationTypesI {
-		if op, ok := op.(*ast.OperationTypeDefinition); ok {
-			operationTypes = append(operationTypes, op)
-		}
+	if operationTypes == nil {
+		// A schema has no form with empty braces to tell apart.
+		operationTypes = []*ast.OperationTypeDefinition{}
 	}
 	return ast.NewSchemaDefinition(&ast.SchemaDefinition{
 		OperationTypes: operationTypes,
@@ -1111,15 +1109,9 @@ func parseObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.N
 	if err != nil {
 		return nil, err
 	}
-	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), parser.sdl)
+	fields, err := parseSDLBlock[*ast.FieldDefinition](parser, parseFieldDefinition, !extension || len(interfaces) > 0 || len(directives) > 0, parser.sdl)
 	if err != nil {
 		return nil, err
-	}
-	fields := []*ast.FieldDefinition{}
-	for _, iField := range iFields {
-		if iField != nil {
-			fields = append(fields, iField.(*ast.FieldDefinition))
-		}
 	}
 	return ast.NewObjectDefinition(&ast.ObjectDefinition{
 		Name:        name,
@@ -1307,15 +1299,9 @@ func parseInterfaceTypeDefinitionOrExtension(parser *Parser, extension bool) (as
 	if err != nil {
 		return nil, err
 	}
-	iFields, err := parseSDLBlock(parser, parseFieldDefinition, parser.sdl && (!extension || len(interfaces) > 0 || len(directives) > 0), parser.sdl)
+	fields, err := parseSDLBlock[*ast.FieldDefinition](parser, parseFieldDefinition, !extension || len(interfaces) > 0 || len(directives) > 0, parser.sdl)
 	if err != nil {
 		return nil, err
-	}
-	fields := []*ast.FieldDefinition{}
-	for _, iField := range iFields {
-		if iField != nil {
-			fields = append(fields, iField.(*ast.FieldDefinition))
-		}
 	}
 	return ast.NewInterfaceDefinition(&ast.InterfaceDefinition{
 		Name:        name,
@@ -1418,15 +1404,9 @@ func parseEnumTypeDefinitionOrExtension(parser *Parser, extension bool) (ast.Nod
 	if err != nil {
 		return nil, err
 	}
-	iEnumValueDefs, err := parseSDLBlock(parser, parseEnumValueDefinition, parser.sdl && (!extension || len(directives) > 0), parser.sdl)
+	values, err := parseSDLBlock[*ast.EnumValueDefinition](parser, parseEnumValueDefinition, !extension || len(directives) > 0, parser.sdl)
 	if err != nil {
 		return nil, err
-	}
-	values := []*ast.EnumValueDefinition{}
-	for _, iEnumValueDef := range iEnumValueDefs {
-		if iEnumValueDef != nil {
-			values = append(values, iEnumValueDef.(*ast.EnumValueDefinition))
-		}
 	}
 	return ast.NewEnumDefinition(&ast.EnumDefinition{
 		Name:        name,
@@ -1490,15 +1470,9 @@ func parseInputObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (
 	if err != nil {
 		return nil, err
 	}
-	iInputValueDefinitions, err := parseSDLBlock(parser, parseInputValueDef, parser.sdl && (!extension || len(directives) > 0), parser.sdl)
+	fields, err := parseSDLBlock[*ast.InputValueDefinition](parser, parseInputValueDef, !extension || len(directives) > 0, parser.sdl)
 	if err != nil {
 		return nil, err
-	}
-	fields := []*ast.InputValueDefinition{}
-	for _, iInputValueDefinition := range iInputValueDefinitions {
-		if iInputValueDefinition != nil {
-			fields = append(fields, iInputValueDefinition.(*ast.InputValueDefinition))
-		}
 	}
 	return ast.NewInputObjectDefinition(&ast.InputObjectDefinition{
 		Name:        name,
@@ -1509,11 +1483,21 @@ func parseInputObjectTypeDefinitionOrExtension(parser *Parser, extension bool) (
 	}), nil
 }
 
-func parseSDLBlock(parser *Parser, parseItem parseFn, optional, requireItems bool) ([]interface{}, error) {
+// parseSDLBlock parses the block in braces of a definition. The result is nil
+// only when the block is omitted, so that the tree tells it from {}.
+func parseSDLBlock[T ast.Node](parser *Parser, parseItem parseFn, optional, requireItems bool) ([]T, error) {
 	if optional && !peek(parser, lexer.BRACE_L) {
 		return nil, nil
 	}
-	return reverse(parser, lexer.BRACE_L, parseItem, lexer.BRACE_R, requireItems)
+	nodes, err := reverse(parser, lexer.BRACE_L, parseItem, lexer.BRACE_R, requireItems)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]T, len(nodes))
+	for i, node := range nodes {
+		items[i] = node.(T)
+	}
+	return items, nil
 }
 
 func parseTypeExtensionDefinition(parser *Parser) (ast.Node, error) {

@@ -171,7 +171,8 @@ type ObjectDefinition struct {
 	Description *StringValue
 	Interfaces  []*Named
 	Directives  []*Directive
-	Fields      []*FieldDefinition
+	// Fields is nil when the definition has no block, and an empty list for {}.
+	Fields []*FieldDefinition
 }
 
 func NewObjectDefinition(def *ObjectDefinition) *ObjectDefinition {
@@ -300,7 +301,8 @@ type InterfaceDefinition struct {
 	Name        *Name
 	Description *StringValue
 	Directives  []*Directive
-	Fields      []*FieldDefinition
+	// Fields is nil when the definition has no block, and an empty list for {}.
+	Fields []*FieldDefinition
 	// Interfaces are the interfaces it implements.
 	Interfaces []*Named
 }
@@ -407,7 +409,8 @@ type EnumDefinition struct {
 	Name        *Name
 	Description *StringValue
 	Directives  []*Directive
-	Values      []*EnumValueDefinition
+	// Values is nil when the definition has no block, and an empty list for {}.
+	Values []*EnumValueDefinition
 }
 
 func NewEnumDefinition(def *EnumDefinition) *EnumDefinition {
@@ -493,7 +496,8 @@ type InputObjectDefinition struct {
 	Name        *Name
 	Description *StringValue
 	Directives  []*Directive
-	Fields      []*InputValueDefinition
+	// Fields is nil when the definition has no block, and an empty list for {}.
+	Fields []*InputValueDefinition
 }
 
 func NewInputObjectDefinition(def *InputObjectDefinition) *InputObjectDefinition {
