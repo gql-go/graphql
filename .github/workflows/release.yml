@@ -97,10 +97,7 @@ jobs:
           guide=docs/content/docs/upgrading
           # A release candidate is checked as its release: the guide is ready
           # for it before anyone tests it.
-          if grep -q '^## ' "$guide/next.md"; then
-            echo "::error::The \"Next release\" page of the Upgrading guide lists behaviour changes. Move them to the section for $BASE in a pull request, then release."
-            exit 1
-          fi
+          python3 .github/scripts/upgrading_guide.py check
           # The release notes look for the section in the page of its minor
           # version, so a section anywhere else would be reported as none.
           misplaced=$(grep -lx "## $BASE" "$guide"/v*.md | grep -vx "$guide/${BASE%.*}.md" || true)

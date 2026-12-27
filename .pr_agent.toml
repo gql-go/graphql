@@ -54,9 +54,9 @@ Upgrading guide, inherited tests) is P1.
   from the specification or from graphql-js, such as a validation message
   reworded away from graphql-js's text, is also a finding when the pull
   request does not name the difference and its issue. Any observable change
-  that is not opt-in must add an entry to docs/content/docs/upgrading/next.md
-  in the same pull request (who is affected, what changed, how to adjust):
-  flag it when missing. An opt-in feature instead updates the guide of its
+  that is not opt-in must add an entry, a file of its own in
+  docs/content/docs/upgrading/next, in the same pull request (who is affected,
+  what changed, how to adjust): flag it when missing. An opt-in feature instead updates the guide of its
   topic under docs/content/docs, marked with the version that introduces it.
 - Request-path cost: Parsing, validation, planning, execution and error
   formatting run on every request with client-controlled input. Flag as P1 a
