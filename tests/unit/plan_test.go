@@ -3925,3 +3925,56 @@ func TestExecutePlan_ErrorsBeforeAResolverExits(t *testing.T) {
 		t.Errorf("data %v, errors %v; want the error of a and that of the exit", result.Data, result.Errors)
 	}
 }
+
+// lateDoneContext is a context that has ended while its Done channel is not
+// ready, so that the result of an execution always arrives first.
+type lateDoneContext struct {
+	context.Context
+	done  chan struct{}
+	ended atomic.Bool
+}
+
+func (c *lateDoneContext) Done() <-chan struct{} { return c.done }
+
+func (c *lateDoneContext) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// The result of an execution during which the context ended is the error of
+// the context, also when the result arrives first.
+func TestExecutePlan_ContextEndsBeforeTheResultArrives(t *testing.T) {
+	for _, end := range []bool{true, false} {
+		for _, concurrency := range []graphql.FieldConcurrency{graphql.FieldConcurrencyOff, graphql.FieldConcurrencyOn} {
+			t.Run(fmt.Sprintf("ends=%v/concurrency=%v", end, concurrency), func(t *testing.T) {
+				ctx := &lateDoneContext{Context: context.Background(), done: make(chan struct{})}
+				schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+					Name: "Query",
+					Fields: graphql.Fields{"a": &graphql.Field{
+						Type:        graphql.String,
+						Concurrency: concurrency,
+						Resolve: func(graphql.ResolveParams) (interface{}, error) {
+							ctx.ended.Store(end)
+							return "a", nil
+						},
+					}},
+				})})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ a }", Context: ctx})
+				if !end {
+					if want := map[string]interface{}{"a": "a"}; !reflect.DeepEqual(result.Data, want) || result.HasErrors() {
+						t.Errorf("result = %v, %v; want %v", result.Data, result.Errors, want)
+					}
+					return
+				}
+				if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() || len(result.Errors[0].Path) != 0 {
+					t.Errorf("result = %v, %v; want only the error of the context", result.Data, result.Errors)
+				}
+			})
+		}
+	}
+}

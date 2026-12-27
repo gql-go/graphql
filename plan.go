@@ -1033,10 +1033,13 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 
 	select {
 	case <-ended:
-		return failedWith(ctx.Err(), gqlerrors.KindContext)
 	case r := <-resultChannel:
-		return r
+		// When both are ready, select picks one at random.
+		if ctx.Err() == nil {
+			return r
+		}
 	}
+	return failedWith(ctx.Err(), gqlerrors.KindContext)
 }
 
 // growStack makes room on the stack of a new goroutine for a small request at
