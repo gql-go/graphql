@@ -1509,7 +1509,7 @@ func TestCoercion_UnreadableDirectiveCondition(t *testing.T) {
 
 // Subscribe checks the variables without a plan, and calls no resolver below
 // the field for a stream that ends without an event.
-func TestCoercion_UnreadableDirectiveConditionInSubscribe(t *testing.T) {
+func TestCoercion_UnreadableNodesInSubscribe(t *testing.T) {
 	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
 		item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"name": {Type: graphql.String}}})
 		schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -1528,14 +1528,66 @@ func TestCoercion_UnreadableDirectiveConditionInSubscribe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		document, err := parser.Parse(parser.ParseParams{Source: `subscription($n: Int) { item(n: $n) { name @include(if: true) } }`})
+		for name, breakNode := range map[string]func(*ast.SelectionSet){
+			"nil variable": func(s *ast.SelectionSet) {
+				s.Selections[0].(*ast.Field).Directives[0].Arguments[0].Value = (*ast.Variable)(nil)
+			},
+			"nil field":           func(s *ast.SelectionSet) { s.Selections[0] = (*ast.Field)(nil) },
+			"nil inline fragment": func(s *ast.SelectionSet) { s.Selections[0] = (*ast.InlineFragment)(nil) },
+			"nil spread":          func(s *ast.SelectionSet) { s.Selections[0] = (*ast.FragmentSpread)(nil) },
+		} {
+			document, err := parser.Parse(parser.ParseParams{Source: `subscription($n: Int) { item(n: $n) { name @include(if: true) } }`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			breakNode(document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).SelectionSet)
+			for result := range graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"n": nil}}) {
+				t.Errorf("mode %d, %s: %v", mode, name, result.Errors)
+			}
+		}
+	}
+}
+
+// A selection that cannot be read does not hide the null variables of the
+// directives before and after it.
+func TestCoercion_NullDirectiveVariableNextToAnUnreadableNode(t *testing.T) {
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"name": {Type: graphql.String}}})
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name: "Node", Fields: graphql.Fields{"name": {Type: graphql.String}},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return item },
+	})
+	for _, query := range []string{
+		`query($n: Boolean) { other @include(if: $n) item { name @include(if: true) } }`,
+		`query($n: Boolean) { item { name @include(if: true) } other @include(if: $n) }`,
+		`query($n: Boolean) { item { name @include(if: true) other: name @include(if: $n) } }`,
+		`query($n: Boolean) { item { other: name @include(if: $n) name @include(if: true) } }`,
+	} {
+		told := 0
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"other": {Type: graphql.String}, "item": {Type: node}}}),
+			Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec, OnDifference: func(context.Context, graphql.CoercionDifference) { told++ }},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
-		field.SelectionSet.Selections[0].(*ast.Field).Directives[0].Arguments[0].Value = (*ast.Variable)(nil)
-		for result := range graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"n": nil}}) {
-			t.Errorf("mode %d: %v", mode, result.Errors)
+		document, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, selection := range document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections {
+			field := selection.(*ast.Field)
+			if field.SelectionSet == nil {
+				continue
+			}
+			for i, nested := range field.SelectionSet.Selections {
+				if nested.(*ast.Field).Alias == nil {
+					field.SelectionSet.Selections[i] = (*ast.Field)(nil)
+				}
+			}
+		}
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"n": nil}})
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Expected variable "$n"`) || told != 1 {
+			t.Errorf("%s: %d differences, errors %v", query, told, result.Errors)
 		}
 	}
 }

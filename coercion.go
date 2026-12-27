@@ -828,16 +828,10 @@ func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[st
 				condition = arg.Value
 			}
 		}
-		if v, ok := condition.(*ast.Variable); ok && v != nil && v.Name != nil && isNull[v.Name.Value] {
+		if v, ok := condition.(*ast.Variable); ok && v.Name != nil && isNull[v.Name.Value] {
 			used[v.Name.Value] = true
 		}
-		include := true
-		// A document built by hand may hold a condition that cannot be read,
-		// which is an error only where the execution reaches it.
-		if catchPanic(func() { include = shouldIncludeNode(eCtx, found) }) != nil {
-			return true
-		}
-		return include
+		return shouldIncludeNode(eCtx, found)
 	}
 	included := func(directives []*ast.Directive) bool {
 		return evaluate(directives, SkipDirective.Name) && evaluate(directives, IncludeDirective.Name)
@@ -846,31 +840,36 @@ func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[st
 	var spread []*ast.FragmentDefinition
 	visited := map[string]bool{}
 	var walk func(*ast.SelectionSet)
+	visit := func(selection ast.Selection) {
+		switch sel := selection.(type) {
+		case *ast.Field:
+			if included(sel.Directives) {
+				walk(sel.SelectionSet)
+			}
+		case *ast.InlineFragment:
+			if included(sel.Directives) {
+				walk(sel.SelectionSet)
+			}
+		case *ast.FragmentSpread:
+			// As CollectFields in the specification does, the directives of
+			// another spread of a fragment are read too.
+			if !included(sel.Directives) || sel.Name == nil || visited[sel.Name.Value] {
+				return
+			}
+			visited[sel.Name.Value] = true
+			if fragment, ok := fragments[sel.Name.Value].(*ast.FragmentDefinition); ok {
+				spread = append(spread, fragment)
+			}
+		}
+	}
 	walk = func(selectionSet *ast.SelectionSet) {
 		if selectionSet == nil {
 			return
 		}
 		for _, selection := range selectionSet.Selections {
-			switch sel := selection.(type) {
-			case *ast.Field:
-				if included(sel.Directives) {
-					walk(sel.SelectionSet)
-				}
-			case *ast.InlineFragment:
-				if included(sel.Directives) {
-					walk(sel.SelectionSet)
-				}
-			case *ast.FragmentSpread:
-				// As CollectFields in the specification does, the directives of
-				// another spread of a fragment are read too.
-				if !included(sel.Directives) || sel.Name == nil || visited[sel.Name.Value] {
-					continue
-				}
-				visited[sel.Name.Value] = true
-				if fragment, ok := fragments[sel.Name.Value].(*ast.FragmentDefinition); ok {
-					spread = append(spread, fragment)
-				}
-			}
+			// A document built by hand may hold a selection that cannot be
+			// read, which is an error only where the execution reaches it.
+			_ = catchPanic(func() { visit(selection) })
 		}
 	}
 	walk(operation.GetSelectionSet())
