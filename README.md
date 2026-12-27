@@ -25,8 +25,8 @@ it is their work and that of its contributors. Thank you.
 
 The original project is in maintenance mode. Its last release, `v0.8.1`, is from
 April 2023. Fixes merged since then have not been released, and pull requests
-for long-requested features have been open for years. The library still lacks
-features from three editions of the GraphQL specification
+for long-requested features have been open for years. `graphql-go/graphql`
+still lacks features from three editions of the GraphQL specification
 ([October 2021](https://spec.graphql.org/October2021/),
 [September 2025](https://spec.graphql.org/September2025/) and
 [September 2026](https://spec.graphql.org/September2026/)).
