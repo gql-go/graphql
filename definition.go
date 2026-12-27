@@ -209,6 +209,10 @@ type Scalar struct {
 
 	scalarConfig ScalarConfig
 	err          error
+
+	// plain is set for the scalars of the library whose values can be
+	// complete before they are serialized.
+	plain plainKind
 }
 
 // SerializeFn is a function type for serializing a GraphQLScalar type value
