@@ -3,11 +3,13 @@ package unit_test
 import (
 	"context"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/testutil"
 )
 
 var coercionInput = graphql.NewInputObject(graphql.InputObjectConfig{
@@ -605,14 +607,14 @@ func TestCoercion_NullInNonNullPosition(t *testing.T) {
 			query:    `query($v: String = "d") { strict(req: "x", input: {n: $v}) }`,
 			argument: "input",
 			legacy:   map[string]interface{}{"n": "d"},
-			message:  `Argument "input" has invalid value {n: $v}.`,
+			message:  `Argument "input" has invalid value at .n: Expected variable "$v" provided to non-null type "String!" not to be null.`,
 		},
 		{
 			name:     "list item",
 			query:    `query($v: String = "d") { strict(req: "x", items: ["a", $v]) }`,
 			argument: "items",
 			legacy:   []interface{}{"a", "d"},
-			message:  `Argument "items" has invalid value ["a", $v].`,
+			message:  `Argument "items" has invalid value at [1]: Expected variable "$v" provided to non-null type "String!" not to be null.`,
 		},
 	}
 	for _, c := range cases {
@@ -910,4 +912,99 @@ func TestResolveParams_ArgumentStateTypedNilVariable(t *testing.T) {
 // Object that is not exactly one non-null field gives the argument no value.
 func TestCoercion_InvalidOneOfLiteral(t *testing.T) {
 	expectInvalidOneOfLiteral(t, graphql.CoercionSpec)
+}
+
+// The error of a rejected argument tells where the null is and why it is not
+// valid, as graphql-js does, and not the value.
+func TestCoercion_RejectedArgumentMessages(t *testing.T) {
+	required := graphql.NewNonNull(graphql.Int)
+	var node *graphql.InputObject
+	node = graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		return graphql.InputObjectConfigFieldMap{
+			"a":    {Type: graphql.Int},
+			"n":    {Type: required},
+			"d":    {Type: required, DefaultValue: 1},
+			"kids": {Type: graphql.NewList(node)},
+		}
+	})})
+	by := graphql.NewInputObject(graphql.InputObjectConfig{Name: "By", IsOneOf: true, Fields: graphql.InputObjectConfigFieldMap{
+		"id": {Type: graphql.Int}, "name": {Type: graphql.String}, "ids": {Type: graphql.NewList(graphql.Int)}, "node": {Type: node},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{
+				"list": {Type: graphql.NewList(required)},
+				"rows": {Type: graphql.NewNonNull(graphql.NewList(graphql.NewList(required))), DefaultValue: []interface{}{}},
+				"node": {Type: node},
+				"by":   {Type: by},
+				"all":  {Type: graphql.NewList(graphql.NewNonNull(by))},
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{
+		`list: [1, $null]`:                           `"list" has invalid value at [1]: Expected variable "$null" provided to non-null type "Int!" not to be null.`,
+		`list: [1, $unsent]`:                         `"list" has invalid value at [1]: Expected variable "$unsent" provided to type "Int!" to provide a runtime value.`,
+		`list: [null]`:                               `"list" has invalid value at [0]: Expected value of non-null type "Int!" not to be null.`,
+		`rows: [[1], [2, $null]]`:                    `"rows" has invalid value at [1][1]: Expected variable "$null" provided to non-null type "Int!" not to be null.`,
+		`rows: null`:                                 `"rows" has invalid value: Expected value of non-null type "[[Int!]]!" not to be null.`,
+		`node: {n: 1, d: $null}`:                     `"node" has invalid value at .d: Expected variable "$null" provided to non-null type "Int!" not to be null.`,
+		`node: {n: $unsent}`:                         `"node" has invalid value at .n: Expected variable "$unsent" provided to type "Int!" to provide a runtime value.`,
+		`node: {a: 1}`:                               `"node" has invalid value: Expected value of type "Node" to include required field "n".`,
+		`node: {n: 1, kids: [{n: 1}, {n: null}]}`:    `"node" has invalid value at .kids[1].n: Expected value of non-null type "Int!" not to be null.`,
+		`node: {n: 1, d: $unsent, kids: {n: $null}}`: `"node" has invalid value at .kids.n: Expected variable "$null" provided to non-null type "Int!" not to be null.`,
+		`by: {id: $null}`:                            `"by" has invalid value: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`all: [{id: 1}, $by]`:                        `"all" has invalid value at [1]: Expected variable "$by" provided to type "By!" to provide a runtime value.`,
+		`all: [{ids: 1}, {node: {n: 1}}, $by]`:       `"all" has invalid value at [2]: Expected variable "$by" provided to type "By!" to provide a runtime value.`,
+		`all: [{id: 1}, {node: 1}]`:                  `"all" has invalid value at [1]: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`all: [{id: 1, name: "x"}]`:                  `"all" has invalid value at [0]: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`all: [{other: 1}]`:                          `"all" has invalid value at [0]: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`by: {ids: null}`:                            `"by" has invalid value: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`by: {ids: $null}`:                           `"by" has invalid value: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`by: {ids: $unsent}`:                         `"by" has invalid value: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+		`by: {}`:                                     `"by" has invalid value: Within OneOf Input Object type "By", exactly one field must be specified, and the value for that field must be non-null.`,
+	} {
+		document := testutil.TestParse(t, `query($null: Int, $unsent: Int, $by: By) { f(`+args+`) }`)
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"null": nil}})
+		if len(result.Errors) != 1 || result.Errors[0].Message != "Argument "+want {
+			t.Errorf("%s: got %v, want %s", args, result.Errors, want)
+		}
+	}
+
+	// A document built by hand may have a field without a value.
+	document := testutil.TestParse(t, `{ f(by: {ids: 1}) }`)
+	field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Arguments[0].Value.(*ast.ObjectValue).Fields[0].Value = nil
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+	if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0].Message, `Argument "by" has invalid value: Within OneOf`) {
+		t.Errorf("without a value: got %v", result.Errors)
+	}
+}
+
+// A document that was not validated may repeat an argument or an object field;
+// the first one counts, however many there are.
+func TestArgumentState_ManyRepeatedNames(t *testing.T) {
+	var got []graphql.ArgumentState
+	in := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"a": {Type: graphql.Int}}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"u": {Type: graphql.Int}, "in": {Type: in}, "last": {Type: graphql.Int}}, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			got = append(got, p.ArgumentState("u"), p.ArgumentState("last"), p.ArgumentState("in", "a"), p.ArgumentState("in", "b"))
+			return 1, nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []int{1, 100} {
+		got = nil
+		document := testutil.TestParse(t, `{ f(u: 1, `+strings.Repeat("u: null, ", count)+`last: null, in: {a: null, `+strings.Repeat("a: 1, ", count)+`}) }`)
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+		want := []graphql.ArgumentState{graphql.ArgumentSet, graphql.ArgumentNull, graphql.ArgumentNull, graphql.ArgumentOmitted}
+		if len(result.Errors) != 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%d repetitions: got %v, %v; want %v", count, got, result.Errors, want)
+		}
+	}
 }

@@ -73,6 +73,10 @@ func resolveAuthor(p graphql.ResolveParams) (interface{}, error) {
 
 `ArgsAs` fills a struct from `p.Args`:
 
+- Each call receives a struct of its own, but the calls of one request that
+  decode the same list or input object share the contents of its slices, maps
+  and nested pointers. Copy them before changing them, as with the contents of
+  `p.Args`.
 - A field takes the argument named by the `name:` option of its `gql` tag
   (`v0.15.0`), else by its deprecated `graphql` tag, else by its `json` tag, else the one
   that matches its name without regard to case, which are the names the
