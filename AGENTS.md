@@ -291,8 +291,8 @@ how to use the library and link there instead of repeating signatures.
 - An entry for the next release is a new file in
   `docs/content/docs/upgrading/next`, named after the change in lower case
   with hyphens, such as `errors-before-null-data.md`, so that pull requests do
-  not conflict. It has no front matter, starts with its title as a `###`
-  heading, and links to other pages from the root, as in
+  not conflict. It has no front matter, starts with its title, its only
+  `###` heading, and links to other pages from the root, as in
   `relref "/docs/upgrading/v0.19#v0192"`, since it moves to the page of its
   version. The site shows the entries together, by file name; `index.md` has
   none of them. CI checks this with

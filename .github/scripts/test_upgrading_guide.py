@@ -91,6 +91,30 @@ class UpgradingGuideTests(unittest.TestCase):
             PAGE.replace("## v0.20.0", "## v0.20.1\n\n### A\n\n## v0.20.0"),
         )
 
+    def test_prepare_goes_between_newer_and_older_patches(self):
+        newer = PAGE.replace("## v0.20.0", "## v0.20.3\n\n### New\n\n## v0.20.0")
+        self.add("v0.20.md", newer)
+        self.add("next/a.md", "### A\n")
+        self.assertEqual(self.run_main("prepare", "v0.20.2")[0], 0)
+        self.assertEqual(
+            upgrading.read(self.guide / "v0.20.md"),
+            newer.replace("## v0.20.0", "## v0.20.2\n\n### A\n\n## v0.20.0"),
+        )
+        self.add("v0.19.md", PAGE.replace("v0.20.0", "v0.19.5"))
+        self.add("next/a.md", "### A\n")
+        self.assertEqual(self.run_main("prepare", "v0.19.1")[0], 0)
+        self.assertTrue(upgrading.read(self.guide / "v0.19.md").endswith("Text.\n\n## v0.19.1\n\n### A\n"))
+
+    def test_prepare_reads_code_in_lists(self):
+        for start in ("- ```md\n", "1. Text.\n\n    ```md\n", "- a\n  - ~~~md\n"):
+            with self.subTest(start):
+                fence = "~~~" if "~~~" in start else "```"
+                entry = f"### A\n\n{start}  ## Example\n    {fence}\n"
+                self.add("next/a.md", entry)
+                self.assertEqual(self.run_main("prepare", "v0.21.0"), (0, f"Moved 1 entries to {(self.guide / 'v0.21.md').as_posix()}.\n"))
+                self.assertIn(entry, upgrading.read(self.guide / "v0.21.md"))
+                (self.guide / "v0.21.md").unlink()
+
     def test_prepare_adds_to_a_section_that_exists(self):
         older = "## v0.20.0\n\n```inline``` code.\n\n### Old\n\n````md\n## v0.20.1\n```\n````\n"
         self.add("v0.20.md", PAGE.replace("v0.20.0", "v0.20.1") + "\n" + older)
@@ -107,6 +131,7 @@ class UpgradingGuideTests(unittest.TestCase):
             ("no entries", {}, "v0.21.0"),
             ("title level", {"next/a.md": "## A\n"}, "v0.21.0"),
             ("text before the title", {"next/a.md": "Text.\n\n### A\n"}, "v0.21.0"),
+            ("two entries", {"next/a.md": "### A\n\n#### Part\n\n### B\n"}, "v0.21.0"),
             ("higher heading inside", {"next/a.md": "### A\n\n## B\n"}, "v0.21.0"),
             ("empty file", {"next/a.md": ""}, "v0.21.0"),
             ("front matter", {"next/a.md": "---\ntitle: A\n---\n\n### A\n"}, "v0.21.0"),

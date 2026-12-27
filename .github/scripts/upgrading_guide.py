@@ -16,7 +16,8 @@ from pathlib import Path
 
 GUIDE = Path("docs/content/docs/upgrading")
 VERSION = re.compile(r"v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+# A code block may start in a list item, indented or right after its marker.
+FENCE = re.compile(r"\s*(?:(?:[-*+]|[0-9]+[.)])\s+)*(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r" {0,3}(#{1,6})(\s|$)")
 UNDERLINE = re.compile(r" {0,3}(=+|-+)\s*")
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.md")
@@ -75,8 +76,8 @@ def entries(guide):
                 raise ValueError("an entry is a file of its own in next, named like errors-before-null-data.md")
             text = read(path).strip("\n") + "\n"
             levels = [level for level, _ in headings(text)]
-            if not text.startswith("### ") or min(levels) < 3:
-                raise ValueError("an entry starts with its title, a ### heading, and has none above it")
+            if not text.startswith("### ") or min(levels) < 3 or levels.count(3) > 1:
+                raise ValueError("an entry starts with its title, its only ### heading, and has none above it")
             if links := [link for link in LINK.findall(text) if not link.startswith("/")]:
                 raise ValueError(f"link from the root, as in /docs/upgrading/v0.19#v0192, since the entry moves: {links[0]}")
         except ValueError as error:
@@ -114,7 +115,9 @@ def prepare(guide, version):
     if existing:
         at = next((number for number in sections if number > existing[0]), len(lines))
     else:
-        at = sections[0] if sections else len(lines)
+        older = (f"## v0.{minor}.{patch}" for patch in range(int(match[2])))
+        titles = {lines[number].strip(): number for number in sections}
+        at = min((titles[title] for title in older if title in titles), default=len(lines))
         added = [f"## {version}", "", *added]
     before, after = "\n".join(lines[:at]).rstrip("\n"), "\n".join(lines[at:]).strip("\n")
     parts = [before, "\n".join(added), after]
