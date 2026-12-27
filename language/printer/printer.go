@@ -240,6 +240,15 @@ func block(maybeArray interface{}) string {
 	return indent("{\n"+join(s, "\n")) + "\n}"
 }
 
+// definitionBlock is block for the fields or values of a definition, which
+// has no block when they are nil.
+func definitionBlock(items interface{}) string {
+	if v := reflect.ValueOf(items); !v.IsValid() || v.Kind() == reflect.Slice && v.IsNil() {
+		return ""
+	}
+	return block(items)
+}
+
 func indent(maybeString interface{}) string {
 	if maybeString == nil {
 		return ""
@@ -720,7 +729,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				name,
 				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
-				block(fields),
+				definitionBlock(fields),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -739,7 +748,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				name,
 				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
-				block(fields),
+				definitionBlock(fields),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -860,7 +869,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				name,
 				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
-				block(fields),
+				definitionBlock(fields),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -879,7 +888,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				name,
 				wrap("implements ", join(interfaces, " & "), ""),
 				join(directives, " "),
-				block(fields),
+				definitionBlock(fields),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -944,7 +953,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				"enum",
 				name,
 				join(directives, " "),
-				block(values),
+				definitionBlock(values),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -961,7 +970,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				"enum",
 				name,
 				join(directives, " "),
-				block(values),
+				definitionBlock(values),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -1016,7 +1025,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				"input",
 				name,
 				join(directives, " "),
-				block(fields),
+				definitionBlock(fields),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
@@ -1033,7 +1042,7 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 				"input",
 				name,
 				join(directives, " "),
-				block(fields),
+				definitionBlock(fields),
 			}, " ")
 			if desc := getDescription(node); desc != "" {
 				str = fmt.Sprintf("%s\n%s", desc, str)
