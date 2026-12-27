@@ -17,8 +17,10 @@
     {"name": "Errors before a null root", "required": false, "issues": [126]},
     {"name": "Type definitions without fields", "required": false, "issues": [117]},
     {"name": "Release check of the Upgrading guide", "required": false, "issues": [573]},
+    {"name": "Executor allocations", "required": false, "issues": [522]},
     {"name": "Derived fields without goroutines", "required": false, "issues": [561]},
-    {"name": "Validation of small documents", "required": false, "issues": [527]}
+    {"name": "Validation of small documents", "required": false, "issues": [527]},
+    {"name": "Result when the context ends", "required": false, "issues": [608]}
   ],
   "dependencies": {"73": [532], "534": [532]},
   "stabilization": []
