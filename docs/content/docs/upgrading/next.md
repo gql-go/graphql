@@ -129,6 +129,11 @@ default mode, `CoercionLegacy`, does not change. With `CoercionReport`,
 specification and `graphql-js` do. Before, the value was converted, and the
 directive received the default of the variable, as in the default mode.
 
+The directives are checked before the execution, where `graphql-js` evaluates
+them as it goes. So a `null` variable also rejects the request when its
+directive is below a field that would resolve to `null`, or on another spread
+of a fragment that the same selections already spread.
+
 ```text
 Variable "$pages" got invalid value "3".
 Expected type "Int", found "3".

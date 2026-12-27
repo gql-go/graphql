@@ -1265,6 +1265,9 @@ func TestCoercion_NullDirectiveVariable(t *testing.T) {
 		{"not sent", reached, nil, false},
 		{"set", reached, map[string]interface{}{"v": false}, false},
 		{"in a fragment of another operation", other, map[string]interface{}{"v": nil}, false},
+		{"in another spread of a fragment", `query A($v: Boolean = true) { ...F ... { ...F @include(if: $v) } } fragment F on Query { fInt }`, map[string]interface{}{"v": nil}, true},
+		{"in the first spread of a fragment", `query A($v: Boolean = true) { ...F @include(if: $v) ...F fInt } fragment F on Query { fInt }`, map[string]interface{}{"v": nil}, true},
+		{"in a fragment of two fields", `query A($v: Boolean = true) { __schema { queryType { ...T } types { ...T } } } fragment T on __Type { name @include(if: $v) }`, map[string]interface{}{"v": nil}, true},
 		{"in an inline fragment", `query A($v: Boolean = true) { fInt ... { fString @include(if: $v) } }`, map[string]interface{}{"v": nil}, true},
 		{"below a skipped fragment", `query A($v: Boolean = true) { fInt ... @skip(if: true) { fString @include(if: $v) } }`, map[string]interface{}{"v": nil}, false},
 		{"below a skipped fragment spread", `query A($v: Boolean = true, $w: Boolean!) { fInt ...F @include(if: $w) } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil, "w": false}, false},
@@ -1344,6 +1347,17 @@ func TestCoercion_VariableValuesOnEveryPath(t *testing.T) {
 		if len(result.Errors) != 0 || received != want {
 			t.Errorf("%s: errors %v, resolver got %v (%T), want %v", query, result.Errors, received, received, want)
 		}
+	}
+	cache = graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for range 2 {
+		received = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query($v: Int) { fInt(v: $v) }`, VariableValues: map[string]interface{}{"v": "3"}, PlanCache: cache})
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Expected type "Int", found "3".`) || received != nil {
+			t.Errorf("a cached plan: errors %v, resolver got %v", result.Errors, received)
+		}
+	}
+	if hits, misses := cache.HitsMisses(); hits != 1 || misses != 1 {
+		t.Errorf("hits = %d, misses = %d, want 1 and 1", hits, misses)
 	}
 }
 

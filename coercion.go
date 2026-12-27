@@ -855,6 +855,8 @@ func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[st
 					walk(sel.SelectionSet)
 				}
 			case *ast.FragmentSpread:
+				// As CollectFields in the specification does, the directives of
+				// another spread of a fragment are read too.
 				if !included(sel.Directives) || sel.Name == nil || visited[sel.Name.Value] {
 					continue
 				}
