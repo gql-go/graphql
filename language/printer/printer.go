@@ -1066,7 +1066,12 @@ var printDocASTReducer = map[string]visitor.VisitFunc{
 	},
 	"TypeSystemExtension": func(p visitor.VisitFuncParams) (string, interface{}) {
 		if node, ok := p.Node.(map[string]interface{}); ok {
-			return visitor.ActionUpdate, "extend " + strings.TrimSuffix(getMapValueString(node, "TypeSystemDefinition"), " {}")
+			definition := getMapValueString(node, "TypeSystemDefinition")
+			if strings.HasPrefix(definition, "schema") {
+				// Only a schema extension may omit the block of a schema.
+				definition = strings.TrimSuffix(definition, " {}")
+			}
+			return visitor.ActionUpdate, "extend " + definition
 		}
 		return visitor.ActionNoChange, nil
 	},

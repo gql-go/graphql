@@ -859,6 +859,16 @@ func TestParse_DefinitionsWithoutABlock(t *testing.T) {
 		{`input In {}`, empty, ""},
 		{`enum E {}`, empty, ""},
 		{`extend type Foo {}`, empty, ""},
+		{`extend interface I @d`, "", omitted},
+		{`extend interface I implements J`, "", omitted},
+		{`extend enum E @d`, "", omitted},
+		{`extend input In @d`, "", omitted},
+		{`extend union U @d`, "", omitted},
+		{`extend schema @d`, "", omitted},
+		{`extend interface I`, "", ""},
+		{`extend enum E`, "", ""},
+		{`extend input In`, "", ""},
+		{`extend schema`, "", ""},
 		{`extend type Foo`, "", ""},
 		{`type Foo type Bar`, omitted, omitted},
 		{`type Foo {`, "", ""},
@@ -907,6 +917,8 @@ func definitionBlock(t *testing.T, node ast.Node) reflect.Value {
 		return reflect.ValueOf(node.Values)
 	case *ast.UnionDefinition:
 		return reflect.ValueOf(node.Types)
+	case *ast.SchemaDefinition:
+		return reflect.ValueOf(node.OperationTypes)
 	case *ast.TypeExtensionDefinition:
 		return definitionBlock(t, node.Definition)
 	case *ast.TypeSystemExtension:
