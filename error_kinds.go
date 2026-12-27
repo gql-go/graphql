@@ -20,8 +20,12 @@ type raised struct {
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
-// represent, which is an error and not a panic of the application.
-type scalarError struct{ err error }
+// represent, which is an error and not a panic of the application. input is set
+// when the value is one of the request.
+type scalarError struct {
+	err   error
+	input bool
+}
 
 func (e scalarError) Error() string { return e.err.Error() }
 
@@ -35,10 +39,12 @@ func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kin
 		return r.value, r.kind
 	case scalarError:
 		if scalar == gqlerrors.KindExecution {
-			// It describes the value that the resolver returned.
 			return r, kindOpaque
 		}
-		return r, scalar
+		if r.input {
+			return r, scalar
+		}
+		// A scalar of the application serialized a value of its own.
 	case errPlanTooDeep:
 		return r, gqlerrors.KindOperation
 	}

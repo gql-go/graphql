@@ -77,16 +77,19 @@ func reportRuleError(context *ValidationContext, rule, message string, nodes []a
 }
 
 // reportLiteralError is reportRuleError for a literal with what m lists about
-// it, and keeps the message that clients may see when a scalar panicked.
+// it. The error keeps apart the texts of panics, for MaskErrors.
 func reportLiteralError(context *ValidationContext, rule, message string, m *inputMessages, literal ast.Value) {
 	reported := len(context.errors)
 	reportRuleError(context, rule, message+"\n"+strings.Join(m.messages, "\n"), []ast.Node{literal})
-	if len(m.masked) == 0 || len(context.errors) == reported || context.aborted {
+	if len(m.panics) == 0 || len(context.errors) == reported || context.aborted {
 		return
 	}
+	for i := range m.panics {
+		m.panics[i].Line++
+	}
 	errkind.SetMask(&context.errors[reported], errkind.Mask{
-		Message:  message + "\n" + strings.Join(m.maskedMessages(), "\n"),
-		Panicked: m.panicked,
+		Lines:  append([]string{message}, m.messages...),
+		Panics: m.panics,
 	})
 }
 

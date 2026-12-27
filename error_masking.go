@@ -3,6 +3,8 @@ package graphql
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/internal/errkind"
@@ -62,8 +64,9 @@ type MaskErrorsConfig struct {
 	// "Internal server error".
 	Message string
 
-	// PanicsOnly hides only what comes from panics, and leaves every other
-	// error as it is.
+	// PanicsOnly hides only what comes from panics, those of extension hooks
+	// included, and errors of unknown origin, such as one that an extension
+	// built by hand. It leaves every other error as it is.
 	PanicsOnly bool
 
 	// Hidden, when set, receives each error before it is hidden, for example
@@ -84,21 +87,26 @@ func MaskErrors(config MaskErrorsConfig) ErrorPresenter {
 	}
 	return func(ctx context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError {
 		kind := err.Kind()
-		if kind == gqlerrors.KindPanic || !config.PanicsOnly {
+		// The errors of extension hooks, which are always panics, have no kind.
+		panicked := kind == gqlerrors.KindPanic || kind == gqlerrors.KindUnknown
+		if panicked || !config.PanicsOnly {
 			if message, ok := clientMessage(err.Cause()); ok {
 				err.Message = message
 				return err
 			}
 		}
 		mask := errkind.MaskOf(&err)
-		if mask.Message != "" {
-			if mask.Panicked {
+		if len(mask.Panics) > 0 {
+			message, hides := withoutPanics(mask)
+			if hides {
 				config.hide(ctx, err)
 			}
-			err.Message = mask.Message
+			err.Message = message
 			return err
 		}
-		if config.shows(kind, mask) {
+		shown := config.PanicsOnly || kind.IsRequestError() || kind == gqlerrors.KindContext ||
+			kind == gqlerrors.KindExecution && !mask.Opaque
+		if shown && !panicked {
 			return err
 		}
 		config.hide(ctx, err)
@@ -108,15 +116,19 @@ func MaskErrors(config MaskErrorsConfig) ErrorPresenter {
 	}
 }
 
-// shows reports whether clients see the message of an error of kind.
-func (c *MaskErrorsConfig) shows(kind gqlerrors.Kind, mask errkind.Mask) bool {
-	switch {
-	case kind == gqlerrors.KindPanic:
-		return false
-	case c.PanicsOnly, kind.IsRequestError(), kind == gqlerrors.KindContext:
-		return true
+// withoutPanics returns the message of mask with the client message of each
+// panic in place of its text, and whether a panic had none.
+func withoutPanics(mask errkind.Mask) (message string, hides bool) {
+	lines := slices.Clone(mask.Lines)
+	for _, p := range mask.Panics {
+		if message, ok := clientMessage(p.Err); ok {
+			lines[p.Line] = p.Text + "; " + message
+			continue
+		}
+		lines[p.Line] = p.Text + "."
+		hides = true
 	}
-	return kind == gqlerrors.KindExecution && !mask.Opaque
+	return strings.Join(lines, "\n"), hides
 }
 
 // hide calls Hidden. A panic in it must not reach presentError, which would

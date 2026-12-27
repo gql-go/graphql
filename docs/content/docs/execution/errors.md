@@ -255,8 +255,11 @@ A hidden error keeps its `path` and `locations` and loses its `extensions`.
 `Hidden` receives it before, and `Cause()` still reaches the original.
 `Message` replaces the fixed text.
 
-With `PanicsOnly: true` it hides only what comes from a panic, in a resolver or in
-a scalar, and leaves the errors that resolvers return as they are.
+With `PanicsOnly: true` it hides only what comes from a panic, in a resolver, a
+scalar or the hook of an extension, and leaves the errors that resolvers return
+as they are. An error of `KindUnknown` counts as a panic, so an extension that
+adds an error of its own to a result builds it with
+`gqlerrors.FormatError(graphql.NewClientError(message))`.
 
 To give the hidden errors a [code](#codes-for-every-error) too, apply
 `graphql.ErrorCodes` after it, since a hidden error loses the code it had:

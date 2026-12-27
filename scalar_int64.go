@@ -58,7 +58,7 @@ func serializeInteger[T int64 | uint64](name string, value interface{}, parse fu
 	}
 	n, err := convertInteger(value, parse)
 	if err != nil {
-		panic(scalarError{fmt.Errorf("%s cannot represent value: %s", name, describeScalarValue(value))})
+		panic(scalarError{err: fmt.Errorf("%s cannot represent value: %s", name, describeScalarValue(value))})
 	}
 	return n
 }
@@ -66,7 +66,7 @@ func serializeInteger[T int64 | uint64](name string, value interface{}, parse fu
 func parseIntegerValue[T int64 | uint64](name string, value interface{}, parse func(string) (T, error)) interface{} {
 	n, err := convertInteger(value, parse)
 	if errors.Is(err, errRoundedInteger) {
-		panic(scalarError{fmt.Errorf("%s cannot represent %s exactly as a number; send it as a string", name, describeScalarValue(value))})
+		panic(scalarError{err: fmt.Errorf("%s cannot represent %s exactly as a number; send it as a string", name, describeScalarValue(value)), input: true})
 	}
 	if err != nil {
 		return nil

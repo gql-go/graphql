@@ -1905,7 +1905,7 @@ func completePlannedAbstractValue(eCtx *executionContext, returnType Abstract, f
 	if !eCtx.Schema.IsPossibleType(returnType, runtimeType) {
 		panic(raised{value: gqlerrors.NewFormattedError(
 			fmt.Sprintf(`Runtime Object type "%v" is not a possible type for "%v".`, runtimeType, returnType),
-		), kind: gqlerrors.KindExecution})
+		), kind: kindOpaque})
 	}
 	// Plan (and cache) the concrete type's sub-selection on first use.
 	// Abstract alternatives are planned lazily so that only the types a

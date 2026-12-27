@@ -10,13 +10,17 @@ type Mask struct {
 	// Opaque is set when the message may carry a value from a resolver.
 	Opaque bool
 
-	// Message is the message without the text of the panics in it, when it
-	// has any.
-	Message string
+	// Lines are the lines of a message that has the text of panics in it, and
+	// Panics tells which.
+	Lines  []string
+	Panics []Panic
+}
 
-	// Panicked is set when Message leaves out the text of a panic that was not
-	// meant for clients.
-	Panicked bool
+// Panic is the line of a message about a value that made a scalar panic.
+type Panic struct {
+	Line int
+	Text string // the line without the text of the panic and its punctuation
+	Err  error  // what the scalar panicked with
 }
 
 var (

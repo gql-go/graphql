@@ -25,6 +25,8 @@ func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 		switch v {
 		case "marked":
 			panic(graphql.WrapClientError(errSecret, "not a date"))
+		case "delegated":
+			graphql.Int64.Serialize("secret")
 		case "same":
 			panic(graphql.NewClientError("not a date"))
 		}
@@ -67,6 +69,12 @@ func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 		Interfaces: []*graphql.Interface{named},
 		IsTypeOf:   func(graphql.IsTypeOfParams) bool { return false },
 	})
+	other := graphql.NewObject(graphql.ObjectConfig{Name: "Secret", Fields: graphql.Fields{"name": {Type: graphql.String}}})
+	impossible := graphql.NewUnion(graphql.UnionConfig{
+		Name:        "Impossible",
+		Types:       []*graphql.Object{typed},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return other },
+	})
 	config.Query = graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
 		"ok":             {Type: graphql.String, Resolve: returns("ok", nil)},
 		"plain":          {Type: graphql.String, Resolve: returns(nil, extended)},
@@ -86,6 +94,7 @@ func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 		"null":           {Type: graphql.NewNonNull(graphql.String), Resolve: returns(nil, nil)},
 		"notList":        {Type: graphql.NewList(graphql.String), Resolve: returns("secret", nil)},
 		"abstract":       {Type: named, Resolve: returns("secret", nil)},
+		"impossible":     {Type: impossible, Resolve: returns("secret", nil)},
 		"typed":          {Type: typed, Resolve: returns("secret", nil)},
 		"int64":          {Type: graphql.Int64, Resolve: returns("secret", nil)},
 		"int":            {Type: graphql.Int, Resolve: returns("secret", nil)},
@@ -130,6 +139,7 @@ func TestMaskErrors(t *testing.T) {
 		{query: `{ batched }`, want: internalError, wantPanicOnly: keep, hidden: true},
 		{query: `{ batchedCount }`, want: internalError, wantPanicOnly: keep, hidden: true},
 		{query: `{ abstract { name } }`, want: internalError, wantPanicOnly: keep, hidden: true},
+		{query: `{ impossible { ... on Typed { name } } }`, want: internalError, wantPanicOnly: keep, hidden: true},
 		{query: `{ typed { name } }`, want: internalError, wantPanicOnly: keep, hidden: true},
 		{query: `{ int64 }`, want: internalError, wantPanicOnly: keep, hidden: true},
 		{query: `{ int }`, want: internalError, wantPanicOnly: keep, hidden: true},
@@ -146,9 +156,11 @@ func TestMaskErrors(t *testing.T) {
 		{query: `{ serializeKnown }`, want: "not a date", wantPanicOnly: "not a date"},
 		{query: `query($d: Date) { takes(d: $d) }`, variables: date("x"), want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `query($d: Date) { takes(d: $d) }`, variables: date("marked"), want: "not a date", wantPanicOnly: "not a date"},
+		{query: `query($d: Date) { takes(d: $d) }`, variables: date("delegated"), want: internalError, wantPanicOnly: internalError, hidden: true},
+		{query: `{ takes(d: "delegated") }`, want: literal(`"delegated"`, "."), wantPanicOnly: literal(`"delegated"`, "."), hidden: true},
 		{query: `{ takes(d: "x") }`, want: literal(`"x"`, "."), wantPanicOnly: literal(`"x"`, "."), hidden: true},
 		{query: `{ takes(d: "marked") }`, want: literal(`"marked"`, "; not a date"), wantPanicOnly: literal(`"marked"`, "; not a date")},
-		{query: `{ takes(d: "same") }`, want: keep, wantPanicOnly: keep},
+		{query: `{ takes(d: "same") }`, want: literal(`"same"`, "; not a date"), wantPanicOnly: literal(`"same"`, "; not a date")},
 		{
 			query:         `{ takes(ds: ["x", "marked"]) }`,
 			want:          "Argument \"ds\" has invalid value [\"x\", \"marked\"].\nIn element #0: Expected type \"Date\", found \"x\".\nIn element #1: Expected type \"Date\", found \"marked\"; not a date",
@@ -206,7 +218,7 @@ func TestMaskErrors(t *testing.T) {
 				if want == internalError && got.Extensions != nil {
 					t.Errorf("%s: a hidden error kept the extensions %v", c.query, got.Extensions)
 				}
-				if !panicsOnly && strings.Contains(got.Message, "secret") {
+				if !panicsOnly && strings.Contains(strings.ToLower(got.Message), "secret") {
 					t.Errorf("%s: the message %q leaks", c.query, got.Message)
 				}
 			}
@@ -263,15 +275,49 @@ func TestMaskErrors_Subscribe(t *testing.T) {
 
 func TestMaskErrors_ExtensionHookAndContext(t *testing.T) {
 	present := graphql.MaskErrors(graphql.MaskErrorsConfig{})
-	hooked := maskedSchema(t, graphql.SchemaConfig{Extensions: []graphql.Extension{failingExtension{}}, ErrorPresenter: present})
-	if result := graphql.Do(graphql.Params{Schema: hooked, RequestString: `{ ok }`}); len(result.Errors) != 1 || result.Errors[0].Message != internalError {
-		t.Errorf("a hook that panics: %v, want it hidden", result.Errors)
+	for _, present := range []graphql.ErrorPresenter{present, graphql.MaskErrors(graphql.MaskErrorsConfig{PanicsOnly: true})} {
+		hooked := maskedSchema(t, graphql.SchemaConfig{Extensions: []graphql.Extension{failingExtension{}}, ErrorPresenter: present})
+		if result := graphql.Do(graphql.Params{Schema: hooked, RequestString: `{ ok }`}); len(result.Errors) != 1 || result.Errors[0].Message != internalError {
+			t.Errorf("a hook that panics: %v, want it hidden", result.Errors)
+		}
 	}
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
 	schema := maskedSchema(t, graphql.SchemaConfig{ErrorPresenter: present})
 	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ ok }`, Context: ended}); len(result.Errors) != 1 || result.Errors[0].Message != context.Canceled.Error() {
 		t.Errorf("a context that ended: %v, want its error", result.Errors)
+	}
+}
+
+type countedClientError struct{ asked *int }
+
+func (countedClientError) Error() string { return "secret" }
+
+func (e countedClientError) ClientMessage() string { *e.asked++; return "not a date" }
+
+// Without the presenter, validation does not ask an error for its message.
+func TestMaskErrors_AsksOnlyWhenInstalled(t *testing.T) {
+	asked := 0
+	date := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Date",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} { panic(countedClientError{&asked}) },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"d": {Type: date}}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := graphql.Params{Schema: schema, RequestString: `{ f(d: "x") }`}
+	graphql.Do(params)
+	if asked != 0 {
+		t.Errorf("asked %d times without a presenter", asked)
+	}
+	params.ErrorPresenter = graphql.MaskErrors(graphql.MaskErrorsConfig{})
+	if result := graphql.Do(params); asked != 1 || !strings.HasSuffix(result.Errors[0].Message, "; not a date") {
+		t.Errorf("asked %d times, got %v", asked, result.Errors)
 	}
 }
 

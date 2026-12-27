@@ -54,7 +54,8 @@ func TestMaskErrors_ByHand(t *testing.T) {
 	}{
 		"unknown":              {graphql.MaskErrorsConfig{Hidden: log}, byHand, "Internal server error", 1},
 		"with a message":       {graphql.MaskErrorsConfig{Message: "failed"}, byHand, "failed", 0},
-		"panics only":          {graphql.MaskErrorsConfig{PanicsOnly: true, Hidden: log}, byHand, "secret", 0},
+		"panics only":          {graphql.MaskErrorsConfig{PanicsOnly: true, Hidden: log}, byHand, "Internal server error", 1},
+		"panics only, marked":  {graphql.MaskErrorsConfig{PanicsOnly: true}, gqlerrors.FormatError(graphql.NewClientError("shown")), "shown", 0},
 		"marked":               {graphql.MaskErrorsConfig{Hidden: log}, gqlerrors.FormatError(graphql.WrapClientError(errors.New("secret"), "shown")), "shown", 0},
 		"empty client message": {graphql.MaskErrorsConfig{}, gqlerrors.FormatError(graphql.WrapClientError(errors.New("secret"), "")), "Internal server error", 0},
 		"message that panics":  {graphql.MaskErrorsConfig{}, gqlerrors.FormatError(badClientError{}), "Internal server error", 0},

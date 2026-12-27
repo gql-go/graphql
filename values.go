@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errkind"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/printer"
@@ -241,10 +242,8 @@ type inputMessages struct {
 	// full is set past maxInputMessages: the rest of the value is not checked.
 	full bool
 
-	// masked holds, by index, the messages with the text of a panic as clients
-	// may see them; panicked is set when one leaves that text out.
-	masked   map[int]string
-	panicked bool
+	// panics tells which messages have the text of a panic of the application.
+	panics []errkind.Panic
 }
 
 func (m *inputMessages) add(format string, args ...interface{}) {
@@ -276,28 +275,14 @@ func (m *inputMessages) located(format string, args ...interface{}) string {
 // addPanic adds the message of a scalar that panicked with err for a literal.
 func (m *inputMessages) addPanic(name, literal string, err error) {
 	m.add(`Expected type "%v", found %v; %v`, name, literal, err)
-	if _, ok := err.(scalarError); ok || m.full {
+	if scalar, ok := err.(scalarError); ok && scalar.input || m.full {
 		return
 	}
-	if m.masked == nil {
-		m.masked = map[int]string{}
-	}
-	at := len(m.messages) - 1
-	if message, ok := clientMessage(err); ok {
-		m.masked[at] = m.located(`Expected type "%v", found %v; %v`, name, literal, message)
-		return
-	}
-	m.masked[at] = m.located(`Expected type "%v", found %v.`, name, literal)
-	m.panicked = true
-}
-
-// maskedMessages returns the messages as clients may see them.
-func (m *inputMessages) maskedMessages() []string {
-	messages := slices.Clone(m.messages)
-	for i, message := range m.masked {
-		messages[i] = message
-	}
-	return messages
+	m.panics = append(m.panics, errkind.Panic{
+		Line: len(m.messages) - 1,
+		Text: m.located(`Expected type "%v", found %v`, name, literal),
+		Err:  err,
+	})
 }
 
 // enter goes into the list item or input field at key, and leave back out.
