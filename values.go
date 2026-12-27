@@ -167,7 +167,7 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 		}
 		return obj
 	case *Scalar:
-		if parsed := ttype.ParseValue(value); !isNullish(parsed) {
+		if parsed := parseVariable(ttype, value); !isNullish(parsed) {
 			return parsed
 		}
 	case *Enum:
@@ -177,6 +177,14 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 	}
 
 	return nil
+}
+
+// parseVariable returns ParseValue of t for a value of a variable.
+func parseVariable(t *Scalar, value interface{}) interface{} {
+	if isLibraryScalar(t) {
+		return callLibraryScalar(t.ParseValue, value, gqlerrors.KindVariables)
+	}
+	return t.ParseValue(value)
 }
 
 // addOneOfInput adds the errors of a variable value of a OneOf Input Object,
@@ -273,9 +281,10 @@ func (m *inputMessages) located(format string, args ...interface{}) string {
 }
 
 // addPanic adds the message of a scalar that panicked with err for a literal.
-func (m *inputMessages) addPanic(name, literal string, err error) {
+func (m *inputMessages) addPanic(scalar *Scalar, literal string, err error) {
+	name := scalar.Name()
 	m.add(`Expected type "%v", found %v; %v`, name, literal, err)
-	if scalar, ok := err.(scalarError); ok && scalar.input || m.full {
+	if _, ok := err.(scalarError); ok && isLibraryScalar(scalar) || m.full {
 		return
 	}
 	m.panics = append(m.panics, errkind.Panic{
@@ -372,7 +381,7 @@ func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 			m.addOneOfInput(ttype, valueMap)
 		}
 	case *Scalar:
-		if parsedVal := ttype.ParseValue(value); isNullish(parsedVal) {
+		if parsedVal := parseVariable(ttype, value); isNullish(parsedVal) {
 			m.add(`Expected type "%v", found "%v".`, ttype.Name(), value)
 		}
 	case *Enum:

@@ -505,7 +505,7 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
-	value, kind := failureOf(r, gqlerrors.KindExecution)
+	value, kind := failureOf(r)
 	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {
@@ -516,7 +516,12 @@ func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, 
 
 // completeLeafValue complete a leaf value (Scalar / Enum) by serializing to a valid value, returning nil if serialization is not possible.
 func completeLeafValue(returnType Leaf, result interface{}) interface{} {
-	serializedResult := returnType.Serialize(result)
+	var serializedResult interface{}
+	if isLibraryScalar(returnType) {
+		serializedResult = callLibraryScalar(returnType.Serialize, result, kindOpaque)
+	} else {
+		serializedResult = returnType.Serialize(result)
+	}
 	if isNullish(serializedResult) {
 		return nil
 	}

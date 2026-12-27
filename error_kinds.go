@@ -20,31 +20,40 @@ type raised struct {
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
-// represent, which is an error and not a panic of the application. input is set
-// when the value is one of the request.
-type scalarError struct {
-	err   error
-	input bool
-}
+// represent. It is an error of the library only when the library called the
+// scalar, which callLibraryScalar tells; from the application's code it is a
+// panic as any other.
+type scalarError struct{ err error }
 
 func (e scalarError) Error() string { return e.err.Error() }
 
 func (e scalarError) Unwrap() error { return e.err }
 
-// failureOf returns the value and the kind of r, a recovered panic. scalar is
-// the kind that a scalarError has at this stage of the request.
-func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kind) {
+// isLibraryScalar reports whether t is one of the scalars that panic with a
+// scalarError.
+func isLibraryScalar(t Leaf) bool {
+	return t == Int64 || t == Uint64 || t == JSON || t == JSONObject
+}
+
+// callLibraryScalar calls a function of a library scalar for value, and raises
+// its scalarError as an error of kind.
+func callLibraryScalar(function func(interface{}) interface{}, value interface{}, kind gqlerrors.Kind) interface{} {
+	defer func() {
+		if r := recover(); r != nil {
+			if err, ok := r.(scalarError); ok {
+				panic(raised{value: err, kind: kind})
+			}
+			panic(r)
+		}
+	}()
+	return function(value)
+}
+
+// failureOf returns the value and the kind of r, a recovered panic.
+func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 	switch r := r.(type) {
 	case raised:
 		return r.value, r.kind
-	case scalarError:
-		if scalar == gqlerrors.KindExecution {
-			return r, kindOpaque
-		}
-		if r.input {
-			return r, scalar
-		}
-		// A scalar of the application serialized a value of its own.
 	case errPlanTooDeep:
 		return r, gqlerrors.KindOperation
 	}

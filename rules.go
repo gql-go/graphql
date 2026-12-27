@@ -1946,7 +1946,7 @@ func (m *inputMessages) checkLiteral(ttype Input, valueAST ast.Value) {
 	case *Scalar:
 		var parsed interface{}
 		if err := catchPanic(func() { parsed = ttype.ParseLiteral(valueAST) }); err != nil {
-			m.addPanic(ttype.Name(), fmt.Sprint(printer.Print(valueAST)), err)
+			m.addPanic(ttype, fmt.Sprint(printer.Print(valueAST)), err)
 			return
 		}
 		if isNullish(parsed) {

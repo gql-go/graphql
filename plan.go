@@ -1055,10 +1055,9 @@ func growStack(i int) byte {
 // execCtx the one resolvers receive.
 func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Context, done chan<- *Result) {
 	exited := true
-	stage := gqlerrors.KindVariables
 	defer func() {
 		if r := recover(); r != nil {
-			err, kind := failureOf(r, stage)
+			err, kind := failureOf(r)
 			if e, ok := err.(error); ok {
 				out.Errors = append(out.Errors, formatKind(e, kind))
 			} else {
@@ -1092,7 +1091,6 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		exited = false
 		return
 	}
-	stage = gqlerrors.KindExecution
 
 	eCtx := &executionContext{
 		Schema:         execSchema,
@@ -1316,7 +1314,7 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			value, kind := failureOf(r, gqlerrors.KindExecution)
+			value, kind := failureOf(r)
 			err := NewLocatedErrorWithPath(value, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.

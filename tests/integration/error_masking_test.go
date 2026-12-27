@@ -17,6 +17,10 @@ const internalError = "Internal server error"
 
 var errSecret = errors.New("secret")
 
+type panickingMarshaler struct{}
+
+func (panickingMarshaler) MarshalJSON() ([]byte, error) { panic("secret") }
+
 // maskedSchema has a field for each way in which an error may carry a secret.
 func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 	t.Helper()
@@ -26,7 +30,7 @@ func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 		case "marked":
 			panic(graphql.WrapClientError(errSecret, "not a date"))
 		case "delegated":
-			graphql.Int64.Serialize("secret")
+			graphql.Int64.ParseValue(float64(1 << 60))
 		case "same":
 			panic(graphql.NewClientError("not a date"))
 		}
@@ -76,13 +80,17 @@ func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return other },
 	})
 	config.Query = graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-		"ok":             {Type: graphql.String, Resolve: returns("ok", nil)},
-		"plain":          {Type: graphql.String, Resolve: returns(nil, extended)},
-		"marked":         {Type: graphql.String, Resolve: returns(nil, graphql.WithExtensions(marked, map[string]interface{}{"code": "NOT_FOUND"}))},
-		"wrapped":        {Type: graphql.String, Resolve: returns(nil, fmt.Errorf("secret: %w", marked))},
-		"joined":         {Type: graphql.String, Resolve: returns(nil, errors.Join(errSecret, marked))},
-		"panics":         {Type: graphql.String, Resolve: panics("secret")},
-		"panicsMarked":   {Type: graphql.String, Resolve: panics(marked)},
+		"ok":           {Type: graphql.String, Resolve: returns("ok", nil)},
+		"plain":        {Type: graphql.String, Resolve: returns(nil, extended)},
+		"marked":       {Type: graphql.String, Resolve: returns(nil, graphql.WithExtensions(marked, map[string]interface{}{"code": "NOT_FOUND"}))},
+		"wrapped":      {Type: graphql.String, Resolve: returns(nil, fmt.Errorf("secret: %w", marked))},
+		"joined":       {Type: graphql.String, Resolve: returns(nil, errors.Join(errSecret, marked))},
+		"panics":       {Type: graphql.String, Resolve: panics("secret")},
+		"panicsMarked": {Type: graphql.String, Resolve: panics(marked)},
+		"delegates": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return graphql.Int64.Serialize("secret"), nil
+		}},
+		"marshals":       {Type: graphql.JSON, Resolve: returns(panickingMarshaler{}, nil)},
 		"serialize":      {Type: date, Resolve: returns("secret", nil)},
 		"serializeKnown": {Type: date, Resolve: returns("marked", nil)},
 		"loaded":         {Type: graphql.String, Resolve: load("plain")},
@@ -152,6 +160,8 @@ func TestMaskErrors(t *testing.T) {
 
 		{query: `{ panics }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ panicsMarked }`, want: "not found", wantPanicOnly: "not found"},
+		{query: `{ delegates }`, want: internalError, wantPanicOnly: internalError, hidden: true},
+		{query: `{ marshals }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ serialize }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ serializeKnown }`, want: "not a date", wantPanicOnly: "not a date"},
 		{query: `query($d: Date) { takes(d: $d) }`, variables: date("x"), want: internalError, wantPanicOnly: internalError, hidden: true},
@@ -218,7 +228,7 @@ func TestMaskErrors(t *testing.T) {
 				if want == internalError && got.Extensions != nil {
 					t.Errorf("%s: a hidden error kept the extensions %v", c.query, got.Extensions)
 				}
-				if !panicsOnly && strings.Contains(strings.ToLower(got.Message), "secret") {
+				if !panicsOnly && (strings.Contains(strings.ToLower(got.Message), "secret") || c.hidden && strings.Contains(got.Message, "115292150")) {
 					t.Errorf("%s: the message %q leaks", c.query, got.Message)
 				}
 			}
