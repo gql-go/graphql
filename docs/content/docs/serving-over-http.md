@@ -229,8 +229,10 @@ h := handler.New(&handler.Config{
 ```
 
 The page keeps a query and its variables in its URL, so that it can be shared,
-but not a mutation nor the headers. The result it shows when it loads is
-computed without the headers of the editor; run the query again to send them.
+but not a mutation nor the headers. Keep secrets out of the variables, since the
+URL also stays in the browser history and in server logs. The result it shows
+when it loads is computed without the headers of the editor; run the query again
+to send them.
 
 Its scripts come from `esm.sh` instead of `cdn.jsdelivr.net`, in pinned
 versions. If your server sends a content security policy, it has to allow, for
@@ -245,7 +247,9 @@ worker-src blob: https://esm.sh;
 connect-src 'self'
 ```
 
-With an `Endpoint` on another origin, add that origin to `connect-src`.
+With an `Endpoint` on another origin, add that origin to `connect-src`. The
+API also needs a CORS policy that allows the origin of the page, with
+credentials, and the `Content-Type` header and those sent from the editor.
 
 A later release of the handler may serve a newer GraphiQL with `Current`.
 
