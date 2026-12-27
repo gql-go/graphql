@@ -46,27 +46,31 @@ func fieldsConflictReasonMessage(message interface{}) string {
 // fragments) either correspond to distinct response names or can be merged
 // without ambiguity.
 func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRuleInstance {
+	return overlappingFieldsCanBeMergedVisits.instance(context)
+}
 
+// overlappingFields is the state of OverlappingFieldsCanBeMergedRule.
+type overlappingFields struct {
 	// A memoization for when two fragments are compared "between" each other for
 	// conflicts. Two fragments may be compared many times, so memoizing this can
 	// dramatically improve the performance of this validator.
-	var comparedSet *pairSet
+	comparedSet *pairSet
 
 	// Memoizes (fields, fragment, areMutuallyExclusive) triples that have
 	// been compared by collectConflictsBetweenFieldsAndFragment in this
 	// validation pass. Subsequent calls on the same triple return without
 	// re-walking the fragment.
-	var comparedFieldsAndFragmentSet *fieldsAndFragmentSet
+	comparedFieldsAndFragmentSet *fieldsAndFragmentSet
 
 	// A cache for the "field map" and list of fragment names found in any given
 	// selection set. Selection sets may be asked for this information multiple
 	// times, so this improves the performance of this validator.
-	var cacheMap map[*ast.SelectionSet]*fieldsAndFragmentNames
+	cacheMap map[*ast.SelectionSet]*fieldsAndFragmentNames
 
 	// The comparison of a selection set stops past parser.DefaultMaxDepth
 	// levels of its recursion, and the operation is reported as too deep
 	// once, as planning would reject it.
-	reportedTooDeep := false
+	reportedTooDeep bool
 
 	// fast decides, without comparing pairs of fields, whether the selection
 	// set of each operation and fragment definition can be merged, within
@@ -74,124 +78,125 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 	// costs the square of the fields sharing a response name, runs only for a
 	// definition with a conflict, to report it as graphql-js does, and stops
 	// after overlapCompareBudget comparisons in the document.
-	fast := newOverlapCheck(context)
-	mergeable := false
-	fastGaveUp := false
+	fast       *overlapCheck
+	mergeable  bool
+	fastGaveUp bool
 	// tooMany tells that the document was rejected as too costly, because
 	// the fast check went past ValidationOptions.MaxMergedFields or the
 	// comparisons ran out where the fast check decided nothing; it is reported
 	// once, and the rest of the document is not checked.
-	tooMany := false
-	compared := 0
+	tooMany  bool
+	compared int
 	// pending is the conflict the fast check found in the definition being
 	// visited, reported when it is left if the comparisons ran out before
 	// reporting any.
-	var pending *conflict
-	reportedInDefinition := false
-	reportConflict := func(c conflict) {
-		reportRuleError(context, "OverlappingFieldsCanBeMergedRule", fieldsConflictMessage(c.Reason.Name, c.Reason), append(c.FieldsLeft, c.FieldsRight...))
-	}
+	pending              *conflict
+	reportedInDefinition bool
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.SelectionSet: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if selectionSet, ok := p.Node.(*ast.SelectionSet); ok && selectionSet != nil {
-						if tooMany {
-							return visitor.ActionNoChange, nil
-						}
-						parentType, _ := context.ParentType().(Named)
+func reportFieldsConflict(context *ValidationContext, c conflict) {
+	reportRuleError(context, "OverlappingFieldsCanBeMergedRule", fieldsConflictMessage(c.Reason.Name, c.Reason), append(c.FieldsLeft, c.FieldsRight...))
+}
 
-						switch definition := p.Parent.(type) {
-						case *ast.OperationDefinition, *ast.FragmentDefinition:
-							pending, reportedInDefinition = nil, false
-							if !overlapFastCheck || fastGaveUp {
-								mergeable = false
-								break
-							}
-							// The selection sets of a definition are visited after it.
-							fast.first = nil
-							result := fast.selectionSet(parentType, selectionSet)
-							mergeable = result == overlapMergeable
-							switch result {
-							case overlapConflict:
-								pending = fast.first
-							case overlapUnknown:
-								// Past the depth limit the result is not kept, so a long
-								// chain of fragments would be walked again from each of its
-								// definitions; the comparison, bounded by its budget, reports
-								// the document as too deep instead.
-								fastGaveUp = true
-							case overlapTooMany:
-								tooMany = true
-								err := newValidationError(mergedFieldsMessage(context.options.maxMergedFields()), []ast.Node{definition})
-								errlimit.Tag(err, ErrMaxMergedFields)
-								context.report("OverlappingFieldsCanBeMergedRule", err)
-								return visitor.ActionNoChange, nil
-							}
-						}
-						if mergeable {
-							return visitor.ActionNoChange, nil
-						}
-						if cacheMap == nil {
-							// Made on the first comparison, which documents whose
-							// fields can be merged never need.
-							comparedSet = newPairSet()
-							comparedFieldsAndFragmentSet = newFieldsAndFragmentSet()
-							cacheMap = map[*ast.SelectionSet]*fieldsAndFragmentNames{}
-						}
+var overlappingFieldsCanBeMergedVisits = ruleVisits{
+	kinds.SelectionSet: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context, state := rule.context, &rule.overlappingFields
+			if selectionSet, ok := p.Node.(*ast.SelectionSet); ok && selectionSet != nil {
+				if state.tooMany {
+					return visitor.ActionNoChange, nil
+				}
+				parentType, _ := context.ParentType().(Named)
 
-						rule := &overlappingFieldsCanBeMergedRule{
-							context:                      context,
-							comparedSet:                  comparedSet,
-							comparedFieldsAndFragmentSet: comparedFieldsAndFragmentSet,
-							cacheMap:                     cacheMap,
-							compared:                     &compared,
-						}
-						conflicts := rule.findConflictsWithinSelectionSet(parentType, selectionSet)
-						if rule.tooDeep && !reportedTooDeep {
-							reportedTooDeep = true
-							var nodes []ast.Node
-							if rule.tooDeepAt != nil {
-								nodes = []ast.Node{rule.tooDeepAt}
-							}
-							reportRuleError(context, "OverlappingFieldsCanBeMergedRule", errPlanTooDeep{}.Error(), nodes)
-						}
-						if len(conflicts) > 0 {
-							reportedInDefinition = true
-							for _, c := range conflicts {
-								reportConflict(c)
-							}
-							return visitor.ActionNoChange, nil
-						}
+				switch definition := p.Parent.(type) {
+				case *ast.OperationDefinition, *ast.FragmentDefinition:
+					state.pending, state.reportedInDefinition = nil, false
+					if !overlapFastCheck || state.fastGaveUp {
+						state.mergeable = false
+						break
+					}
+					// The selection sets of a definition are visited after it.
+					if state.fast == nil {
+						state.fast = newOverlapCheck(context)
+					}
+					state.fast.first = nil
+					result := state.fast.selectionSet(parentType, selectionSet)
+					state.mergeable = result == overlapMergeable
+					switch result {
+					case overlapConflict:
+						state.pending = state.fast.first
+					case overlapUnknown:
+						// Past the depth limit the result is not kept, so a long
+						// chain of fragments would be walked again from each of its
+						// definitions; the comparison, bounded by its budget, reports
+						// the document as too deep instead.
+						state.fastGaveUp = true
+					case overlapTooMany:
+						state.tooMany = true
+						err := newValidationError(mergedFieldsMessage(context.options.maxMergedFields()), []ast.Node{definition})
+						errlimit.Tag(err, ErrMaxMergedFields)
+						context.report("OverlappingFieldsCanBeMergedRule", err)
+						return visitor.ActionNoChange, nil
+					}
+				}
+				if state.mergeable {
+					return visitor.ActionNoChange, nil
+				}
+				if state.cacheMap == nil {
+					// Made on the first comparison, which documents whose
+					// fields can be merged never need.
+					state.comparedSet = newPairSet()
+					state.comparedFieldsAndFragmentSet = newFieldsAndFragmentSet()
+					state.cacheMap = map[*ast.SelectionSet]*fieldsAndFragmentNames{}
+				}
+
+				comparison := &overlappingFieldsCanBeMergedRule{
+					context:                      context,
+					comparedSet:                  state.comparedSet,
+					comparedFieldsAndFragmentSet: state.comparedFieldsAndFragmentSet,
+					cacheMap:                     state.cacheMap,
+					compared:                     &state.compared,
+				}
+				conflicts := comparison.findConflictsWithinSelectionSet(parentType, selectionSet)
+				if comparison.tooDeep && !state.reportedTooDeep {
+					state.reportedTooDeep = true
+					var nodes []ast.Node
+					if comparison.tooDeepAt != nil {
+						nodes = []ast.Node{comparison.tooDeepAt}
+					}
+					reportRuleError(context, "OverlappingFieldsCanBeMergedRule", errPlanTooDeep{}.Error(), nodes)
+				}
+				if len(conflicts) > 0 {
+					state.reportedInDefinition = true
+					for _, c := range conflicts {
+						reportFieldsConflict(context, c)
 					}
 					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					switch definition := p.Parent.(type) {
-					case *ast.OperationDefinition, *ast.FragmentDefinition:
-						if !mergeable && !tooMany && !reportedInDefinition && compared > overlapCompareBudget {
-							// The comparisons ran out before reaching a conflict: the
-							// one the fast check found is reported, and without one,
-							// the definition cannot be decided and is rejected,
-							// unless the document already is, as too deep.
-							if pending != nil {
-								reportConflict(*pending)
-							} else if !reportedTooDeep {
-								tooMany = true
-								reportRuleError(context, "OverlappingFieldsCanBeMergedRule", comparedFieldsMessage(), []ast.Node{definition})
-							}
-						}
-						pending = nil
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context, state := rule.context, &rule.overlappingFields
+			switch definition := p.Parent.(type) {
+			case *ast.OperationDefinition, *ast.FragmentDefinition:
+				if !state.mergeable && !state.tooMany && !state.reportedInDefinition && state.compared > overlapCompareBudget {
+					// The comparisons ran out before reaching a conflict: the
+					// one the fast check found is reported, and without one,
+					// the definition cannot be decided and is rejected,
+					// unless the document already is, as too deep.
+					if state.pending != nil {
+						reportFieldsConflict(context, *state.pending)
+					} else if !state.reportedTooDeep {
+						state.tooMany = true
+						reportRuleError(context, "OverlappingFieldsCanBeMergedRule", comparedFieldsMessage(), []ast.Node{definition})
+					}
+				}
+				state.pending = nil
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 /**

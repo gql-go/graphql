@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"reflect"
+	"sync/atomic"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
@@ -110,6 +111,10 @@ func staticRules() map[uintptr]ruleVisits {
 		{UniqueVariableNamesRule, uniqueVariableNamesVisits},
 		{VariablesInAllowedPositionRule, variablesInAllowedPositionVisits},
 		{NoSchemaIntrospectionRule, noSchemaIntrospectionVisits},
+		{OverlappingFieldsCanBeMergedRule, overlappingFieldsCanBeMergedVisits},
+		{SingleFieldSubscriptionsRule, singleFieldSubscriptionsVisits},
+		{UniqueDirectivesPerLocationRule, uniqueDirectivesPerLocationVisits},
+		{MaxIntrospectionDepthRule, maxIntrospectionDepthVisits},
 	} {
 		visits[reflect.ValueOf(rule.fn).Pointer()] = rule.visits
 	}
@@ -127,10 +132,13 @@ func describeRules(rules []ValidationRuleFn) map[uintptr]*libraryRule {
 		rule.static = isStatic
 		opts := fn(context).VisitorOpts
 		for kind, name := range walkedKindNames {
-			if visitor.GetVisitFn(opts, name, false) != nil || visitor.GetVisitFn(opts, name, true) != nil {
+			visit, visited := visits[name]
+			if !isStatic {
+				visited = visitor.GetVisitFn(opts, name, false) != nil || visitor.GetVisitFn(opts, name, true) != nil
+			}
+			if visited {
 				rule.kinds |= 1 << kind
 			}
-			visit := visits[name]
 			rule.enter[kind], rule.leave[kind] = visit.Kind, visit.Leave
 			if visit.Kind == nil {
 				rule.enter[kind] = visit.Enter
@@ -157,8 +165,38 @@ type walkedRule struct {
 	built bool
 	// opts is nil until the first node that a rule to build visits.
 	opts *visitor.VisitorOptions
-	// skipped is the depth of the node whose children the rule skips, or -1.
-	skipped int
+}
+
+// walkedCalls holds the visit functions of a set of rules by kind, in the
+// order of the set.
+type walkedCalls struct {
+	// prepared is the set of kinds whose functions were looked for.
+	prepared     uint32
+	enter, leave [walkedKinds][]walkedCall
+}
+
+// ruleTable is the walkedCalls of a set of static rules in which none appears
+// twice, which serve every document. It does not change once made.
+type ruleTable struct {
+	// pointers are the code pointers of the rules.
+	pointers []uintptr
+	calls    walkedCalls
+}
+
+// lastRuleTable is the table of the last set that has one: an application
+// validates with one set, most often SpecifiedRules.
+var lastRuleTable atomic.Pointer[ruleTable]
+
+func (t *ruleTable) isOf(rules []ValidationRuleFn) bool {
+	if t == nil || len(t.pointers) != len(rules) {
+		return false
+	}
+	for i, rule := range rules {
+		if t.pointers[i] != reflect.ValueOf(rule).Pointer() {
+			return false
+		}
+	}
+	return true
 }
 
 // documentWalk visits an executable document with rules of the library, as
@@ -166,13 +204,16 @@ type walkedRule struct {
 // It relies on what those rules do: they never edit the document or stop the
 // visit, and read only Node, Parent and Ancestors of VisitFuncParams.
 type documentWalk struct {
-	context      *ValidationContext
-	typeInfo     *TypeInfo
-	fns          []ValidationRuleFn
-	state        ruleState
-	rules        []walkedRule
-	prepared     uint32
-	enter, leave [walkedKinds][]walkedCall
+	context  *ValidationContext
+	typeInfo *TypeInfo
+	fns      []ValidationRuleFn
+	state    ruleState
+	// rules is nil when calls is that of a ruleTable.
+	rules []walkedRule
+	calls *walkedCalls
+	// skipped holds, for each rule, the depth of the node whose children it
+	// skips, or -1.
+	skipped []int
 	// skipping counts the rules that skip the children of a node.
 	skipping int
 	depth    int
@@ -190,15 +231,12 @@ type documentWalk struct {
 // not of the library or doc is not supported, and the document has to be
 // validated with visitor.Visit.
 func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) (errs []gqlerrors.FormattedError, ok bool) {
-	walked := make([]walkedRule, len(rules))
-	var seen uint64
-	for i, rule := range rules {
-		described, ok := walkedRules[reflect.ValueOf(rule).Pointer()]
-		if !ok {
-			return nil, false
-		}
-		walked[i] = walkedRule{libraryRule: described, built: !described.static || seen&described.id != 0, skipped: -1}
-		seen |= described.id
+	var walked []walkedRule
+	var calls *walkedCalls
+	if table := lastRuleTable.Load(); table.isOf(rules) {
+		calls = &table.calls
+	} else if walked, calls = describeSet(rules); calls == nil {
+		return nil, false
 	}
 	context := NewValidationContext(schema, doc, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
 	context.options = options
@@ -208,7 +246,12 @@ func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, o
 		fns:       rules,
 		state:     ruleState{context: context},
 		rules:     walked,
+		calls:     calls,
+		skipped:   make([]int, len(rules)),
 		ancestors: make([]ast.Node, 0, 16),
+	}
+	for i := range w.skipped {
+		w.skipped[i] = -1
 	}
 	w.checking = true
 	w.node(walkedDocument, doc, nil)
@@ -220,10 +263,40 @@ func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, o
 	return context.errors, !w.unsupported
 }
 
+// describeSet returns the rules of a set and where their visit functions go,
+// or a nil calls when one is not of the library. For a set that has a
+// ruleTable, it returns no rules and the calls of the table, which it keeps.
+func describeSet(rules []ValidationRuleFn) (walked []walkedRule, calls *walkedCalls) {
+	walked = make([]walkedRule, len(rules))
+	table := &ruleTable{pointers: make([]uintptr, len(rules))}
+	var seen uint64
+	building := false
+	for i, rule := range rules {
+		pointer := reflect.ValueOf(rule).Pointer()
+		described, ok := walkedRules[pointer]
+		if !ok {
+			return nil, nil
+		}
+		table.pointers[i] = pointer
+		walked[i] = walkedRule{libraryRule: described, built: !described.static || seen&described.id != 0}
+		seen |= described.id
+		building = building || walked[i].built
+	}
+	if building {
+		return walked, &walkedCalls{}
+	}
+	w := &documentWalk{fns: rules, rules: walked, calls: &table.calls}
+	for kind := range walkedKinds {
+		w.prepare(kind)
+	}
+	lastRuleTable.Store(table)
+	return nil, &table.calls
+}
+
 // prepare finds the visit functions for kind, building the rules that have
 // not visited a node before.
 func (w *documentWalk) prepare(kind walkedKind) {
-	w.prepared |= 1 << kind
+	w.calls.prepared |= 1 << kind
 	visiting := 0
 	for i := range w.rules {
 		if w.rules[i].kinds&(1<<kind) != 0 {
@@ -262,7 +335,7 @@ func (w *documentWalk) prepare(kind walkedKind) {
 			entering = len(calls)
 		}
 	}
-	w.enter[kind], w.leave[kind] = calls[:entering], calls[entering:]
+	w.calls.enter[kind], w.calls.leave[kind] = calls[:entering], calls[entering:]
 }
 
 // stopped reports whether the walk is over: the errors reached
@@ -289,18 +362,18 @@ func (w *documentWalk) node(kind walkedKind, node, parent ast.Node) {
 		w.depth--
 		return
 	}
-	if w.prepared&(1<<kind) == 0 {
+	if w.calls.prepared&(1<<kind) == 0 {
 		w.prepare(kind)
 	}
 	w.typeInfo.Enter(node)
-	if calls := w.enter[kind]; len(calls) > 0 {
+	if calls := w.calls.enter[kind]; len(calls) > 0 {
 		p := w.params(node, parent)
 		for _, call := range calls {
-			if w.rules[call.rule].skipped >= 0 {
+			if w.skipped[call.rule] >= 0 {
 				continue
 			}
 			if action := w.call(call, p); action == visitor.ActionSkip {
-				w.rules[call.rule].skipped = w.depth
+				w.skipped[call.rule] = w.depth
 				w.skipping++
 			}
 		}
@@ -315,18 +388,18 @@ func (w *documentWalk) node(kind walkedKind, node, parent ast.Node) {
 		return
 	}
 
-	if calls := w.leave[kind]; len(calls) > 0 {
+	if calls := w.calls.leave[kind]; len(calls) > 0 {
 		p := w.params(node, parent)
 		for _, call := range calls {
-			if w.rules[call.rule].skipped < 0 {
+			if w.skipped[call.rule] < 0 {
 				w.call(call, p)
 			}
 		}
 	}
 	if w.skipping > 0 {
-		for i := range w.rules {
-			if w.rules[i].skipped == w.depth {
-				w.rules[i].skipped = -1
+		for i, depth := range w.skipped {
+			if depth == w.depth {
+				w.skipped[i] = -1
 				w.skipping--
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -42,6 +43,7 @@ var documentsWithErrors = []string{
 	`query Q($v: [Nope!]! @nope(a: 1) @nope) { ...A } fragment A on QueryRoot @skip { ...B dog { ...C } } fragment B on QueryRoot { ...A } fragment C on Cat { meows { x } }`,
 	`query Q($a: Boolean, $b: Boolean) { dog { isHousetrained(atOtherHomes: $a) ... @include(if: $c) { name } } human(id: $b) { name(surname: "s") } } query R($c: Int) { __schema { types { fields { type { fields { type { fields { name } } } } } } } }`,
 	`{ complicatedArgs { multipleReqs(req1: 1) { unknown } b: multipleReqs } } fragment Unused on Dog { name }`,
+	`query Q($v: Boolean @skip(if: 1) @skip(if: 2)) @skip @skip { dog { ...F @skip @skip ... on Dog @skip @skip { name @skip @skip } } } fragment F on Dog @skip @skip { nickname }`,
 	`type T { a: Int a: Int } { dog { unknown } } extend type U { b: Int }`,
 }
 
@@ -232,6 +234,53 @@ func TestValidationWalk_MaxErrors(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("walk: %v\nvisitor: %v", got.Errors, want.Errors)
+	}
+}
+
+// Requests with different sets of rules run at the same time, and each reports
+// the errors of its own set, in its order.
+func TestValidationWalk_SetsOfRulesInParallel(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: documentsWithErrors[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversed := slices.Clone(graphql.SpecifiedRules)
+	slices.Reverse(reversed)
+	var wg sync.WaitGroup
+	for _, rules := range [][]graphql.ValidationRuleFn{
+		graphql.SpecifiedRules,
+		reversed,
+		graphql.SpecifiedRules[:5],
+		append(slices.Clone(graphql.SpecifiedRules), graphql.MaxDepthRule(1)),
+	} {
+		want := graphql.ValidateDocument(testutil.TestSchema, doc, append(slices.Clone(rules), genericVisitRule))
+		for range 4 {
+			wg.Go(func() {
+				for range 50 {
+					if got := graphql.ValidateDocument(testutil.TestSchema, doc, rules); !reflect.DeepEqual(got, want) {
+						t.Errorf("errors = %v, want %v", got.Errors, want.Errors)
+						return
+					}
+				}
+			})
+		}
+	}
+	wg.Wait()
+}
+
+// An application may replace a rule in a slice that it validated with.
+func TestValidationWalk_RuleReplacedInTheSlice(t *testing.T) {
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ dog { unknown } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []graphql.ValidationRuleFn{graphql.FieldsOnCorrectTypeRule}
+	if errs := graphql.ValidateDocument(testutil.TestSchema, doc, rules).Errors; len(errs) != 1 {
+		t.Fatalf("errors = %v, want the one of the unknown field", errs)
+	}
+	rules[0] = graphql.ScalarLeafsRule
+	if errs := graphql.ValidateDocument(testutil.TestSchema, doc, rules).Errors; len(errs) != 0 {
+		t.Errorf("errors = %v, want none of the replaced rule", errs)
 	}
 }
 

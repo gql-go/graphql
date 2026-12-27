@@ -51,6 +51,20 @@ type ruleState struct {
 
 	// VariablesInAllowedPositionRule, for the current operation.
 	variableDefinitionsByName map[string]*ast.VariableDefinition
+
+	// OverlappingFieldsCanBeMergedRule.
+	overlappingFields overlappingFields
+
+	// SingleFieldSubscriptionsRule: the summaries of the fragments are kept
+	// for the whole document, so that operations spreading the same fragments
+	// do not walk them again.
+	rootFields *rootFieldSummaries
+
+	// UniqueDirectivesPerLocationRule.
+	directiveLocations directiveLocations
+
+	// MaxIntrospectionDepthRule.
+	introspection *fragmentMeasure
 }
 
 // setName sets names[name] and makes the map if there is none: most documents
