@@ -7,7 +7,7 @@ weight: 1000
 The behaviour changes of each release of
 [`gql-go/handler`](https://github.com/gql-go/handler), by release.
 
-## Next release
+## v0.5.0
 
 ### A request answered with the GraphiQL page is executed once
 
