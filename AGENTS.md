@@ -412,18 +412,16 @@ only when:
   as when it comes from a fork, was opened by a bot or targets a `release-*`
   branch;
 - a Go file other than a test changed since the commit PR-Agent last reviewed,
-  fixes to its findings included. Changes that came from the base branch do not
-  count. Ask once, when no more changes are planned, the checks pass and all
-  threads are resolved. Changes to documentation, tests or the release plan
-  alone need no other review.
+  fixes to its findings included, whichever review it was. Changes that came
+  from the base branch do not count. Ask once for each round of changes, when
+  no more are planned, the checks pass and all threads are resolved. Changes to
+  documentation, tests or the release plan alone need no other review.
 
-The fixes to the findings of that second review do not call for a third one.
-Ask again only when the pull request then gets Go code that is not such a fix,
-or its implementation approach is replaced by another.
+The rounds end with the first review that leads to no change in such a file.
 
 PR-Agent's review comment records the commit it last reviewed as `head_sha`,
 in the hidden `last_run` data. These commands print an id of the Go changes of
-the pull request at that commit and at `HEAD`; the second review is needed when
+the pull request at that commit and at `HEAD`; another review is needed when
 the ids differ. Run them where `origin` is this repository, with the base branch
 of the pull request when it is not `master`:
 
