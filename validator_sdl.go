@@ -24,7 +24,7 @@ var SpecifiedSDLRules = []ValidationRuleFn{
 // document and optional schema, with executable type information unset.
 func ValidateSDL(schema *Schema, document *ast.Document, rules []ValidationRuleFn) ValidationResult {
 	if document == nil {
-		return ValidationResult{Errors: []gqlerrors.FormattedError{gqlerrors.NewFormattedError("Must provide document")}}
+		return ValidationResult{Errors: []gqlerrors.FormattedError{formatKind(gqlerrors.NewFormattedError("Must provide document"), gqlerrors.KindValidation)}}
 	}
 	if len(rules) == 0 {
 		rules = SpecifiedSDLRules

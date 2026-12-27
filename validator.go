@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errkind"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
@@ -48,11 +49,11 @@ func validateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	}
 
 	if schema == nil {
-		vr.Errors = append(vr.Errors, gqlerrors.NewFormattedError("Must provide schema"))
+		vr.Errors = append(vr.Errors, formatKind(gqlerrors.NewFormattedError("Must provide schema"), gqlerrors.KindValidation))
 		return vr
 	}
 	if astDoc == nil {
-		vr.Errors = append(vr.Errors, gqlerrors.NewFormattedError("Must provide document"))
+		vr.Errors = append(vr.Errors, formatKind(gqlerrors.NewFormattedError("Must provide document"), gqlerrors.KindValidation))
 		return vr
 	}
 
@@ -110,6 +111,7 @@ func onlyLibraryRules(rules []ValidationRuleFn) bool {
 func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestors *ancestorsCopy) []*visitor.VisitorOptions {
 	visitors := []*visitor.VisitorOptions{}
 	for _, rule := range rules {
+		reported := len(context.errors)
 		instance := rule(context)
 		opts := instance.VisitorOpts
 		// The library's rules read the ancestors only during their visit
@@ -117,12 +119,15 @@ func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestor
 		// including one an application put in SpecifiedRules, gets its own
 		// copy, at the nodes it visits only.
 		library := onlyLibraryRules([]ValidationRuleFn{rule})
-		if opts != nil && !opts.ShareAncestors && !library {
-			opts = copyingAncestors(opts, ancestors)
+		if opts != nil && !library && (!opts.ShareAncestors || instance.Name != "") {
+			opts = applicationRule(opts, context, instance.Name, ancestors)
 		}
 		// The library's rules do not change their options during the visit.
 		if opts != nil && library {
 			opts.FixedVisitFuncs = true
+		}
+		if instance.Name != "" {
+			nameErrors(context, reported, instance.Name)
 		}
 		visitors = append(visitors, opts)
 	}
@@ -204,6 +209,9 @@ type ValidationContext struct {
 	options                        ValidationOptions
 	aborted                        bool
 
+	// rule is the name of the application's rule being visited, if it has one.
+	rule string
+
 	// valueIDs and printedIDs number the argument values that the rule on
 	// overlapping fields compares, each printed once.
 	valueIDs   map[ast.Value]int
@@ -227,15 +235,21 @@ func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeIn
 }
 
 func (ctx *ValidationContext) ReportError(err error) {
+	ctx.report(ctx.rule, err)
+}
+
+// report is ReportError for the rule with the given name.
+func (ctx *ValidationContext) report(rule string, err error) {
 	if ctx.aborted {
 		return
 	}
 	if limit := ctx.options.maxErrors(); limit >= 0 && len(ctx.errors) >= limit {
 		ctx.aborted = true
-		ctx.errors = append(ctx.errors, gqlerrors.FormatError(tooManyErrorsError{}))
+		ctx.errors = append(ctx.errors, formatKind(tooManyErrorsError{}, gqlerrors.KindValidation))
 		return
 	}
 	formattedErr := gqlerrors.FormatError(err)
+	errkind.Set(&formattedErr, int(gqlerrors.KindValidation), rule)
 	ctx.errors = append(ctx.errors, formattedErr)
 }
 func (ctx *ValidationContext) Errors() []gqlerrors.FormattedError {
@@ -710,11 +724,12 @@ func (a *ancestorsCopy) of(stack []ast.Node) []ast.Node {
 	return a.nodes
 }
 
-// copyingAncestors returns visitor options that call the visit functions of
+// applicationRule returns visitor options that call the visit functions of
 // opts, looked up at each node as the visitor does, so that a rule may change
-// its options during the walk, with a copy of VisitFuncParams.Ancestors
-// instead of the visitor's stack.
-func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *visitor.VisitorOptions {
+// its options during the walk. The functions get a copy of
+// VisitFuncParams.Ancestors instead of the visitor's stack, unless opts shares
+// it, and context has the name of the rule while they run.
+func applicationRule(opts *visitor.VisitorOptions, context *ValidationContext, name string, ancestors *ancestorsCopy) *visitor.VisitorOptions {
 	visit := func(isLeaving bool) visitor.VisitFunc {
 		return func(p visitor.VisitFuncParams) (string, interface{}) {
 			var kind string
@@ -728,9 +743,27 @@ func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *v
 			if fn == nil {
 				return visitor.ActionNoChange, nil
 			}
-			p.Ancestors = ancestors.of(p.Ancestors)
-			return fn(p)
+			if !opts.ShareAncestors {
+				p.Ancestors = ancestors.of(p.Ancestors)
+			}
+			context.rule = name
+			action, result := fn(p)
+			context.rule = ""
+			return action, result
 		}
 	}
 	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
+}
+
+// nameErrors gives name to the errors of context after the first reported ones,
+// which a rule of the application reported when it was created. The last one of
+// a validation that has ended is its limit, of no rule.
+func nameErrors(context *ValidationContext, reported int, name string) {
+	errs := context.errors[reported:]
+	if context.aborted && len(errs) > 0 {
+		errs = errs[:len(errs)-1]
+	}
+	for i := range errs {
+		errkind.Set(&errs[i], int(gqlerrors.KindValidation), name)
+	}
 }

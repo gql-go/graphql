@@ -24,7 +24,7 @@ var executableDefinitionsVisits = ruleVisits{
 					case *ast.OperationDefinition, *ast.FragmentDefinition, nil:
 						continue
 					}
-					reportError(context, fmt.Sprintf("The %s definition is not executable.", definitionSubject(definition)), []ast.Node{definition})
+					reportRuleError(context, "ExecutableDefinitionsRule", fmt.Sprintf("The %s definition is not executable.", definitionSubject(definition)), []ast.Node{definition})
 					if context.aborted {
 						break
 					}

@@ -49,7 +49,7 @@ func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleIns
 						subject = fmt.Sprintf(`Subscription "%s"`, operation.Name.Value)
 					}
 					if !summary.forbidden && len(summary.names) == 0 {
-						reportError(context, subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
+						reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
 						return visitor.ActionSkip, nil
 					}
 					// Through a fragment cycle, which NoFragmentCyclesRule
@@ -65,7 +65,7 @@ func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleIns
 						for i, directive := range forbidden {
 							nodes[i] = directive
 						}
-						reportError(context, subject+" must not use `@skip` or `@include` directives in the top level selection.", nodes)
+						reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must not use `@skip` or `@include` directives in the top level selection.", nodes)
 						return visitor.ActionSkip, nil
 					}
 					if len(fields) > 1 {
@@ -75,7 +75,7 @@ func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleIns
 								extra = append(extra, field)
 							}
 						}
-						reportError(context, subject+" must select only one top level field.", extra)
+						reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select only one top level field.", extra)
 					}
 					for _, group := range fields {
 						if isIntrospectionField(group[0]) {
@@ -83,7 +83,7 @@ func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleIns
 							for i, field := range group {
 								nodes[i] = field
 							}
-							reportError(context, subject+" must not select an introspection top level field.", nodes)
+							reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must not select an introspection top level field.", nodes)
 						}
 					}
 					return visitor.ActionSkip, nil

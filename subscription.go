@@ -39,9 +39,7 @@ func Subscribe(p Params) chan *Result {
 	if err != nil {
 
 		// merge the errors from extensions and the original error from parser
-		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
-			Errors: gqlerrors.FormatErrors(err),
-		}))
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, failedWith(err, gqlerrors.KindSyntax)))
 	}
 
 	// validate document
@@ -112,16 +110,16 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		}
 	}
 	go func() {
+		stage := gqlerrors.KindVariables
 		defer close(resultChannel)
 		defer func() {
-			if err := recover(); err != nil {
+			if r := recover(); r != nil {
+				err, kind := failureOf(r, stage)
 				e, ok := err.(error)
 				if !ok {
 					e = fmt.Errorf("%v", err)
 				}
-				send(&Result{
-					Errors: gqlerrors.FormatErrors(e),
-				})
+				send(failedWith(e, kind))
 			}
 		}()
 
@@ -135,18 +133,19 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		})
 
 		if err != nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(err),
-			})
+			kind := gqlerrors.KindOperation
+			if formatted, ok := err.(gqlerrors.FormattedError); ok {
+				kind = formatted.Kind()
+			}
+			send(failedWith(err, kind))
 
 			return
 		}
+		stage = gqlerrors.KindExecution
 
 		operationType, err := getOperationRootType(p.Schema, exeContext.Operation)
 		if err != nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(err),
-			})
+			send(failedWith(err, gqlerrors.KindOperation))
 
 			return
 		}
@@ -163,7 +162,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 				[]ast.Node{exeContext.Operation.GetSelectionSet()},
 				"", nil, nil, nil,
 			)
-			send(&Result{Errors: gqlerrors.FormatErrors(err)})
+			send(failedWith(err, gqlerrors.KindOperation))
 			return
 		}
 
@@ -177,9 +176,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		fieldDef := getFieldDef(p.Schema, operationType, fieldName)
 
 		if fieldDef == nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(fmt.Errorf("the subscription field %q is not defined", fieldName)),
-			})
+			send(failedWith(fmt.Errorf("the subscription field %q is not defined", fieldName), gqlerrors.KindOperation))
 
 			return
 		}
@@ -187,9 +184,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		resolveFn := fieldDef.Subscribe
 
 		if resolveFn == nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(fmt.Errorf("the subscription function %q is not defined", fieldName)),
-			})
+			send(failedWith(fmt.Errorf("the subscription function %q is not defined", fieldName), gqlerrors.KindOperation))
 			return
 		}
 		fieldPath := &ResponsePath{
@@ -200,9 +195,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		args := getArgumentValues(fieldDef.Args, fieldNode.Arguments, exeContext.VariableValues)
 		args, err = resolveArguments(exeContext, args, rootArgs, fieldPath, operationType.Name(), fieldName)
 		if err != nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
-			})
+			send(failedWith(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray()), gqlerrors.KindExecution))
 			return
 		}
 		info := ResolveInfo{
@@ -229,17 +222,13 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		// Subscribe function carry the field's locations and path, like a
 		// field error.
 		if err != nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
-			})
+			send(failedWith(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray()), gqlerrors.KindResolver))
 
 			return
 		}
 
 		if fieldResult == nil {
-			send(&Result{
-				Errors: gqlerrors.FormatErrors(NewLocatedErrorWithPath(fmt.Errorf("no field result"), FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray())),
-			})
+			send(failedWith(NewLocatedErrorWithPath(fmt.Errorf("no field result"), FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray()), gqlerrors.KindExecution))
 
 			return
 		}

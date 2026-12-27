@@ -183,6 +183,18 @@ type resolved struct {
 	err      error
 	panicked bool
 	panic    interface{}
+
+	// kind is that of err when the library raised it, and zero when the
+	// application returned it.
+	kind gqlerrors.Kind
+}
+
+// errorKind returns the kind of r.err.
+func (r *resolved) errorKind() gqlerrors.Kind {
+	if r.kind == gqlerrors.KindUnknown {
+		return gqlerrors.KindResolver
+	}
+	return r.kind
 }
 
 // concurrentHook is the finish hook of the extensions for a concurrent
@@ -239,7 +251,7 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 	}
 	if err := eCtx.acquire(); err != nil {
 		hook.call(eCtx, nil, err)
-		panic(gqlerrors.FormatError(err))
+		panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindContext})
 	}
 	slots, total := c.slots, c.total
 	if c.limit <= 0 {
@@ -251,7 +263,7 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		defer c.running.Done()
 		// A resolver may also leave through runtime.Goexit, as a test
 		// helper that fails does; the execution must not wait for it.
-		r := resolved{err: errResolverExited}
+		r := resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 		defer func() {
 			if p := recover(); p != nil {
 				r = resolved{panicked: true, panic: p}
@@ -344,7 +356,7 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 	}
 	if err != nil {
 		hook.call(eCtx, nil, err)
-		panic(gqlerrors.FormatError(err))
+		panic(raised{value: gqlerrors.FormatError(err), kind: waitErrorKind(err)})
 	}
 	if r.panicked {
 		// As for a resolver that is not concurrent, a panic leaves the
@@ -362,7 +374,7 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 		// A nullable field keeps the value its resolver returned with the
 		// error, as resolvePlannedField leaves it.
 		completed = r.value
-		panic(r.err)
+		panic(raised{value: r.err, kind: r.errorKind()})
 	}
 	return completePlannedThunkValueCatchingError(eCtx, fp.returnType, fp, info, path, r.value)
 }

@@ -47,6 +47,10 @@ var SpecifiedRules = []ValidationRuleFn{
 
 type ValidationRuleInstance struct {
 	VisitorOpts *visitor.VisitorOptions
+
+	// Name is what gqlerrors.FormattedError.Rule returns for the errors that
+	// the rule reports with ValidationContext.ReportError.
+	Name string
 }
 type ValidationRuleFn func(context *ValidationContext) *ValidationRuleInstance
 
@@ -62,7 +66,12 @@ func newValidationError(message string, nodes []ast.Node) *gqlerrors.Error {
 }
 
 func reportError(context *ValidationContext, message string, nodes []ast.Node) (string, interface{}) {
-	context.ReportError(newValidationError(message, nodes))
+	return reportRuleError(context, "", message, nodes)
+}
+
+// reportRuleError is reportError for the library's rule with the given name.
+func reportRuleError(context *ValidationContext, rule, message string, nodes []ast.Node) (string, interface{}) {
+	context.report(rule, newValidationError(message, nodes))
 	return visitor.ActionNoChange, nil
 }
 
@@ -89,8 +98,9 @@ var argumentsOfCorrectTypeVisits = ruleVisits{
 						if len(messages) > 0 {
 							messagesStr = "\n" + strings.Join(messages, "\n")
 						}
-						reportError(
+						reportRuleError(
 							context,
+							"ArgumentsOfCorrectTypeRule",
 							fmt.Sprintf(`Argument "%v" has invalid value %v.%v`,
 								argNameValue, printer.Print(argAST.Value), messagesStr),
 							[]ast.Node{argAST.Value},
@@ -129,8 +139,9 @@ var defaultValuesOfCorrectTypeVisits = ruleVisits{
 
 				// when input variable value must be nonNull, and set default value is unnecessary
 				if ttype, ok := ttype.(*NonNull); ok && defaultValue != nil {
-					reportError(
+					reportRuleError(
 						context,
+						"DefaultValuesOfCorrectTypeRule",
 						fmt.Sprintf(`Variable "$%v" of type "%v" is required and will not use the default value. Perhaps you meant to use type "%v".`,
 							name, ttype, ttype.OfType),
 						[]ast.Node{defaultValue},
@@ -140,8 +151,9 @@ var defaultValuesOfCorrectTypeVisits = ruleVisits{
 					if len(messages) > 0 {
 						messagesStr = "\n" + strings.Join(messages, "\n")
 					}
-					reportError(
+					reportRuleError(
 						context,
+						"DefaultValuesOfCorrectTypeRule",
 						fmt.Sprintf(`Variable "$%v" has invalid default value: %v.%v`,
 							name, printer.Print(defaultValue), messagesStr),
 						[]ast.Node{defaultValue},
@@ -239,8 +251,9 @@ var fieldsOnCorrectTypeVisits = ruleVisits{
 					if len(suggestedTypeNames) == 0 {
 						suggestedFieldNames = getSuggestedFieldNames(context.Schema(), ttype, nodeName)
 					}
-					reportError(
+					reportRuleError(
 						context,
+						"FieldsOnCorrectTypeRule",
 						UndefinedFieldMessage(nodeName, ttype.Name(), suggestedTypeNames, suggestedFieldNames),
 						[]ast.Node{node},
 					)
@@ -376,8 +389,9 @@ var fragmentsOnCompositeTypesVisits = ruleVisits{
 			if node, ok := p.Node.(*ast.InlineFragment); ok {
 				ttype := context.Type()
 				if node.TypeCondition != nil && ttype != nil && !IsCompositeType(ttype) {
-					reportError(
+					reportRuleError(
 						context,
+						"FragmentsOnCompositeTypesRule",
 						fmt.Sprintf(`Fragment cannot condition on non composite type "%v".`, ttype),
 						[]ast.Node{node.TypeCondition},
 					)
@@ -396,8 +410,9 @@ var fragmentsOnCompositeTypesVisits = ruleVisits{
 					if node.Name != nil {
 						nodeName = node.Name.Value
 					}
-					reportError(
+					reportRuleError(
 						context,
+						"FragmentsOnCompositeTypesRule",
 						fmt.Sprintf(`Fragment "%v" cannot condition on non composite type "%v".`, nodeName, printer.Print(node.TypeCondition)),
 						[]ast.Node{node.TypeCondition},
 					)
@@ -475,8 +490,9 @@ var knownArgumentNamesVisits = ruleVisits{
 						if parentType != nil {
 							parentTypeName = parentType.Name()
 						}
-						reportError(
+						reportRuleError(
 							context,
+							"KnownArgumentNamesRule",
 							unknownArgMessage(
 								node.Name.Value,
 								fieldDef.Name,
@@ -497,8 +513,9 @@ var knownArgumentNamesVisits = ruleVisits{
 						argNames = append(argNames, arg.Name())
 					}
 					if fieldArgDef == nil {
-						reportError(
+						reportRuleError(
 							context,
+							"KnownArgumentNamesRule",
 							unknownDirectiveArgMessage(
 								node.Name.Value,
 								directive.Name,
@@ -546,8 +563,9 @@ var knownDirectivesVisits = ruleVisits{
 					}
 				}
 				if directiveDef == nil {
-					return reportError(
+					return reportRuleError(
 						context,
+						"KnownDirectivesRule",
 						fmt.Sprintf(`Unknown directive "%v".`, nodeName),
 						[]ast.Node{node},
 					)
@@ -564,14 +582,16 @@ var knownDirectivesVisits = ruleVisits{
 				}
 
 				if candidateLocation == "" {
-					reportError(
+					reportRuleError(
 						context,
+						"KnownDirectivesRule",
 						MisplaceDirectiveMessage(nodeName, node.GetKind()),
 						[]ast.Node{node},
 					)
 				} else if !directiveHasLocation {
-					reportError(
+					reportRuleError(
 						context,
+						"KnownDirectivesRule",
 						MisplaceDirectiveMessage(nodeName, candidateLocation),
 						[]ast.Node{node},
 					)
@@ -683,8 +703,9 @@ var knownFragmentNamesVisits = ruleVisits{
 
 				fragment := context.Fragment(fragmentName)
 				if fragment == nil {
-					reportError(
+					reportRuleError(
 						context,
+						"KnownFragmentNamesRule",
 						fmt.Sprintf(`Unknown fragment "%v".`, fragmentName),
 						[]ast.Node{node.Name},
 					)
@@ -748,8 +769,9 @@ var knownTypeNamesVisits = ruleVisits{
 					for key := range context.Schema().TypeMap() {
 						suggestedTypes = append(suggestedTypes, key)
 					}
-					reportError(
+					reportRuleError(
 						context,
+						"KnownTypeNamesRule",
 						unknownTypeMessage(typeNameValue, suggestionList(typeNameValue, suggestedTypes)),
 						[]ast.Node{node},
 					)
@@ -785,8 +807,9 @@ func LoneAnonymousOperationRule(context *ValidationContext) *ValidationRuleInsta
 				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 					if node, ok := p.Node.(*ast.OperationDefinition); ok {
 						if node.Name == nil && operationCount > 1 {
-							reportError(
+							reportRuleError(
 								context,
+								"LoneAnonymousOperationRule",
 								`This anonymous operation must be the only defined operation.`,
 								[]ast.Node{node},
 							)
@@ -899,8 +922,9 @@ func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
 				}
 				nodes = append(nodes, spreadNode)
 
-				reportError(
+				reportRuleError(
 					context,
+					"NoFragmentCyclesRule",
 					CycleErrorMessage(spreadName, spreadNames),
 					nodes,
 				)
@@ -977,8 +1001,9 @@ func NoUndefinedVariablesRule(context *ValidationContext) *ValidationRuleInstanc
 								opName = operation.Name.Value
 							}
 							if res, ok := variableNameDefined[varName]; !ok || !res {
-								reportError(
+								reportRuleError(
 									context,
+									"NoUndefinedVariablesRule",
 									UndefinedVarMessage(varName, opName),
 									[]ast.Node{usage.Node, operation},
 								)
@@ -1056,8 +1081,9 @@ func NoUnusedFragmentsRule(context *ValidationContext) *ValidationRuleInstance {
 
 						isFragNameUsed, ok := fragmentNameUsed[defName]
 						if !ok || isFragNameUsed != true {
-							reportError(
+							reportRuleError(
 								context,
+								"NoUnusedFragmentsRule",
 								fmt.Sprintf(`Fragment "%v" is never used.`, defName),
 								[]ast.Node{def},
 							)
@@ -1119,8 +1145,9 @@ func NoUnusedVariablesRule(context *ValidationContext) *ValidationRuleInstance {
 								opName = operation.Name.Value
 							}
 							if res, ok := variableNameUsed[variableName]; !ok || !res {
-								reportError(
+								reportRuleError(
 									context,
+									"NoUnusedVariablesRule",
 									UnusedVariableMessage(variableName, opName),
 									[]ast.Node{variableDef},
 								)
@@ -1219,8 +1246,9 @@ var possibleFragmentSpreadsVisits = ruleVisits{
 				parentType, _ := context.ParentType().(Type)
 
 				if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
-					reportError(
+					reportRuleError(
 						context,
+						"PossibleFragmentSpreadsRule",
 						fmt.Sprintf(`Fragment cannot be spread here as objects of `+
 							`type "%v" can never be of type "%v".`, parentType, fragType),
 						[]ast.Node{node},
@@ -1241,8 +1269,9 @@ var possibleFragmentSpreadsVisits = ruleVisits{
 				fragType := getFragmentType(context, fragName)
 				parentType, _ := context.ParentType().(Type)
 				if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
-					reportError(
+					reportRuleError(
 						context,
+						"PossibleFragmentSpreadsRule",
 						fmt.Sprintf(`Fragment "%v" cannot be spread here as objects of `+
 							`type "%v" can never be of type "%v".`, fragName, parentType, fragType),
 						[]ast.Node{node},
@@ -1292,8 +1321,9 @@ var providedNonNullArgumentsVisits = ruleVisits{
 							if fieldAST.Name != nil {
 								fieldName = fieldAST.Name.Value
 							}
-							reportError(
+							reportRuleError(
 								context,
+								"ProvidedNonNullArgumentsRule",
 								fmt.Sprintf(`Field "%v" argument "%v" of type "%v" `+
 									`is required but not provided.`, fieldName, argDef.Name(), argDefType),
 								[]ast.Node{fieldAST},
@@ -1334,8 +1364,9 @@ var providedNonNullArgumentsVisits = ruleVisits{
 							if directiveAST.Name != nil {
 								directiveName = directiveAST.Name.Value
 							}
-							reportError(
+							reportRuleError(
 								context,
+								"ProvidedNonNullArgumentsRule",
 								fmt.Sprintf(`Directive "@%v" argument "%v" of type `+
 									`"%v" is required but not provided.`, directiveName, argDef.Name(), argDefType),
 								[]ast.Node{directiveAST},
@@ -1370,15 +1401,17 @@ var scalarLeafsVisits = ruleVisits{
 				if ttype != nil {
 					if IsLeafType(ttype) {
 						if node.SelectionSet != nil {
-							reportError(
+							reportRuleError(
 								context,
+								"ScalarLeafsRule",
 								fmt.Sprintf(`Field "%v" of type "%v" must not have a sub selection.`, nodeName, ttype),
 								[]ast.Node{node.SelectionSet},
 							)
 						}
 					} else if node.SelectionSet == nil {
-						reportError(
+						reportRuleError(
 							context,
+							"ScalarLeafsRule",
 							fmt.Sprintf(`Field "%v" of type "%v" must have a sub selection.`, nodeName, ttype),
 							[]ast.Node{node},
 						)
@@ -1419,8 +1452,9 @@ func UniqueArgumentNamesRule(context *ValidationContext) *ValidationRuleInstance
 							argName = node.Name.Value
 						}
 						if nameAST, ok := knownArgNames[argName]; ok {
-							reportError(
+							reportRuleError(
 								context,
+								"UniqueArgumentNamesRule",
 								fmt.Sprintf(`There can be only one argument named "%v".`, argName),
 								[]ast.Node{nameAST, node.Name},
 							)
@@ -1459,8 +1493,9 @@ func UniqueFragmentNamesRule(context *ValidationContext) *ValidationRuleInstance
 							fragmentName = node.Name.Value
 						}
 						if nameAST, ok := knownFragmentNames[fragmentName]; ok {
-							reportError(
+							reportRuleError(
 								context,
+								"UniqueFragmentNamesRule",
 								fmt.Sprintf(`There can only be one fragment named "%v".`, fragmentName),
 								[]ast.Node{nameAST, node.Name},
 							)
@@ -1508,8 +1543,9 @@ func UniqueInputFieldNamesRule(context *ValidationContext) *ValidationRuleInstan
 							fieldName = node.Name.Value
 						}
 						if knownNameAST, ok := knownNames[fieldName]; ok {
-							reportError(
+							reportRuleError(
 								context,
+								"UniqueInputFieldNamesRule",
 								fmt.Sprintf(`There can be only one input field named "%v".`, fieldName),
 								[]ast.Node{knownNameAST, node.Name},
 							)
@@ -1548,8 +1584,9 @@ func UniqueOperationNamesRule(context *ValidationContext) *ValidationRuleInstanc
 							errNode = node.Name
 						}
 						if nameAST, ok := knownOperationNames[operationName]; ok {
-							reportError(
+							reportRuleError(
 								context,
+								"UniqueOperationNamesRule",
 								fmt.Sprintf(`There can only be one operation named "%v".`, operationName),
 								[]ast.Node{nameAST, errNode},
 							)
@@ -1598,8 +1635,9 @@ func UniqueVariableNamesRule(context *ValidationContext) *ValidationRuleInstance
 							variableName = node.Variable.Name.Value
 						}
 						if nameAST, ok := knownVariableNames[variableName]; ok {
-							reportError(
+							reportRuleError(
 								context,
+								"UniqueVariableNamesRule",
 								fmt.Sprintf(`There can only be one variable named "%v".`, variableName),
 								[]ast.Node{nameAST, variableNameAST},
 							)
@@ -1638,8 +1676,9 @@ var variablesAreInputTypesVisits = ruleVisits{
 					if node.Variable != nil && node.Variable.Name != nil {
 						variableName = node.Variable.Name.Value
 					}
-					reportError(
+					reportRuleError(
 						context,
+						"VariablesAreInputTypesRule",
 						fmt.Sprintf(`Variable "$%v" cannot be non-input type "%v".`,
 							variableName, printer.Print(node.Type)),
 						[]ast.Node{node.Type},
@@ -1705,8 +1744,9 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 									varType = nil
 								}
 								if varType != nil && !isVariableUsageAllowed(context.Schema(), effectiveType(varType, varDef), usage) {
-									reportError(
+									reportRuleError(
 										context,
+										"VariablesInAllowedPositionRule",
 										fmt.Sprintf(`Variable "$%v" of type "%v" used in position `+
 											`expecting type "%v".`, varName, varType, usage.Type),
 										[]ast.Node{varDef, usage.Node},
@@ -1717,8 +1757,9 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 								// which graphql-js does not check.
 								if parent := usage.parentObject; parent != nil && parent.IsOneOf() {
 									if _, nonNull := varType.(*NonNull); varType != nil && !nonNull {
-										reportError(
+										reportRuleError(
 											context,
+											"VariablesInAllowedPositionRule",
 											fmt.Sprintf(`Variable "$%v" is of type "%v" but must be non-nullable `+
 												`to be used for OneOf Input Object "%v".`, varName, varType, parent),
 											[]ast.Node{varDef, usage.Node},
