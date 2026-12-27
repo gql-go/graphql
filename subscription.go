@@ -149,6 +149,8 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			return
 		}
 
+		exeContext.panicHandler = handler
+
 		operationType, err := getOperationRootType(p.Schema, exeContext.Operation)
 		if err != nil {
 			send(failedWith(err, gqlerrors.KindOperation))

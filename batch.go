@@ -189,11 +189,16 @@ func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, err
 // what each call resolved to.
 func callBatchResolver(field *FieldDefinition, parent Composite, calls []ResolveParams) (results []resolved) {
 	results = make([]resolved, len(calls))
+	// Read before the resolver, which may change calls.
+	var eCtx *executionContext
+	var ctx context.Context
+	var path *ResponsePath
+	if len(calls) > 0 {
+		eCtx, ctx, path = calls[0].exec, calls[0].Context, calls[0].Info.Path
+	}
 	defer func() {
 		if p := recover(); p != nil {
-			if len(calls) > 0 {
-				p = calls[0].exec.reportPanic(calls[0].Context, p, calls[0].Info.Path)
-			}
+			p = eCtx.reportPanic(ctx, p, path)
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}

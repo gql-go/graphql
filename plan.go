@@ -1471,9 +1471,13 @@ func (eCtx *executionContext) stopIfCallerDone() {
 func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath, serial bool) (result interface{}, ok bool) {
 	var returnType Output
 	noted := eCtx.noted
+	// The context of the field, which is no longer that of eCtx once the
+	// field has failed.
+	fieldCtx := eCtx.Context
 	defer func() {
 		if r := recover(); r != nil {
 			eCtx.forgetNotedSince(noted)
+			r = eCtx.reportPanic(fieldCtx, r, path)
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
@@ -1530,6 +1534,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		var extErrs []gqlerrors.FormattedError
 		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, extInfo)
 		info = *extInfo
+		fieldCtx = eCtx.Context
 		if len(extErrs) != 0 {
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}

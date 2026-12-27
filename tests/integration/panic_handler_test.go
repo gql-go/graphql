@@ -47,7 +47,14 @@ func panickingResolver(graphql.ResolveParams) (interface{}, error) { panic("reso
 
 func panickingFunc() (interface{}, error) { panic("func") }
 
-func panickingBatch([]graphql.ResolveParams) []graphql.BatchResult { panic("batch") }
+// It also clears its calls, which are its own to change.
+func panickingBatch(calls []graphql.ResolveParams) []graphql.BatchResult {
+	clear(calls)
+	panic("batch")
+}
+
+// raiseAgain has the name of a function of the library.
+func raiseAgain() { panic("same name") }
 
 func panickingFetch(context.Context, []string) []graphql.LoaderResult[string] { panic("fetch") }
 
@@ -121,6 +128,10 @@ func panicSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 			return small.Load(p, p.Args["key"].(string))
 		}},
 		"noContext": {Type: graphql.String, BatchResolve: panickingBatch},
+		"sameName": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			raiseAgain()
+			return nil, nil
+		}},
 		"recovers": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 			get := loader.Thunk(p, "a")
 			return func() (_ interface{}, err error) {
@@ -181,6 +192,7 @@ func TestPanicHandler(t *testing.T) {
 		{query: `{ items { thunk } }`, want: []report{{"fetch", []interface{}{"items", 0, "thunk"}, "panickingFetch"}}},
 		{query: `{ a: small(key: "a") b: small(key: "b") }`, want: []report{{"fetch of b", []interface{}{"b"}, "panicSchema"}}},
 		{query: `{ noContext }`, want: []report{{"batch", []interface{}{"noContext"}, "panickingBatch"}}},
+		{query: `{ sameName }`, want: []report{{"same name", []interface{}{"sameName"}, "raiseAgain"}}},
 		{query: `{ recovers }`, want: []report{{"fetch", []interface{}{"recovers"}, "panickingFetch"}}},
 		{query: `{ again }`, want: []report{{"fetch", []interface{}{"again"}, "panickingFetch"}, {"another", []interface{}{"again"}, "panicSchema"}}},
 
@@ -351,9 +363,12 @@ func TestPanicHandler_Subscribe(t *testing.T) {
 		return c, nil
 	}
 	broken := graphql.NewScalar(graphql.ScalarConfig{Name: "BrokenInput", Serialize: panickingSerialize, ParseValue: panickingParse, ParseLiteral: panickingLiteral})
+	loader := graphql.NewLoader(panickingFetch)
 	subscription := graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
 		"subscribe": {Type: graphql.String, Subscribe: panickingResolver, Args: graphql.FieldConfigArgument{"b": {Type: broken}}},
 		"event":     {Type: graphql.String, Subscribe: events, Resolve: panickingResolver},
+		"load":      {Type: graphql.String, Subscribe: func(p graphql.ResolveParams) (interface{}, error) { return loader.Load(p, "a") }},
+		"thunk":     {Type: graphql.String, Subscribe: func(p graphql.ResolveParams) (interface{}, error) { return loader.Thunk(p, "a")() }},
 	}})
 	for _, c := range []struct {
 		query     string
@@ -361,10 +376,13 @@ func TestPanicHandler_Subscribe(t *testing.T) {
 		value     string
 		path      []interface{}
 		panics    int
+		frame     string
 	}{
-		{`subscription { a: subscribe }`, nil, "resolver", []interface{}{"a"}, 1},
-		{`subscription { event }`, nil, "resolver", []interface{}{"event"}, 2},
-		{`subscription($b: BrokenInput) { subscribe(b: $b) }`, map[string]interface{}{"b": 1}, "parse value", nil, 1},
+		{`subscription { a: subscribe }`, nil, "resolver", []interface{}{"a"}, 1, "panickingResolver"},
+		{`subscription { event }`, nil, "resolver", []interface{}{"event"}, 2, "panickingResolver"},
+		{`subscription { load }`, nil, "fetch", []interface{}{"load"}, 1, "panickingFetch"},
+		{`subscription { thunk }`, nil, "fetch", []interface{}{"thunk"}, 1, "panickingFetch"},
+		{`subscription($b: BrokenInput) { subscribe(b: $b) }`, map[string]interface{}{"b": 1}, "parse value", nil, 1, "panickingParse"},
 	} {
 		ofSchema, ofCall := &panicLog{}, &panicLog{}
 		schema := panicSchema(t, graphql.SchemaConfig{Subscription: subscription, PanicHandler: ofSchema.handle})
@@ -380,7 +398,7 @@ func TestPanicHandler_Subscribe(t *testing.T) {
 				t.Fatalf("%s: %d panics, want %d", c.query, len(got), c.panics)
 			}
 			for _, p := range got {
-				if p.Value != c.value || !reflect.DeepEqual(p.Path, c.path) || len(p.Stack) == 0 {
+				if p.Value != c.value || !reflect.DeepEqual(p.Path, c.path) || !strings.Contains(string(p.Stack), c.frame) {
 					t.Errorf("%s: got %v at %v, want %q at %v", c.query, p.Value, p.Path, c.value, c.path)
 				}
 			}
@@ -398,5 +416,50 @@ func TestPanicHandler_ExtensionHook(t *testing.T) {
 	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ ok }`})
 	if got := log.take(); len(got) != 0 {
 		t.Errorf("got %v", got)
+	}
+}
+
+// tracingExtension gives each field a context of its own.
+type tracingExtension struct{ graphql.Extension }
+
+func (tracingExtension) Name() string { return "tracing" }
+
+func (tracingExtension) Init(ctx context.Context, _ *graphql.Params) context.Context { return ctx }
+
+func (tracingExtension) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	return ctx, func(error) {}
+}
+
+func (tracingExtension) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return ctx, func([]gqlerrors.FormattedError) {}
+}
+
+func (tracingExtension) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	return ctx, func(*graphql.Result) {}
+}
+
+func (tracingExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	return context.WithValue(ctx, panicContextKey{}, info.FieldName), func(interface{}, error) {}
+}
+
+func (tracingExtension) HasResult() bool { return false }
+
+func (tracingExtension) GetResult(context.Context) interface{} { return nil }
+
+// The handler gets the context that extensions gave to the field.
+func TestPanicHandler_ContextOfTheField(t *testing.T) {
+	for name, concurrency := range map[string]graphql.ConcurrencyConfig{"serial": {}, "concurrent": {Resolvers: true}} {
+		for _, field := range []string{"resolver", "func", "serialize", "noContext"} {
+			log := &panicLog{}
+			schema := panicSchema(t, graphql.SchemaConfig{PanicHandler: log.handle, Concurrency: concurrency, Extensions: []graphql.Extension{tracingExtension{}}})
+			graphql.Do(graphql.Params{Schema: schema, RequestString: `{ ` + field + ` }`})
+			want := interface{}(field)
+			if field == "noContext" {
+				want = nil
+			}
+			if len(log.ctxs) != 1 || log.ctxs[0].Value(panicContextKey{}) != want {
+				t.Errorf("%s, %s: the handler did not get the context of the field, once: %v", name, field, log.ctxs)
+			}
+		}
 	}
 }

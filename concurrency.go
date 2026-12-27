@@ -199,6 +199,14 @@ type resolved struct {
 	kind gqlerrors.Kind
 }
 
+// raise panics with r.panic in the application's code, which may recover it.
+func (r *resolved) raise() {
+	if reported, ok := r.panic.(raised); ok {
+		raiseAgain(reported.value)
+	}
+	panic(r.panic)
+}
+
 // errorKind returns the kind of r.err.
 func (r *resolved) errorKind() gqlerrors.Kind {
 	if r.kind == gqlerrors.KindUnknown {

@@ -133,10 +133,7 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 // with the panic of the fetch function.
 func loaded[V any](r resolved) (V, error) {
 	if r.panicked {
-		if reported, ok := r.panic.(raised); ok {
-			raiseAgain(reported.value)
-		}
-		panic(r.panic)
+		r.raise()
 	}
 	value, _ := r.value.(V)
 	return value, r.err
@@ -145,9 +142,9 @@ func loaded[V any](r resolved) (V, error) {
 // fetchAlone fetches key alone, for p from outside an execution, and panics
 // with the panic of the fetch function.
 func (l *Loader[K, V]) fetchAlone(p ResolveParams, key K) resolved {
-	r := l.fetchKeys(p.Context, []K{key}, nil, nil)[0]
+	r := l.fetchKeys(p.Context, []K{key}, p.exec, p.Info.Path)[0]
 	if r.panicked {
-		panic(r.panic)
+		r.raise()
 	}
 	return r
 }

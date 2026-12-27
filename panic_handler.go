@@ -2,9 +2,9 @@ package graphql
 
 import (
 	"context"
+	"reflect"
 	"runtime"
 	"runtime/debug"
-	"strings"
 
 	"github.com/gql-go/graphql/gqlerrors"
 )
@@ -83,6 +83,8 @@ func raiseAgain(value interface{}) {
 	panic(value)
 }
 
+var raiseAgainEntry = reflect.ValueOf(raiseAgain).Pointer()
+
 // raisedAgain reports whether the panic being recovered is one of raiseAgain.
 func raisedAgain() bool {
 	var pcs [32]uintptr
@@ -91,7 +93,7 @@ func raisedAgain() bool {
 	for panicked := false; ; {
 		frame, more := frames.Next()
 		if panicked || !more {
-			return panicked && strings.HasSuffix(frame.Function, ".raiseAgain")
+			return panicked && frame.Entry == raiseAgainEntry
 		}
 		panicked = frame.Function == "runtime.gopanic"
 	}
