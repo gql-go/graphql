@@ -228,10 +228,23 @@ h := handler.New(&handler.Config{
 })
 ```
 
-The page keeps the operation and its variables in its URL, but not the headers.
-It loads its scripts from `esm.sh` instead of `cdn.jsdelivr.net`, in pinned
-versions, so a page with a content security policy has to allow that host. A
-later release of the handler may serve a newer GraphiQL with `Current`.
+The page keeps a query and its variables in its URL, so that it can be shared,
+but not a mutation nor the headers. The result it shows when it loads is
+computed without the headers of the editor; run the query again to send them.
+
+Its scripts come from `esm.sh` instead of `cdn.jsdelivr.net`, in pinned
+versions. If your server sends a content security policy, it has to allow, for
+this page:
+
+```
+script-src 'unsafe-inline' https://esm.sh;
+style-src 'unsafe-inline' https://esm.sh;
+font-src data:;
+worker-src blob: https://esm.sh;
+connect-src 'self'
+```
+
+A later release of the handler may serve a newer GraphiQL with `Current`.
 
 ### Response cache in the handler
 
