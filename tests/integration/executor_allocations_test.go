@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -165,6 +166,37 @@ func TestDo_ValuesOfDefaultResolvedFields(t *testing.T) {
 	want := `{"items":[{"count":100000,"full_name":"a","not_set":null,"note":null,"ratio":1.5,"set":"value:s"}]}`
 	if got := dataJSON(t, result); got != want || len(result.Errors) > 0 {
 		t.Errorf("data = %s, errors = %v; want %s", got, result.Errors, want)
+	}
+}
+
+// A scalar of the application that panics for a plain Go value fails only its
+// field or its list item, next to scalars of the library that take the value
+// as it is.
+func TestDo_ScalarPanicsForAPlainValue(t *testing.T) {
+	picky := graphql.NewScalar(graphql.ScalarConfig{Name: "Picky", Serialize: func(value interface{}) interface{} {
+		if value == "bad" {
+			panic("bad value")
+		}
+		return value
+	}})
+	values := func(graphql.ResolveParams) (interface{}, error) { return []interface{}{"good", "bad", "good"}, nil }
+	schema := mustSchema(t, graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"one":    {Type: picky, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "bad", nil }},
+		"many":   {Type: graphql.NewList(picky), Resolve: values},
+		"strict": {Type: graphql.NewList(graphql.NewNonNull(picky)), Resolve: values},
+		"text":   {Type: graphql.NewList(graphql.String), Resolve: values},
+	}})})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one many strict text }`})
+	if got := dataJSON(t, result); got != `{"many":["good",null,"good"],"one":null,"strict":null,"text":["good","bad","good"]}` {
+		t.Errorf("data = %s", got)
+	}
+	paths := make([]string, len(result.Errors))
+	for i, err := range result.Errors {
+		paths[i] = fmt.Sprintf("%v %s", err.Path, err.Message)
+	}
+	want := []string{"[one] bad value", "[many 1] bad value", "[strict 1] bad value"}
+	if !slices.Equal(paths, want) {
+		t.Errorf("errors = %q, want %q", paths, want)
 	}
 }
 
