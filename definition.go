@@ -843,6 +843,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			DeprecationReason: field.DeprecationReason,
 			sdlDeprecation:    field.sdlDeprecation,
 			cacheTransparent:  field.cacheTransparent,
+			reader:            field.reader,
 		}
 
 		fieldDef.Args = []*Argument{}
@@ -1046,6 +1047,10 @@ type Field struct {
 	// the value of another field, such as a page: it does not restrict the
 	// cache policy, which the field that returns the type decides.
 	cacheTransparent bool
+
+	// reader is the code pointer of the resolver that the library derived
+	// from a struct field, or zero.
+	reader uintptr
 }
 
 type FieldConfigArgument map[string]*ArgumentConfig
@@ -1093,6 +1098,9 @@ type FieldDefinition struct {
 
 	// cacheTransparent is that of the field's Field config.
 	cacheTransparent bool
+
+	// reader is that of the field's Field config.
+	reader uintptr
 }
 
 type FieldArgument struct {

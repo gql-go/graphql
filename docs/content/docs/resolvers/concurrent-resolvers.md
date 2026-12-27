@@ -34,7 +34,12 @@ every book is resolved at once.
 or a [`BatchResolve`]({{< relref "batch-resolvers#concurrency" >}}) one.
 Fields served by the [default resolver]({{< relref "default-resolver" >}}) and
 introspection fields are left out: a goroutine to read a struct field only
-costs. `Field.Concurrency` decides for one field, whatever the schema says:
+costs. So are the fields that `ObjectOf` and `BindFields` derive from a struct
+(`v0.21.0`; before, each ran in a goroutine), as long as they have the resolver
+the library gave them. A [field middleware]({{< relref "field-middleware" >}})
+that wraps such a field may wait for something, so the field is concurrent
+again; one that returns `next` for it leaves it out. `Field.Concurrency`
+decides for one field, whatever the schema says:
 
 ```go
 "total": &graphql.Field{

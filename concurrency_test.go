@@ -88,7 +88,7 @@ func TestRunsConcurrently(t *testing.T) {
 		for i, resolvers := range []bool{false, true} {
 			eCtx := &executionContext{callerContext: context.Background()}
 			eCtx.concurrency.resolvers = resolvers
-			if got := eCtx.runsConcurrently(parent, fp.fieldDef); got != want[fp.fieldName][i] {
+			if got := eCtx.runsConcurrently(parent, fp.fieldDef, fp.fieldDef.Resolve); got != want[fp.fieldName][i] {
 				t.Errorf("%s with Resolvers %v: concurrent = %v, want %v", fp.fieldName, resolvers, got, want[fp.fieldName][i])
 			}
 		}
@@ -104,6 +104,49 @@ func TestRunsConcurrently(t *testing.T) {
 	for _, fp := range root.fields {
 		if fp.fieldName == "__schema" {
 			check(SchemaType, fp.sub.fields[0])
+		}
+	}
+}
+
+// A field that the library derived from a struct is concurrent only when it is
+// asked to be, or when its resolver is not the one the library gave it.
+func TestRunsConcurrently_DerivedFields(t *testing.T) {
+	type Embedded struct{ Promoted string }
+	type item struct {
+		Embedded
+		Read, On, Replaced, Wrapped string
+		Pointer                     *int
+	}
+	other := func(ResolveParams) (interface{}, error) { return nil, nil }
+	given := BindFields(struct {
+		Bound    string `json:"bound"`
+		BoundOwn string `json:"boundOwn"`
+	}{})
+	given["boundOwn"].Resolve = other
+	given["given"] = &Field{Type: String, Resolve: other}
+	object := ObjectOf[item](NewTypeRegistry(), ObjectOfConfig{Fields: given})
+	fields := object.Fields()
+	if err := object.Error(); err != nil {
+		t.Fatal(err)
+	}
+	fields["on"].Concurrency = FieldConcurrencyOn
+	fields["replaced"].Resolve = other
+	read := fields["wrapped"].Resolve
+	fields["wrapped"].Resolve = func(p ResolveParams) (interface{}, error) { return read(p) }
+
+	eCtx := &executionContext{callerContext: context.Background()}
+	eCtx.concurrency.resolvers = true
+	for name, want := range map[string]bool{
+		"read": false, "pointer": false, "promoted": false, "bound": false,
+		"on": true, "replaced": true, "wrapped": true, "boundOwn": true, "given": true,
+	} {
+		field := fields[name]
+		if field == nil {
+			t.Errorf("no field %s", name)
+			continue
+		}
+		if got := eCtx.runsConcurrently(object, field, field.Resolve); got != want {
+			t.Errorf("%s: concurrent = %v, want %v", name, got, want)
 		}
 	}
 }

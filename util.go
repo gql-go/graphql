@@ -68,11 +68,13 @@ func BindFields(obj interface{}) Fields {
 		if graphType == nil {
 			graphType = getGraphType(fieldType)
 		}
+		resolve := func(p ResolveParams) (interface{}, error) {
+			return extractValue(tag, p.Source), nil
+		}
 		fields[tag] = &Field{
-			Type: graphType,
-			Resolve: func(p ResolveParams) (interface{}, error) {
-				return extractValue(tag, p.Source), nil
-			},
+			Type:    graphType,
+			Resolve: resolve,
+			reader:  codePointer(resolve),
 		}
 	}
 	return fields

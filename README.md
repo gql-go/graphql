@@ -386,9 +386,10 @@ Divergences from the specification:
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 - Fewer allocations in the executor. ([#522](https://github.com/gql-go/graphql/issues/522))
 - A lower fixed cost for executing a small operation. ([#526](https://github.com/gql-go/graphql/issues/526))
-- Cheaper validation and planning of small documents. ([#527](https://github.com/gql-go/graphql/issues/527))
+- Cheaper validation of small documents. In the next release. ([#527](https://github.com/gql-go/graphql/issues/527))
 - Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
-- Fields derived by `ObjectOf` kept off the concurrent resolvers. ([#561](https://github.com/gql-go/graphql/issues/561))
+- Fields derived by `ObjectOf` kept off the concurrent resolvers. In the next
+  release. ([#561](https://github.com/gql-go/graphql/issues/561))
 - A subscription planned once instead of for each event. ([#562](https://github.com/gql-go/graphql/issues/562))
 
 ### 6. Go ergonomics
