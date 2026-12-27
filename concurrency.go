@@ -199,6 +199,14 @@ type resolved struct {
 	kind gqlerrors.Kind
 }
 
+// raise panics with r.panic in the application's code, which may recover it.
+func (r *resolved) raise() {
+	if reported, ok := r.panic.(raised); ok {
+		raiseAgain(reported.value)
+	}
+	panic(r.panic)
+}
+
 // errorKind returns the kind of r.err.
 func (r *resolved) errorKind() gqlerrors.Kind {
 	if r.kind == gqlerrors.KindUnknown {
@@ -276,7 +284,7 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		r := resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 		defer func() {
 			if p := recover(); p != nil {
-				r = resolved{panicked: true, panic: p}
+				r = resolved{panicked: true, panic: eCtx.reportPanic(params.Context, p, path)}
 			}
 			result <- r
 			if slots != nil {

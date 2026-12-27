@@ -440,7 +440,9 @@ func resolveArguments(eCtx *executionContext, legacy map[string]interface{}, pla
 	if plan.small {
 		spec = eCtx.coerceSpecArguments(plan, legacy)
 	} else {
-		spec = eCtx.sharedArguments(plan).spec.get(func() specArguments { return eCtx.coerceSpecArguments(plan, legacy) })
+		spec = eCtx.sharedArguments(plan).spec.getReporting(
+			func() specArguments { return eCtx.coerceSpecArguments(plan, legacy) },
+			func(r interface{}) interface{} { return eCtx.reportPanic(eCtx.Context, r, path) })
 		// A resolver may change the map it receives.
 		spec.values = maps.Clone(spec.values)
 	}

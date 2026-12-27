@@ -26,6 +26,10 @@ type ExecuteParams struct {
 	// the schema's SchemaConfig.ErrorPresenter.
 	ErrorPresenter ErrorPresenter
 
+	// PanicHandler is told about the panics of this call instead of the
+	// schema's SchemaConfig.PanicHandler.
+	PanicHandler PanicHandler
+
 	// MaxConcurrency replaces ConcurrencyConfig.MaxPerRequest for this
 	// execution: a positive value is the limit and a negative one removes
 	// it. Zero keeps the schema's.
@@ -114,6 +118,8 @@ type executionContext struct {
 
 	concurrency concurrency
 	batching    batching
+
+	panicHandler PanicHandler
 
 	// coercedArgs holds the arguments that this request coerced and its
 	// calls share; see sharedArguments.
@@ -505,7 +511,7 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
-	value, kind := failureOf(r)
+	value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, path))
 	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {

@@ -133,7 +133,7 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 // with the panic of the fetch function.
 func loaded[V any](r resolved) (V, error) {
 	if r.panicked {
-		panic(r.panic)
+		r.raise()
 	}
 	value, _ := r.value.(V)
 	return value, r.err
@@ -142,9 +142,13 @@ func loaded[V any](r resolved) (V, error) {
 // fetchAlone fetches key alone, for p from outside an execution, and panics
 // with the panic of the fetch function.
 func (l *Loader[K, V]) fetchAlone(p ResolveParams, key K) resolved {
-	r := l.fetchKeys(p.Context, []K{key})[0]
+	report := panicReport{ctx: p.Context, path: p.Info.Path}
+	if p.exec != nil {
+		report.handler = p.exec.panicHandler
+	}
+	r := l.fetchKeys(p.Context, []K{key}, report)[0]
 	if r.panicked {
-		panic(r.panic)
+		r.raise()
 	}
 	return r
 }
@@ -180,6 +184,9 @@ func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
 		index = len(lb.keys)
 		lb.index[key] = index
 		lb.keys = append(lb.keys, key)
+		if eCtx.panicHandler != nil {
+			lb.loads = append(lb.loads, panicReport{ctx: p.Context, path: p.Info.Path})
+		}
 	}
 	call := &batchCall{batch: b, index: index}
 	if state.cache != nil {
@@ -259,11 +266,12 @@ func (l *Loader[K, V]) concurrent(eCtx *executionContext) bool {
 }
 
 // fetchKeys calls the fetch function of l for keys and returns what each key
-// resolved to.
-func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K) (results []resolved) {
+// resolved to. A panic is reported to report.
+func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, report panicReport) (results []resolved) {
 	results = make([]resolved, len(keys))
 	defer func() {
 		if p := recover(); p != nil {
+			p = report.of(p)
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}
@@ -298,13 +306,22 @@ type loaderBatch[K comparable, V any] struct {
 	ctx    context.Context
 	keys   []K
 	index  map[K]int
+	// loads holds, for a panic handler, the context and path of the field that
+	// first loaded each key.
+	loads []panicReport
 }
 
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 
-func (lb *loaderBatch[K, V]) fetch(from, to int) []resolved {
+func (lb *loaderBatch[K, V]) takeLoads() []panicReport {
+	loads := lb.loads
+	lb.loads = nil
+	return loads
+}
+
+func (lb *loaderBatch[K, V]) fetch(from, to int, report panicReport) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to])
+	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], report)
 }

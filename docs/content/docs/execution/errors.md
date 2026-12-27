@@ -275,6 +275,47 @@ The `FormatErrorFn` of
 [gql-go/handler]({{< relref "../serving-over-http" >}}) receives the
 original error and replaces what a presenter returned, so use one or the other.
 
+## Reporting panics
+
+A panic in a resolver becomes an error of the result, so the request goes on and
+nothing appears in the logs. `SchemaConfig.PanicHandler` (`v0.21.0`) is told
+about each one, with its stack:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query: queryType,
+	PanicHandler: func(ctx context.Context, p graphql.PanicInfo) {
+		log.Printf("panic at %v: %v\n%s", p.Path, p.Value, p.Stack)
+	},
+})
+```
+
+It receives the panics of your code during the execution of a request: those of
+resolvers, batch resolvers and `Subscribe` functions, of the functions that
+resolvers return, of the fetch function of a loader, of field middleware, of
+`ResolveType` and `IsTypeOf`, and of a scalar's `Serialize` and `ParseValue`. They
+are the errors of [`KindPanic`](#kinds-of-error). It does not receive the errors
+that resolvers return, the panics in the hooks of
+[extensions]({{< relref "extensions" >}}), or a `ParseLiteral` that panics in
+validation, which is how a scalar rejects a literal.
+
+- **Once for each panic.** A batch resolver or a fetch that panics fails several
+  fields and is reported once, with the path of the first of them. `Path` is nil
+  outside a field, as for the `ParseValue` of a variable before the fields run.
+- **Possibly several at once**, when resolvers are
+  [concurrent]({{< relref "../resolvers/concurrent-resolvers" >}}), so it must be
+  safe for concurrent use. The execution waits for it, so keep it short. It may
+  run after `graphql.Do` returned, for a resolver still running when the context
+  ended or when the failure of another field discarded its result; set
+  `WaitForResolvers` to rule that out.
+- **Without effect on the response.** A panic in the handler is ignored, and so is a
+  `t.Fatal` that ends its goroutine. Do not change what `Value` points to: the
+  error of the response is made from it. To keep the message of a panic from
+  clients, use [`MaskErrors`](#hiding-internal-errors).
+
+A call can replace the handler with its own, in the `PanicHandler` field of
+`graphql.Params` or `graphql.ExecuteParams`.
+
 ## Presenting errors
 
 An error presenter (`v0.16.0`) rewrites each error before the client sees it.

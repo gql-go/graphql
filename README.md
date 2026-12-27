@@ -314,7 +314,7 @@ any other item leaves the list.
   requested below it, enough for an ORM to load only those. ([#15](https://github.com/gql-go/graphql/issues/15))
 - Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
 - A hook to observe panics recovered in resolvers, for logging, metrics and
-  crash reporting. ([#67](https://github.com/gql-go/graphql/issues/67))
+  crash reporting. In the next release. ([#67](https://github.com/gql-go/graphql/issues/67))
 - The information a resolver needs reachable in one call: arguments of
   directives applied to the field, argument definitions, the operation
   type. ([#175](https://github.com/gql-go/graphql/issues/175))

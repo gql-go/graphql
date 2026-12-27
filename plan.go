@@ -748,9 +748,23 @@ type coerced[T any] struct {
 
 // get returns the value, which the first call obtains from coerce.
 func (c *coerced[T]) get(coerce func() T) T {
+	return c.getReporting(coerce, nil)
+}
+
+// getReporting is get that passes a panic to report, when it is not nil, and
+// raises what it returns.
+func (c *coerced[T]) getReporting(coerce func() T, report func(r interface{}) interface{}) T {
 	if !c.done {
 		c.done = true
-		c.panicked = catchPanicValue(func() { c.value = coerce() })
+		func() {
+			defer func() {
+				c.panicked = recover()
+				if c.panicked != nil && report != nil {
+					c.panicked = report(c.panicked)
+				}
+			}()
+			c.value = coerce()
+		}()
 	}
 	if c.panicked != nil {
 		panic(c.panicked)
@@ -782,14 +796,17 @@ func (eCtx *executionContext) sharedArguments(plan *argPlan) *requestArguments {
 }
 
 // legacyArguments returns the arguments of a plan with the legacy rules, in a
-// map of the caller's own, which is never nil: a resolver may change it.
-func (eCtx *executionContext) legacyArguments(plan *argPlan) map[string]interface{} {
+// map of the caller's own, which is never nil: a resolver may change it. path is
+// that of the field.
+func (eCtx *executionContext) legacyArguments(plan *argPlan, path *ResponsePath) map[string]interface{} {
 	switch {
 	case plan.hasVariables && plan.small:
 		return eCtx.coerceArguments(plan)
 	case plan.hasVariables, len(plan.compound) > 0:
 		shared := eCtx.sharedArguments(plan)
-		return maps.Clone(shared.legacy.get(func() map[string]interface{} { return eCtx.coerceArguments(plan) }))
+		return maps.Clone(shared.legacy.getReporting(
+			func() map[string]interface{} { return eCtx.coerceArguments(plan) },
+			func(r interface{}) interface{} { return eCtx.reportPanic(eCtx.Context, r, path) }))
 	case plan.static != nil:
 		return maps.Clone(plan.static)
 	}
@@ -1058,9 +1075,13 @@ func growStack(i int) byte {
 // execCtx the one resolvers receive.
 func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Context, done chan<- *Result) {
 	exited := true
+	handler := p.PanicHandler
+	if handler == nil {
+		handler = plan.schema.panicHandler()
+	}
 	defer func() {
 		if r := recover(); r != nil {
-			err, kind := failureOf(r)
+			err, kind := failureOf(reportPanic(execCtx, handler, r, nil))
 			if e, ok := err.(error); ok {
 				out.Errors = append(out.Errors, formatKind(e, kind))
 			} else {
@@ -1105,6 +1126,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		plan:           plan,
 		rawVariables:   p.Args,
 		callerContext:  ctx,
+		panicHandler:   handler,
 	}
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
 	if p.WaitForResolvers {
@@ -1317,7 +1339,7 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			value, kind := failureOf(r)
+			value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, p.path))
 			err := NewLocatedErrorWithPath(value, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
@@ -1452,9 +1474,13 @@ func (eCtx *executionContext) stopIfCallerDone() {
 func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath, serial bool) (result interface{}, ok bool) {
 	var returnType Output
 	noted := eCtx.noted
+	// The context of the field, which is no longer that of eCtx once the
+	// field has failed.
+	fieldCtx := eCtx.Context
 	defer func() {
 		if r := recover(); r != nil {
 			eCtx.forgetNotedSince(noted)
+			r = eCtx.reportPanic(fieldCtx, r, path)
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
@@ -1477,7 +1503,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// never nil even when empty). Match that contract.
 	var args map[string]interface{}
 	if !argsUnused {
-		args = eCtx.legacyArguments(&fp.args)
+		args = eCtx.legacyArguments(&fp.args, path)
 		var argsErr error
 		args, argsErr = resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
 		if argsErr != nil {
@@ -1517,6 +1543,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		var extErrs []gqlerrors.FormattedError
 		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, extInfo)
 		info = *extInfo
+		fieldCtx = eCtx.Context
 		if len(extErrs) != 0 {
 			eCtx.Errors = append(eCtx.Errors, extErrs...)
 		}
