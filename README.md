@@ -369,7 +369,7 @@ and `deprecationReason` on directives.
 
 Divergences from the specification:
 
-- Type definitions without a field list. ([#117](https://github.com/gql-go/graphql/issues/117))
+- Type definitions without a field list. In the next release. ([#117](https://github.com/gql-go/graphql/issues/117))
 - The result of a request error has no `data` entry. ([#559](https://github.com/gql-go/graphql/issues/559))
 - An option for the fields of a response to follow the order of the request. ([#560](https://github.com/gql-go/graphql/issues/560))
 - Decide which opt-in behaviours, such as the specification's coercion of

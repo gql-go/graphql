@@ -305,3 +305,60 @@ func BenchmarkPrint(b *testing.B) {
 		_ = printer.Print(astDoc)
 	}
 }
+
+// A definition prints with the block it was parsed with, or without one, so
+// that the text parses to the same definition again.
+func TestPrinter_DefinitionsWithoutABlock(t *testing.T) {
+	type parse = func(parser.ParseParams) (*ast.Document, error)
+	for _, source := range []string{
+		"type Foo", "type Foo implements I @d", "interface I", "input In @d", "enum E", "union U",
+		"extend type Foo @d", "extend type Foo implements I",
+		"\"\"\"Described\"\"\"\ntype Foo",
+	} {
+		for name, parse := range map[string]parse{"Parse": parser.Parse, "ParseSDL": parser.ParseSDL} {
+			document, err := parse(parser.ParseParams{Source: source})
+			if err != nil {
+				t.Fatalf("%s(%q): %v", name, source, err)
+			}
+			if got := printer.Print(document); got != source+"\n" {
+				t.Errorf("%s(%q) prints as %q", name, source, got)
+			}
+		}
+	}
+	for _, source := range []string{"type Foo {}", "interface I {}", "input In {}", "enum E {}", "extend type Foo {}"} {
+		document, err := parser.Parse(parser.ParseParams{Source: source})
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", source, err)
+		}
+		if got := printer.Print(document); got != source+"\n" {
+			t.Errorf("Parse(%q) prints as %q", source, got)
+		}
+	}
+	// Only ParseSDL accepts these extensions.
+	for _, source := range []string{
+		"extend interface I @d", "extend interface I implements J", "extend enum E @d", "extend input In @d",
+		"extend union U @d", "extend schema @d",
+	} {
+		document, err := parser.ParseSDL(parser.ParseParams{Source: source})
+		if err != nil {
+			t.Fatalf("ParseSDL(%q): %v", source, err)
+		}
+		if got := printer.Print(document); got != source+"\n" {
+			t.Errorf("ParseSDL(%q) prints as %q", source, got)
+		}
+	}
+	name := ast.NewName(&ast.Name{Value: "Foo"})
+	omitted := ast.NewObjectDefinition(&ast.ObjectDefinition{Name: name})
+	empty := ast.NewObjectDefinition(&ast.ObjectDefinition{Name: name, Fields: []*ast.FieldDefinition{}})
+	for want, node := range map[string]ast.Node{
+		"type Foo":           omitted,
+		"type Foo {}":        empty,
+		"extend type Foo {}": ast.NewTypeExtensionDefinition(&ast.TypeExtensionDefinition{Definition: empty}),
+		// The extensions of ParseSDL have no empty block.
+		"extend type Foo": ast.NewTypeSystemExtension(empty, nil),
+	} {
+		if got := printer.Print(node); got != want {
+			t.Errorf("a definition built by hand prints as %q, want %q", got, want)
+		}
+	}
+}

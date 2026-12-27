@@ -839,3 +839,92 @@ func TestParseSDL_Errors(t *testing.T) {
 		})
 	}
 }
+
+// The block of a type definition is optional, and so is that of an extension
+// that adds something else. The tree tells an omitted block from an empty one,
+// which only Parse accepts. The list of a union or a schema extension without
+// one is empty, as they have no form with empty braces.
+func TestParse_DefinitionsWithoutABlock(t *testing.T) {
+	const omitted, empty = "omitted", "empty"
+	for _, tc := range []struct{ source, parse, parseSDL string }{
+		{`type Foo`, omitted, omitted},
+		{`type Foo implements I @d`, omitted, omitted},
+		{`interface I`, omitted, omitted},
+		{`input In`, omitted, omitted},
+		{`enum E`, omitted, omitted},
+		{`union U`, empty, empty},
+		{`extend type Foo @d`, omitted, omitted},
+		{`extend type Foo implements I`, omitted, omitted},
+		{`type Foo {}`, empty, ""},
+		{`interface I {}`, empty, ""},
+		{`input In {}`, empty, ""},
+		{`enum E {}`, empty, ""},
+		{`extend type Foo {}`, empty, ""},
+		{`extend interface I @d`, "", omitted},
+		{`extend interface I implements J`, "", omitted},
+		{`extend enum E @d`, "", omitted},
+		{`extend input In @d`, "", omitted},
+		{`extend union U @d`, "", empty},
+		{`extend schema @d`, "", empty},
+		{`extend interface I`, "", ""},
+		{`extend enum E`, "", ""},
+		{`extend input In`, "", ""},
+		{`extend schema`, "", ""},
+		{`extend type Foo`, "", ""},
+		{`type Foo type Bar`, omitted, omitted},
+		{`type Foo {`, "", ""},
+	} {
+		for _, grammar := range []struct {
+			name  string
+			parse func(ParseParams) (*ast.Document, error)
+			want  string
+		}{{"Parse", Parse, tc.parse}, {"ParseSDL", ParseSDL, tc.parseSDL}} {
+			t.Run(grammar.name+"/"+tc.source, func(t *testing.T) {
+				document, err := grammar.parse(ParseParams{Source: tc.source})
+				if grammar.want == "" {
+					if err == nil {
+						t.Fatal("parsed, want a syntax error")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := omitted
+				if block := definitionBlock(t, document.Definitions[0]); block.Len() != 0 {
+					t.Fatalf("the block has %d items", block.Len())
+				} else if !block.IsNil() {
+					got = empty
+				}
+				if got != grammar.want {
+					t.Errorf("the block is %s, want %s", got, grammar.want)
+				}
+			})
+		}
+	}
+}
+
+// definitionBlock returns the list of fields, values or members of node.
+func definitionBlock(t *testing.T, node ast.Node) reflect.Value {
+	t.Helper()
+	switch node := node.(type) {
+	case *ast.ObjectDefinition:
+		return reflect.ValueOf(node.Fields)
+	case *ast.InterfaceDefinition:
+		return reflect.ValueOf(node.Fields)
+	case *ast.InputObjectDefinition:
+		return reflect.ValueOf(node.Fields)
+	case *ast.EnumDefinition:
+		return reflect.ValueOf(node.Values)
+	case *ast.UnionDefinition:
+		return reflect.ValueOf(node.Types)
+	case *ast.SchemaDefinition:
+		return reflect.ValueOf(node.OperationTypes)
+	case *ast.TypeExtensionDefinition:
+		return definitionBlock(t, node.Definition)
+	case *ast.TypeSystemExtension:
+		return definitionBlock(t, node.TypeSystemDefinition)
+	}
+	t.Fatalf("unexpected definition %T", node)
+	return reflect.Value{}
+}

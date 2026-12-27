@@ -1530,10 +1530,10 @@ func TestParseDirectiveDefinitionArgError(t *testing.T) {
 }
 
 func TestParseInterfaceTypeDefinitionReverseError(t *testing.T) {
-	parser := makeTestParser(t, `interface Named `)
+	parser := makeTestParser(t, `interface Named {`)
 	_, err := parseInterfaceTypeDefinition(parser)
 	if err == nil {
-		t.Fatal("expected error for interface missing {")
+		t.Fatal("expected error for interface missing }")
 	}
 }
 
