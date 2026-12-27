@@ -80,7 +80,8 @@ type MaskErrorsConfig struct {
 // unless a ClientError gives the message to show, and those of the library that
 // may carry a value from a resolver. Errors about the client's request keep
 // their message, without the text of a panic in it. A hidden error keeps its
-// Path and Locations, loses its Extensions, and its Cause stays reachable.
+// Path and Locations, loses its Extensions, and its Cause stays reachable; one
+// that only loses the text of a panic loses its Extensions too.
 func MaskErrors(config MaskErrorsConfig) ErrorPresenter {
 	if config.Message == "" {
 		config.Message = "Internal server error"
@@ -100,6 +101,10 @@ func MaskErrors(config MaskErrorsConfig) ErrorPresenter {
 			message, hides := withoutPanics(mask)
 			if hides {
 				config.hide(ctx, err)
+			}
+			if message != err.Message {
+				// A presenter that ran before may have copied the message there.
+				err.Extensions = nil
 			}
 			err.Message = message
 			return err

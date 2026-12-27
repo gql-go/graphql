@@ -232,8 +232,12 @@ func TestMaskErrors(t *testing.T) {
 				if !reflect.DeepEqual(got.Path, original.Path) || !reflect.DeepEqual(got.Locations, original.Locations) || got.Kind() != original.Kind() {
 					t.Errorf("panics only %v, %s, %s: got %+v, want the place and kind of %+v", panicsOnly, way, c.query, got, original)
 				}
-				if hides != (len(logged) == 1) || hides && logged[0].Message != original.Message {
-					t.Errorf("panics only %v, %s, %s: Hidden received %v, want %v", panicsOnly, way, c.query, logged, hides)
+				wantLogged := 0
+				if hides {
+					wantLogged = 1
+				}
+				if len(logged) != wantLogged || hides && logged[0].Message != original.Message {
+					t.Errorf("panics only %v, %s, %s: Hidden received %v, want %d calls", panicsOnly, way, c.query, logged, wantLogged)
 				}
 				if want == internalError && got.Extensions != nil {
 					t.Errorf("%s: a hidden error kept the extensions %v", c.query, got.Extensions)
@@ -255,6 +259,16 @@ func TestMaskErrors_WithErrorCodes(t *testing.T) {
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
 		if want := map[string]interface{}{"code": code}; len(result.Errors) != 1 || !reflect.DeepEqual(result.Errors[0].Extensions, want) {
 			t.Errorf("%s: %+v, want the extensions %v", query, result.Errors, want)
+		}
+	}
+	before := graphql.ErrorPresenters(func(_ context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError {
+		err.Extensions = map[string]interface{}{"original": err.Message}
+		return err
+	}, graphql.MaskErrors(graphql.MaskErrorsConfig{}))
+	for _, query := range []string{`{ plain }`, `{ takes(d: "x") }`, `{ takes(d: "marked") }`} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, ErrorPresenter: before})
+		if len(result.Errors) != 1 || result.Errors[0].Extensions != nil {
+			t.Errorf("%s: %+v, want no extensions", query, result.Errors)
 		}
 	}
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ plain }`})

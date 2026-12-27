@@ -251,7 +251,8 @@ join it.
 | Raised by the library for a field, when it may describe a value or your code, such as a value that a type cannot represent | `Internal server error` |
 | Any other: from a resolver, a panic, or the hook of an extension | `Internal server error` |
 
-A hidden error keeps its `path` and `locations` and loses its `extensions`.
+A hidden error keeps its `path` and `locations` and loses its `extensions`, and
+so does one that only loses the text of a panic.
 `Hidden` receives it before, and `Cause()` still reaches the original.
 `Message` replaces the fixed text.
 
