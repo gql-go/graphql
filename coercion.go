@@ -752,30 +752,32 @@ func coerceVariables(ctx context.Context, schema Schema, operation *ast.Operatio
 		}
 		name := def.Variable.Name.Value
 		input, sent := inputs[name]
-		if rejection != nil {
-			// The request is rejected; the rest only tells whether legacy
-			// mode rejects it too, as it does when a scalar panics.
-			var err error
-			if panicked := catchPanic(func() { _, err = getVariableValue(schema, def, input, nil) }); panicked != nil || err != nil {
-				return values, rejection
+		check := variableCheck{reject: config.Mode == CoercionSpec && rejection == nil, collect: config.OnDifference != nil}
+		var value interface{}
+		var err error
+		if rejection == nil {
+			value, err = getVariableValue(schema, def, input, &check)
+			if err != nil && (check.invalid || !check.rejected || !check.collect) {
+				return values, err
 			}
-			continue
+			rejection = err
+		} else if panicked := catchPanic(func() { value, err = getVariableValue(schema, def, input, &check) }); panicked != nil || err != nil {
+			// Legacy mode rejects the request too, so there is no difference.
+			return values, rejection
 		}
-		check := variableCheck{reject: config.Mode == CoercionSpec, collect: config.OnDifference != nil}
-		value, err := getVariableValue(schema, def, input, &check)
-		if err != nil && (check.invalid || !check.rejected || !check.collect) {
-			return values, err
-		}
-		rejection = err
 		for _, d := range check.differences {
 			differences = append(differences, CoercionDifference{Kind: d.kind, Variable: name, Argument: d.path, LegacyValue: d.legacy})
+			if err != nil && len(d.path) == 0 {
+				// A directive may use the variable.
+				value = d.legacy
+			}
 		}
 		values[name] = value
 		if sent && isNullish(input) {
 			nulls = append(nulls, def)
 		}
 	}
-	if len(nulls) > 0 && rejection == nil {
+	if len(nulls) > 0 {
 		used := nullDirectiveVariables(operation, fragments, values, nulls)
 		for _, def := range nulls {
 			name := def.Variable.Name.Value
@@ -783,12 +785,11 @@ func coerceVariables(ctx context.Context, schema Schema, operation *ast.Operatio
 				continue
 			}
 			differences = append(differences, CoercionDifference{Kind: CoercionNullRejected, Variable: name, LegacyValue: values[name]})
-			if config.Mode == CoercionSpec {
+			if config.Mode == CoercionSpec && rejection == nil {
 				rejection = gqlerrors.NewError(
 					fmt.Sprintf(`Argument "if" of @skip or @include has invalid value: Expected variable "$%s" provided to non-null type "Boolean!" not to be null.`, name),
 					[]ast.Node{def}, "", nil, []int{}, nil,
 				)
-				break
 			}
 		}
 	}

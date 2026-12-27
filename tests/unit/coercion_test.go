@@ -1226,6 +1226,10 @@ func TestCoercion_VariableDifferences(t *testing.T) {
 		{"an invalid value in another variable", `query($v: Int, $w: Int) { a: fInt(v: $v) b: fInt(v: $w) }`, map[string]interface{}{"v": "1", "w": "x"}, 0, 1},
 		{"an invalid value after many", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": append(slices.Clone(many), "x")}, 0, 1},
 		{"an invalid value after a null directive variable", `query($v: Boolean = true, $w: Int) { fInt(v: $w) @include(if: $v) }`, map[string]interface{}{"v": nil, "w": "x"}, 0, 1},
+		{"values in two variables", `query($v: Int, $w: Int) { a: fInt(v: $v) b: fInt(v: $w) }`, map[string]interface{}{"v": "1", "w": "2"}, 2, 0},
+		{"a value and a null directive variable", `query($v: Int, $w: Boolean = true) { fInt(v: $v) @include(if: $w) }`, map[string]interface{}{"v": "1", "w": nil}, 2, 0},
+		{"two null directive variables", `query($v: Boolean = true, $w: Boolean = true) { a: fInt @include(if: $v) b: fInt @include(if: $w) }`, map[string]interface{}{"v": nil, "w": nil}, 2, 0},
+		{"a null below a directive with a rejected value", `query($v: Boolean!, $w: Boolean = true) { fInt ... @skip(if: $v) { b: fInt @include(if: $w) } }`, map[string]interface{}{"v": 1, "w": nil}, 1, 0},
 		{"many values", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": many}, 50, 0},
 	} {
 		for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
@@ -1261,6 +1265,7 @@ func TestCoercion_NullDirectiveVariable(t *testing.T) {
 		{"not sent", reached, nil, false},
 		{"set", reached, map[string]interface{}{"v": false}, false},
 		{"in a fragment of another operation", other, map[string]interface{}{"v": nil}, false},
+		{"in an inline fragment", `query A($v: Boolean = true) { fInt ... { fString @include(if: $v) } }`, map[string]interface{}{"v": nil}, true},
 		{"below a skipped fragment", `query A($v: Boolean = true) { fInt ... @skip(if: true) { fString @include(if: $v) } }`, map[string]interface{}{"v": nil}, false},
 		{"below a skipped fragment spread", `query A($v: Boolean = true, $w: Boolean!) { fInt ...F @include(if: $w) } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil, "w": false}, false},
 		{"below a field", `query A($v: Boolean = true) { __schema { types @include(if: $v) { name } } }`, map[string]interface{}{"v": nil}, true},

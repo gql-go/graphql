@@ -295,16 +295,8 @@ func sortedFieldNames[V any](object map[string]V) []string {
 	return keys
 }
 
-// isValidInputValue alias isValidJSValue
-// Given a value and a GraphQL type, determine if the value will be
-// accepted for that type. This is primarily useful for validating the
-// runtime values of query variables.
-func isValidInputValue(value interface{}, ttype Input) (bool, []string) {
-	var m inputMessages
-	m.checkValue(value, ttype)
-	return len(m.messages) == 0, m.messages
-}
-
+// checkValue adds what is wrong with a value of a variable, given the input
+// type it is for.
 func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 	if isNullish(value) {
 		if ttype, ok := ttype.(*NonNull); ok {
