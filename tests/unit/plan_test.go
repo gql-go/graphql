@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -3813,5 +3814,114 @@ func TestExecutePlan_ChangesBehindLiteralsStayInTheRequest(t *testing.T) {
 		if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
 			t.Errorf("request %d: got %v, %v; want %v", request+1, result.Data, result.Errors, want)
 		}
+	}
+}
+
+// The errors raised before the failure that makes data null are reported, in
+// order, and the fields after the failing one add none: without concurrency
+// their resolvers do not run.
+func TestExecutePlan_ErrorsBeforeANullRoot(t *testing.T) {
+	const nonNullFailed = "nonNull failed at [nonNull]"
+	type resolver func(name string) graphql.FieldResolveFn
+	fail := func(name string) error { return errors.New(name + " failed") }
+	loader := graphql.NewLoader(func(_ context.Context, names []string) []graphql.LoaderResult[string] {
+		results := make([]graphql.LoaderResult[string], len(names))
+		for i, name := range names {
+			results[i].Err = fail(name)
+		}
+		return results
+	})
+	resolvers := map[string]resolver{
+		"values": func(name string) graphql.FieldResolveFn {
+			return func(graphql.ResolveParams) (interface{}, error) { return nil, fail(name) }
+		},
+		"functions": func(name string) graphql.FieldResolveFn {
+			return func(graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) { return nil, fail(name) }, nil
+			}
+		},
+		"loader": func(name string) graphql.FieldResolveFn {
+			return func(p graphql.ResolveParams) (interface{}, error) { return loader.Load(p, name) }
+		},
+	}
+	for kind, resolve := range resolvers {
+		for _, concurrent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/concurrent=%t", kind, concurrent), func(t *testing.T) {
+				var called atomic.Bool
+				after := func(p graphql.ResolveParams) (interface{}, error) {
+					called.Store(true)
+					return resolve("after")(p)
+				}
+				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+					"a":       {Type: graphql.String, Resolve: resolve("a")},
+					"nonNull": {Type: graphql.NewNonNull(graphql.String), Resolve: resolve("nonNull")},
+					"after":   {Type: graphql.String, Resolve: after},
+				}})
+				one := func(graphql.ResolveParams) (interface{}, error) { return map[string]interface{}{}, nil }
+				fields := graphql.Fields{
+					"a":        {Type: graphql.String, Resolve: resolve("a")},
+					"nonNull":  {Type: graphql.NewNonNull(graphql.String), Resolve: resolve("nonNull")},
+					"after":    {Type: graphql.String, Resolve: after},
+					"item":     {Type: item, Resolve: one},
+					"required": {Type: graphql.NewNonNull(item), Resolve: one},
+				}
+				schema, err := graphql.NewSchema(graphql.SchemaConfig{
+					Query:       graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+					Mutation:    graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+					Concurrency: graphql.ConcurrencyConfig{Resolvers: concurrent},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, tc := range []struct {
+					request string
+					data    interface{}
+					want    []string
+				}{
+					{`{ a nonNull after }`, nil, []string{"a failed at [a]", nonNullFailed}},
+					{`mutation { a nonNull after }`, nil, []string{"a failed at [a]", nonNullFailed}},
+					{`{ nonNull after }`, nil, []string{nonNullFailed}},
+					{`{ required { a nonNull after } }`, nil, []string{"a failed at [required a]", "nonNull failed at [required nonNull]"}},
+					{`{ item { a nonNull after } }`, map[string]interface{}{"item": nil}, []string{"a failed at [item a]", "nonNull failed at [item nonNull]"}},
+				} {
+					called.Store(false)
+					result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.request})
+					var got []string
+					for _, err := range result.Errors {
+						got = append(got, fmt.Sprintf("%s at %v", err.Message, err.Path))
+					}
+					if !reflect.DeepEqual(got, tc.want) || !reflect.DeepEqual(result.Data, tc.data) {
+						t.Errorf("%s: data %v, errors %q; want %v, %q", tc.request, result.Data, got, tc.data, tc.want)
+					}
+					if called.Load() && kind == "values" && !concurrent {
+						t.Errorf("%s: the field after the failing one was resolved", tc.request)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A resolver that ends its goroutine makes data null too, and the errors
+// raised before it are kept.
+func TestExecutePlan_ErrorsBeforeAResolverExits(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"a": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return nil, errors.New("a failed") }},
+			"exit": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				runtime.Goexit()
+				return nil, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A context that can end makes the request run in a goroutine of its own.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a exit }`, Context: ctx})
+	if result.Data != nil || len(result.Errors) != 2 || result.Errors[0].Message != "a failed" {
+		t.Errorf("data %v, errors %v; want the error of a and that of the exit", result.Data, result.Errors)
 	}
 }
