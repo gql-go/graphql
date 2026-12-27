@@ -94,6 +94,13 @@ func wholeJSONNumber(number json.Number) (digits string, zeros int64, ok bool) {
 // n.b. JavaScript's integers are safe between -(2^53 - 1) and 2^53 - 1 because
 // they are internally represented as IEEE 754 doubles.
 func coerceInt(value interface{}) interface{} {
+	if n, ok := value.(int); ok {
+		if n < int(math.MinInt32) || n > int(math.MaxInt32) {
+			return nil
+		}
+		// Not n, which would be boxed again.
+		return value
+	}
 	switch value := value.(type) {
 	case json.Number:
 		n, ok := jsonNumberToInt(value)
@@ -116,11 +123,6 @@ func coerceInt(value interface{}) interface{} {
 			return nil
 		}
 		return coerceInt(*value)
-	case int:
-		if value < int(math.MinInt32) || value > int(math.MaxInt32) {
-			return nil
-		}
-		return value
 	case *int:
 		if value == nil {
 			return nil
@@ -303,6 +305,10 @@ var Int = NewScalar(ScalarConfig{
 })
 
 func coerceFloat(value interface{}) interface{} {
+	switch value.(type) {
+	case float64, float32:
+		return value
+	}
 	switch value := value.(type) {
 	case json.Number:
 		n, ok := parseJSONNumber(value)
@@ -395,15 +401,11 @@ func coerceFloat(value interface{}) interface{} {
 			return nil
 		}
 		return coerceFloat(*value)
-	case float32:
-		return value
 	case *float32:
 		if value == nil {
 			return nil
 		}
 		return coerceFloat(*value)
-	case float64:
-		return value
 	case *float64:
 		if value == nil {
 			return nil
@@ -457,9 +459,9 @@ var Float = NewScalar(ScalarConfig{
 })
 
 func coerceString(value interface{}) interface{} {
-	if v, ok := value.(string); ok {
+	if _, ok := value.(string); ok {
 		// What fmt would return, without a copy.
-		return v
+		return value
 	}
 	if v, ok := value.(*string); ok {
 		if v == nil {
