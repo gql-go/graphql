@@ -1015,6 +1015,10 @@ func parseSchemaDefinitionOrExtension(parser *Parser, extension bool) (ast.Node,
 	if err != nil {
 		return nil, err
 	}
+	if operationTypes == nil {
+		// A schema has no form with empty braces to tell apart.
+		operationTypes = []*ast.OperationTypeDefinition{}
+	}
 	return ast.NewSchemaDefinition(&ast.SchemaDefinition{
 		OperationTypes: operationTypes,
 		Directives:     directives,
@@ -1330,7 +1334,7 @@ func parseUnionTypeDefinition(parser *Parser) (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	var types []*ast.Named
+	types := []*ast.Named{}
 	if hasEquals, err := skip(parser, lexer.EQUALS); err != nil {
 		return nil, err
 	} else if hasEquals {

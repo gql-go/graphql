@@ -842,7 +842,8 @@ func TestParseSDL_Errors(t *testing.T) {
 
 // The block of a type definition is optional, and so is that of an extension
 // that adds something else. The tree tells an omitted block from an empty one,
-// which only Parse accepts.
+// which only Parse accepts. The list of a union or a schema extension without
+// one is empty, as they have no form with empty braces.
 func TestParse_DefinitionsWithoutABlock(t *testing.T) {
 	const omitted, empty = "omitted", "empty"
 	for _, tc := range []struct{ source, parse, parseSDL string }{
@@ -851,7 +852,7 @@ func TestParse_DefinitionsWithoutABlock(t *testing.T) {
 		{`interface I`, omitted, omitted},
 		{`input In`, omitted, omitted},
 		{`enum E`, omitted, omitted},
-		{`union U`, omitted, omitted},
+		{`union U`, empty, empty},
 		{`extend type Foo @d`, omitted, omitted},
 		{`extend type Foo implements I`, omitted, omitted},
 		{`type Foo {}`, empty, ""},
@@ -863,8 +864,8 @@ func TestParse_DefinitionsWithoutABlock(t *testing.T) {
 		{`extend interface I implements J`, "", omitted},
 		{`extend enum E @d`, "", omitted},
 		{`extend input In @d`, "", omitted},
-		{`extend union U @d`, "", omitted},
-		{`extend schema @d`, "", omitted},
+		{`extend union U @d`, "", empty},
+		{`extend schema @d`, "", empty},
 		{`extend interface I`, "", ""},
 		{`extend enum E`, "", ""},
 		{`extend input In`, "", ""},
