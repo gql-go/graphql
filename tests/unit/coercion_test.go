@@ -1579,9 +1579,9 @@ func TestCoercion_NullDirectiveVariableNextToAnUnreadableNode(t *testing.T) {
 			if field.SelectionSet == nil {
 				continue
 			}
-			for i, nested := range field.SelectionSet.Selections {
-				if nested.(*ast.Field).Alias == nil {
-					field.SelectionSet.Selections[i] = (*ast.Field)(nil)
+			for _, selection := range field.SelectionSet.Selections {
+				if nested := selection.(*ast.Field); nested.Alias == nil {
+					nested.Directives[0].Arguments[0].Value = (*ast.BooleanValue)(nil)
 				}
 			}
 		}
