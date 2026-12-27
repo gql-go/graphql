@@ -1,10 +1,11 @@
-![gql-go/graphql: code-first GraphQL for Go](.github/banner.webp)
+[![gql-go/graphql: code-first GraphQL for Go](.github/banner.webp)](https://gql-go.github.io/graphql/)
 
 # graphql
 
 [![CI](https://github.com/gql-go/graphql/actions/workflows/ci.yml/badge.svg)](https://github.com/gql-go/graphql/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/gql-go/graphql?sort=semver)](https://github.com/gql-go/graphql/releases/latest)
 [![Coverage](https://codecov.io/gh/gql-go/graphql/graph/badge.svg)](https://codecov.io/gh/gql-go/graphql)
+[![Documentation](https://img.shields.io/badge/docs-guides-e10098)](https://gql-go.github.io/graphql/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/gql-go/graphql.svg)](https://pkg.go.dev/github.com/gql-go/graphql)
 
 A code-first implementation of GraphQL in Go, following the official reference
