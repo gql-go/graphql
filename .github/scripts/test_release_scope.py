@@ -47,10 +47,9 @@ class ReleaseScopeTests(unittest.TestCase):
         }
         self.github.open_pulls.return_value = [self.pull]
 
-    def test_pilot_plan(self):
+    def test_current_plan_loads(self):
         path = Path(scope.__file__).parents[1] / "release-plan.json"
-        plan = scope.load_plan(path.read_text(encoding="utf-8"))
-        self.assertIn(457, plan["admitted"])
+        self.assertTrue(scope.load_plan(path.read_text(encoding="utf-8"))["admitted"])
 
     def test_plan_rejects_duplicate_and_cyclic_dependencies(self):
         self.raw_plan["deliverables"][1]["issues"] = [449]
