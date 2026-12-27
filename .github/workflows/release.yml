@@ -68,6 +68,10 @@ jobs:
           latest=$(git tag -l "$pattern" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           [ "$(printf '%s\n%s\n' "$latest" "$base" | sort -V | tail -1)" = "$base" ] ||
             fail "$base is not greater than the latest tag $latest."
+          # The scope check reads the commits since the previous release, so it
+          # starts at a tag of this branch: a patch of an older line is tagged
+          # on its release-X.Y branch, outside master.
+          previous=$(git tag -l "$pattern" --merged HEAD --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           if [ "$VERSION" != "$base" ]; then
             # Candidates are numbered in sequence: -rc.1, then the next one.
             last=$(git tag -l "$base-rc.*" | sed 's/.*-rc\.//' | sort -n | tail -1)
@@ -76,12 +80,13 @@ jobs:
           fi
           echo "LATEST=$latest" >>"$GITHUB_ENV"
           echo "BASE=$base" >>"$GITHUB_ENV"
-          echo "previous_tag=$latest" >>"$GITHUB_OUTPUT"
+          echo "previous_tag=$previous" >>"$GITHUB_OUTPUT"
 
       - name: Check release scope
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/release_scope.py release "$VERSION" "$LATEST" "$GITHUB_SHA" "$GITHUB_REF_NAME"
+          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
+        run: python3 .github/scripts/release_scope.py release "$VERSION" "$PREVIOUS_TAG" "$GITHUB_SHA" "$GITHUB_REF_NAME"
 
       - name: Check the Upgrading guide
         run: |
