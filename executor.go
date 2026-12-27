@@ -94,6 +94,15 @@ type executionContext struct {
 	concurrency concurrency
 	batching    batching
 
+	// coercedArgs holds the arguments that this request coerced and its
+	// calls share; see sharedArguments.
+	coercedArgs map[fieldArguments]*requestArguments
+
+	// variableDifferences holds what differs between the legacy and spec
+	// values of each variable that is a list or an input object, collected on
+	// first use; see differenceCollector.
+	variableDifferences map[valuePair]*coerced[[]coercionDifference]
+
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
@@ -108,6 +117,41 @@ type executionContext struct {
 	rawVariables  map[string]interface{}
 	specVarsOnce  sync.Once
 	specVarsValue map[string]interface{}
+
+	// variableDefaultsValue holds the default values that the operation gives
+	// to its variables, collected on first use by variableDefaults.
+	variableDefaultsOnce  sync.Once
+	variableDefaultsValue map[string]ast.Value
+
+	decodedArgs decodedArguments
+
+	// writtenValues indexes long lists of arguments and of object fields of
+	// the document by name; see writtenValue.
+	writtenValues sync.Map
+}
+
+// variableDefaults returns the default values that the operation gives to its
+// variables, by name.
+func (eCtx *executionContext) variableDefaults() map[string]ast.Value {
+	eCtx.variableDefaultsOnce.Do(func() {
+		if eCtx.Operation == nil {
+			return
+		}
+		defs := eCtx.Operation.GetVariableDefinitions()
+		defaults := make(map[string]ast.Value, len(defs))
+		for _, def := range defs {
+			if def == nil || def.Variable == nil || def.Variable.Name == nil {
+				continue
+			}
+			// The first definition counts when a document that was not
+			// validated repeats one.
+			if _, repeated := defaults[def.Variable.Name.Value]; !repeated {
+				defaults[def.Variable.Name.Value] = def.DefaultValue
+			}
+		}
+		eCtx.variableDefaultsValue = defaults
+	})
+	return eCtx.variableDefaultsValue
 }
 
 // specVariables returns the variables coerced as in the specification: absent

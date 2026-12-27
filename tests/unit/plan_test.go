@@ -3578,3 +3578,280 @@ func TestFunctionsInAValueAFunctionNulledAreNotCalled(t *testing.T) {
 		}
 	}
 }
+
+// Fields of a document built by hand may share an argument node and differ in
+// the others.
+func TestExecute_FieldsThatShareAnArgumentNode(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"l": {Type: graphql.NewList(graphql.Int)}, "x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return fmt.Sprint(p.Args), nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `{ a: f(l: [1], x: 1) b: f(l: [1], x: 2) c: f(l: [1]) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections
+	shared := fields[0].(*ast.Field).Arguments[0]
+	for _, field := range fields {
+		field.(*ast.Field).Arguments[0] = shared
+	}
+	// The third field also shares the start of the first one's slice.
+	fields[2].(*ast.Field).Arguments = fields[0].(*ast.Field).Arguments[:1]
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+	want := map[string]interface{}{"a": "map[l:[1] x:1]", "b": "map[l:[1] x:2]", "c": "map[l:[1]]"}
+	if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
+	}
+}
+
+// An argument node without a name, which only a document built by hand has, is
+// ignored, and each request still coerces the list after it.
+func TestExecutePlan_ArgumentNodeWithoutAName(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"l": {Type: graphql.NewList(graphql.Int)}, "x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					received := fmt.Sprint(p.Args)
+					p.Args["l"].([]interface{})[0] = 99
+					return received, nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `{ f(x: 1, l: [1]) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+	field.Arguments[0].Name = nil
+	plan, err := graphql.PlanQuery(&schema, document, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]interface{}{"f": "map[l:[1]]"}
+	for range 2 {
+		result := graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema})
+		if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+			t.Errorf("got %v, %v; want %v", result.Data, result.Errors, want)
+		}
+	}
+}
+
+// A literal that gives no value when a request coerces it leaves its argument
+// out, instead of the value that the plan kept.
+func TestExecutePlan_LiteralWithoutAValueForTheRequest(t *testing.T) {
+	valid := true
+	bag := graphql.NewScalar(graphql.ScalarConfig{
+		Name:       "Bag",
+		Serialize:  func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} {
+			if !valid {
+				return nil
+			}
+			return map[string]interface{}{"a": 1}
+		},
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.String,
+				Args: graphql.FieldConfigArgument{"bag": {Type: bag}, "x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					return fmt.Sprint(p.Args), nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := parser.Parse(parser.ParseParams{Source: `{ f(bag: "b", x: 1) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := graphql.PlanQuery(&schema, document, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"map[bag:map[a:1] x:1]", "map[x:1]"} {
+		result := graphql.ExecutePlan(plan, graphql.ExecuteParams{Schema: schema})
+		if data, _ := result.Data.(map[string]interface{}); len(result.Errors) != 0 || data["f"] != want {
+			t.Errorf("got %v, %v; want %s", result.Data, result.Errors, want)
+		}
+		valid = false
+	}
+}
+
+// A plan keeps the value of a literal argument that shares no memory with its
+// copies. Each request coerces any other for itself, since a resolver could
+// change what the value refers to.
+func TestExecutePlan_LiteralsWithoutReferencesAreShared(t *testing.T) {
+	type point struct {
+		X, Y int
+		name string
+		ID   [16]byte
+	}
+	type tagged struct {
+		ID   int
+		Tags []string
+	}
+	type hidden struct {
+		ID   int
+		next *int
+	}
+	type outer struct {
+		Points [2]point
+		Deep   struct{ In [1]hidden }
+	}
+	tests := []struct {
+		name  string
+		value func() interface{}
+		// list writes the literal as a list of two values.
+		list bool
+		// parses is how many times a request that runs the plan again calls
+		// ParseLiteral.
+		parses int
+	}{
+		{name: "string", value: func() interface{} { return "a" }},
+		{name: "byte array", value: func() interface{} { return [16]byte{1, 2} }},
+		{name: "nested arrays", value: func() interface{} { return [2][2]string{{"a"}, {"b"}} }},
+		{name: "struct of values", value: func() interface{} { return point{X: 1, name: "a"} }},
+		{name: "empty struct", value: func() interface{} { return struct{}{} }},
+		{name: "struct with a slice", value: func() interface{} { return tagged{Tags: []string{"a"}} }, parses: 1},
+		{name: "struct with a nil slice", value: func() interface{} { return tagged{} }, parses: 1},
+		{name: "struct with an unexported pointer", value: func() interface{} { return hidden{next: new(int)} }, parses: 1},
+		{name: "reference below arrays and structs", value: func() interface{} { return outer{} }, parses: 1},
+		{name: "array of pointers", value: func() interface{} { return [1]*int{new(int)} }, parses: 1},
+		{name: "array of interfaces", value: func() interface{} { return [1]interface{}{1} }, parses: 1},
+		{name: "struct with a function", value: func() interface{} { return struct{ F func() }{} }, parses: 1},
+		{name: "struct with a channel", value: func() interface{} { return struct{ C chan int }{} }, parses: 1},
+		{name: "time", value: func() interface{} { return time.Unix(0, 0).UTC() }, parses: 1},
+		{name: "map", value: func() interface{} { return map[string]int{"a": 1} }, parses: 1},
+		{name: "slice", value: func() interface{} { return []byte{1} }, parses: 1},
+		{name: "pointer", value: func() interface{} { return new(int) }, parses: 1},
+		{name: "list of byte arrays", value: func() interface{} { return [16]byte{1, 2} }, list: true, parses: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parses := 0
+			scalar := graphql.NewScalar(graphql.ScalarConfig{
+				Name:       "Custom",
+				Serialize:  func(v interface{}) interface{} { return v },
+				ParseValue: func(v interface{}) interface{} { return v },
+				ParseLiteral: func(ast.Value) interface{} {
+					parses++
+					return tt.value()
+				},
+			})
+			var typ graphql.Input = scalar
+			query, want := `{ f(id: "x") }`, tt.value()
+			if tt.list {
+				typ = graphql.NewList(scalar)
+				query, want = `{ f(id: ["x", "y"]) }`, []interface{}{tt.value(), tt.value()}
+			}
+			var got interface{}
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+					"f": {
+						Type: graphql.String,
+						Args: graphql.FieldConfigArgument{"id": {Type: typ}},
+						Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+							got = p.Args["id"]
+							return "ok", nil
+						},
+					},
+				}}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+			for request := range 3 {
+				parses, got = 0, nil
+				result := graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: query})
+				if len(result.Errors) != 0 {
+					t.Fatal(result.Errors)
+				}
+				if request > 0 && parses != tt.parses {
+					t.Errorf("request %d parsed the literal %d times, want %d", request+1, parses, tt.parses)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("request %d received %#v, want %#v", request+1, got, want)
+				}
+			}
+		})
+	}
+}
+
+// What a resolver changes behind a literal argument is not seen by the next
+// request with the same plan, however deep the reference is.
+func TestExecutePlan_ChangesBehindLiteralsStayInTheRequest(t *testing.T) {
+	type counter struct{ n *int }
+	custom := func(name string, value func() interface{}) *graphql.Scalar {
+		return graphql.NewScalar(graphql.ScalarConfig{
+			Name:         name,
+			Serialize:    func(v interface{}) interface{} { return v },
+			ParseValue:   func(v interface{}) interface{} { return v },
+			ParseLiteral: func(ast.Value) interface{} { return value() },
+		})
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {
+				Type: graphql.Int,
+				Args: graphql.FieldConfigArgument{
+					"map":     {Type: custom("Map", func() interface{} { return map[string]int{} })},
+					"slice":   {Type: custom("Slice", func() interface{} { return []int{0} })},
+					"array":   {Type: custom("Array", func() interface{} { return [1]*int{new(int)} })},
+					"counter": {Type: custom("Counter", func() interface{} { return counter{n: new(int)} })},
+				},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					switch {
+					case p.Args["map"] != nil:
+						m := p.Args["map"].(map[string]int)
+						m["n"]++
+						return m["n"], nil
+					case p.Args["slice"] != nil:
+						s := p.Args["slice"].([]int)
+						s[0]++
+						return s[0], nil
+					case p.Args["array"] != nil:
+						a := p.Args["array"].([1]*int)
+						*a[0]++
+						return *a[0], nil
+					}
+					c := p.Args["counter"].(counter)
+					*c.n++
+					return *c.n, nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	want := map[string]interface{}{"m": 1, "s": 1, "a": 1, "c": 1}
+	for request := range 3 {
+		result := graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: `{ m: f(map: 1) s: f(slice: 1) a: f(array: 1) c: f(counter: 1) }`})
+		if len(result.Errors) != 0 || !reflect.DeepEqual(result.Data, want) {
+			t.Errorf("request %d: got %v, %v; want %v", request+1, result.Data, result.Errors, want)
+		}
+	}
+}

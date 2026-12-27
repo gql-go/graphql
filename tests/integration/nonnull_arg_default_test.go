@@ -179,7 +179,7 @@ func TestNonNullArgumentWithDefault_NullVariable(t *testing.T) {
 		{
 			mode:  graphql.CoercionSpec,
 			query: `query ($v: String) { input(in: {a: $v}) }`,
-			want:  `{"data":{"input":null},"errors":[{"message":"Argument \"in\" has invalid value {a: $v}.","locations":[{"line":1,"column":22}],"path":["input"]}]}`,
+			want:  `{"data":{"input":null},"errors":[{"message":"Argument \"in\" has invalid value at .a: Expected variable \"$v\" provided to non-null type \"String!\" not to be null.","locations":[{"line":1,"column":22}],"path":["input"]}]}`,
 		},
 	}
 	for _, c := range cases {

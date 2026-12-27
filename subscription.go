@@ -191,7 +191,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Key: responseName,
 		}
 
-		rootArgs := &argPlan{fieldDefArgs: fieldDef.Args, argASTs: fieldNode.Arguments}
+		rootArgs := &argPlan{hasVariables: true, small: true, fieldDefArgs: fieldDef.Args, argASTs: fieldNode.Arguments}
 		args := getArgumentValues(fieldDef.Args, fieldNode.Arguments, exeContext.VariableValues)
 		args, err = resolveArguments(exeContext, args, rootArgs, fieldPath, operationType.Name(), fieldName)
 		if err != nil {

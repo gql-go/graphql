@@ -2298,3 +2298,54 @@ func TestArgsAsGiven_SDLNullDefault(t *testing.T) {
 		t.Fatalf("explicitly supplied null values were not marked as given: %+v", gotGiven)
 	}
 }
+
+var errRejectedCode = errors.New("rejected code")
+
+type rejectedCode struct{}
+
+func (*rejectedCode) UnmarshalText([]byte) error { return errRejectedCode }
+
+// The error of a value that several calls share has the position of each call
+// and the cause of the one that found it.
+func TestArgsAs_SharedErrorsOfEachCall(t *testing.T) {
+	type node struct {
+		Left, Right *node
+		Codes       []rejectedCode
+	}
+	type args struct{ Tree *node }
+	var tree *graphql.InputObject
+	tree = graphql.NewInputObject(graphql.InputObjectConfig{Name: "Tree", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		return graphql.InputObjectConfigFieldMap{"left": {Type: tree}, "right": {Type: tree}, "codes": {Type: graphql.NewList(graphql.String)}}
+	})})
+	var got []error
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"tree": {Type: tree}}, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				_, _, err := graphql.ArgsAsGiven[args](p)
+				got = append(got, err)
+				return 1, nil
+			}},
+		}}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:         schema,
+		RequestString:  `query($t: Tree) { a: f(tree: {left: $t}) b: f(tree: {right: {left: $t}}) }`,
+		VariableValues: map[string]interface{}{"t": map[string]interface{}{"codes": []interface{}{"x"}}},
+	})
+	want := []string{
+		`graphql: cannot decode argument "tree.left.codes[0]": string into unit_test.rejectedCode: rejected code`,
+		`graphql: cannot decode argument "tree.right.left.codes[0]": string into unit_test.rejectedCode: rejected code`,
+	}
+	if len(result.Errors) != 0 || len(got) != len(want) {
+		t.Fatalf("got %v, %v", got, result.Errors)
+	}
+	for i, err := range got {
+		if err == nil || err.Error() != want[i] || !errors.Is(err, errRejectedCode) {
+			t.Errorf("got %v, want %s with its cause", err, want[i])
+		}
+	}
+}

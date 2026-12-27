@@ -89,6 +89,10 @@ func isOptionalType(t reflect.Type) bool {
 // takes, or when a value does not fit its field. A gql tag that is not in the
 // format of this package is ignored, unless the schema of p sets
 // DefaultResolverConfig.StrictTags.
+//
+// Each call returns a T of its own, but the calls of a request that decode the
+// same list or input object share the contents of slices, maps and nested
+// pointers: copy them before changing them.
 func ArgsAs[T any](p ResolveParams) (T, error) {
 	var target T
 	value := reflect.ValueOf(&target).Elem()
@@ -147,11 +151,66 @@ type Given struct {
 type givenField struct {
 	path    string
 	partial bool
+	// nested holds the given fields of a shared value, with paths that start
+	// at it.
+	nested *givenFields
+}
+
+// each calls yield with every field given and its path, each nested input
+// followed by its fields.
+func (g Given) each(yield func(path string, f givenField)) {
+	eachGiven("", g.fields, yield)
+}
+
+func eachGiven(prefix string, fields []givenField, yield func(path string, f givenField)) {
+	for _, f := range fields {
+		path := prefix + f.path
+		yield(path, f)
+		if f.nested != nil {
+			eachGiven(path+".", f.nested.fields, yield)
+		}
+	}
 }
 
 // Has reports whether the field at path was given.
 func (g Given) Has(path string) bool {
-	return slices.ContainsFunc(g.fields, func(f givenField) bool { return f.path == path })
+	for _, f := range g.fields {
+		if f.path == path {
+			return true
+		}
+		if f.nested != nil && strings.HasPrefix(path, f.path) && path[len(f.path)] == '.' && f.nested.has(path[len(f.path)+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// givenFields holds the given fields of a value that calls share. It is safe
+// for concurrent use.
+type givenFields struct {
+	fields []givenField
+	once   sync.Once
+	byPath map[string]*givenFields
+}
+
+func (g *givenFields) has(path string) bool {
+	g.once.Do(func() {
+		g.byPath = make(map[string]*givenFields, len(g.fields))
+		for _, f := range g.fields {
+			g.byPath[f.path] = f.nested
+		}
+	})
+	if _, ok := g.byPath[path]; ok {
+		return true
+	}
+	for i := range len(path) {
+		if path[i] == '.' {
+			if nested := g.byPath[path[:i]]; nested != nil && nested.has(path[i+1:]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Names returns the Go names of the fields of the decoded struct itself that
@@ -171,9 +230,7 @@ func (g Given) Names() []string {
 // by the paths of its fields.
 func (g Given) Paths() []string {
 	var paths []string
-	for _, f := range g.fields {
-		paths = append(paths, f.path)
-	}
+	g.each(func(path string, _ givenField) { paths = append(paths, path) })
 	return paths
 }
 
@@ -183,11 +240,11 @@ func (g Given) Paths() []string {
 // field, as {}, adds nothing.
 func (g Given) Leaves() []string {
 	var leaves []string
-	for _, f := range g.fields {
+	g.each(func(path string, f givenField) {
 		if !f.partial {
-			leaves = append(leaves, f.path)
+			leaves = append(leaves, path)
 		}
-	}
+	})
 	return leaves
 }
 
@@ -283,13 +340,19 @@ type argDecoder struct {
 	path   []interface{}
 	// given collects the fields given, for ArgsAsGiven; goPath is the Go
 	// path of the value being decoded, owner the index in given of the field
-	// it is the value of, or -1, and givenOff counts the values entered that
+	// it is the value of, or -1, givenRoot the length of goPath where the
+	// paths of given start, and givenOff counts the values entered that
 	// do not give their fields: a field that is not given, a list, or the
 	// value of a scalar.
-	given    *[]givenField
-	goPath   []string
-	owner    int
-	givenOff int
+	given  *[]givenField
+	goPath []string
+	owner  int
+
+	givenRoot int
+	givenOff  int
+	// sharing tells whether the value being decoded is inside one that
+	// decodeShared decodes.
+	sharing argSharing
 	// wrappers holds the pointer and Optional types entered since the decoder
 	// last moved to another value, to stop at a type that wraps itself.
 	wrappers []reflect.Type
@@ -309,14 +372,34 @@ func (d *argDecoder) enter(t reflect.Type) bool {
 }
 
 func (d *argDecoder) doesNotFit(value interface{}, t reflect.Type) error {
-	return notFitError{fmt.Sprintf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(d.path), describeArg(reflect.ValueOf(value)), t)}
+	described := describeArg(reflect.ValueOf(value))
+	err := d.fail(func(path []interface{}) string {
+		return fmt.Sprintf("graphql: cannot decode argument %q: %v does not fit %v", argPathString(path), described, t)
+	})
+	err.notFit = true
+	return err
 }
 
-// notFitError is a value whose shape does not fit its field, as opposed to
-// one that a Scan or UnmarshalText method rejected.
-type notFitError struct{ message string }
+// argError is an error of the value at a position of the arguments. The
+// position is kept apart from the message, since the same value may be at
+// others.
+type argError struct {
+	path    []interface{}
+	message func(path []interface{}) string
+	// notFit tells a value whose shape does not fit its field from one that a
+	// Scan or UnmarshalText method rejected, whose error is cause.
+	notFit bool
+	cause  error
+}
 
-func (e notFitError) Error() string { return e.message }
+func (e *argError) Error() string { return e.message(e.path) }
+
+func (e *argError) Unwrap() error { return e.cause }
+
+// fail returns an error at the position of the decoder.
+func (d *argDecoder) fail(message func(path []interface{}) string) *argError {
+	return &argError{path: slices.Clone(d.path), message: message}
+}
 
 // decodeWhole gives a value that did not fit a slice or struct type item by
 // item or field by field to the type's own Scan or UnmarshalText, on a new
@@ -325,7 +408,7 @@ func (e notFitError) Error() string { return e.message }
 func (d *argDecoder) decodeWhole(dst reflect.Value, value interface{}, err error) error {
 	// Only the decoder's own error, not one a method wrapped: a method that
 	// rejects a value rejects it whatever it says.
-	if _, notFit := err.(notFitError); !notFit {
+	if own, isOwn := err.(*argError); !isOwn || !own.notFit {
 		return err
 	}
 	fresh := reflect.New(dst.Type()).Elem()
@@ -380,7 +463,7 @@ func (d *argDecoder) decodeField(goName string, target reflect.Value, value inte
 		owner := d.owner
 		if given {
 			d.owner = len(*d.given)
-			*d.given = append(*d.given, givenField{path: strings.Join(d.goPath, ".")})
+			*d.given = append(*d.given, givenField{path: strings.Join(d.goPath[d.givenRoot:], ".")})
 		} else {
 			d.owner = -1
 			d.givenOff++
@@ -499,7 +582,9 @@ const maxArgDepth = 10000
 // push moves the decoder to a field or list item of the current value.
 func (d *argDecoder) push(key interface{}) error {
 	if len(d.path) >= maxArgDepth {
-		return fmt.Errorf("graphql: cannot decode argument %q: nested more than %d levels deep", fmt.Sprint(d.path[0]), maxArgDepth)
+		return d.fail(func(path []interface{}) string {
+			return fmt.Sprintf("graphql: cannot decode argument %q: nested more than %d levels deep", fmt.Sprint(path[0]), maxArgDepth)
+		})
 	}
 	d.path = append(d.path, key)
 	d.wrappers = d.wrappers[:0]
@@ -544,11 +629,13 @@ func (d *argDecoder) argName(field argField, values map[string]interface{}) (key
 	}
 	switch {
 	case !declaredExact && declaredMatches > 1 || givenMatches > 1:
-		at := "the arguments"
-		if len(d.path) > 0 {
-			at = strconv.Quote(argPathString(d.path))
-		}
-		return "", "", fmt.Errorf("graphql: field %s matches more than one name in %s; name it in a gql tag", field.name, at)
+		return "", "", d.fail(func(path []interface{}) string {
+			at := "the arguments"
+			if len(path) > 0 {
+				at = strconv.Quote(argPathString(path))
+			}
+			return fmt.Sprintf("graphql: field %s matches more than one name in %s; name it in a gql tag", field.name, at)
+		})
 	case givenExact:
 		key = field.name
 	case givenMatches == 1:
@@ -741,6 +828,186 @@ func isNilValue(value interface{}) bool {
 	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
+// argSharing tells what the value being decoded is part of; zero is a value
+// that is not part of a shared one.
+type argSharing int
+
+const (
+	// sharingLiteral is part of a shared value, which may hold variables.
+	sharingLiteral argSharing = iota + 1
+	// sharingVariable is part of the value of a variable, which holds none.
+	sharingVariable
+)
+
+// argValueID identifies a list, an object or a long string by its address,
+// which is that of the same value while something refers to it.
+type argValueID struct {
+	goType  reflect.Type
+	address uintptr
+	length  int
+}
+
+// argValueIDOf returns the identity of a value whose decoding costs more than
+// a lookup. ok is false for the others.
+func argValueIDOf(src reflect.Value) (id argValueID, ok bool) {
+	switch src.Kind() {
+	case reflect.Map:
+		// The length is left out, since code may add keys to the map.
+		return argValueID{goType: src.Type(), address: src.Pointer()}, !src.IsNil()
+	case reflect.Slice:
+		return argValueID{goType: src.Type(), address: src.Pointer(), length: src.Len()}, src.Len() > 0
+	case reflect.String:
+		if src.Len() <= maxSmallLiteral {
+			return argValueID{}, false
+		}
+		return argValueID{goType: src.Type(), address: src.Pointer(), length: src.Len()}, true
+	}
+	return argValueID{}, false
+}
+
+// decodedArguments holds the values that ArgsAs and ArgsAsGiven decoded for
+// a request. It is safe for concurrent use, since resolvers call them.
+type decodedArguments struct {
+	mu     sync.Mutex
+	values map[decodedArgumentKey]*decodedArgument
+
+	// variables identifies the values of the variables, on first use.
+	variablesOnce sync.Once
+	variables     map[argValueID]bool
+}
+
+// decodedArgumentKey is everything that decoding a value depends on, other
+// than its position.
+type decodedArgumentKey struct {
+	value  argValueID
+	goType reflect.Type
+	// declared and inScalar are the results of declaredType, and scalarSet
+	// tells whether the operation gives the scalar that holds the value.
+	declared  Type
+	inScalar  bool
+	scalarSet bool
+	// given tells whether the decoder collects the fields given, and records
+	// whether those of the value count.
+	given, records bool
+}
+
+type decodedArgument struct {
+	once sync.Once
+	// source keeps the value decoded, so that its address is not reused.
+	source   interface{}
+	value    reflect.Value
+	panicked interface{}
+	err      error
+	// path is the length of that of the decoder that found err.
+	path int
+	// given is the entry of the value in the fields given.
+	given givenField
+}
+
+func (a *decodedArguments) entry(key decodedArgumentKey) *decodedArgument {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entry := a.values[key]
+	if entry == nil {
+		if a.values == nil {
+			a.values = map[decodedArgumentKey]*decodedArgument{}
+		}
+		entry = &decodedArgument{}
+		a.values[key] = entry
+	}
+	return entry
+}
+
+// isVariable reports whether a value is that of a variable of the request.
+func (eCtx *executionContext) isVariable(id argValueID) bool {
+	a := &eCtx.decodedArgs
+	a.variablesOnce.Do(func() {
+		a.variables = map[argValueID]bool{}
+		add := func(values map[string]interface{}) {
+			for _, value := range values {
+				if id, ok := argValueIDOf(reflect.ValueOf(value)); ok {
+					a.variables[id] = true
+				}
+			}
+		}
+		add(eCtx.VariableValues)
+		if eCtx.Schema.coercionConfig() != nil {
+			add(eCtx.specVariables())
+		}
+	})
+	return a.variables[id]
+}
+
+// decodeShared decodes a list, an object or a long string once for the
+// request, for every call that decodes the same value into the same type, and
+// copies the result to dst. decoded is false when the value is not shared.
+func (d *argDecoder) decodeShared(dst, src reflect.Value, value interface{}) (decoded bool, err error) {
+	// A pointer is allocated for each call; what it points to may be shared.
+	if d.sharing == sharingVariable || dst.Kind() == reflect.Pointer || dst.Kind() == reflect.String || !d.inExecution() {
+		return false, nil
+	}
+	id, ok := argValueIDOf(src)
+	if !ok {
+		return false, nil
+	}
+	exec := d.params.exec
+	sharing := sharingLiteral
+	if exec.isVariable(id) {
+		sharing = sharingVariable
+	} else if d.sharing == sharingLiteral {
+		return false, nil
+	}
+	declared, leaf := d.declaredType()
+	scalar := leaf
+	if _, isInput := nullableOf(declared).(*InputObject); leaf == 0 && !isInput {
+		scalar = len(d.path)
+	}
+	records := d.given != nil && d.givenOff == 0
+	entry := exec.decodedArgs.entry(decodedArgumentKey{
+		value: id, goType: dst.Type(), declared: declared, inScalar: leaf > 0,
+		scalarSet: scalar > 0 && d.params.ArgumentState(d.path[:scalar]...) == ArgumentSet,
+		given:     d.given != nil, records: records,
+	})
+	entry.once.Do(func() {
+		entry.source = value
+		entry.value = reflect.New(dst.Type()).Elem()
+		entry.path = len(d.path)
+		own := *d
+		own.sharing = sharing
+		if d.given != nil {
+			// The first entry stands for the value.
+			own.given, own.givenRoot = &[]givenField{{}}, len(d.goPath)
+			if records {
+				own.owner = 0
+			}
+		}
+		entry.panicked = catchPanicValue(func() { entry.err = own.decodeContents(entry.value, src, value) })
+		if records {
+			entry.given = (*own.given)[0]
+			if nested := (*own.given)[1:]; len(nested) > 0 {
+				entry.given.nested = &givenFields{fields: nested}
+			}
+		}
+	})
+	if entry.panicked != nil {
+		panic(entry.panicked)
+	}
+	if entry.err != nil {
+		if at, ok := entry.err.(*argError); ok {
+			moved := *at
+			moved.path = slices.Concat(d.path, at.path[entry.path:])
+			return true, &moved
+		}
+		return true, entry.err
+	}
+	dst.Set(entry.value)
+	if records && d.owner >= 0 {
+		field := &(*d.given)[d.owner]
+		field.partial, field.nested = entry.given.partial, entry.given.nested
+	}
+	return true, nil
+}
+
 var objectMapType = reflect.TypeFor[map[string]interface{}]()
 
 func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
@@ -769,6 +1036,15 @@ func (d *argDecoder) decode(dst reflect.Value, value interface{}) error {
 			return nil
 		}
 	}
+	if decoded, err := d.decodeShared(dst, src, value); decoded {
+		return err
+	}
+	return d.decodeContents(dst, src, value)
+}
+
+// decodeContents decodes a value that cannot be assigned to dst as it is; src
+// is its reflect.Value.
+func (d *argDecoder) decodeContents(dst, src reflect.Value, value interface{}) error {
 	switch dst.Kind() {
 	case reflect.Pointer:
 		if d.enter(dst.Type()) {
@@ -897,7 +1173,12 @@ func driverValue(value interface{}) (converted interface{}, ok bool) {
 }
 
 func (d *argDecoder) methodFailed(value interface{}, t reflect.Type, err error) error {
-	return fmt.Errorf("graphql: cannot decode argument %q: %v into %v: %w", argPathString(d.path), describeArg(reflect.ValueOf(value)), t, err)
+	described := describeArg(reflect.ValueOf(value))
+	failed := d.fail(func(path []interface{}) string {
+		return fmt.Sprintf("graphql: cannot decode argument %q: %v into %v: %v", argPathString(path), described, t, err)
+	})
+	failed.cause = err
+	return failed
 }
 
 // convertScalar sets dst from a src of the same kind of scalar and reports
