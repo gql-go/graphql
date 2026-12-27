@@ -227,10 +227,11 @@ func TestPanicHandler(t *testing.T) {
 				for _, want := range c.want {
 					found := false
 					for _, p := range got {
-						if want.value == "fetch" && concurrency.Resolvers && len(p.Path) == 3 {
-							p.Path[1] = 0
+						samePath := reflect.DeepEqual(p.Path, want.path)
+						if want.value == "fetch" && concurrency.Resolvers && len(want.path) == 3 {
+							samePath = samePath || reflect.DeepEqual(p.Path, []interface{}{want.path[0], 1, want.path[2]})
 						}
-						found = found || strings.Contains(fmt.Sprint(p.Value), want.value) && reflect.DeepEqual(p.Path, want.path) && strings.Contains(string(p.Stack), want.frame)
+						found = found || strings.Contains(fmt.Sprint(p.Value), want.value) && samePath && strings.Contains(string(p.Stack), want.frame)
 					}
 					if !found {
 						t.Errorf("%s, %s, %s: no report of %q at %v from %s: %v at %v\n%s", name, way, c.query, want.value, want.path, want.frame, got[0].Value, got[0].Path, got[0].Stack)
@@ -312,18 +313,24 @@ func TestPanicHandler_SharedArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, coercion := range map[string]graphql.CoercionConfig{"legacy": {}, "spec": {Mode: graphql.CoercionSpec}} {
+	// The literal is coerced for the plan, then with each set of rules.
+	for name, c := range map[string]struct {
+		coercion graphql.CoercionConfig
+		calls    int
+	}{"legacy": {calls: 2}, "spec": {graphql.CoercionConfig{Mode: graphql.CoercionSpec}, 3}} {
 		log := &panicLog{}
-		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Coercion: coercion, PanicHandler: log.handle})
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Coercion: c.coercion, PanicHandler: log.handle})
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The literal is coerced for the plan, then with each set of rules.
-		for last = 0; last < 4; last++ {
+		for last = 0; last <= c.calls; last++ {
 			calls = 0
 			result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
 			got := log.take()
-			if last > 0 && len(result.Errors) == 0 && len(got) == 0 && calls <= last {
+			if last == c.calls {
+				if len(result.Errors) != 0 || len(got) != 0 {
+					t.Errorf("%s: %d errors and %d panics after %d calls, want none", name, len(result.Errors), len(got), calls)
+				}
 				continue
 			}
 			if len(got) != 1 || got[0].Value != "parse literal" || !reflect.DeepEqual(got[0].Path, []interface{}{"items", 0, "f"}) {
