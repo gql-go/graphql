@@ -99,7 +99,7 @@ level of the response together, use a
 When the context is done, because its deadline passed or it was cancelled,
 execution stops waiting for the result and returns, after running the
 execution-finished hooks of any [extensions](https://pkg.go.dev/github.com/gql-go/graphql#Extension),
-normally with `data` set to `null` and the context's error:
+with `data` set to `null` and the context's error alone:
 
 ```json
 {"data":null,"errors":[{"message":"context deadline exceeded","locations":[]}]}
@@ -110,13 +110,10 @@ Fields that had already resolved are discarded. A few details:
 - Parsing and validation run before the context is checked, so they still take
   their time, and an invalid document returns its syntax or validation error
   instead of the context's.
-- If execution completes at the moment the context is done, the result can be
-  returned instead of the error. Skipped fields then fail with the context's
-  error, with the usual propagation of `null`: a skipped nullable field is
-  `null` next to the fields that ran, while a skipped non-null field makes its
-  nearest nullable parent `null`, or `data` itself at the root, and then not
-  every skipped field has an error of its own. Neither shape is a record of
-  which side effects of a mutation happened.
+- The same happens when execution completes at the moment the context is done:
+  its result is discarded, even a complete one (`v0.21.0`; before, either could
+  be returned, at random). The error is no record of which side effects of a
+  mutation happened.
 - Execution checks the context before it calls each resolver, and stops
   calling resolvers once it is done: a request whose context was done before
   the call runs none, and fields not yet resolved are not resolved (`v0.15.0`;
