@@ -319,6 +319,12 @@ type WholeModel struct {
 	More  graphql.Optional[[]*WholeItem] `gql:"input"`
 }
 
+// HookedModel has a struct key that only KeyField finds.
+type HookedModel struct {
+	ID    WholeKey
+	Title string `gql:"input"`
+}
+
 // WholeTree is a type that has a list of its own.
 type WholeTree struct {
 	ID       int         `gql:"key"`
@@ -349,25 +355,32 @@ func TestOperationInputs_PatchWholeValues(t *testing.T) {
 		}
 		return got
 	}
+	reg := graphql.NewTypeRegistry()
+	args := graphql.ArgsOf[WholeModel](reg, graphql.Patch)
+	if got := argTypes(t, args); !reflect.DeepEqual(got, model) {
+		t.Errorf("args\ngot  %v\nwant %v", got, model)
+	}
+	if got := types(graphql.InputOf[WholeModel](reg, graphql.InputOfConfig{Operation: graphql.Patch})); !reflect.DeepEqual(got, model) {
+		t.Errorf("input\ngot  %v\nwant %v", got, model)
+	}
+	if got := types(args["items"].Type); !reflect.DeepEqual(got, whole) {
+		t.Errorf("item of a list\ngot  %v\nwant %v", got, whole)
+	}
+	if got := types(args["main"].Type); !reflect.DeepEqual(got, patched) {
+		t.Errorf("nested input\ngot  %v\nwant %v", got, patched)
+	}
+	if got, want := types(args["id"].Type), map[string]string{"shop": "String!", "number": "Int!"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("struct key\ngot  %v\nwant %v", got, want)
+	}
+
 	hooked := graphql.NewTypeRegistry()
-	hooked.KeyField = func(_ reflect.Type, field reflect.StructField) bool { return field.Name == "ID" || field.Name == "SKU" }
-	for name, reg := range map[string]*graphql.TypeRegistry{"key option": graphql.NewTypeRegistry(), "KeyField": hooked} {
-		args := graphql.ArgsOf[WholeModel](reg, graphql.Patch)
-		if got := argTypes(t, args); !reflect.DeepEqual(got, model) {
-			t.Errorf("%s: args\ngot  %v\nwant %v", name, got, model)
-		}
-		if got := types(graphql.InputOf[WholeModel](reg, graphql.InputOfConfig{Operation: graphql.Patch})); !reflect.DeepEqual(got, model) {
-			t.Errorf("%s: input\ngot  %v\nwant %v", name, got, model)
-		}
-		if got := types(args["items"].Type); !reflect.DeepEqual(got, whole) {
-			t.Errorf("%s: item of a list\ngot  %v\nwant %v", name, got, whole)
-		}
-		if got := types(args["main"].Type); !reflect.DeepEqual(got, patched) {
-			t.Errorf("%s: nested input\ngot  %v\nwant %v", name, got, patched)
-		}
-		if got, want := types(args["id"].Type), map[string]string{"shop": "String!", "number": "Int!"}; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: struct key\ngot  %v\nwant %v", name, got, want)
-		}
+	hooked.KeyField = func(_ reflect.Type, field reflect.StructField) bool { return field.Name == "ID" }
+	want := map[string]string{"id": "UpdateWholeKeyInput!", "title": "String"}
+	if got := argTypes(t, graphql.ArgsOf[HookedModel](hooked, graphql.Patch)); !reflect.DeepEqual(got, want) {
+		t.Errorf("args with KeyField\ngot  %v\nwant %v", got, want)
+	}
+	if got := types(graphql.InputOf[HookedModel](hooked, graphql.InputOfConfig{Operation: graphql.Patch})); !reflect.DeepEqual(got, want) {
+		t.Errorf("input with KeyField\ngot  %v\nwant %v", got, want)
 	}
 
 	tree := argTypes(t, graphql.ArgsOf[WholeTree](graphql.NewTypeRegistry(), graphql.Patch))

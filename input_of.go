@@ -76,10 +76,10 @@ type InputOfConfig struct {
 	Input *InputObject
 	// Operation selects the input of an operation, whose fields are those
 	// the gql tag puts in it, as Operation describes. The input object types
-	// of its struct fields are those of the same operation, except the keys
-	// and the items of a list in Patch, which are those of Update. The input
-	// of each operation is configured on its own; zero is the input without
-	// an operation.
+	// of its struct fields are those of the same operation, except struct
+	// keys in Patch and Delete and the items of a list in Patch, which are
+	// those of Update. The input of each operation is configured on its own;
+	// zero is the input without an operation.
 	Operation Operation
 }
 
