@@ -56,6 +56,10 @@ type executionContext struct {
 	Errors         []gqlerrors.FormattedError
 	Context        context.Context
 
+	// coercedArgs holds the arguments with variables that this request
+	// coerced and its calls share; see argumentsOf.
+	coercedArgs map[fieldArguments]*requestArguments
+
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan

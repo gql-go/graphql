@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sync"
 
@@ -38,6 +39,11 @@ type Plan struct {
 	// which happens at execute time (concurrently across fields) the
 	// first time each concrete type is encountered for an abstract field.
 	abstractMu sync.Mutex
+
+	// argPlansMu guards argPlans, the plans of arguments that a field planned
+	// more than once shares; see planArguments.
+	argPlansMu sync.Mutex
+	argPlans   map[fieldArguments]*argPlan
 }
 
 // selectionPlan is a pre-collected, source-ordered list of fields to
@@ -91,10 +97,15 @@ type argPlan struct {
 	// so the resolver can mutate without aliasing the plan.
 	static map[string]interface{}
 
-	// hasVariables forces the executor to fall through to the
+	// hasVariables is also set for literals whose scalar panicked. It
+	// forces the executor to fall through to the
 	// runtime getArgumentValues path. This is correct but slower; the
 	// goal is for the common literal-args case to skip it.
 	hasVariables bool
+
+	// small tells that coercing the arguments for each call of the field is
+	// cheap; see smallArguments.
+	small bool
 
 	// fieldDefArgs / argASTs are kept for the dynamic fallback path;
 	// nil when hasVariables is false.
@@ -373,7 +384,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			}
 			if fieldDef != nil {
 				fp.returnType = fieldDef.Type
-				fp.args = planArguments(fieldDef.Args, sel.Arguments)
+				fp.args = p.planArguments(fieldDef.Args, sel.Arguments)
 			}
 			keyed[responseKey] = len(sp.fields)
 			sp.fields = append(sp.fields, fp)
@@ -457,6 +468,126 @@ func unwrapNamedType(t Output) Output {
 	}
 }
 
+// maxSmallLiteral is the length up to which a literal of a scalar or an enum
+// is small.
+const maxSmallLiteral = 64
+
+// maxSmallArguments is the number up to which arguments are small. Those of a
+// document that was not validated may be repeated.
+const maxSmallArguments = 64
+
+// smallArguments reports whether the arguments are few and each is a variable,
+// which is already coerced, or a short literal of a scalar or an enum, so that
+// coercing them again costs no more than looking up their values.
+func smallArguments(argASTs []*ast.Argument) bool {
+	if len(argASTs) > maxSmallArguments {
+		return false
+	}
+	for _, arg := range argASTs {
+		if arg == nil {
+			continue
+		}
+		literal := ""
+		switch value := arg.Value.(type) {
+		case *ast.ListValue, *ast.ObjectValue:
+			return false
+		case *ast.StringValue:
+			literal = value.Value
+		case *ast.IntValue:
+			literal = value.Value
+		case *ast.FloatValue:
+			literal = value.Value
+		case *ast.EnumValue:
+			literal = value.Value
+		}
+		if len(literal) > maxSmallLiteral {
+			return false
+		}
+	}
+	return true
+}
+
+// fieldArguments identifies the arguments written in a document for a field
+// by their slice, since a document built by hand may use one argument node in
+// several fields, and by the first argument the field defines.
+type fieldArguments struct {
+	written **ast.Argument
+	count   int
+	defined *Argument
+}
+
+// argumentsKey returns the key of the arguments of a field. Neither slice is
+// empty.
+func argumentsKey(argDefs []*Argument, argASTs []*ast.Argument) fieldArguments {
+	return fieldArguments{written: &argASTs[0], count: len(argASTs), defined: argDefs[0]}
+}
+
+// planArguments returns the plan of the arguments of a field. A field is
+// planned once for each place that spreads its fragment and for each path of
+// concrete types that leads to it, which share the plan of arguments that are
+// not small.
+func (p *Plan) planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
+	if len(argDefs) == 0 || smallArguments(argASTs) {
+		return planArguments(argDefs, argASTs)
+	}
+	key := argumentsKey(argDefs, argASTs)
+	p.argPlansMu.Lock()
+	plan, ok := p.argPlans[key]
+	p.argPlansMu.Unlock()
+	if ok {
+		return *plan
+	}
+	// Coerced outside the lock, since it calls the ParseLiteral of scalars.
+	planned := planArguments(argDefs, argASTs)
+	p.argPlansMu.Lock()
+	defer p.argPlansMu.Unlock()
+	if p.argPlans == nil {
+		p.argPlans = map[fieldArguments]*argPlan{}
+	}
+	p.argPlans[key] = &planned
+	return planned
+}
+
+// requestArguments holds the arguments with variables written for a field as
+// one request coerced them, or the panic of a scalar in doing so, which each
+// use raises again.
+type requestArguments struct {
+	values   map[string]interface{}
+	panicked interface{}
+}
+
+// argumentsOf returns the arguments of a plan in a map of the caller's own,
+// which is never nil: a resolver may change it. The contents of its lists and
+// input objects are shared by every call of the request.
+func (eCtx *executionContext) argumentsOf(plan *argPlan) map[string]interface{} {
+	if !plan.hasVariables {
+		if plan.static == nil {
+			return map[string]interface{}{}
+		}
+		return maps.Clone(plan.static)
+	}
+	if plan.small {
+		return getArgumentValues(plan.fieldDefArgs, plan.argASTs, eCtx.VariableValues)
+	}
+	key := argumentsKey(plan.fieldDefArgs, plan.argASTs)
+	args, ok := eCtx.coercedArgs[key]
+	if !ok {
+		args = &requestArguments{}
+		func() {
+			defer func() { args.panicked = recover() }()
+			args.values = getArgumentValues(plan.fieldDefArgs, plan.argASTs, eCtx.VariableValues)
+		}()
+		if eCtx.coercedArgs == nil {
+			eCtx.coercedArgs = map[fieldArguments]*requestArguments{}
+		}
+		eCtx.coercedArgs[key] = args
+	}
+	if args.values == nil {
+		panic(args.panicked)
+	}
+	return maps.Clone(args.values)
+}
+
 // planArguments separates static arguments (all-literals → fully
 // resolvable at plan time) from dynamic ones (any variable reference
 // → defer to per-request getArgumentValues).
@@ -467,19 +598,29 @@ func unwrapNamedType(t Output) Output {
 // trivial, and captures the common case (the bench query has all
 // literal args).
 func planArguments(argDefs []*Argument, argASTs []*ast.Argument) argPlan {
-	if len(argDefs) == 0 && len(argASTs) == 0 {
+	if len(argDefs) == 0 {
 		return argPlan{}
 	}
 	if astHasVariables(argASTs) {
 		return argPlan{
 			hasVariables: true,
+			small:        smallArguments(argASTs),
 			fieldDefArgs: argDefs,
 			argASTs:      argASTs,
 		}
 	}
 	// All-literal: coerce once. Pass nil variableValues — guaranteed
 	// no variable refs.
-	static := getArgumentValues(argDefs, argASTs, nil)
+	var static map[string]interface{}
+	func() {
+		defer func() { _ = recover() }()
+		static = getArgumentValues(argDefs, argASTs, nil)
+	}()
+	if static == nil {
+		// A custom scalar panicked: coerce per request instead, where the
+		// panic becomes an error on the field.
+		return argPlan{hasVariables: true, small: smallArguments(argASTs), fieldDefArgs: argDefs, argASTs: argASTs}
+	}
 	if len(static) == 0 {
 		return argPlan{}
 	}
@@ -740,7 +881,8 @@ func executePlannedSelection(eCtx *executionContext, sp *selectionPlan, source i
 
 // resolvePlannedField mirrors resolveField but uses the plan's
 // pre-resolved fieldDef + pre-coerced static args + pre-decided
-// returnType. Pure-literal arguments skip getArgumentValues entirely;
+// returnType. The arguments come from argumentsOf: pure-literal ones skip
+// getArgumentValues entirely;
 // variable-bearing args fall through to the existing per-request
 // coercion.
 func resolvePlannedField(eCtx *executionContext, parentType *Object, source interface{}, fp *fieldPlan, path *ResponsePath) (result interface{}, ok bool) {
@@ -761,20 +903,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// Resolvers expect a non-nil Args map (the existing resolveField
 	// path always passes the result of getArgumentValues, which is
 	// never nil even when empty). Match that contract.
-	var args map[string]interface{}
-	switch {
-	case fp.args.hasVariables:
-		args = getArgumentValues(fp.args.fieldDefArgs, fp.args.argASTs, eCtx.VariableValues)
-	case fp.args.static != nil:
-		// Resolvers may mutate the args map; copy to keep the plan's
-		// static map immutable across requests.
-		args = make(map[string]interface{}, len(fp.args.static))
-		for k, v := range fp.args.static {
-			args[k] = v
-		}
-	default:
-		args = map[string]interface{}{}
-	}
+	args := eCtx.argumentsOf(&fp.args)
 
 	info := ResolveInfo{
 		FieldName:      fp.fieldName,
