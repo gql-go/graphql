@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
@@ -1156,7 +1157,7 @@ func TestCoercion_VariableValues(t *testing.T) {
 				})
 				if !tc.valid && mode == graphql.CoercionSpec {
 					want := fmt.Sprintf(`Expected type "%s", found "`, tc.scalar)
-					if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) || len(result.Errors[0].Locations) != 1 || result.Data != nil || received != nil {
+					if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) || len(result.Errors[0].Locations) != 1 || result.Errors[0].Kind() != gqlerrors.KindVariables || result.Data != nil || received != nil {
 						t.Errorf("data %v, errors %v, resolver got %v; want the error %s", result.Data, result.Errors, received, want)
 					}
 				} else if len(result.Errors) != 0 || !reflect.DeepEqual(received, tc.legacy) {
@@ -1278,7 +1279,7 @@ func TestCoercion_NullDirectiveVariable(t *testing.T) {
 			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query, OperationName: "A", VariableValues: tc.variables})
 			if tc.rejected && mode == graphql.CoercionSpec {
 				want := `Expected variable "$v" provided to non-null type "Boolean!" not to be null.`
-				if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) || result.Data != nil {
+				if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) || result.Data != nil || result.Errors[0].Kind() != gqlerrors.KindVariables {
 					t.Errorf("%s, mode %d: data %v, errors %v; want %s", tc.name, mode, result.Data, result.Errors, want)
 				}
 			} else if len(result.Errors) != 0 {
