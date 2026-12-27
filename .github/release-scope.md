@@ -83,9 +83,11 @@ in its milestone, because the merge gate checks every fix PR.
   tagging and rechecks the tag before publication. In enforce mode a
   finding stops the release at that step. To preview
   without creating a tag, run **Release scope**
-  on the default branch with the version and previous stable tag. The
-  preview uses the current head of `master`. The release workflow checks
-  the exact commit it is about to tag.
+  on the default branch with the version and previous stable tag, the
+  highest one that `master` contains: a patch released from a
+  `release-X.Y` branch is not in it. The preview uses the current head of
+  `master`. The release workflow checks the exact commit it is about to
+  tag.
 
 ## Modes
 
