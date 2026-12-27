@@ -186,7 +186,7 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 |--------|--------|
 | `Pretty` | Indents the JSON response. |
 | `GraphiQL` | Serves GraphiQL to browsers, which send `Accept: text/html`; its scripts load from a CDN. |
-| `GraphiQLConfig` | Its `Endpoint` is the URL that GraphiQL sends operations to, for a page served at another path than the API. Empty, or with a nil `GraphiQLConfig`, the default, it is the URL of the page (`v0.5.0`). |
+| `GraphiQLConfig` | Its `Endpoint` is the URL that GraphiQL sends operations to, for a page served at another path than the API. Empty, or with a nil `GraphiQLConfig`, the default, it is the URL of the page (`v0.5.0`). With `Current`, it serves GraphiQL 6; see [GraphiQL in the handler](#graphiql-in-the-handler) (`v0.6.0`). |
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. The handler has already read the body, so `r.Body` is empty unless `RestoreRequestBody` is set; the fields of a form body are in `r.FormValue`. |
 | `RestoreRequestBody` | Leaves `r.Body` readable from the start after the handler has read a JSON or `application/graphql` body, for `RootObjectFn` and the code around the handler. It is restored once: a reader that consumes it, such as `RootObjectFn`, leaves it empty for the next unless it restores it in turn. A form body is still consumed (`v0.5.0`). |
@@ -213,6 +213,25 @@ gives empty options. It does not check the method or content type either, so a
 server that executes the options itself must apply the same rule as the
 handler: run mutations only from a `POST` with an `application/json` or
 `application/graphql` body.
+
+### GraphiQL in the handler
+
+`GraphiQL` serves GraphiQL 0.11, which cannot send request headers. Since
+`v0.6.0` of the handler, `GraphiQLConfig.Current` serves GraphiQL 6, which has an
+editor for them, for example to send an `Authorization` header:
+
+```go
+h := handler.New(&handler.Config{
+	Schema:         &schema,
+	GraphiQL:       true,
+	GraphiQLConfig: &handler.GraphiQLConfig{Current: true},
+})
+```
+
+The page keeps the operation and its variables in its URL, but not the headers.
+It loads its scripts from `esm.sh` instead of `cdn.jsdelivr.net`, in pinned
+versions, so a page with a content security policy has to allow that host. A
+later release of the handler may serve a newer GraphiQL with `Current`.
 
 ### Response cache in the handler
 
