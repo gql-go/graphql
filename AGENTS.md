@@ -420,7 +420,7 @@ of the pull request when it is not `master`:
 ```sh
 git fetch origin master <head_sha>
 for c in <head_sha> HEAD; do
-  echo "$c $(git diff "origin/master...$c" -- '*.go' ':!*_test.go' | git patch-id --stable)"
+  echo "$c $(git diff "origin/master...$c" -- '*.go' ':!*_test.go' | git patch-id --verbatim)"
 done
 ```
 
