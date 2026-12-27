@@ -99,26 +99,27 @@ const maxIntrospectionLists = 2
 // following fragment spreads, as the rule of the same name in graphql-js does.
 // Each such list multiplies the size of the answer, and tools ask for one.
 func MaxIntrospectionDepthRule(context *ValidationContext) *ValidationRuleInstance {
-	m := &fragmentMeasure{context: context, limit: maxIntrospectionLists, levels: true, counts: isIntrospectionList}
-	return &ValidationRuleInstance{
-		VisitorOpts: &visitor.VisitorOptions{
-			KindFuncMap: map[string]visitor.NamedVisitFuncs{
-				kinds.Field: {
-					Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-						field, ok := p.Node.(*ast.Field)
-						if !ok || !readsSchema(field, context.Type()) {
-							return visitor.ActionNoChange, nil
-						}
-						if m.selectionSet(field.SelectionSet) > maxIntrospectionLists {
-							reportRuleError(context, "MaxIntrospectionDepthRule", "Maximum introspection depth exceeded", []ast.Node{field})
-						}
-						// The fields below are measured already.
-						return visitor.ActionSkip, nil
-					},
-				},
-			},
+	return maxIntrospectionDepthVisits.instance(context)
+}
+
+var maxIntrospectionDepthVisits = ruleVisits{
+	kinds.Field: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			field, ok := p.Node.(*ast.Field)
+			if !ok || !readsSchema(field, context.Type()) {
+				return visitor.ActionNoChange, nil
+			}
+			if rule.introspection == nil {
+				rule.introspection = &fragmentMeasure{context: context, limit: maxIntrospectionLists, levels: true, counts: isIntrospectionList}
+			}
+			if rule.introspection.selectionSet(field.SelectionSet) > maxIntrospectionLists {
+				reportRuleError(context, "MaxIntrospectionDepthRule", "Maximum introspection depth exceeded", []ast.Node{field})
+			}
+			// The fields below are measured already.
+			return visitor.ActionSkip, nil
 		},
-	}
+	},
 }
 
 // readsSchema reports whether a field of type t is __schema or __type. The type

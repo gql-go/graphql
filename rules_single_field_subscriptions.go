@@ -17,81 +17,78 @@ import (
 // the schema's subscription type; one selected twice under one response name
 // counts once. It reports nothing when the schema has no subscription type.
 func SingleFieldSubscriptionsRule(context *ValidationContext) *ValidationRuleInstance {
-	// The summaries of the fragments are kept for the whole document, so
-	// that operations spreading the same fragments do not walk them again.
-	var summaries *rootFieldSummaries
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					operation, ok := p.Node.(*ast.OperationDefinition)
-					if !ok || operation.Operation != ast.OperationTypeSubscription || operation.SelectionSet == nil {
-						return visitor.ActionSkip, nil
+	return singleFieldSubscriptionsVisits.instance(context)
+}
+
+var singleFieldSubscriptionsVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			operation, ok := p.Node.(*ast.OperationDefinition)
+			if !ok || operation.Operation != ast.OperationTypeSubscription || operation.SelectionSet == nil {
+				return visitor.ActionSkip, nil
+			}
+			schema := context.Schema()
+			if schema == nil || schema.SubscriptionType() == nil {
+				return visitor.ActionSkip, nil
+			}
+			if rule.rootFields == nil {
+				rule.rootFields = &rootFieldSummaries{context: context, subscriptionType: schema.SubscriptionType(), fragments: map[string]*rootFieldSummary{}}
+			}
+			// A valid operation has one root field that is not of
+			// introspection, and no @skip or @include; only an operation
+			// with an error is walked in full, to report every node, and
+			// ValidationOptions.MaxErrors bounds how many there are.
+			var summary rootFieldSummary
+			rule.rootFields.add(&summary, operation.SelectionSet)
+			if !summary.forbidden && len(summary.names) == 1 && !isIntrospectionField(summary.fields[0]) {
+				return visitor.ActionSkip, nil
+			}
+			subject := "Anonymous Subscription"
+			if operation.Name != nil {
+				subject = fmt.Sprintf(`Subscription "%s"`, operation.Name.Value)
+			}
+			if !summary.forbidden && len(summary.names) == 0 {
+				reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
+				return visitor.ActionSkip, nil
+			}
+			// Through a fragment cycle, which NoFragmentCyclesRule
+			// reports, a summary can miss fields, and the walk below
+			// could then report nothing, escaping MaxErrors; a
+			// directive or two names still make it report.
+			if summary.partial && !summary.forbidden && len(summary.names) < 2 {
+				return visitor.ActionSkip, nil
+			}
+			forbidden, fields := subscriptionRootFields(context, schema.SubscriptionType(), operation.SelectionSet)
+			if len(forbidden) > 0 {
+				nodes := make([]ast.Node, len(forbidden))
+				for i, directive := range forbidden {
+					nodes[i] = directive
+				}
+				reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must not use `@skip` or `@include` directives in the top level selection.", nodes)
+				return visitor.ActionSkip, nil
+			}
+			if len(fields) > 1 {
+				var extra []ast.Node
+				for _, group := range fields[1:] {
+					for _, field := range group {
+						extra = append(extra, field)
 					}
-					schema := context.Schema()
-					if schema == nil || schema.SubscriptionType() == nil {
-						return visitor.ActionSkip, nil
+				}
+				reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select only one top level field.", extra)
+			}
+			for _, group := range fields {
+				if isIntrospectionField(group[0]) {
+					nodes := make([]ast.Node, len(group))
+					for i, field := range group {
+						nodes[i] = field
 					}
-					if summaries == nil {
-						summaries = &rootFieldSummaries{context: context, subscriptionType: schema.SubscriptionType(), fragments: map[string]*rootFieldSummary{}}
-					}
-					// A valid operation has one root field that is not of
-					// introspection, and no @skip or @include; only an operation
-					// with an error is walked in full, to report every node, and
-					// ValidationOptions.MaxErrors bounds how many there are.
-					var summary rootFieldSummary
-					summaries.add(&summary, operation.SelectionSet)
-					if !summary.forbidden && len(summary.names) == 1 && !isIntrospectionField(summary.fields[0]) {
-						return visitor.ActionSkip, nil
-					}
-					subject := "Anonymous Subscription"
-					if operation.Name != nil {
-						subject = fmt.Sprintf(`Subscription "%s"`, operation.Name.Value)
-					}
-					if !summary.forbidden && len(summary.names) == 0 {
-						reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
-						return visitor.ActionSkip, nil
-					}
-					// Through a fragment cycle, which NoFragmentCyclesRule
-					// reports, a summary can miss fields, and the walk below
-					// could then report nothing, escaping MaxErrors; a
-					// directive or two names still make it report.
-					if summary.partial && !summary.forbidden && len(summary.names) < 2 {
-						return visitor.ActionSkip, nil
-					}
-					forbidden, fields := subscriptionRootFields(context, schema.SubscriptionType(), operation.SelectionSet)
-					if len(forbidden) > 0 {
-						nodes := make([]ast.Node, len(forbidden))
-						for i, directive := range forbidden {
-							nodes[i] = directive
-						}
-						reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must not use `@skip` or `@include` directives in the top level selection.", nodes)
-						return visitor.ActionSkip, nil
-					}
-					if len(fields) > 1 {
-						var extra []ast.Node
-						for _, group := range fields[1:] {
-							for _, field := range group {
-								extra = append(extra, field)
-							}
-						}
-						reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select only one top level field.", extra)
-					}
-					for _, group := range fields {
-						if isIntrospectionField(group[0]) {
-							nodes := make([]ast.Node, len(group))
-							for i, field := range group {
-								nodes[i] = field
-							}
-							reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must not select an introspection top level field.", nodes)
-						}
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
+					reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must not select an introspection top level field.", nodes)
+				}
+			}
+			return visitor.ActionSkip, nil
 		},
-	}
-	return &ValidationRuleInstance{VisitorOpts: visitorOpts}
+	},
 }
 
 func isIntrospectionField(field *ast.Field) bool {
