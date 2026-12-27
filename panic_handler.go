@@ -17,8 +17,9 @@ import (
 // in validation are not reported.
 //
 // It is called once for each panic, in a goroutine that the execution waits
-// for. It may run concurrently, and after the call returned when its context
-// ended first. A panic in it, or runtime.Goexit, is ignored.
+// for. It may run concurrently, and after the call returned for a resolver whose
+// result was discarded, unless WaitForResolvers is set. A panic in it, or
+// runtime.Goexit, is ignored.
 type PanicHandler func(ctx context.Context, p PanicInfo)
 
 // PanicInfo describes a panic to a PanicHandler.
@@ -31,8 +32,8 @@ type PanicInfo struct {
 	Stack []byte
 
 	// Path is the response path of the field. It is that of the first field
-	// for a batch resolver or a fetch function, and nil for the ParseValue of
-	// a scalar, which runs before the fields.
+	// for a batch resolver or a fetch function, and nil outside a field, as
+	// for the ParseValue of a variable before the fields run.
 	Path []interface{}
 }
 

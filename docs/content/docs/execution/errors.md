@@ -301,12 +301,13 @@ validation, which is how a scalar rejects a literal.
 
 - **Once for each panic.** A batch resolver or a fetch that panics fails several
   fields and is reported once, with the path of the first of them. `Path` is nil
-  for `ParseValue`, which runs before the fields.
+  outside a field, as for the `ParseValue` of a variable before the fields run.
 - **Possibly several at once**, when resolvers are
   [concurrent]({{< relref "../resolvers/concurrent-resolvers" >}}), so it must be
   safe for concurrent use. The execution waits for it, so keep it short. It may
-  run after `graphql.Do` returned, for a resolver still running when the
-  context ended.
+  run after `graphql.Do` returned, for a resolver still running when the context
+  ended or when the failure of another field discarded its result; set
+  `WaitForResolvers` to rule that out.
 - **Without effect on the response.** A panic in the handler is ignored, and so is a
   `t.Fatal` that ends its goroutine. To keep
   the message of a panic from clients, use

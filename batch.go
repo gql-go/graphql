@@ -50,8 +50,8 @@ type batch struct {
 	// that calls it, which is not exec for a call that field middleware kept
 	// from another request.
 	handler PanicHandler
-	size   int
-	parts  []batchPart
+	size    int
+	parts   []batchPart
 }
 
 // loadBatch is the batch of a loader, as batch calls it: count is the
