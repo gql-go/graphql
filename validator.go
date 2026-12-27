@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"errors"
 	"reflect"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -115,15 +116,15 @@ func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestor
 		// including one an application put in SpecifiedRules, gets its own
 		// copy, at the nodes it visits only.
 		library := onlyLibraryRules([]ValidationRuleFn{rule})
-		if opts != nil && !opts.ShareAncestors && !library {
-			opts = copyingAncestors(opts, ancestors)
+		if opts != nil && !library && (!opts.ShareAncestors || instance.Name != "") {
+			opts = applicationRule(opts, context, instance.Name, ancestors)
 		}
 		// The library's rules do not change their options during the visit.
 		if opts != nil && library {
 			opts.FixedVisitFuncs = true
 		}
 		if instance.Name != "" {
-			opts = namingRule(opts, context, instance.Name, reported)
+			nameErrors(context.errors[reported:], instance.Name)
 		}
 		visitors = append(visitors, opts)
 	}
@@ -720,57 +721,43 @@ func (a *ancestorsCopy) of(stack []ast.Node) []ast.Node {
 	return a.nodes
 }
 
-// copyingAncestors returns visitor options that call the visit functions of
+// applicationRule returns visitor options that call the visit functions of
 // opts, looked up at each node as the visitor does, so that a rule may change
-// its options during the walk, with a copy of VisitFuncParams.Ancestors
-// instead of the visitor's stack.
-func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *visitor.VisitorOptions {
+// its options during the walk. The functions get a copy of
+// VisitFuncParams.Ancestors instead of the visitor's stack, unless opts shares
+// it, and context has the name of the rule while they run.
+func applicationRule(opts *visitor.VisitorOptions, context *ValidationContext, name string, ancestors *ancestorsCopy) *visitor.VisitorOptions {
 	visit := func(isLeaving bool) visitor.VisitFunc {
 		return func(p visitor.VisitFuncParams) (string, interface{}) {
-			fn := visitor.GetVisitFn(opts, visitedKind(p.Node), isLeaving)
+			var kind string
+			switch node := p.Node.(type) {
+			case map[string]interface{}:
+				kind, _ = node["Kind"].(string)
+			case ast.Node:
+				kind = node.GetKind()
+			}
+			fn := visitor.GetVisitFn(opts, kind, isLeaving)
 			if fn == nil {
 				return visitor.ActionNoChange, nil
 			}
-			p.Ancestors = ancestors.of(p.Ancestors)
-			return fn(p)
-		}
-	}
-	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
-}
-
-// namingRule gives name to the errors that a rule of the application reports:
-// those after the first reported ones, from when the rule was created, and
-// those of its visit functions, by returning options that call them with the
-// name in context.
-func namingRule(opts *visitor.VisitorOptions, context *ValidationContext, name string, reported int) *visitor.VisitorOptions {
-	for i := reported; i < len(context.errors); i++ {
-		errkind.Set(&context.errors[i], int(gqlerrors.KindValidation), name)
-	}
-	if opts == nil {
-		return nil
-	}
-	visit := func(isLeaving bool) visitor.VisitFunc {
-		return func(p visitor.VisitFuncParams) (string, interface{}) {
-			fn := visitor.GetVisitFn(opts, visitedKind(p.Node), isLeaving)
-			if fn == nil {
-				return visitor.ActionNoChange, nil
+			if !opts.ShareAncestors {
+				p.Ancestors = ancestors.of(p.Ancestors)
 			}
 			context.rule = name
-			defer func() { context.rule = "" }()
-			return fn(p)
+			action, result := fn(p)
+			context.rule = ""
+			return action, result
 		}
 	}
 	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
 }
 
-// visitedKind returns the kind of a node that a visit function receives.
-func visitedKind(node interface{}) string {
-	var kind string
-	switch node := node.(type) {
-	case map[string]interface{}:
-		kind, _ = node["Kind"].(string)
-	case ast.Node:
-		kind = node.GetKind()
+// nameErrors gives name to errs, which a rule of the application reported when
+// it was created. The error that ends validation is of no rule.
+func nameErrors(errs []gqlerrors.FormattedError, name string) {
+	for i := range errs {
+		if !errors.Is(errs[i], ErrMaxErrors) {
+			errkind.Set(&errs[i], int(gqlerrors.KindValidation), name)
+		}
 	}
-	return kind
 }

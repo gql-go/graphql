@@ -183,6 +183,7 @@ func TestErrorKinds(t *testing.T) {
 				"normalized miss":  graphql.Do(alike),
 				"normalized hit":   graphql.Do(alike),
 				"plan cache's Get": planned(&schema, cache, params),
+				"normalized Get":   planned(&schema, normalized, params),
 			}
 			if document, err := parser.Parse(parser.ParseParams{Source: c.query}); err == nil && c.want != gqlerrors.KindValidation {
 				results["Execute"] = graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: c.variables, OperationName: c.operation})
@@ -328,6 +329,33 @@ func TestErrorKinds_Subscribe(t *testing.T) {
 	}
 }
 
+// An operation nested too deep through its fragments is refused before it runs.
+func TestErrorKinds_TooDeep(t *testing.T) {
+	name := &graphql.Field{Type: graphql.String, Subscribe: func(graphql.ResolveParams) (interface{}, error) { return nil, nil }}
+	schema := kindsSchema(t, graphql.SchemaConfig{Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{"ok": name}})})
+	document := func(operation, typ string) *ast.Document {
+		var b strings.Builder
+		b.WriteString(operation + " { ...F0 }")
+		for i := range parser.DefaultMaxDepth + 1 {
+			fmt.Fprintf(&b, " fragment F%d on %s { ...F%d }", i, typ, i+1)
+		}
+		fmt.Fprintf(&b, " fragment F%d on %s { ok }", parser.DefaultMaxDepth+1, typ)
+		doc, err := parser.Parse(parser.ParseParams{Source: b.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	for name, result := range map[string]*graphql.Result{
+		"query":        graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document("query", "Query")}),
+		"subscription": <-graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document("subscription", "Subscription")}),
+	} {
+		if len(result.Errors) != 1 || result.Errors[0].Kind() != gqlerrors.KindOperation {
+			t.Errorf("%s: %v, want one error of kind %d", name, result.Errors, gqlerrors.KindOperation)
+		}
+	}
+}
+
 // The errors of extension hooks have no kind.
 func TestErrorKinds_ExtensionHook(t *testing.T) {
 	schema := kindsSchema(t, graphql.SchemaConfig{Extensions: []graphql.Extension{failingExtension{}}})
@@ -456,5 +484,47 @@ func TestErrorRules_Custom(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("rules %v, want %v", got, want)
+	}
+}
+
+// The error that ends validation is of no rule, also when a rule with a name
+// causes it while it is created.
+func TestErrorRules_TooManyErrors(t *testing.T) {
+	schema := kindsSchema(t, graphql.SchemaConfig{})
+	atOnce := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		ctx.ReportError(errors.New("first"))
+		ctx.ReportError(errors.New("second"))
+		return &graphql.ValidationRuleInstance{Name: "AtOnce"}
+	}
+	result := graphql.Do(graphql.Params{
+		Schema: schema, RequestString: `{ ok }`,
+		ValidationRules:   []graphql.ValidationRuleFn{atOnce},
+		ValidationOptions: graphql.ValidationOptions{MaxErrors: 1},
+	})
+	if len(result.Errors) != 2 || result.Errors[0].Rule() != "AtOnce" || result.Errors[1].Rule() != "" || !errors.Is(result.Errors[1], graphql.ErrMaxErrors) {
+		t.Errorf("got %v, want the error of the rule and then the limit, of no rule", result.Errors)
+	}
+}
+
+// The rules for SDL that the package exports have a name, and the others none.
+func TestErrorRules_SDL(t *testing.T) {
+	schema := kindsSchema(t, graphql.SchemaConfig{})
+	for _, c := range []struct {
+		schema *graphql.Schema
+		source string
+		want   string
+	}{
+		{nil, `directive @a on FIELD directive @a on FIELD`, "UniqueDirectiveNamesRule"},
+		{&schema, `directive @skip on FIELD`, "UniqueDirectiveNamesRule"},
+		{nil, `type T { a: Missing }`, ""},
+	} {
+		document, err := parser.ParseSDL(parser.ParseParams{Source: c.source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		errs := graphql.ValidateSDL(c.schema, document, nil).Errors
+		if len(errs) != 1 || errs[0].Kind() != gqlerrors.KindValidation || errs[0].Rule() != c.want {
+			t.Errorf("%s: %v, want one validation error of the rule %q", c.source, errs, c.want)
+		}
 	}
 }

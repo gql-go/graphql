@@ -29,6 +29,8 @@ func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kin
 		return r.value, r.kind
 	case scalarError:
 		return r, scalar
+	case errPlanTooDeep:
+		return r, gqlerrors.KindOperation
 	}
 	return r, gqlerrors.KindPanic
 }

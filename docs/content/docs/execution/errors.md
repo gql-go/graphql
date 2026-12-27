@@ -233,7 +233,7 @@ This presenter masks internal errors:
 
 ```go
 // presentError is the schema's error presenter. A client error keeps only its
-// own message and code; an error in the client's document is kept; every
+// own message and code; an error in the client's request is kept; every
 // other error becomes "internal error", without extensions, after being
 // logged.
 func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.FormattedError {
@@ -243,8 +243,8 @@ func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.Forma
 		// Drop the messages of any errors that wrap it.
 		e.Message = coded.Message
 		e.Extensions = coded.Extensions()
-	case isDocumentError(e):
-		// Kept: it describes the client's document.
+	case e.Kind().IsRequestError():
+		// Kept: it describes the client's request.
 	default:
 		log.Printf("internal error at %v: %v", e.Path, e.Message)
 		e.Message = "internal error"
@@ -259,32 +259,12 @@ It applies three rules:
 - **Client errors** keep only the `CodedError`'s own message and code. When a
   resolver wraps one, for example `fmt.Errorf("query reviews on replica-3: %w",
   err)`, the wrapper's message is dropped.
-- **Errors in the client's document** (syntax, validation and variable errors)
-  are kept. The library raises them without wrapping another error, while an
-  error from a resolver wraps the error it returned, even one built with
-  `graphql.NewLocatedError`; that tells them apart more reliably than a missing
-  path. The exception is a resolver that builds a `gqlerrors.Error` without an
-  original error itself, which this check keeps, so do not build internal
-  errors that way:
-
-  ```go
-  // isDocumentError reports whether the library raised e for the client's
-  // document: a syntax, validation or variable error, which wraps no other
-  // error. Errors from resolvers wrap the error they returned, unless a resolver
-  // builds a gqlerrors.Error without one itself.
-  func isDocumentError(e gqlerrors.FormattedError) bool {
-  	located, ok := e.OriginalError().(*gqlerrors.Error)
-  	return ok && located.OriginalError == nil
-  }
-  ```
-
+- **Errors in the client's request** (syntax, validation, operation and variable
+  errors) are kept. `Kind().IsRequestError()` (`v0.21.0`) tells them from the
+  others, those that a resolver returns included, whatever their type.
 - **Everything else** becomes `internal error`, without extensions, and the real
   message goes to your logs. That includes errors such as a cancelled context or
-  a panic in an extension's hook, and also the operation selection errors
-  (`Unknown operation named "C".`), which the library returns as plain errors
-  that cannot be told apart from internal ones. To give clients those messages,
-  check `OperationName` against the document's operations before calling
-  `graphql.Do`.
+  a panic in an extension's hook.
 
 ## Building errors
 
@@ -388,17 +368,8 @@ func newSchema() (graphql.Schema, error) {
 	})
 }
 
-// isDocumentError reports whether the library raised e for the client's
-// document: a syntax, validation or variable error, which wraps no other
-// error. Errors from resolvers wrap the error they returned, unless a resolver
-// builds a gqlerrors.Error without one itself.
-func isDocumentError(e gqlerrors.FormattedError) bool {
-	located, ok := e.OriginalError().(*gqlerrors.Error)
-	return ok && located.OriginalError == nil
-}
-
 // presentError is the schema's error presenter. A client error keeps only its
-// own message and code; an error in the client's document is kept; every
+// own message and code; an error in the client's request is kept; every
 // other error becomes "internal error", without extensions, after being
 // logged.
 func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.FormattedError {
@@ -408,8 +379,8 @@ func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.Forma
 		// Drop the messages of any errors that wrap it.
 		e.Message = coded.Message
 		e.Extensions = coded.Extensions()
-	case isDocumentError(e):
-		// Kept: it describes the client's document.
+	case e.Kind().IsRequestError():
+		// Kept: it describes the client's request.
 	default:
 		log.Printf("internal error at %v: %v", e.Path, e.Message)
 		e.Message = "internal error"
