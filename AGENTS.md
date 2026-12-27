@@ -412,11 +412,12 @@ Ask again only when the pull request then gets Go code that is not such a fix,
 or its implementation approach is replaced by another.
 
 PR-Agent's review comment records the commit it last reviewed as `head_sha`,
-in the hidden `last_run` data. After `git fetch`, this command lists the
+in the hidden `last_run` data. The last of these commands lists the
 commits that call for the second review; no output means that none is needed.
 Use the base branch of the pull request when it is not `master`:
 
 ```sh
+git fetch origin master <head_sha>
 git log --oneline --no-merges <head_sha>..HEAD --not origin/master -- '*.go' ':!*_test.go'
 ```
 
