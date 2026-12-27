@@ -1401,6 +1401,9 @@ func TestCoercion_NullVariableInOtherDirectiveArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A definition without a name is ignored.
+	operation := document.Definitions[0].(*ast.OperationDefinition)
+	operation.VariableDefinitions = append(operation.VariableDefinitions, ast.NewVariableDefinition(&ast.VariableDefinition{Variable: ast.NewVariable(nil)}))
 	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"v": nil}})
 	if len(result.Errors) != 0 {
 		t.Error(result.Errors)
