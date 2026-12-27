@@ -1055,10 +1055,9 @@ func growStack(i int) byte {
 // execCtx the one resolvers receive.
 func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Context, done chan<- *Result) {
 	exited := true
-	stage := gqlerrors.KindVariables
 	defer func() {
 		if r := recover(); r != nil {
-			err, kind := failureOf(r, stage)
+			err, kind := failureOf(r)
 			if e, ok := err.(error); ok {
 				out.Errors = append(out.Errors, formatKind(e, kind))
 			} else {
@@ -1092,7 +1091,6 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		exited = false
 		return
 	}
-	stage = gqlerrors.KindExecution
 
 	eCtx := &executionContext{
 		Schema:         execSchema,
@@ -1316,7 +1314,7 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			value, kind := failureOf(r, gqlerrors.KindExecution)
+			value, kind := failureOf(r)
 			err := NewLocatedErrorWithPath(value, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
@@ -1873,7 +1871,7 @@ func completePlannedObjectValue(eCtx *executionContext, returnType *Object, fp *
 		if !returnType.IsTypeOf(p) {
 			panic(raised{value: gqlerrors.NewFormattedError(
 				fmt.Sprintf(`Expected value of type "%v" but got: %T.`, returnType, result),
-			), kind: gqlerrors.KindExecution})
+			), kind: kindOpaque})
 		}
 	}
 	if fp.sub != nil {
@@ -1900,12 +1898,12 @@ func completePlannedAbstractValue(eCtx *executionContext, returnType Abstract, f
 			`for field %v.%v with value "%v", received "%v".`,
 		returnType, info.ParentType, info.FieldName, result, runtimeType,
 	); err != nil {
-		panic(raised{value: err, kind: gqlerrors.KindExecution})
+		panic(raised{value: err, kind: kindOpaque})
 	}
 	if !eCtx.Schema.IsPossibleType(returnType, runtimeType) {
 		panic(raised{value: gqlerrors.NewFormattedError(
 			fmt.Sprintf(`Runtime Object type "%v" is not a possible type for "%v".`, runtimeType, returnType),
-		), kind: gqlerrors.KindExecution})
+		), kind: kindOpaque})
 	}
 	// Plan (and cache) the concrete type's sub-selection on first use.
 	// Abstract alternatives are planned lazily so that only the types a

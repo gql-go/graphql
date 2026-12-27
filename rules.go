@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errkind"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/printer"
@@ -75,6 +76,23 @@ func reportRuleError(context *ValidationContext, rule, message string, nodes []a
 	return visitor.ActionNoChange, nil
 }
 
+// reportLiteralError is reportRuleError for a literal with what m lists about
+// it. The error keeps apart the texts of panics, for MaskErrors.
+func reportLiteralError(context *ValidationContext, rule, message string, m *inputMessages, literal ast.Value) {
+	reported := len(context.errors)
+	reportRuleError(context, rule, message+"\n"+strings.Join(m.messages, "\n"), []ast.Node{literal})
+	if len(m.panics) == 0 || len(context.errors) == reported || context.aborted {
+		return
+	}
+	for i := range m.panics {
+		m.panics[i].Line++
+	}
+	errkind.SetMask(&context.errors[reported], errkind.Mask{
+		Lines:  append([]string{message}, m.messages...),
+		Panics: m.panics,
+	})
+}
+
 // ArgumentsOfCorrectTypeRule Argument values of correct type
 //
 // A GraphQL document is only valid if all field argument literal values are
@@ -89,21 +107,20 @@ var argumentsOfCorrectTypeVisits = ruleVisits{
 			context := rule.context
 			if argAST, ok := p.Node.(*ast.Argument); ok {
 				if argDef := context.Argument(); argDef != nil {
-					if isValid, messages := isValidLiteralValue(argDef.Type, argAST.Value); !isValid {
-						var messagesStr, argNameValue string
+					var m inputMessages
+					if m.checkLiteral(argDef.Type, argAST.Value); len(m.messages) > 0 {
+						var argNameValue string
 						if argAST.Name != nil {
 							argNameValue = argAST.Name.Value
 						}
 
-						if len(messages) > 0 {
-							messagesStr = "\n" + strings.Join(messages, "\n")
-						}
-						reportRuleError(
+						reportLiteralError(
 							context,
 							"ArgumentsOfCorrectTypeRule",
-							fmt.Sprintf(`Argument "%v" has invalid value %v.%v`,
-								argNameValue, printer.Print(argAST.Value), messagesStr),
-							[]ast.Node{argAST.Value},
+							fmt.Sprintf(`Argument "%v" has invalid value %v.`,
+								argNameValue, printer.Print(argAST.Value)),
+							&m,
+							argAST.Value,
 						)
 					}
 
@@ -130,7 +147,7 @@ var defaultValuesOfCorrectTypeVisits = ruleVisits{
 				var (
 					name         string
 					defaultValue = varDefAST.DefaultValue
-					messagesStr  string
+					m            inputMessages
 				)
 				if varDefAST.Variable != nil && varDefAST.Variable.Name != nil {
 					name = varDefAST.Variable.Name.Value
@@ -147,16 +164,14 @@ var defaultValuesOfCorrectTypeVisits = ruleVisits{
 						[]ast.Node{defaultValue},
 					)
 				}
-				if isValid, messages := isValidLiteralValue(ttype, defaultValue); !isValid && defaultValue != nil {
-					if len(messages) > 0 {
-						messagesStr = "\n" + strings.Join(messages, "\n")
-					}
-					reportRuleError(
+				if m.checkLiteral(ttype, defaultValue); len(m.messages) > 0 && defaultValue != nil {
+					reportLiteralError(
 						context,
 						"DefaultValuesOfCorrectTypeRule",
-						fmt.Sprintf(`Variable "$%v" has invalid default value: %v.%v`,
-							name, printer.Print(defaultValue), messagesStr),
-						[]ast.Node{defaultValue},
+						fmt.Sprintf(`Variable "$%v" has invalid default value: %v.`,
+							name, printer.Print(defaultValue)),
+						&m,
+						defaultValue,
 					)
 				}
 			}
@@ -1852,7 +1867,7 @@ func (m *inputMessages) checkLiteral(ttype Input, valueAST ast.Value) {
 	case *Scalar:
 		var parsed interface{}
 		if err := catchPanic(func() { parsed = ttype.ParseLiteral(valueAST) }); err != nil {
-			m.add(`Expected type "%v", found %v; %v`, ttype.Name(), printer.Print(valueAST), err)
+			m.addPanic(ttype, fmt.Sprint(printer.Print(valueAST)), err)
 			return
 		}
 		if isNullish(parsed) {

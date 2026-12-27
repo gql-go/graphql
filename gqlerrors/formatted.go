@@ -3,6 +3,7 @@ package gqlerrors
 import (
 	"errors"
 
+	"github.com/gql-go/graphql/internal/errkind"
 	"github.com/gql-go/graphql/language/location"
 )
 
@@ -19,6 +20,7 @@ type FormattedError struct {
 	originalError error
 	kind          Kind
 	rule          string
+	mask          errkind.Mask
 }
 
 func (g FormattedError) OriginalError() error {

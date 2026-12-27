@@ -5,6 +5,12 @@ import (
 	"github.com/gql-go/graphql/internal/errkind"
 )
 
+// kindOpaque is gqlerrors.KindExecution for an error whose message may carry a
+// value from a resolver, or a detail of the application's code, so that
+// MaskErrors hides it. The other errors of that kind name only the schema and
+// the request.
+const kindOpaque gqlerrors.Kind = -1
+
 // raised is a panic value of the executor: value is what the field fails with,
 // which may belong to the application, so its kind goes beside it. A panic with
 // any other value is one of the application's code.
@@ -14,21 +20,40 @@ type raised struct {
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
-// represent, which is an error and not a panic of the application.
+// represent. It is an error of the library only when the library called the
+// scalar, which callLibraryScalar tells; from the application's code it is a
+// panic as any other.
 type scalarError struct{ err error }
 
 func (e scalarError) Error() string { return e.err.Error() }
 
 func (e scalarError) Unwrap() error { return e.err }
 
-// failureOf returns the value and the kind of r, a recovered panic. scalar is
-// the kind that a scalarError has at this stage of the request.
-func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kind) {
+// isLibraryScalar reports whether t is one of the scalars that panic with a
+// scalarError.
+func isLibraryScalar(t Leaf) bool {
+	return t == Int64 || t == Uint64 || t == JSON || t == JSONObject
+}
+
+// callLibraryScalar calls a function of a library scalar for value, and raises
+// its scalarError as an error of kind.
+func callLibraryScalar(function func(interface{}) interface{}, value interface{}, kind gqlerrors.Kind) interface{} {
+	defer func() {
+		if r := recover(); r != nil {
+			if err, ok := r.(scalarError); ok {
+				panic(raised{value: err, kind: kind})
+			}
+			panic(r)
+		}
+	}()
+	return function(value)
+}
+
+// failureOf returns the value and the kind of r, a recovered panic.
+func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 	switch r := r.(type) {
 	case raised:
 		return r.value, r.kind
-	case scalarError:
-		return r, scalar
 	case errPlanTooDeep:
 		return r, gqlerrors.KindOperation
 	}
@@ -38,6 +63,11 @@ func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kin
 // formatKind is gqlerrors.FormatError with a kind.
 func formatKind(err error, kind gqlerrors.Kind) gqlerrors.FormattedError {
 	formatted := gqlerrors.FormatError(err)
+	if kind == kindOpaque {
+		errkind.Set(&formatted, int(gqlerrors.KindExecution), "")
+		errkind.SetMask(&formatted, errkind.Mask{Opaque: true})
+		return formatted
+	}
 	errkind.Set(&formatted, int(kind), "")
 	return formatted
 }

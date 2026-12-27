@@ -3,8 +3,6 @@ package graphql
 import (
 	"context"
 	"fmt"
-
-	"github.com/gql-go/graphql/gqlerrors"
 )
 
 // LoaderResult is the result of one key that a loader fetched: its value,
@@ -278,7 +276,7 @@ func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K) (results []resol
 	if len(returned) != len(keys) {
 		err := fmt.Errorf("graphql: the fetch function of a Loader[%T] returned %d results for %d keys", *new(K), len(returned), len(keys))
 		for i := range results {
-			results[i] = resolved{err: err, kind: gqlerrors.KindExecution}
+			results[i] = resolved{err: err, kind: kindOpaque}
 		}
 		return results
 	}

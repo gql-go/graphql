@@ -200,7 +200,7 @@ func callBatchResolver(field *FieldDefinition, parent Composite, calls []Resolve
 	if len(returned) != len(calls) {
 		err := fmt.Errorf("graphql: BatchResolve of %v.%v returned %d results for %d calls", parent, field.Name, len(returned), len(calls))
 		for i := range results {
-			results[i] = resolved{err: err, kind: gqlerrors.KindExecution}
+			results[i] = resolved{err: err, kind: kindOpaque}
 		}
 		return results
 	}

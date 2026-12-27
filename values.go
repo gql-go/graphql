@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errkind"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/printer"
@@ -166,7 +167,7 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 		}
 		return obj
 	case *Scalar:
-		if parsed := ttype.ParseValue(value); !isNullish(parsed) {
+		if parsed := parseVariable(ttype, value); !isNullish(parsed) {
 			return parsed
 		}
 	case *Enum:
@@ -176,6 +177,14 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 	}
 
 	return nil
+}
+
+// parseVariable returns ParseValue of t for a value of a variable.
+func parseVariable(t *Scalar, value interface{}) interface{} {
+	if isLibraryScalar(t) {
+		return callLibraryScalar(t.ParseValue, value, gqlerrors.KindVariables)
+	}
+	return t.ParseValue(value)
 }
 
 // addOneOfInput adds the errors of a variable value of a OneOf Input Object,
@@ -240,6 +249,9 @@ type inputMessages struct {
 	messages []string
 	// full is set past maxInputMessages: the rest of the value is not checked.
 	full bool
+
+	// panics tells which messages have the text of a panic of the application.
+	panics []errkind.Panic
 }
 
 func (m *inputMessages) add(format string, args ...interface{}) {
@@ -251,6 +263,11 @@ func (m *inputMessages) add(format string, args ...interface{}) {
 		m.messages = append(m.messages, "Too many errors, error limit reached.")
 		return
 	}
+	m.messages = append(m.messages, m.located(format, args...))
+}
+
+// located returns a message that starts with the current path.
+func (m *inputMessages) located(format string, args ...interface{}) string {
 	var b strings.Builder
 	for _, key := range m.path {
 		if index, ok := key.(int); ok {
@@ -260,7 +277,21 @@ func (m *inputMessages) add(format string, args ...interface{}) {
 		}
 	}
 	fmt.Fprintf(&b, format, args...)
-	m.messages = append(m.messages, b.String())
+	return b.String()
+}
+
+// addPanic adds the message of a scalar that panicked with err for a literal.
+func (m *inputMessages) addPanic(scalar *Scalar, literal string, err error) {
+	name := scalar.Name()
+	m.add(`Expected type "%v", found %v; %v`, name, literal, err)
+	if _, ok := err.(scalarError); ok && isLibraryScalar(scalar) || m.full {
+		return
+	}
+	m.panics = append(m.panics, errkind.Panic{
+		Line: len(m.messages) - 1,
+		Text: m.located(`Expected type "%v", found %v`, name, literal),
+		Err:  err,
+	})
 }
 
 // enter goes into the list item or input field at key, and leave back out.
@@ -350,7 +381,7 @@ func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 			m.addOneOfInput(ttype, valueMap)
 		}
 	case *Scalar:
-		if parsedVal := ttype.ParseValue(value); isNullish(parsedVal) {
+		if parsedVal := parseVariable(ttype, value); isNullish(parsedVal) {
 			m.add(`Expected type "%v", found "%v".`, ttype.Name(), value)
 		}
 	case *Enum:

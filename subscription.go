@@ -110,11 +110,10 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		}
 	}
 	go func() {
-		stage := gqlerrors.KindVariables
 		defer close(resultChannel)
 		defer func() {
 			if r := recover(); r != nil {
-				err, kind := failureOf(r, stage)
+				err, kind := failureOf(r)
 				e, ok := err.(error)
 				if !ok {
 					e = fmt.Errorf("%v", err)
@@ -141,7 +140,6 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 
 			return
 		}
-		stage = gqlerrors.KindExecution
 
 		operationType, err := getOperationRootType(p.Schema, exeContext.Operation)
 		if err != nil {
