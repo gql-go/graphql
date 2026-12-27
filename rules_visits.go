@@ -1,11 +1,65 @@
 package graphql
 
-import "github.com/gql-go/graphql/language/visitor"
+import (
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/visitor"
+)
 
 // ruleState is what the visit functions of a rule work with while they
-// validate one document.
+// validate one document. Each field but context belongs to one rule, so that
+// one ruleState serves a set of rules in which none appears twice.
 type ruleState struct {
 	context *ValidationContext
+
+	// LoneAnonymousOperationRule.
+	operationCount int
+
+	// NoFragmentCyclesRule: the fragments visited, so that each is visited
+	// once and a cycle is reported once, the spreads that lead to the
+	// current one, to name them in the error, and the index there of the
+	// spreads of each fragment in that path.
+	visitedFragments map[string]bool
+	spreadPath       []*ast.FragmentSpread
+	spreadIndexes    map[string]int
+
+	// NoUndefinedVariablesRule, for the current operation.
+	definedVariables map[string]bool
+
+	// NoUnusedFragmentsRule.
+	fragmentDefinitions  []*ast.FragmentDefinition
+	operationDefinitions []*ast.OperationDefinition
+
+	// NoUnusedVariablesRule, for the current operation.
+	variableDefinitions []*ast.VariableDefinition
+
+	// UniqueArgumentNamesRule, for the current field or directive.
+	argumentNames map[string]*ast.Name
+
+	// UniqueFragmentNamesRule.
+	fragmentNames map[string]*ast.Name
+
+	// UniqueInputFieldNamesRule, for the current input object and for those
+	// around it.
+	inputFieldNames      map[string]*ast.Name
+	outerInputFieldNames []map[string]*ast.Name
+
+	// UniqueOperationNamesRule.
+	operationNames map[string]ast.Node
+
+	// UniqueVariableNamesRule, for the current operation.
+	variableNames map[string]*ast.Name
+
+	// VariablesInAllowedPositionRule, for the current operation.
+	variableDefinitionsByName map[string]*ast.VariableDefinition
+}
+
+// setName sets names[name] and makes the map if there is none: most documents
+// have nothing for most rules to remember.
+func setName[V any](names *map[string]V, name string, value V) {
+	if *names == nil {
+		*names = map[string]V{}
+	}
+	(*names)[name] = value
 }
 
 // ruleVisitFunc is a visitor.VisitFunc that receives the state of its rule

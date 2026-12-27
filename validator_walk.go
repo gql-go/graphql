@@ -62,6 +62,8 @@ var walkedKindNames = [walkedKinds]string{
 
 // libraryRule is what documentWalk knows of a rule before a document.
 type libraryRule struct {
+	// id is one bit, different for each rule.
+	id uint64
 	// kinds is the set of kinds the rule visits, one bit for each walkedKind.
 	kinds uint32
 	// enter and leave are the functions of a rule written as ruleVisits. A
@@ -96,6 +98,17 @@ func staticRules() map[uintptr]ruleVisits {
 		{ScalarLeafsRule, scalarLeafsVisits},
 		{VariablesAreInputTypesRule, variablesAreInputTypesVisits},
 		{ExecutableDefinitionsRule, executableDefinitionsVisits},
+		{LoneAnonymousOperationRule, loneAnonymousOperationVisits},
+		{NoFragmentCyclesRule, noFragmentCyclesVisits},
+		{NoUndefinedVariablesRule, noUndefinedVariablesVisits},
+		{NoUnusedFragmentsRule, noUnusedFragmentsVisits},
+		{NoUnusedVariablesRule, noUnusedVariablesVisits},
+		{UniqueArgumentNamesRule, uniqueArgumentNamesVisits},
+		{UniqueFragmentNamesRule, uniqueFragmentNamesVisits},
+		{UniqueInputFieldNamesRule, uniqueInputFieldNamesVisits},
+		{UniqueOperationNamesRule, uniqueOperationNamesVisits},
+		{UniqueVariableNamesRule, uniqueVariableNamesVisits},
+		{VariablesInAllowedPositionRule, variablesInAllowedPositionVisits},
 		{NoSchemaIntrospectionRule, noSchemaIntrospectionVisits},
 	} {
 		visits[reflect.ValueOf(rule.fn).Pointer()] = rule.visits
@@ -109,7 +122,7 @@ func describeRules(rules []ValidationRuleFn) map[uintptr]*libraryRule {
 	described := make(map[uintptr]*libraryRule, len(rules))
 	for _, fn := range rules {
 		pointer := reflect.ValueOf(fn).Pointer()
-		rule := &libraryRule{}
+		rule := &libraryRule{id: 1 << len(described)}
 		visits, isStatic := static[pointer]
 		rule.static = isStatic
 		opts := fn(context).VisitorOpts
@@ -139,8 +152,10 @@ type walkedCall struct {
 // walkedRule is a rule of a documentWalk.
 type walkedRule struct {
 	*libraryRule
-	// opts is nil until the first node that the rule visits, and always for
-	// a static rule.
+	// built tells that the rule is built for the document, with a state of
+	// its own: it is not static, or it appears earlier in the set.
+	built bool
+	// opts is nil until the first node that a rule to build visits.
 	opts *visitor.VisitorOptions
 	// skipped is the depth of the node whose children the rule skips, or -1.
 	skipped int
@@ -176,12 +191,14 @@ type documentWalk struct {
 // validated with visitor.Visit.
 func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) (errs []gqlerrors.FormattedError, ok bool) {
 	walked := make([]walkedRule, len(rules))
+	var seen uint64
 	for i, rule := range rules {
 		described, ok := walkedRules[reflect.ValueOf(rule).Pointer()]
 		if !ok {
 			return nil, false
 		}
-		walked[i] = walkedRule{libraryRule: described, skipped: -1}
+		walked[i] = walkedRule{libraryRule: described, built: !described.static || seen&described.id != 0, skipped: -1}
+		seen |= described.id
 	}
 	context := NewValidationContext(schema, doc, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
 	context.options = options
@@ -224,7 +241,7 @@ func (w *documentWalk) prepare(kind walkedKind) {
 			if rule.kinds&(1<<kind) == 0 {
 				continue
 			}
-			if rule.static {
+			if !rule.built {
 				visit := rule.enter[kind]
 				if leaving {
 					visit = rule.leave[kind]

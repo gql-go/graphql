@@ -58,7 +58,10 @@ func TestValidationWalk_ReportsTheErrorsOfTheVisitor(t *testing.T) {
 	}
 	reversed := slices.Clone(graphql.SpecifiedRules)
 	slices.Reverse(reversed)
-	sets = append(sets, reversed)
+	// A rule that appears twice reports its errors twice, each time from a
+	// state of its own.
+	twice := append(slices.Clone(graphql.SpecifiedRules), graphql.SpecifiedRules...)
+	sets = append(sets, reversed, twice)
 	for _, rule := range graphql.SpecifiedRules {
 		sets = append(sets, []graphql.ValidationRuleFn{rule})
 	}
@@ -103,6 +106,17 @@ func TestValidationWalk_ASTBuiltByHand(t *testing.T) {
 		op.VariableDefinitions = []*ast.VariableDefinition{nil, ast.NewVariableDefinition(&definition)}
 		return op
 	}
+	variableOfForeignType := query(field(ast.Field{Name: name("dog"), SelectionSet: ast.NewSelectionSet(&ast.SelectionSet{Selections: []ast.Selection{
+		field(ast.Field{Name: name("isHousetrained"), Arguments: []*ast.Argument{
+			ast.NewArgument(&ast.Argument{Name: name("atOtherHomes"), Value: ast.NewVariable(&ast.Variable{Name: name("v")})}),
+		}}),
+	}})}))
+	variableOfForeignType.VariableDefinitions = []*ast.VariableDefinition{
+		ast.NewVariableDefinition(&ast.VariableDefinition{
+			Variable: ast.NewVariable(&ast.Variable{Name: name("v")}),
+			Type:     foreignType{&ast.Named{Kind: "Foreign", Name: name("Boolean")}},
+		}),
+	}
 	for title, definition := range map[string]ast.Node{
 		"nil operation":        (*ast.OperationDefinition)(nil),
 		"nil fragment":         (*ast.FragmentDefinition)(nil),
@@ -122,6 +136,7 @@ func TestValidationWalk_ASTBuiltByHand(t *testing.T) {
 		"foreign selection":    query(foreignSelection{field(ast.Field{Name: name("unknown")})}, field(ast.Field{Name: name("other")})),
 		"foreign value":        argument(foreignValue{ast.NewIntValue(&ast.IntValue{Value: "1"})}),
 		"foreign type":         variable(ast.VariableDefinition{Type: foreignType{ast.NewNamed(&ast.Named{Name: name("Nope")})}}),
+		"foreign type in use":  variableOfForeignType,
 		"no type":              variable(ast.VariableDefinition{}),
 		"nil type":             variable(ast.VariableDefinition{Type: (*ast.Named)(nil)}),
 		"no directives":        variable(ast.VariableDefinition{Type: ast.NewNamed(&ast.Named{Name: name("Int")}), Directives: &[]*ast.Directive{nil}}),

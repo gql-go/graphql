@@ -787,42 +787,39 @@ var knownTypeNamesVisits = ruleVisits{
 // A GraphQL document is only valid if when it contains an anonymous operation
 // (the query short-hand) that it contains only that one operation definition.
 func LoneAnonymousOperationRule(context *ValidationContext) *ValidationRuleInstance {
-	var operationCount = 0
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Document: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.Document); ok {
-						operationCount = 0
-						for _, definition := range node.Definitions {
-							if definition.GetKind() == kinds.OperationDefinition {
-								operationCount++
-							}
-						}
+	return loneAnonymousOperationVisits.instance(context)
+}
+
+var loneAnonymousOperationVisits = ruleVisits{
+	kinds.Document: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if node, ok := p.Node.(*ast.Document); ok {
+				rule.operationCount = 0
+				for _, definition := range node.Definitions {
+					if definition.GetKind() == kinds.OperationDefinition {
+						rule.operationCount++
 					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.OperationDefinition); ok {
-						if node.Name == nil && operationCount > 1 {
-							reportRuleError(
-								context,
-								"LoneAnonymousOperationRule",
-								`This anonymous operation must be the only defined operation.`,
-								[]ast.Node{node},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.OperationDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.OperationDefinition); ok {
+				if node.Name == nil && rule.operationCount > 1 {
+					reportRuleError(
+						context,
+						"LoneAnonymousOperationRule",
+						`This anonymous operation must be the only defined operation.`,
+						[]ast.Node{node},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 func CycleErrorMessage(fragName string, spreadNames []string) string {
@@ -835,128 +832,117 @@ func CycleErrorMessage(fragName string, spreadNames []string) string {
 
 // NoFragmentCyclesRule No fragment cycles
 func NoFragmentCyclesRule(context *ValidationContext) *ValidationRuleInstance {
+	return noFragmentCyclesVisits.instance(context)
+}
 
-	// Tracks already visited fragments to maintain O(N) and to ensure that cycles
-	// are not redundantly reported.
-	visitedFrags := map[string]bool{}
-
-	// Array of AST nodes used to produce meaningful errors
-	spreadPath := []*ast.FragmentSpread{}
-
-	// Position in the spread path
-	spreadPathIndexByName := map[string]int{}
-
-	// This does a straight-forward DFS to find cycles.
-	// It does not terminate when a cycle was found but continues to explore
-	// the graph to find all possible cycles. The DFS keeps its own stack
-	// instead of recursing, so that a long chain of fragments cannot exhaust
-	// the goroutine's stack.
-	type cycleFrame struct {
-		name    string
-		spreads []*ast.FragmentSpread
-		next    int
-	}
-	detectCycles := func(fragment *ast.FragmentDefinition) {
-		var stack []*cycleFrame
-		// enter marks fragment as visited and pushes a frame for its
-		// spreads, if it has any.
-		enter := func(fragment *ast.FragmentDefinition) bool {
-			fragmentName := ""
-			if fragment.Name != nil {
-				fragmentName = fragment.Name.Value
-			}
-			visitedFrags[fragmentName] = true
-
-			spreadNodes := context.FragmentSpreads(fragment.SelectionSet)
-			if len(spreadNodes) == 0 {
-				return false
-			}
-			spreadPathIndexByName[fragmentName] = len(spreadPath)
-			stack = append(stack, &cycleFrame{name: fragmentName, spreads: spreadNodes})
-			return true
-		}
-		enter(fragment)
-		for len(stack) > 0 {
-			frame := stack[len(stack)-1]
-			if frame.next == len(frame.spreads) {
-				delete(spreadPathIndexByName, frame.name)
-				stack = stack[:len(stack)-1]
-				if len(stack) > 0 {
-					// The spread that led to the finished fragment.
-					spreadPath = spreadPath[:len(spreadPath)-1]
-				}
-				continue
-			}
-			spreadNode := frame.spreads[frame.next]
-			frame.next++
-
-			spreadName := ""
-			if spreadNode.Name != nil {
-				spreadName = spreadNode.Name.Value
-			}
-			cycleIndex, ok := spreadPathIndexByName[spreadName]
-			if !ok {
-				spreadPath = append(spreadPath, spreadNode)
-				if visited, ok := visitedFrags[spreadName]; !ok || !visited {
-					spreadFragment := context.Fragment(spreadName)
-					if spreadFragment != nil && enter(spreadFragment) {
-						continue
-					}
-				}
-				spreadPath = spreadPath[:len(spreadPath)-1]
-			} else {
-				cyclePath := spreadPath[cycleIndex:]
-
-				spreadNames := []string{}
-				for _, s := range cyclePath {
-					name := ""
-					if s.Name != nil {
-						name = s.Name.Value
-					}
-					spreadNames = append(spreadNames, name)
-				}
-
-				nodes := []ast.Node{}
-				for _, c := range cyclePath {
-					nodes = append(nodes, c)
-				}
-				nodes = append(nodes, spreadNode)
-
-				reportRuleError(
-					context,
-					"NoFragmentCyclesRule",
-					CycleErrorMessage(spreadName, spreadNames),
-					nodes,
-				)
-			}
-		}
-	}
-
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.FragmentDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.FragmentDefinition); ok && node != nil {
-						nodeName := ""
-						if node.Name != nil {
-							nodeName = node.Name.Value
-						}
-						if _, ok := visitedFrags[nodeName]; !ok {
-							detectCycles(node)
-						}
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
+var noFragmentCyclesVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
 		},
+	},
+	kinds.FragmentDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if node, ok := p.Node.(*ast.FragmentDefinition); ok && node != nil {
+				nodeName := ""
+				if node.Name != nil {
+					nodeName = node.Name.Value
+				}
+				if _, ok := rule.visitedFragments[nodeName]; !ok {
+					rule.detectCycles(node)
+				}
+			}
+			return visitor.ActionSkip, nil
+		},
+	},
+}
+
+// cycleFrame is a fragment that detectCycles is in.
+type cycleFrame struct {
+	name    string
+	spreads []*ast.FragmentSpread
+	next    int
+}
+
+// detectCycles does a straight-forward DFS to find cycles.
+// It does not terminate when a cycle was found but continues to explore
+// the graph to find all possible cycles. The DFS keeps its own stack
+// instead of recursing, so that a long chain of fragments cannot exhaust
+// the goroutine's stack.
+func (rule *ruleState) detectCycles(fragment *ast.FragmentDefinition) {
+	context := rule.context
+	var stack []*cycleFrame
+	// enter marks fragment as visited and pushes a frame for its
+	// spreads, if it has any.
+	enter := func(fragment *ast.FragmentDefinition) bool {
+		fragmentName := ""
+		if fragment.Name != nil {
+			fragmentName = fragment.Name.Value
+		}
+		setName(&rule.visitedFragments, fragmentName, true)
+
+		spreadNodes := context.FragmentSpreads(fragment.SelectionSet)
+		if len(spreadNodes) == 0 {
+			return false
+		}
+		setName(&rule.spreadIndexes, fragmentName, len(rule.spreadPath))
+		stack = append(stack, &cycleFrame{name: fragmentName, spreads: spreadNodes})
+		return true
 	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
+	enter(fragment)
+	for len(stack) > 0 {
+		frame := stack[len(stack)-1]
+		if frame.next == len(frame.spreads) {
+			delete(rule.spreadIndexes, frame.name)
+			stack = stack[:len(stack)-1]
+			if len(stack) > 0 {
+				// The spread that led to the finished fragment.
+				rule.spreadPath = rule.spreadPath[:len(rule.spreadPath)-1]
+			}
+			continue
+		}
+		spreadNode := frame.spreads[frame.next]
+		frame.next++
+
+		spreadName := ""
+		if spreadNode.Name != nil {
+			spreadName = spreadNode.Name.Value
+		}
+		cycleIndex, ok := rule.spreadIndexes[spreadName]
+		if !ok {
+			rule.spreadPath = append(rule.spreadPath, spreadNode)
+			if visited, ok := rule.visitedFragments[spreadName]; !ok || !visited {
+				spreadFragment := context.Fragment(spreadName)
+				if spreadFragment != nil && enter(spreadFragment) {
+					continue
+				}
+			}
+			rule.spreadPath = rule.spreadPath[:len(rule.spreadPath)-1]
+		} else {
+			cyclePath := rule.spreadPath[cycleIndex:]
+
+			spreadNames := []string{}
+			for _, s := range cyclePath {
+				name := ""
+				if s.Name != nil {
+					name = s.Name.Value
+				}
+				spreadNames = append(spreadNames, name)
+			}
+
+			nodes := []ast.Node{}
+			for _, c := range cyclePath {
+				nodes = append(nodes, c)
+			}
+			nodes = append(nodes, spreadNode)
+
+			reportRuleError(
+				context,
+				"NoFragmentCyclesRule",
+				CycleErrorMessage(spreadName, spreadNames),
+				nodes,
+			)
+		}
 	}
 }
 
@@ -972,64 +958,60 @@ func UndefinedVarMessage(varName string, opName string) string {
 // A GraphQL operation is only valid if all variables encountered, both directly
 // and via fragment spreads, are defined by that operation.
 func NoUndefinedVariablesRule(context *ValidationContext) *ValidationRuleInstance {
-	var variableNameDefined = map[string]bool{}
+	return noUndefinedVariablesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-					variableNameDefined = map[string]bool{}
-					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if operation, ok := p.Node.(*ast.OperationDefinition); ok && operation != nil {
-						usages := context.RecursiveVariableUsages(operation)
-
-						for _, usage := range usages {
-							if usage == nil {
-								continue
-							}
-							if usage.Node == nil {
-								continue
-							}
-							varName := ""
-							if usage.Node.Name != nil {
-								varName = usage.Node.Name.Value
-							}
-							opName := ""
-							if operation.Name != nil {
-								opName = operation.Name.Value
-							}
-							if res, ok := variableNameDefined[varName]; !ok || !res {
-								reportRuleError(
-									context,
-									"NoUndefinedVariablesRule",
-									UndefinedVarMessage(varName, opName),
-									[]ast.Node{usage.Node, operation},
-								)
-							}
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.VariableDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.VariableDefinition); ok && node != nil {
-						variableName := ""
-						if node.Variable != nil && node.Variable.Name != nil {
-							variableName = node.Variable.Name.Value
-						}
-						variableNameDefined[variableName] = true
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+var noUndefinedVariablesVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Enter: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			rule.definedVariables = nil
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if operation, ok := p.Node.(*ast.OperationDefinition); ok && operation != nil {
+				usages := context.RecursiveVariableUsages(operation)
+
+				for _, usage := range usages {
+					if usage == nil {
+						continue
+					}
+					if usage.Node == nil {
+						continue
+					}
+					varName := ""
+					if usage.Node.Name != nil {
+						varName = usage.Node.Name.Value
+					}
+					opName := ""
+					if operation.Name != nil {
+						opName = operation.Name.Value
+					}
+					if res, ok := rule.definedVariables[varName]; !ok || !res {
+						reportRuleError(
+							context,
+							"NoUndefinedVariablesRule",
+							UndefinedVarMessage(varName, opName),
+							[]ast.Node{usage.Node, operation},
+						)
+					}
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
+	kinds.VariableDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if node, ok := p.Node.(*ast.VariableDefinition); ok && node != nil {
+				variableName := ""
+				if node.Variable != nil && node.Variable.Name != nil {
+					variableName = node.Variable.Name.Value
+				}
+				setName(&rule.definedVariables, variableName, true)
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 // NoUnusedFragmentsRule No unused fragments
@@ -1037,66 +1019,60 @@ func NoUndefinedVariablesRule(context *ValidationContext) *ValidationRuleInstanc
 // A GraphQL document is only valid if all fragment definitions are spread
 // within operations, or spread within other fragments spread within operations.
 func NoUnusedFragmentsRule(context *ValidationContext) *ValidationRuleInstance {
+	return noUnusedFragmentsVisits.instance(context)
+}
 
-	var fragmentDefs = []*ast.FragmentDefinition{}
-	var operationDefs = []*ast.OperationDefinition{}
-
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.OperationDefinition); ok && node != nil {
-						operationDefs = append(operationDefs, node)
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.FragmentDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.FragmentDefinition); ok && node != nil {
-						fragmentDefs = append(fragmentDefs, node)
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.Document: {
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					fragmentNameUsed := map[string]bool{}
-					for _, operation := range operationDefs {
-						fragments := context.RecursivelyReferencedFragments(operation)
-						for _, fragment := range fragments {
-							fragName := ""
-							if fragment.Name != nil {
-								fragName = fragment.Name.Value
-							}
-							fragmentNameUsed[fragName] = true
-						}
-					}
-
-					for _, def := range fragmentDefs {
-						defName := ""
-						if def.Name != nil {
-							defName = def.Name.Value
-						}
-
-						isFragNameUsed, ok := fragmentNameUsed[defName]
-						if !ok || isFragNameUsed != true {
-							reportRuleError(
-								context,
-								"NoUnusedFragmentsRule",
-								fmt.Sprintf(`Fragment "%v" is never used.`, defName),
-								[]ast.Node{def},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+var noUnusedFragmentsVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if node, ok := p.Node.(*ast.OperationDefinition); ok && node != nil {
+				rule.operationDefinitions = append(rule.operationDefinitions, node)
+			}
+			return visitor.ActionSkip, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.FragmentDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if node, ok := p.Node.(*ast.FragmentDefinition); ok && node != nil {
+				rule.fragmentDefinitions = append(rule.fragmentDefinitions, node)
+			}
+			return visitor.ActionSkip, nil
+		},
+	},
+	kinds.Document: {
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			fragmentNameUsed := map[string]bool{}
+			for _, operation := range rule.operationDefinitions {
+				fragments := context.RecursivelyReferencedFragments(operation)
+				for _, fragment := range fragments {
+					fragName := ""
+					if fragment.Name != nil {
+						fragName = fragment.Name.Value
+					}
+					fragmentNameUsed[fragName] = true
+				}
+			}
+
+			for _, def := range rule.fragmentDefinitions {
+				defName := ""
+				if def.Name != nil {
+					defName = def.Name.Value
+				}
+
+				isFragNameUsed, ok := fragmentNameUsed[defName]
+				if !ok || !isFragNameUsed {
+					reportRuleError(
+						context,
+						"NoUnusedFragmentsRule",
+						fmt.Sprintf(`Fragment "%v" is never used.`, defName),
+						[]ast.Node{def},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 func UnusedVariableMessage(varName string, opName string) string {
@@ -1111,67 +1087,62 @@ func UnusedVariableMessage(varName string, opName string) string {
 // A GraphQL operation is only valid if all variables defined by an operation
 // are used, either directly or within a spread fragment.
 func NoUnusedVariablesRule(context *ValidationContext) *ValidationRuleInstance {
+	return noUnusedVariablesVisits.instance(context)
+}
 
-	var variableDefs = []*ast.VariableDefinition{}
-
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-					variableDefs = []*ast.VariableDefinition{}
-					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if operation, ok := p.Node.(*ast.OperationDefinition); ok && operation != nil {
-						variableNameUsed := map[string]bool{}
-						usages := context.RecursiveVariableUsages(operation)
-
-						for _, usage := range usages {
-							varName := ""
-							if usage != nil && usage.Node != nil && usage.Node.Name != nil {
-								varName = usage.Node.Name.Value
-							}
-							if varName != "" {
-								variableNameUsed[varName] = true
-							}
-						}
-						for _, variableDef := range variableDefs {
-							variableName := ""
-							if variableDef != nil && variableDef.Variable != nil && variableDef.Variable.Name != nil {
-								variableName = variableDef.Variable.Name.Value
-							}
-							opName := ""
-							if operation.Name != nil {
-								opName = operation.Name.Value
-							}
-							if res, ok := variableNameUsed[variableName]; !ok || !res {
-								reportRuleError(
-									context,
-									"NoUnusedVariablesRule",
-									UnusedVariableMessage(variableName, opName),
-									[]ast.Node{variableDef},
-								)
-							}
-						}
-
-					}
-
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.VariableDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if def, ok := p.Node.(*ast.VariableDefinition); ok && def != nil {
-						variableDefs = append(variableDefs, def)
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+var noUnusedVariablesVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Enter: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			rule.variableDefinitions = nil
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if operation, ok := p.Node.(*ast.OperationDefinition); ok && operation != nil {
+				variableNameUsed := map[string]bool{}
+				usages := context.RecursiveVariableUsages(operation)
+
+				for _, usage := range usages {
+					varName := ""
+					if usage != nil && usage.Node != nil && usage.Node.Name != nil {
+						varName = usage.Node.Name.Value
+					}
+					if varName != "" {
+						variableNameUsed[varName] = true
+					}
+				}
+				for _, variableDef := range rule.variableDefinitions {
+					variableName := ""
+					if variableDef != nil && variableDef.Variable != nil && variableDef.Variable.Name != nil {
+						variableName = variableDef.Variable.Name.Value
+					}
+					opName := ""
+					if operation.Name != nil {
+						opName = operation.Name.Value
+					}
+					if res, ok := variableNameUsed[variableName]; !ok || !res {
+						reportRuleError(
+							context,
+							"NoUnusedVariablesRule",
+							UnusedVariableMessage(variableName, opName),
+							[]ast.Node{variableDef},
+						)
+					}
+				}
+
+			}
+
+			return visitor.ActionNoChange, nil
+		},
+	},
+	kinds.VariableDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if def, ok := p.Node.(*ast.VariableDefinition); ok && def != nil {
+				rule.variableDefinitions = append(rule.variableDefinitions, def)
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 func getFragmentType(context *ValidationContext, name string) Type {
@@ -1428,89 +1399,81 @@ var scalarLeafsVisits = ruleVisits{
 // A GraphQL field or directive is only valid if all supplied arguments are
 // uniquely named.
 func UniqueArgumentNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	knownArgNames := map[string]*ast.Name{}
+	return uniqueArgumentNamesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Field: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					knownArgNames = map[string]*ast.Name{}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.Directive: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					knownArgNames = map[string]*ast.Name{}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.Argument: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.Argument); ok {
-						argName := ""
-						if node.Name != nil {
-							argName = node.Name.Value
-						}
-						if nameAST, ok := knownArgNames[argName]; ok {
-							reportRuleError(
-								context,
-								"UniqueArgumentNamesRule",
-								fmt.Sprintf(`There can be only one argument named "%v".`, argName),
-								[]ast.Node{nameAST, node.Name},
-							)
-						} else {
-							knownArgNames[argName] = node.Name
-						}
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
+var uniqueArgumentNamesVisits = ruleVisits{
+	kinds.Field: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			rule.argumentNames = nil
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.Directive: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			rule.argumentNames = nil
+			return visitor.ActionNoChange, nil
+		},
+	},
+	kinds.Argument: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.Argument); ok {
+				argName := ""
+				if node.Name != nil {
+					argName = node.Name.Value
+				}
+				if nameAST, ok := rule.argumentNames[argName]; ok {
+					reportRuleError(
+						context,
+						"UniqueArgumentNamesRule",
+						fmt.Sprintf(`There can be only one argument named "%v".`, argName),
+						[]ast.Node{nameAST, node.Name},
+					)
+				} else {
+					setName(&rule.argumentNames, argName, node.Name)
+				}
+			}
+			return visitor.ActionSkip, nil
+		},
+	},
 }
 
 // UniqueFragmentNamesRule Unique fragment names
 //
 // A GraphQL document is only valid if all defined fragments have unique names.
 func UniqueFragmentNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	knownFragmentNames := map[string]*ast.Name{}
+	return uniqueFragmentNamesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.FragmentDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.FragmentDefinition); ok && node != nil {
-						fragmentName := ""
-						if node.Name != nil {
-							fragmentName = node.Name.Value
-						}
-						if nameAST, ok := knownFragmentNames[fragmentName]; ok {
-							reportRuleError(
-								context,
-								"UniqueFragmentNamesRule",
-								fmt.Sprintf(`There can only be one fragment named "%v".`, fragmentName),
-								[]ast.Node{nameAST, node.Name},
-							)
-						} else {
-							knownFragmentNames[fragmentName] = node.Name
-						}
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
+var uniqueFragmentNamesVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.FragmentDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.FragmentDefinition); ok && node != nil {
+				fragmentName := ""
+				if node.Name != nil {
+					fragmentName = node.Name.Value
+				}
+				if nameAST, ok := rule.fragmentNames[fragmentName]; ok {
+					reportRuleError(
+						context,
+						"UniqueFragmentNamesRule",
+						fmt.Sprintf(`There can only be one fragment named "%v".`, fragmentName),
+						[]ast.Node{nameAST, node.Name},
+					)
+				} else {
+					setName(&rule.fragmentNames, fragmentName, node.Name)
+				}
+			}
+			return visitor.ActionSkip, nil
+		},
+	},
 }
 
 // UniqueInputFieldNamesRule Unique input field names
@@ -1518,141 +1481,128 @@ func UniqueFragmentNamesRule(context *ValidationContext) *ValidationRuleInstance
 // A GraphQL input object value is only valid if all supplied fields are
 // uniquely named.
 func UniqueInputFieldNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	knownNameStack := []map[string]*ast.Name{}
-	knownNames := map[string]*ast.Name{}
+	return uniqueInputFieldNamesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.ObjectValue: {
-				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-					knownNameStack = append(knownNameStack, knownNames)
-					knownNames = map[string]*ast.Name{}
-					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					// pop
-					knownNames, knownNameStack = knownNameStack[len(knownNameStack)-1], knownNameStack[:len(knownNameStack)-1]
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.ObjectField: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.ObjectField); ok {
-						fieldName := ""
-						if node.Name != nil {
-							fieldName = node.Name.Value
-						}
-						if knownNameAST, ok := knownNames[fieldName]; ok {
-							reportRuleError(
-								context,
-								"UniqueInputFieldNamesRule",
-								fmt.Sprintf(`There can be only one input field named "%v".`, fieldName),
-								[]ast.Node{knownNameAST, node.Name},
-							)
-						} else {
-							knownNames[fieldName] = node.Name
-						}
-
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
+var uniqueInputFieldNamesVisits = ruleVisits{
+	kinds.ObjectValue: {
+		Enter: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			rule.outerInputFieldNames = append(rule.outerInputFieldNames, rule.inputFieldNames)
+			rule.inputFieldNames = nil
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			// pop
+			rule.inputFieldNames, rule.outerInputFieldNames = rule.outerInputFieldNames[len(rule.outerInputFieldNames)-1], rule.outerInputFieldNames[:len(rule.outerInputFieldNames)-1]
+			return visitor.ActionNoChange, nil
+		},
+	},
+	kinds.ObjectField: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.ObjectField); ok {
+				fieldName := ""
+				if node.Name != nil {
+					fieldName = node.Name.Value
+				}
+				if knownNameAST, ok := rule.inputFieldNames[fieldName]; ok {
+					reportRuleError(
+						context,
+						"UniqueInputFieldNamesRule",
+						fmt.Sprintf(`There can be only one input field named "%v".`, fieldName),
+						[]ast.Node{knownNameAST, node.Name},
+					)
+				} else {
+					setName(&rule.inputFieldNames, fieldName, node.Name)
+				}
+
+			}
+			return visitor.ActionSkip, nil
+		},
+	},
 }
 
 // UniqueOperationNamesRule Unique operation names
 //
 // A GraphQL document is only valid if all defined operations have unique names.
 func UniqueOperationNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	knownOperationNames := make(map[string]ast.Node)
+	return uniqueOperationNamesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.OperationDefinition); ok && node != nil {
-						operationName := ""
-						if node.Name != nil {
-							operationName = node.Name.Value
-						}
-						var errNode ast.Node = node
-						if node.Name != nil {
-							errNode = node.Name
-						}
-						if nameAST, ok := knownOperationNames[operationName]; ok {
-							reportRuleError(
-								context,
-								"UniqueOperationNamesRule",
-								fmt.Sprintf(`There can only be one operation named "%v".`, operationName),
-								[]ast.Node{nameAST, errNode},
-							)
-						} else {
-							knownOperationNames[operationName] = errNode
-						}
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.FragmentDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
+var uniqueOperationNamesVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.OperationDefinition); ok && node != nil {
+				operationName := ""
+				if node.Name != nil {
+					operationName = node.Name.Value
+				}
+				var errNode ast.Node = node
+				if node.Name != nil {
+					errNode = node.Name
+				}
+				if nameAST, ok := rule.operationNames[operationName]; ok {
+					reportRuleError(
+						context,
+						"UniqueOperationNamesRule",
+						fmt.Sprintf(`There can only be one operation named "%v".`, operationName),
+						[]ast.Node{nameAST, errNode},
+					)
+				} else {
+					setName(&rule.operationNames, operationName, errNode)
+				}
+			}
+			return visitor.ActionSkip, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.FragmentDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
+		},
+	},
 }
 
 // UniqueVariableNamesRule Unique variable names
 //
 // A GraphQL operation is only valid if all its variables are uniquely named.
 func UniqueVariableNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	knownVariableNames := map[string]*ast.Name{}
+	return uniqueVariableNamesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.OperationDefinition); ok && node != nil {
-						knownVariableNames = map[string]*ast.Name{}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.VariableDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.VariableDefinition); ok && node != nil {
-						variableName := ""
-						var variableNameAST *ast.Name
-						if node.Variable != nil && node.Variable.Name != nil {
-							variableNameAST = node.Variable.Name
-							variableName = node.Variable.Name.Value
-						}
-						if nameAST, ok := knownVariableNames[variableName]; ok {
-							reportRuleError(
-								context,
-								"UniqueVariableNamesRule",
-								fmt.Sprintf(`There can only be one variable named "%v".`, variableName),
-								[]ast.Node{nameAST, variableNameAST},
-							)
-						} else {
-							knownVariableNames[variableName] = variableNameAST
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+var uniqueVariableNamesVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if node, ok := p.Node.(*ast.OperationDefinition); ok && node != nil {
+				rule.variableNames = nil
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.VariableDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.VariableDefinition); ok && node != nil {
+				variableName := ""
+				var variableNameAST *ast.Name
+				if node.Variable != nil && node.Variable.Name != nil {
+					variableNameAST = node.Variable.Name
+					variableName = node.Variable.Name.Value
+				}
+				if nameAST, ok := rule.variableNames[variableName]; ok {
+					reportRuleError(
+						context,
+						"UniqueVariableNamesRule",
+						fmt.Sprintf(`There can only be one variable named "%v".`, variableName),
+						[]ast.Node{nameAST, variableNameAST},
+					)
+				} else {
+					setName(&rule.variableNames, variableName, variableNameAST)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 // VariablesAreInputTypesRule Variables are input types
@@ -1718,80 +1668,75 @@ func isVariableUsageAllowed(schema *Schema, varType Type, usage *VariableUsage) 
 
 // VariablesInAllowedPositionRule Variables passed to field arguments conform to type
 func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleInstance {
+	return variablesInAllowedPositionVisits.instance(context)
+}
 
-	varDefMap := map[string]*ast.VariableDefinition{}
-
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.OperationDefinition: {
-				Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
-					varDefMap = map[string]*ast.VariableDefinition{}
-					return visitor.ActionNoChange, nil
-				},
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if operation, ok := p.Node.(*ast.OperationDefinition); ok {
-
-						usages := context.RecursiveVariableUsages(operation)
-						for _, usage := range usages {
-							varName := ""
-							if usage != nil && usage.Node != nil && usage.Node.Name != nil {
-								varName = usage.Node.Name.Value
-							}
-							varDef, _ := varDefMap[varName]
-							if varDef != nil && usage.Type != nil {
-								varType, err := typeFromAST(*context.Schema(), varDef.Type)
-								if err != nil {
-									varType = nil
-								}
-								if varType != nil && !isVariableUsageAllowed(context.Schema(), effectiveType(varType, varDef), usage) {
-									reportRuleError(
-										context,
-										"VariablesInAllowedPositionRule",
-										fmt.Sprintf(`Variable "$%v" of type "%v" used in position `+
-											`expecting type "%v".`, varName, varType, usage.Type),
-										[]ast.Node{varDef, usage.Node},
-									)
-								}
-								// The specification asks for a non-null variable in a field
-								// of a OneOf Input Object, also one in a non-null position,
-								// which graphql-js does not check.
-								if parent := usage.parentObject; parent != nil && parent.IsOneOf() {
-									if _, nonNull := varType.(*NonNull); varType != nil && !nonNull {
-										reportRuleError(
-											context,
-											"VariablesInAllowedPositionRule",
-											fmt.Sprintf(`Variable "$%v" is of type "%v" but must be non-nullable `+
-												`to be used for OneOf Input Object "%v".`, varName, varType, parent),
-											[]ast.Node{varDef, usage.Node},
-										)
-									}
-								}
-							}
-						}
-
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.VariableDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if varDefAST, ok := p.Node.(*ast.VariableDefinition); ok {
-						defName := ""
-						if varDefAST.Variable != nil && varDefAST.Variable.Name != nil {
-							defName = varDefAST.Variable.Name.Value
-						}
-						if defName != "" {
-							varDefMap[defName] = varDefAST
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+var variablesInAllowedPositionVisits = ruleVisits{
+	kinds.OperationDefinition: {
+		Enter: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			rule.variableDefinitionsByName = nil
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if operation, ok := p.Node.(*ast.OperationDefinition); ok {
+
+				usages := context.RecursiveVariableUsages(operation)
+				for _, usage := range usages {
+					varName := ""
+					if usage != nil && usage.Node != nil && usage.Node.Name != nil {
+						varName = usage.Node.Name.Value
+					}
+					varDef, _ := rule.variableDefinitionsByName[varName]
+					if varDef != nil && usage.Type != nil {
+						varType, err := typeFromAST(*context.Schema(), varDef.Type)
+						if err != nil {
+							varType = nil
+						}
+						if varType != nil && !isVariableUsageAllowed(context.Schema(), effectiveType(varType, varDef), usage) {
+							reportRuleError(
+								context,
+								"VariablesInAllowedPositionRule",
+								fmt.Sprintf(`Variable "$%v" of type "%v" used in position `+
+									`expecting type "%v".`, varName, varType, usage.Type),
+								[]ast.Node{varDef, usage.Node},
+							)
+						}
+						// The specification asks for a non-null variable in a field
+						// of a OneOf Input Object, also one in a non-null position,
+						// which graphql-js does not check.
+						if parent := usage.parentObject; parent != nil && parent.IsOneOf() {
+							if _, nonNull := varType.(*NonNull); varType != nil && !nonNull {
+								reportRuleError(
+									context,
+									"VariablesInAllowedPositionRule",
+									fmt.Sprintf(`Variable "$%v" is of type "%v" but must be non-nullable `+
+										`to be used for OneOf Input Object "%v".`, varName, varType, parent),
+									[]ast.Node{varDef, usage.Node},
+								)
+							}
+						}
+					}
+				}
+
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
+	kinds.VariableDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			if varDefAST, ok := p.Node.(*ast.VariableDefinition); ok {
+				defName := ""
+				if varDefAST.Variable != nil && varDefAST.Variable.Name != nil {
+					defName = varDefAST.Variable.Name.Value
+				}
+				if defName != "" {
+					setName(&rule.variableDefinitionsByName, defName, varDefAST)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 // Utility for validators which determines if a value literal AST is valid given
