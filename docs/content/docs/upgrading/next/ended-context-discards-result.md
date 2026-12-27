@@ -5,11 +5,11 @@ deadline, at about the moment their execution completes, and code that reads
 the data or the field errors of such a result.
 
 **What changed:** the result is `data` set to `null` and the error of the
-context alone, with the kind `KindContext`. Before, when the context had ended
-by the time the execution completed, `graphql.Do`, `Execute` and `ExecutePlan`
-returned that or the result of the execution, at random. The latter could be
-complete, or have the error of the context in each field that failed because of
-it ([#608](https://github.com/gql-go/graphql/issues/608)). `WaitForResolvers`
+context, with the kind `KindContext`, without field errors. Before, when the
+context had ended by the time the execution completed, `graphql.Do`, `Execute`
+and `ExecutePlan` returned that or the result of the execution, at random. The
+latter could be complete, or have the error of the context in each field that
+failed because of it ([#608](https://github.com/gql-go/graphql/issues/608)). `WaitForResolvers`
 already did this, and a context that never ends is not affected.
 
 **How to adjust:** nothing, for code that handles the error of the context,

@@ -99,7 +99,8 @@ level of the response together, use a
 When the context is done, because its deadline passed or it was cancelled,
 execution stops waiting for the result and returns, after running the
 execution-finished hooks of any [extensions](https://pkg.go.dev/github.com/gql-go/graphql#Extension),
-with `data` set to `null` and the context's error alone:
+with `data` set to `null` and the context's error, without field errors.
+Extensions may add their own errors:
 
 ```json
 {"data":null,"errors":[{"message":"context deadline exceeded","locations":[]}]}
