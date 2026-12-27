@@ -229,10 +229,10 @@ h := handler.New(&handler.Config{
 ```
 
 The page keeps a query and its variables in its URL, so that it can be shared,
-but not a mutation nor the headers. Keep secrets out of the variables, since the
-URL also stays in the browser history and in server logs. The result it shows
-when it loads is computed without the headers of the editor; run the query again
-to send them.
+but not a mutation nor the headers. Keep secrets out of the query and the
+variables, since the URL also stays in the browser history and in server logs.
+The result it shows when it loads is computed without the headers of the editor;
+run the query again to send them.
 
 Its scripts come from `esm.sh` instead of `cdn.jsdelivr.net`, in pinned
 versions. If your server sends a content security policy, it has to allow, for
