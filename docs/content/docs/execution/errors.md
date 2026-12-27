@@ -26,6 +26,46 @@ When that happens, the fields of the same parent that come after the failing
 one are not resolved, and their errors are not reported
 ([#126](https://github.com/gql-go/graphql/issues/126)).
 
+## Kinds of error
+
+`Kind()` (`v0.21.0`) tells where an error of a result comes from, without
+matching its message:
+
+| `gqlerrors` constant | The error |
+|----------------------|-----------|
+| `KindSyntax`     | The document does not parse. |
+| `KindValidation` | A validation rule reported it. |
+| `KindOperation`  | The operation cannot be selected: none, an unknown or ambiguous name, or a root type that the schema does not have. |
+| `KindVariables`  | The values of the variables do not fit their types. |
+| `KindResolver`   | A resolver, a batch resolver, a `Subscribe` function or the fetch function of a loader returned it. |
+| `KindPanic`      | The application's code panicked: a resolver, or a function of a scalar. |
+| `KindExecution`  | The library raised it for a field, such as a `null` in a non-null field or a value that a type cannot represent. |
+| `KindContext`    | The context of the request was cancelled, or its deadline passed. |
+| `KindUnknown`    | Built by hand, or reported by the hook of an [extension]({{< relref "extensions" >}}). |
+
+`Kind().IsRequestError()` is true for the first four, which end the request
+before any resolver runs. For a validation error, `Rule()` returns the name of
+the rule, such as `FieldsOnCorrectTypeRule`; see
+[Names of the rules]({{< relref "validation#names-of-the-rules" >}}). A server
+can use them to log only what is not the client's to fix:
+
+```go
+for _, err := range result.Errors {
+	if !err.Kind().IsRequestError() {
+		log.Printf("%v: %v", err.Path, err.Cause())
+	}
+}
+```
+
+The kind is that of this result: an error from a nested `graphql.Do` that a
+resolver returns is `KindResolver`. It is set before the hooks of the
+extensions and the [error presenter](#presenting-errors) receive the error, and
+does not appear in the response. A document rejected for its size keeps the kind
+of the stage that rejected it, and matches `gqlerrors.ErrLimit`; see
+[Parser limits]({{< relref "do-and-execute#parser-limits" >}}). The error that
+`parser.Parse` or `graphql.PlanQuery` returns is not in a result, so it has no
+kind.
+
 ## FormattedError
 
 `result.Errors` is a slice of `gqlerrors.FormattedError`, which encodes to the
@@ -94,6 +134,43 @@ panicked with, keeps them too (`v0.16.0`), and so does an error wrapped with
 the response gets the extensions of the outermost error in the chain that has
 some.
 
+`graphql.WithExtensions` (`v0.21.0`) adds extensions to any error, without a
+type of its own:
+
+```go
+return nil, graphql.WithExtensions(err, map[string]interface{}{"code": "NOT_FOUND"})
+```
+
+The message stays that of `err`, and `errors.Is` and `errors.As` see through it.
+The extensions are merged with those that `err` already reports, and win for a
+key in both.
+
+### Codes for every error
+
+`graphql.ErrorCodes` (`v0.21.0`) is an [error presenter](#presenting-errors)
+that gives a `code` to each error that has none, from its [kind](#kinds-of-error):
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:          queryType,
+	ErrorPresenter: graphql.ErrorCodes,
+})
+```
+
+| `extensions.code` | Error |
+|-------------------|-------|
+| `GRAPHQL_PARSE_FAILED` | Syntax |
+| `GRAPHQL_VALIDATION_FAILED` | Validation |
+| `OPERATION_RESOLUTION_FAILURE` | Operation |
+| `BAD_USER_INPUT` | Variables |
+| `DOCUMENT_LIMIT_EXCEEDED` | One of those four that matches `gqlerrors.ErrLimit` |
+| `REQUEST_CANCELLED` | Context |
+| `INTERNAL_SERVER_ERROR` | Every other |
+
+The codes are constants of the package, such as `graphql.ErrorCodeBadUserInput`.
+The specification defines no codes. For other names, write a presenter that
+reads `Kind()`.
+
 ## Reaching the original error
 
 `result.ErrorsJoined()` (`v0.12.0`) joins the errors into one `error` whose
@@ -147,7 +224,8 @@ replace it with its own, in the `ErrorPresenter` field of `graphql.Params` or
 `graphql.ExecuteParams`. A panic in the presenter leaves the error as it came.
 The errors it returns keep their original error, so `result.ErrorsJoined()`
 and `Cause()` still work after presenting, unless it builds a new
-`FormattedError`. See the
+`FormattedError`. `graphql.ErrorPresenters(first, second)` (`v0.21.0`) returns a
+presenter that applies several in order. See the
 [example](https://pkg.go.dev/github.com/gql-go/graphql#ErrorPresenter) on
 pkg.go.dev.
 

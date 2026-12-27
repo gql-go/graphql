@@ -138,6 +138,26 @@ reach it like any other:
 
 `graphql.MaxDepthRule` and `graphql.MaxAliasesRule` do both.
 
+### Names of the rules
+
+`Rule()` (`v0.21.0`) returns the name of the rule that reported a validation
+error, so that a metric or a presenter can tell them apart without matching the
+message:
+
+```go
+result := graphql.ValidateDocument(&schema, doc, rules)
+for _, err := range result.Errors {
+	fmt.Println(err.Rule(), err.Message) // FieldsOnCorrectTypeRule Cannot query field ...
+}
+```
+
+A rule of the library has the name of its function. Your own declares it in
+`Name`, and the errors of a rule without one have an empty name:
+
+```go
+return &graphql.ValidationRuleInstance{Name: "NoIntrospectionRule", VisitorOpts: opts}
+```
+
 Each visit function of a rule gets the ancestors of its node in
 `p.Ancestors`, as a copy shared with the other rules that get one at that
 node, which costs as much as the node is deep and adds up over a deeply
@@ -267,6 +287,10 @@ too much or ask for the schema; add them to the specified rules as above:
 | `graphql.MaxDepthRule(n)` | An operation whose fields nest more than `n` levels, fragments followed. `{ author { books { title } } }` is three levels deep; fragment spreads and inline fragments add no level of their own. | `Operation is nested more than 3 levels deep.`, at the first field past the limit, or at the fragment spread that leads to it. |
 | `graphql.MaxAliasesRule(n)` | An operation with more than `n` aliases once its fragments are expanded: a fragment with five aliases spread ten times counts fifty. | `Operation has more than 2 aliases.`, at the operation. |
 | `graphql.NoSchemaIntrospectionRule` | The fields of introspection types, such as `__schema` and `__type`; `__typename` stays allowed. | `GraphQL introspection has been disabled, but the requested query contained the field "__schema".`, for each such field. |
+
+The errors of the depth and alias rules match `gqlerrors.ErrLimit` with
+`errors.Is` (`v0.21.0`), and `graphql.ErrMaxOperationDepth` and
+`graphql.ErrMaxAliases`.
 
 The depth and alias rules check every operation of the document, measure
 each fragment once and stop counting past their limit, so their work grows

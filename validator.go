@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/internal/errkind"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
@@ -48,11 +49,11 @@ func validateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 	}
 
 	if schema == nil {
-		vr.Errors = append(vr.Errors, gqlerrors.NewFormattedError("Must provide schema"))
+		vr.Errors = append(vr.Errors, formatKind(gqlerrors.NewFormattedError("Must provide schema"), gqlerrors.KindValidation))
 		return vr
 	}
 	if astDoc == nil {
-		vr.Errors = append(vr.Errors, gqlerrors.NewFormattedError("Must provide document"))
+		vr.Errors = append(vr.Errors, formatKind(gqlerrors.NewFormattedError("Must provide document"), gqlerrors.KindValidation))
 		return vr
 	}
 
@@ -106,6 +107,7 @@ func onlyLibraryRules(rules []ValidationRuleFn) bool {
 func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestors *ancestorsCopy) []*visitor.VisitorOptions {
 	visitors := []*visitor.VisitorOptions{}
 	for _, rule := range rules {
+		reported := len(context.errors)
 		instance := rule(context)
 		opts := instance.VisitorOpts
 		// The library's rules read the ancestors only during their visit
@@ -119,6 +121,9 @@ func ruleVisitors(rules []ValidationRuleFn, context *ValidationContext, ancestor
 		// The library's rules do not change their options during the visit.
 		if opts != nil && library {
 			opts.FixedVisitFuncs = true
+		}
+		if instance.Name != "" {
+			opts = namingRule(opts, context, instance.Name, reported)
 		}
 		visitors = append(visitors, opts)
 	}
@@ -200,6 +205,9 @@ type ValidationContext struct {
 	options                        ValidationOptions
 	aborted                        bool
 
+	// rule is the name of the application's rule being visited, if it has one.
+	rule string
+
 	// valueIDs and printedIDs number the argument values that the rule on
 	// overlapping fields compares, each printed once.
 	valueIDs   map[ast.Value]int
@@ -223,15 +231,21 @@ func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeIn
 }
 
 func (ctx *ValidationContext) ReportError(err error) {
+	ctx.report(ctx.rule, err)
+}
+
+// report is ReportError for the rule with the given name.
+func (ctx *ValidationContext) report(rule string, err error) {
 	if ctx.aborted {
 		return
 	}
 	if limit := ctx.options.maxErrors(); limit >= 0 && len(ctx.errors) >= limit {
 		ctx.aborted = true
-		ctx.errors = append(ctx.errors, gqlerrors.FormatError(tooManyErrorsError{}))
+		ctx.errors = append(ctx.errors, formatKind(tooManyErrorsError{}, gqlerrors.KindValidation))
 		return
 	}
 	formattedErr := gqlerrors.FormatError(err)
+	errkind.Set(&formattedErr, int(gqlerrors.KindValidation), rule)
 	ctx.errors = append(ctx.errors, formattedErr)
 }
 func (ctx *ValidationContext) Errors() []gqlerrors.FormattedError {
@@ -713,14 +727,7 @@ func (a *ancestorsCopy) of(stack []ast.Node) []ast.Node {
 func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *visitor.VisitorOptions {
 	visit := func(isLeaving bool) visitor.VisitFunc {
 		return func(p visitor.VisitFuncParams) (string, interface{}) {
-			var kind string
-			switch node := p.Node.(type) {
-			case map[string]interface{}:
-				kind, _ = node["Kind"].(string)
-			case ast.Node:
-				kind = node.GetKind()
-			}
-			fn := visitor.GetVisitFn(opts, kind, isLeaving)
+			fn := visitor.GetVisitFn(opts, visitedKind(p.Node), isLeaving)
 			if fn == nil {
 				return visitor.ActionNoChange, nil
 			}
@@ -729,4 +736,41 @@ func copyingAncestors(opts *visitor.VisitorOptions, ancestors *ancestorsCopy) *v
 		}
 	}
 	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
+}
+
+// namingRule gives name to the errors that a rule of the application reports:
+// those after the first reported ones, from when the rule was created, and
+// those of its visit functions, by returning options that call them with the
+// name in context.
+func namingRule(opts *visitor.VisitorOptions, context *ValidationContext, name string, reported int) *visitor.VisitorOptions {
+	for i := reported; i < len(context.errors); i++ {
+		errkind.Set(&context.errors[i], int(gqlerrors.KindValidation), name)
+	}
+	if opts == nil {
+		return nil
+	}
+	visit := func(isLeaving bool) visitor.VisitFunc {
+		return func(p visitor.VisitFuncParams) (string, interface{}) {
+			fn := visitor.GetVisitFn(opts, visitedKind(p.Node), isLeaving)
+			if fn == nil {
+				return visitor.ActionNoChange, nil
+			}
+			context.rule = name
+			defer func() { context.rule = "" }()
+			return fn(p)
+		}
+	}
+	return &visitor.VisitorOptions{Enter: visit(false), Leave: visit(true)}
+}
+
+// visitedKind returns the kind of a node that a visit function receives.
+func visitedKind(node interface{}) string {
+	var kind string
+	switch node := node.(type) {
+	case map[string]interface{}:
+		kind, _ = node["Kind"].(string)
+	case ast.Node:
+		kind = node.GetKind()
+	}
+	return kind
 }

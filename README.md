@@ -325,7 +325,7 @@ any other item leaves the list.
 - A schema built from an introspection result, to print a remote schema,
   compare it and validate documents against it. ([#523](https://github.com/gql-go/graphql/issues/523))
 - Errors classified by kind, with optional codes and the rule name on
-  validation errors. ([#532](https://github.com/gql-go/graphql/issues/532))
+  validation errors. In the next release. ([#532](https://github.com/gql-go/graphql/issues/532))
 - The `extensions` of a request available to resolvers, and resolvers that
   add to the `extensions` of the response. ([#533](https://github.com/gql-go/graphql/issues/533))
 - Declarative authorization, with guards on fields and object types. ([#537](https://github.com/gql-go/graphql/issues/537))

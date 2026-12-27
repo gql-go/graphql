@@ -50,6 +50,14 @@ var ErrMaxMergedFields = fmt.Errorf("%w: more merged fields than ValidationOptio
 // gqlerrors.FormattedError only.
 var ErrMaxErrors = fmt.Errorf("%w: more errors than ValidationOptions.MaxErrors", gqlerrors.ErrLimit)
 
+// ErrMaxOperationDepth is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the validation errors of MaxDepthRule.
+var ErrMaxOperationDepth = fmt.Errorf("%w: deeper than MaxDepthRule allows", gqlerrors.ErrLimit)
+
+// ErrMaxAliases is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the validation errors of MaxAliasesRule.
+var ErrMaxAliases = fmt.Errorf("%w: more aliases than MaxAliasesRule allows", gqlerrors.ErrLimit)
+
 // tooManyErrorsError is the error validation ends with past MaxErrors.
 type tooManyErrorsError struct{}
 

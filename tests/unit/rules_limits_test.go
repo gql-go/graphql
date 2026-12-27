@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -416,5 +417,24 @@ func TestMaxIntrospectionDepthRule_FragmentWithoutSelections(t *testing.T) {
 	document.Definitions[1].(*ast.FragmentDefinition).SelectionSet = nil
 	if result := graphql.ValidateDocument(testutil.TestSchema, document, []graphql.ValidationRuleFn{graphql.MaxIntrospectionDepthRule}); !result.IsValid {
 		t.Error(result.Errors)
+	}
+}
+
+func TestLimitRules_Sentinels(t *testing.T) {
+	document := testutil.TestParse(t, `{ a: human { b: name } }`)
+	sentinels := []error{graphql.ErrMaxOperationDepth, graphql.ErrMaxAliases, graphql.ErrMaxMergedFields, graphql.ErrMaxErrors}
+	for sentinel, rule := range map[error]graphql.ValidationRuleFn{
+		graphql.ErrMaxOperationDepth: graphql.MaxDepthRule(1),
+		graphql.ErrMaxAliases:        graphql.MaxAliasesRule(1),
+	} {
+		errs := graphql.ValidateDocument(testutil.TestSchema, document, []graphql.ValidationRuleFn{rule}).Errors
+		if len(errs) != 1 || !errors.Is(errs[0], gqlerrors.ErrLimit) {
+			t.Fatalf("%v: got %v, want one error that matches ErrLimit", sentinel, errs)
+		}
+		for _, other := range sentinels {
+			if errors.Is(errs[0], other) != (other == sentinel) {
+				t.Errorf("%q and %v", errs[0].Message, other)
+			}
+		}
 	}
 }
