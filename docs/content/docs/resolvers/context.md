@@ -182,6 +182,30 @@ return result, tx.Commit()
   requests faster: a context that may end otherwise needs a goroutine that
   `Do` can leave behind. A context that never ends, such as
   `context.Background()`, needs none either way.
+- A resolver that runs on the goroutine of the execution and calls
+  `runtime.Goexit`, as `t.FailNow` does in a test, ends the goroutine that
+  called `Do`, with the field or with a context that never ends. Otherwise
+  `Do` returns an error.
+
+**When to set it.** In a server, whose request context can always end, set it
+when your resolvers are quick, or watch `p.Context` and give their own work a
+deadline: requests are served faster, and no resolver of a request runs after
+its response. Leave it out when a resolver may block for long, whether it does
+not watch the context or waits for something after another field failed: `Do`
+could not return before it. The time of `graphql.Do` with a context that can end and a
+[plan cache]({{< relref "../execution/query-plans#plan-cache" >}}), one request
+at a time on `linux/amd64`:
+
+| Request | Default | `WaitForResolvers` |
+| --- | ---: | ---: |
+| `{ __typename }` | 6.9 µs | 1.4 µs |
+| One object with a list of 5 | 38.5 µs | 9.0 µs |
+
+What is saved is starting a goroutine, growing its stack and waking the caller.
+It matters for small requests, and is lost in the noise for a list of 100
+objects. A busy server gains less: with 80 goroutines sending the request of
+the second row, over 20 CPUs, one completes every 6.8 µs by default and every
+4.3 µs with the field.
 
 `ExecuteParams` has the same field. `Subscribe` returns its channel at once, and
 applies the field to each event: the resolvers have returned once the channel

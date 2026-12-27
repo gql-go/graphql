@@ -132,6 +132,11 @@ The handler is the place to add work around execution:
 - **Caching** the parsed and validated document of repeated queries, with
   a [`PlanCache`]({{< relref "execution/query-plans" >}}), which `graphql.Do` takes
   in `Params.PlanCache` and `gql-go/handler` in `Config.PlanCache`.
+- **Waiting for the resolvers** of a request whose client went away, with
+  `Params.WaitForResolvers` (`v0.20.0`), so that none runs after the response.
+  `gql-go/handler` has no option for it. It also makes small requests faster;
+  see
+  [when to set it]({{< relref "resolvers/context#waiting-for-the-resolvers" >}}).
 - **Serving a result from a store**, without running the resolvers again, with
   a [`ResponseCache`]({{< relref "execution/response-cache" >}}), in
   `Params.ResponseCache` or in `Config.ResponseCache` of `gql-go/handler`.
