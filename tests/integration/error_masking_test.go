@@ -11,6 +11,7 @@ import (
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 const internalError = "Internal server error"
@@ -323,6 +324,29 @@ func TestMaskErrors_ExtensionHookAndContext(t *testing.T) {
 	}
 }
 
+// A document that was not validated reaches the scalar during execution, and its
+// panic is a field error.
+func TestMaskErrors_ExecuteUnvalidated(t *testing.T) {
+	schema := maskedSchema(t, graphql.SchemaConfig{ErrorPresenter: graphql.MaskErrors(graphql.MaskErrorsConfig{PanicsOnly: true})})
+	for value, want := range map[string]string{"x": internalError, "marked": "not a date"} {
+		document, err := parser.Parse(parser.ParseParams{Source: `{ ok takes(d: "` + value + `") }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
+		if len(result.Errors) != 1 {
+			t.Fatalf("%s: errors %v, want one", value, result.Errors)
+		}
+		got := result.Errors[0]
+		if got.Message != want || !reflect.DeepEqual(got.Path, []interface{}{"takes"}) || len(got.Locations) != 1 || got.Locations[0].Column != 6 {
+			t.Errorf("%s: got %+v, want %q at the field", value, got, want)
+		}
+		if wantData := map[string]interface{}{"ok": "ok", "takes": nil}; !reflect.DeepEqual(result.Data, wantData) {
+			t.Errorf("%s: data %v, want %v", value, result.Data, wantData)
+		}
+	}
+}
+
 type countedClientError struct{ asked *int }
 
 func (countedClientError) Error() string { return "secret" }
@@ -364,6 +388,6 @@ func TestMaskErrors_ManyLiterals(t *testing.T) {
 	}
 	lines := strings.Split(result.Errors[0].Message, "\n")
 	if len(lines) != 52 || lines[50] != `In element #49: Expected type "Date", found "x".` || !strings.HasPrefix(lines[51], "Too many errors") {
-		t.Errorf("got %d lines that end in %q", len(lines), lines[len(lines)-2:])
+		t.Errorf("got %d lines, want 52 that end with the limit: %q", len(lines), result.Errors[0].Message)
 	}
 }

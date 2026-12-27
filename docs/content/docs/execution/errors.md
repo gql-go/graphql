@@ -232,7 +232,8 @@ if errors.Is(err, sql.ErrNoRows) {
 	return nil, graphql.NewClientError("user not found")
 }
 if errors.Is(err, errTimeout) {
-	// Clients read the message, and the log keeps err.
+	// Hidden does not receive a client error, so log it here.
+	log.Printf("user %v: %v", id, err)
 	return nil, graphql.WrapClientError(err, "try again in a minute")
 }
 return user, err // clients read "Internal server error"
@@ -262,8 +263,9 @@ as they are. An error of `KindUnknown` counts as a panic, so an extension that
 adds an error of its own to a result builds it with
 `gqlerrors.FormatError(graphql.NewClientError(message))`.
 
-To give the hidden errors a [code](#codes-for-every-error) too, apply
-`graphql.ErrorCodes` after it, since a hidden error loses the code it had:
+Run it before other presenters, since a client error keeps its `extensions`,
+with what an earlier presenter put there. `graphql.ErrorCodes` after it gives a
+[code](#codes-for-every-error) to the hidden errors too:
 
 ```go
 ErrorPresenter: graphql.ErrorPresenters(graphql.MaskErrors(config), graphql.ErrorCodes),
