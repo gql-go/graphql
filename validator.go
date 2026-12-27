@@ -215,7 +215,6 @@ func NewValidationContext(schema *Schema, astDoc *ast.Document, typeInfo *TypeIn
 		schema:                         schema,
 		astDoc:                         astDoc,
 		typeInfo:                       typeInfo,
-		fragments:                      map[string]*ast.FragmentDefinition{},
 		variableUsages:                 map[HasSelectionSet][]*VariableUsage{},
 		recursiveVariableUsages:        map[*ast.OperationDefinition][]*VariableUsage{},
 		recursivelyReferencedFragments: map[*ast.OperationDefinition][]*ast.FragmentDefinition{},
@@ -246,7 +245,7 @@ func (ctx *ValidationContext) Document() *ast.Document {
 	return ctx.astDoc
 }
 func (ctx *ValidationContext) Fragment(name string) *ast.FragmentDefinition {
-	if len(ctx.fragments) == 0 {
+	if ctx.fragments == nil {
 		if ctx.Document() == nil {
 			return nil
 		}

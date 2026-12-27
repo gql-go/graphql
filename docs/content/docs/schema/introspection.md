@@ -106,8 +106,12 @@ for how to define those types in Go.
 
 ## Restrict schema discovery
 
-Introspection is enabled by default. To restrict it for a request, add the
-rule to `ValidationRules` alongside any other rules you use.
+Introspection is enabled by default, up to two nested lists of `fields`,
+`interfaces`, `possibleTypes` or `inputFields`
+([`MaxIntrospectionDepthRule`]({{< relref "../execution/validation#the-specified-rules" >}}),
+`v0.20.0`). To turn it off for a request, add
+`graphql.NoSchemaIntrospectionRule` to `ValidationRules` alongside any other
+rules you use.
 
 ```go
 result := graphql.Do(graphql.Params{

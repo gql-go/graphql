@@ -7,6 +7,44 @@ weight: 1
 Changes merged and not released yet. Before a release, they move to the page
 of its minor version.
 
+### Introspection queries that nest three lists are rejected
+
+**Who is affected:** clients whose queries of `__schema` or `__type` nest three
+or more of the lists `fields`, `interfaces`, `possibleTypes` and `inputFields`,
+such as `{ __type(name: "Book") { fields { type { fields { type { fields { name } } } } } } }`.
+The introspection queries of GraphiQL and of code generators nest one.
+
+**What changed:** `graphql.SpecifiedRules` ends with `MaxIntrospectionDepthRule`,
+which `graphql-js` also applies by default. Such a query fails validation with
+`Maximum introspection depth exceeded`. Before, it was answered, with a
+response whose size was multiplied by each list.
+
+**How to adjust:** read the types by name, with one query of `__type` for each
+or with the usual introspection query. An application that needs the deeper
+queries, and trusts its clients, removes the rule when it starts:
+
+```go
+limit := reflect.ValueOf(graphql.MaxIntrospectionDepthRule).Pointer()
+graphql.SpecifiedRules = slices.DeleteFunc(slices.Clone(graphql.SpecifiedRules),
+	func(rule graphql.ValidationRuleFn) bool { return reflect.ValueOf(rule).Pointer() == limit })
+```
+
+### The errors of an input value are listed up to 50
+
+**Who is affected:** code or clients that read, from the message of the error
+of a variable, an argument or a default value, every part of the value that is
+not valid.
+
+**What changed:** the message lists the first 50 errors of the value and ends
+with `Too many errors, error limit reached.` when there are more, the limit
+that `graphql-js` has for variables. Before, it listed all of them. The errors
+of the fields of an input object literal are now in the order of the field
+names; before, the order could change between requests, as it does not for
+variables.
+
+**How to adjust:** nothing, unless a client shows every error of a large value:
+it corrects those listed and sends the value again.
+
 ### Arguments with a list or an input object are coerced once for each request
 
 **Who is affected:** resolvers that change the contents of a list or an input

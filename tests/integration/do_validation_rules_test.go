@@ -11,6 +11,7 @@ import (
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/visitor"
+	"github.com/gql-go/graphql/testutil"
 )
 
 func validationRulesSchema(t *testing.T) graphql.Schema {
@@ -319,5 +320,23 @@ func TestDo_ValidationRuleSharesTheSchemaWithExtensions(t *testing.T) {
 				t.Errorf("extension result = %v, want added; errors %v", got, result.Errors)
 			}
 		})
+	}
+}
+
+// Requests are limited to two nested lists of introspection without any
+// configuration, with a plan cache too, and tools read the schema as before.
+func TestDo_LimitsIntrospectionDepth(t *testing.T) {
+	const deep = `{ __schema { types { fields { type { fields { type { fields { name } } } } } } } }`
+	for _, cache := range []*graphql.PlanCache{nil, graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})} {
+		for range 2 {
+			result := graphql.Do(graphql.Params{Schema: *testutil.TestSchema, RequestString: deep, PlanCache: cache})
+			if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != "Maximum introspection depth exceeded" {
+				t.Errorf("deep query: got %v, %v", result.Data, result.Errors)
+			}
+			result = graphql.Do(graphql.Params{Schema: *testutil.TestSchema, RequestString: testutil.IntrospectionQuery, PlanCache: cache})
+			if result.Data == nil || len(result.Errors) != 0 {
+				t.Errorf("introspection query: got %v", result.Errors)
+			}
+		}
 	}
 }
