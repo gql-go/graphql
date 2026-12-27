@@ -44,7 +44,8 @@ none, or a root field of introspection such as `__typename`, and `@skip` or
 `@include` on its root selections, as the September 2025 edition of the
 specification requires.
 
-`MaxIntrospectionDepthRule` (`v0.20.0`) rejects a query of `__schema` or
+`MaxIntrospectionDepthRule` (applied since `v0.19.2`, exported in `v0.20.0`)
+rejects a query of `__schema` or
 `__type` that nests three lists among `fields`, `interfaces`, `possibleTypes`
 and `inputFields`, with `Maximum introspection depth exceeded`. It is not in the
 specification: `graphql-js` applies it by default too, since each such list
