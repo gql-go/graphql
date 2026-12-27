@@ -61,10 +61,11 @@ the migration guide, under "Why some behaviour changes".
   opt-in, unless a maintainer decides otherwise in the pull request.
 - **Every behaviour change is documented in the same pull request.** A change
   that code which worked before can observe, a fix included, adds an entry to
-  the "Next release" page of the Upgrading guide
-  (`docs/content/docs/upgrading/next.md`): who is affected, what changed, and
-  how to adjust the code, with an example when code has to change. An opt-in feature changes nothing until it is
-  enabled, so it is documented in the guide of its topic instead.
+  the "Next release" page of the Upgrading guide: who is affected, what
+  changed, and how to adjust the code, with an example when code has to
+  change. Each entry is [a file of its own](#documentation) in
+  `docs/content/docs/upgrading/next`. An opt-in feature changes nothing until
+  it is enabled, so it is documented in the guide of its topic instead.
 - The inherited test suite keeps passing, and its existing cases and assertions
   stay as they are: never change or remove one to make a change pass.
   Extending an inherited table-driven test with new cases is fine as long as
@@ -287,6 +288,15 @@ how to use the library and link there instead of repeating signatures.
   under the release that contains them, as rule 1 requires; a fix that working
   code cannot observe, such as one for a panic or a slow path, is described
   only in its pull request, which the release notes link.
+- An entry for the next release is a new file in
+  `docs/content/docs/upgrading/next`, named after the change in lower case
+  with hyphens, such as `errors-before-null-data.md`, so that pull requests do
+  not conflict. It has no front matter, starts with its title, its only
+  `###` heading, and links to other pages from the root, as in
+  `relref "/docs/upgrading/v0.19#v0192"`, since it moves to the page of its
+  version. The site shows the entries together, by file name; `index.md` has
+  none of them. CI checks this with
+  `python3 -m unittest discover -s .github/scripts -p 'test_upgrading_guide.py'`.
 - Preview with `hugo server` from `docs/` (Hugo extended, the version in
   `.github/workflows/docs.yml`, and Go). The build fails on warnings and on
   broken `ref` and `relref` links; plain Markdown links are not checked, so
@@ -470,11 +480,11 @@ fix; a suspicion with no such scenario is reported as unverified.
    decision in [#233](https://github.com/gql-go/graphql/issues/233) is a
    finding; name the code that depends on the old behaviour.
 5. **Upgrading guide.** Any observable behaviour change, fixes included, has an
-   entry in `docs/content/docs/upgrading/next.md` in the same change: who is
-   affected, what changed, how to adjust. An opt-in feature updates the guide
-   of its topic instead, marked with the version that introduces it. A fix
-   that no working code can observe, such as one for a panic or a slow path,
-   needs neither.
+   entry, a file in `docs/content/docs/upgrading/next`, in the same change:
+   who is affected, what changed, how to adjust. An opt-in feature updates the
+   guide of its topic instead, marked with the version that introduces it. A
+   fix that no working code can observe, such as one for a panic or a slow
+   path, needs neither.
 6. **Inherited tests.** No existing case or assertion changed or removed,
    except under the specification exception in rule 1, with the test, the
    specification change and the `graphql-js` reference named in the pull
@@ -532,14 +542,13 @@ fix; a suspicion with no such scenario is reported as unverified.
   preflight.
 - Before a release that has behaviour changes, a pull request moves the
   entries of the "Next release" page of the Upgrading guide to a `## vX.Y.Z`
-  section, as `###` entries, in the page of its minor version
-  (`docs/content/docs/upgrading/vX.Y.md`, created for a new minor version
-  with `weight: 100` minus the minor number, so that newer versions come
-  first). The `Release` workflow fails while "Next release" still lists
-  changes, or when the guide has a section for another unreleased version, so
-  that none ships undocumented. A patch from a `release-X.Y` branch adds its
-  section on that branch, and the same section is added on `master` so that
-  the published guide lists it.
+  section in the page of its minor version, with
+  `python3 .github/scripts/upgrading_guide.py prepare vX.Y.Z`. The script
+  creates the page for a new minor version. The `Release` workflow fails while
+  "Next release" still lists changes, or when the guide has a section for
+  another unreleased version, so that none ships undocumented. A patch from a
+  `release-X.Y` branch adds its section on that branch, and the same section
+  is added on `master` so that the published guide lists it.
 - Maintainers cut releases with the `Release` workflow (Actions, Run
   workflow, enter the version). It runs the tests, checks that the exported API
   has no incompatible change against `graphql-go/graphql` `v0.8.1` (ignoring the
