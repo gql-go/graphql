@@ -24,7 +24,8 @@ type PanicHandler func(ctx context.Context, p PanicInfo)
 
 // PanicInfo describes a panic to a PanicHandler.
 type PanicInfo struct {
-	// Value is what the code panicked with.
+	// Value is what the code panicked with. The error of the result is made
+	// from it, so a handler must not change what it points to.
 	Value interface{}
 
 	// Stack is the stack of the goroutine that panicked, as debug.Stack

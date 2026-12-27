@@ -51,11 +51,13 @@ type batch struct {
 }
 
 // loadBatch is the batch of a loader, as batch calls it: count is the
-// number of its keys, and fetch fetches those from from to to.
+// number of its keys, and fetch fetches those from from to to. takeLoads
+// returns where each key was first loaded, for a panic handler, and drops it.
 type loadBatch interface {
 	count() int
 	maxBatch() int
 	fetch(from, to int, report panicReport) []resolved
+	takeLoads() []panicReport
 }
 
 // batchPart is one call of a batch resolver: results is what each of its
@@ -273,22 +275,16 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 		}
 	}
 	b.called = true
-	var report *panicReport
-	if waiter.panicHandler != nil {
-		report = &panicReport{handler: waiter.panicHandler}
-		// For a call that field middleware kept from another request.
-		if waiter != b.exec {
-			report.ctx = waiter.callerContext
-		}
-	}
 	if batching.open[b.key] == b {
 		delete(batching.open, b.key)
 	}
 	calls := b.calls
 	b.calls = nil
 	n, limit := len(calls), 0
+	var loads []panicReport
 	if b.load != nil {
 		n, limit = b.load.count(), b.load.maxBatch()
+		loads = b.load.takeLoads()
 	} else {
 		limit = b.key.field.MaxBatch
 	}
@@ -297,6 +293,18 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 		b.size = limit
 	}
 	for from := 0; from < n; from += b.size {
+		var report *panicReport
+		if waiter.panicHandler != nil {
+			report = &panicReport{}
+			if len(loads) > 0 {
+				*report = loads[from]
+			}
+			report.handler = waiter.panicHandler
+			// For a call that field middleware kept from another request.
+			if waiter != b.exec {
+				report.ctx = waiter.callerContext
+			}
+		}
 		b.parts = append(b.parts, batchPart{
 			ready:   make(chan struct{}),
 			results: make([]resolved, min(b.size, n-from)),

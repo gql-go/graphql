@@ -309,9 +309,9 @@ validation, which is how a scalar rejects a literal.
   ended or when the failure of another field discarded its result; set
   `WaitForResolvers` to rule that out.
 - **Without effect on the response.** A panic in the handler is ignored, and so is a
-  `t.Fatal` that ends its goroutine. To keep
-  the message of a panic from clients, use
-  [`MaskErrors`](#hiding-internal-errors).
+  `t.Fatal` that ends its goroutine. Do not change what `Value` points to: the
+  error of the response is made from it. To keep the message of a panic from
+  clients, use [`MaskErrors`](#hiding-internal-errors).
 
 A call can replace the handler with its own, in the `PanicHandler` field of
 `graphql.Params` or `graphql.ExecuteParams`.

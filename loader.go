@@ -314,14 +314,14 @@ type loaderBatch[K comparable, V any] struct {
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 
+func (lb *loaderBatch[K, V]) takeLoads() []panicReport {
+	loads := lb.loads
+	lb.loads = nil
+	return loads
+}
+
 func (lb *loaderBatch[K, V]) fetch(from, to int, report panicReport) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
-	if len(lb.loads) > from {
-		report.path = lb.loads[from].path
-		if report.ctx == nil {
-			report.ctx = lb.loads[from].ctx
-		}
-	}
 	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], report)
 }

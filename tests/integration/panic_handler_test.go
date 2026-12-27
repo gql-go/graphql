@@ -323,7 +323,7 @@ func TestPanicHandler_SharedArguments(t *testing.T) {
 			calls = 0
 			result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document})
 			got := log.take()
-			if len(result.Errors) == 0 && len(got) == 0 && calls <= last {
+			if last > 0 && len(result.Errors) == 0 && len(got) == 0 && calls <= last {
 				continue
 			}
 			if len(got) != 1 || got[0].Value != "parse literal" || !reflect.DeepEqual(got[0].Path, []interface{}{"items", 0, "f"}) {
@@ -593,6 +593,43 @@ func TestPanicHandler_KeptCallReleasesTheContext(t *testing.T) {
 	}
 	if second.Value() != nil {
 		t.Error("the call kept from the first request keeps the context of the second")
+	}
+	runtime.KeepAlive(kept)
+}
+
+func TestPanicHandler_KeptThunkReleasesTheOtherContexts(t *testing.T) {
+	loader := graphql.NewLoader(func(_ context.Context, keys []string) []graphql.LoaderResult[string] {
+		return make([]graphql.LoaderResult[string], len(keys))
+	})
+	var kept func() (string, error)
+	var other weak.Pointer[[64]byte]
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"first": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				kept = loader.Thunk(p, "first")
+				return func() (interface{}, error) { return kept() }, nil
+			}},
+			"second": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				value := new([64]byte)
+				other = weak.Make(value)
+				p.Context = context.WithValue(p.Context, panicContextKey{}, value)
+				return loader.Load(p, "second")
+			}},
+		}}),
+		PanicHandler: func(context.Context, graphql.PanicInfo) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ first second }`})
+	if len(result.Errors) != 0 {
+		t.Fatalf("errors: %v", result.Errors)
+	}
+	for i := 0; i < 10 && other.Value() != nil; i++ {
+		runtime.GC()
+	}
+	if other.Value() != nil {
+		t.Error("the function kept from the first field keeps the context of the second")
 	}
 	runtime.KeepAlive(kept)
 }
