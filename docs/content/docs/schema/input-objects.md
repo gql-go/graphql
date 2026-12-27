@@ -179,10 +179,11 @@ Variable "$input" got invalid value {"pages":183}.
 In field "title": Expected "String!", found null.
 ```
 
-Variables are coerced more leniently than literals in some cases: a variable
-`pages: 3.5` arrives as `int(3)` instead of being rejected, while the literal
-`pages: 3.5` fails validation. Aligning variable coercion with the
-specification is tracked in [#10](https://github.com/gql-go/graphql/issues/10).
+Variables are coerced more leniently than literals by default: a variable
+`pages: 3.5` arrives as `int(3)`, while the literal `pages: 3.5` fails
+validation. With
+[`CoercionSpec`]({{< relref "objects-and-fields#null-and-omitted-arguments" >}}),
+the variable is rejected too (`v0.21.0`).
 
 ## OneOf input objects
 

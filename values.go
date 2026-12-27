@@ -28,7 +28,7 @@ func getVariableValues(
 			continue
 		}
 		varName := defAST.Variable.Name.Value
-		if varValue, err := getVariableValue(schema, defAST, inputs[varName]); err != nil {
+		if varValue, err := getVariableValue(schema, defAST, inputs[varName], nil); err != nil {
 			return values, err
 		} else {
 			values[varName] = varValue
@@ -69,8 +69,9 @@ func getArgumentValues(
 }
 
 // Given a variable definition, and any value of input, return a value which
-// adheres to the variable definition, or throw an error.
-func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, input interface{}) (interface{}, error) {
+// adheres to the variable definition, or throw an error. check, which may be
+// nil, takes the values that the spec rules reject.
+func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, input interface{}, check *variableCheck) (interface{}, error) {
 	ttype, err := typeFromAST(schema, definitionAST.Type)
 	if err != nil {
 		return nil, err
@@ -89,8 +90,10 @@ func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, inpu
 		)
 	}
 
-	isValid, messages := isValidInputValue(input, ttype)
-	if isValid {
+	m := inputMessages{check: check}
+	m.checkVariable(input, ttype)
+	messages := m.messages
+	if len(messages) == 0 {
 		if isNullish(input) {
 			if definitionAST.DefaultValue != nil {
 				return valueFromAST(definitionAST.DefaultValue, ttype, nil), nil
@@ -249,18 +252,32 @@ type inputMessages struct {
 	messages []string
 	// full is set past maxInputMessages: the rest of the value is not checked.
 	full bool
+	// check is set for a variable of a schema whose mode is not the legacy one.
+	check *variableCheck
 
 	// panics tells which messages have the text of a panic of the application.
 	panics []errkind.Panic
 }
 
+// add adds an error of the value by the legacy rules.
 func (m *inputMessages) add(format string, args ...interface{}) {
+	if m.check != nil {
+		m.check.invalid = true
+	}
+	m.write(format, args...)
+}
+
+func (m *inputMessages) write(format string, args ...interface{}) {
 	if m.full {
 		return
 	}
-	if len(m.messages) == maxInputMessages {
-		m.full = true
-		m.messages = append(m.messages, "Too many errors, error limit reached.")
+	if len(m.messages) >= maxInputMessages {
+		if len(m.messages) == maxInputMessages {
+			m.messages = append(m.messages, "Too many errors, error limit reached.")
+		}
+		// To tell the differences, the rest of the value is checked until an
+		// error of the legacy rules shows that there are none.
+		m.full = m.check == nil || !m.check.collect || m.check.invalid
 		return
 	}
 	m.messages = append(m.messages, m.located(format, args...))
@@ -309,16 +326,24 @@ func sortedFieldNames[V any](object map[string]V) []string {
 	return keys
 }
 
-// isValidInputValue alias isValidJSValue
-// Given a value and a GraphQL type, determine if the value will be
-// accepted for that type. This is primarily useful for validating the
-// runtime values of query variables.
-func isValidInputValue(value interface{}, ttype Input) (bool, []string) {
-	var m inputMessages
+// checkVariable is checkValue for a whole variable. Once the errors of the
+// spec rules reach the limit, the rest of the value only tells whether legacy
+// mode rejects it too, as it does when a scalar panics, so a panic there does
+// not replace those errors.
+func (m *inputMessages) checkVariable(value interface{}, ttype Input) {
+	defer func() {
+		if len(m.messages) <= maxInputMessages {
+			return
+		}
+		if r := recover(); r != nil {
+			m.check.invalid = true
+		}
+	}()
 	m.checkValue(value, ttype)
-	return len(m.messages) == 0, m.messages
 }
 
+// checkValue adds what is wrong with a value of a variable, given the input
+// type it is for.
 func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 	if isNullish(value) {
 		if ttype, ok := ttype.(*NonNull); ok {
@@ -381,8 +406,11 @@ func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 			m.addOneOfInput(ttype, valueMap)
 		}
 	case *Scalar:
-		if parsedVal := parseVariable(ttype, value); isNullish(parsedVal) {
+		parsedVal := parseVariable(ttype, value)
+		if isNullish(parsedVal) {
 			m.add(`Expected type "%v", found "%v".`, ttype.Name(), value)
+		} else if m.check != nil && !fitsScalar(ttype, value) {
+			m.check.converted(m, ttype, value, parsedVal)
 		}
 	case *Enum:
 		if parsedVal := ttype.ParseValue(value); isNullish(parsedVal) {

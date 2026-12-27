@@ -43,9 +43,19 @@ func jsonNumberToInt(number json.Number) (int, bool) {
 // exactly one of up to maxDigits digits. The check is done on the decimal
 // digits, not on a float64, so that "1.0000000000000001" is rejected.
 func jsonNumberDigits(number json.Number, maxDigits int64) (string, bool) {
+	digits, zeros, ok := wholeJSONNumber(number)
+	if !ok || int64(len(strings.TrimPrefix(digits, "-")))+zeros > maxDigits && digits != "0" {
+		return "", false
+	}
+	return digits + strings.Repeat("0", int(zeros)), true
+}
+
+// wholeJSONNumber returns the decimal digits of number, with its sign, and how
+// many zeros follow them, when it is exactly an integer.
+func wholeJSONNumber(number json.Number) (digits string, zeros int64, ok bool) {
 	s := string(number)
 	if !json.Valid([]byte(s)) {
-		return "", false
+		return "", 0, false
 	}
 	negative := strings.HasPrefix(s, "-")
 	s = strings.TrimPrefix(s, "-")
@@ -60,22 +70,22 @@ func jsonNumberDigits(number json.Number, maxDigits int64) (string, bool) {
 		exp, s = e, s[:i]
 	}
 	intPart, fracPart, _ := strings.Cut(s, ".")
-	digits := strings.TrimLeft(intPart+fracPart, "0")
+	digits = strings.TrimLeft(intPart+fracPart, "0")
 	trimmed := strings.TrimRight(digits, "0")
 	if trimmed == "" {
-		return "0", true
+		return "0", 0, true
 	}
 	if exp == 1<<41 {
-		return "", false
+		return "", 0, false
 	}
-	shift := exp - int64(len(fracPart)) + int64(len(digits)-len(trimmed))
-	if shift < 0 || int64(len(trimmed))+shift > maxDigits {
-		return "", false
+	zeros = exp - int64(len(fracPart)) + int64(len(digits)-len(trimmed))
+	if zeros < 0 {
+		return "", 0, false
 	}
 	if negative {
 		trimmed = "-" + trimmed
 	}
-	return trimmed + strings.Repeat("0", int(shift)), true
+	return trimmed, zeros, true
 }
 
 // As per the GraphQL Spec, Integers are only treated as valid when a valid

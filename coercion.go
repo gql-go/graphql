@@ -2,8 +2,11 @@ package graphql
 
 import (
 	"context"
+	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -11,13 +14,15 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 )
 
 // CoercionMode selects whether input values are coerced with the legacy rules
 // or with the rules of the GraphQL specification. The rules that differ are
-// listed in CoercionDifferenceKind; the spec rules apply to
-// ResolveParams.Args, while ResolveInfo.VariableValues keeps the legacy values.
+// listed in CoercionDifferenceKind; the spec rules decide which variables are
+// valid and apply to ResolveParams.Args, while ResolveInfo.VariableValues
+// keeps the legacy values.
 type CoercionMode int
 
 const (
@@ -31,7 +36,8 @@ const (
 	CoercionReport
 	// CoercionSpec coerces as the GraphQL specification and graphql-js do. For
 	// example, an explicit null is a present key with a nil value, also inside
-	// input objects, and default values apply only to omitted values.
+	// input objects, default values apply only to omitted values, and a
+	// variable of a built-in scalar takes only the JSON type of that scalar.
 	//
 	// Enabling it changes Args for every resolver of the schema. Run
 	// CoercionReport first to find the resolvers that are affected.
@@ -43,8 +49,9 @@ type CoercionConfig struct {
 	Mode CoercionMode
 
 	// OnDifference, when set, is called in the report and spec modes for every
-	// value that differs between the legacy and spec rules. It may be called
-	// concurrently.
+	// value that differs between the legacy and spec rules, except that at
+	// most 50 values of one variable are told as CoercionValueRejected. It may
+	// be called concurrently.
 	OnDifference func(ctx context.Context, d CoercionDifference)
 }
 
@@ -64,12 +71,19 @@ const (
 	CoercionDefaultApplied
 	// CoercionNullRejected means a null in a non-null position, through a
 	// variable with a default, that spec mode rejects with a field error
-	// before the resolver runs, where legacy mode uses the default.
+	// before the resolver runs, where legacy mode uses the default. A null
+	// variable that a @skip or @include directive uses is rejected with a
+	// request error; CoercionDifference.Variable is then set.
 	CoercionNullRejected
+	// CoercionValueRejected means a value of another JSON type, in a variable,
+	// that legacy mode converts to a built-in scalar, such as "3" for an Int,
+	// and that spec mode rejects with a request error.
+	// CoercionDifference.Variable is set.
+	CoercionValueRejected
 )
 
-// String returns "null dropped", "null defaulted", "default applied" or
-// "null rejected".
+// String returns "null dropped", "null defaulted", "default applied", "null
+// rejected" or "value rejected".
 func (k CoercionDifferenceKind) String() string {
 	switch k {
 	case CoercionNullDropped:
@@ -80,14 +94,21 @@ func (k CoercionDifferenceKind) String() string {
 		return "default applied"
 	case CoercionNullRejected:
 		return "null rejected"
+	case CoercionValueRejected:
+		return "value rejected"
 	}
 	return "CoercionDifferenceKind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// CoercionDifference describes a value inside the arguments of a field that
-// differs between the legacy and spec modes.
+// CoercionDifference describes a value inside the arguments of a field, or
+// inside a variable, that differs between the legacy and spec modes.
 type CoercionDifference struct {
 	Kind CoercionDifferenceKind
+	// Variable is the name of the variable whose value spec mode rejects
+	// before the execution starts. Path, ParentType and FieldName are then
+	// empty, and Argument is the path of the value inside the variable. It is
+	// empty for a value inside the arguments of a field.
+	Variable string
 	// Path is the response path of the field.
 	Path       []interface{}
 	ParentType string
@@ -631,6 +652,233 @@ func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables 
 		results[def.PrivateName] = value
 	}
 	return results, "", nil
+}
+
+// variableCheck collects the values of a variable that legacy mode converts to
+// a built-in scalar and spec mode rejects.
+type variableCheck struct {
+	// reject makes each of them an error of the variable, and rejected tells
+	// that there was one. invalid is set when the variable has an error that
+	// makes legacy mode reject the request too.
+	reject, rejected, invalid bool
+	// collect records them in differences, up to maxInputMessages, since the
+	// path of each costs its depth.
+	collect     bool
+	differences []coercionDifference
+}
+
+// converted takes a value of the variable m checks, which legacy mode converts
+// to parsed.
+func (c *variableCheck) converted(m *inputMessages, scalar *Scalar, value, parsed interface{}) {
+	if c.collect && len(c.differences) < maxInputMessages {
+		c.differences = append(c.differences, coercionDifference{kind: CoercionValueRejected, path: slices.Clone(m.path), legacy: parsed})
+	}
+	if c.reject {
+		c.rejected = true
+		m.write(`Expected type "%v", found "%v".`, scalar.Name(), value)
+	}
+}
+
+// fitsScalar reports whether the value of a variable has the JSON type that
+// the specification gives a built-in scalar, or a Go type equivalent to it.
+// Other scalars decide in their ParseValue. value is one that ParseValue
+// accepts.
+func fitsScalar(scalar *Scalar, value interface{}) bool {
+	switch scalar {
+	case Int, Float, String, Boolean, ID:
+	default:
+		return true
+	}
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer {
+		if _, isText := value.(*string); !isText && (scalar == String || scalar == ID) {
+			// ParseValue gives the address of any other.
+			return false
+		}
+		v = v.Elem()
+	}
+	if v.IsValid() && v.Type() == jsonNumberType {
+		if scalar == ID {
+			// ParseValue takes any text, and wholeJSONNumber other JSON and the
+			// white space around it.
+			text := v.String()
+			if text == "" || text[0] != '-' && !isDigit(text[0]) || !isDigit(text[len(text)-1]) {
+				return false
+			}
+			_, _, whole := wholeJSONNumber(json.Number(text))
+			return whole
+		}
+		// Int.ParseValue takes only whole ones.
+		return scalar == Int || scalar == Float
+	}
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return scalar == Int || scalar == Float || scalar == ID
+	case reflect.Float32, reflect.Float64:
+		f := v.Float()
+		if math.IsInf(f, 0) {
+			return false
+		}
+		return scalar == Float || (scalar == Int || scalar == ID) && f == math.Trunc(f)
+	case reflect.String:
+		return scalar == String || scalar == ID
+	case reflect.Bool:
+		// ParseValue does not read a type with a Value method.
+		_, isValuer := value.(driver.Valuer)
+		return scalar == Boolean && !isValuer
+	}
+	return false
+}
+
+// coerceVariables returns the variables of a request coerced with the legacy
+// rules, and in spec mode an error when the spec rules reject one that they
+// accept. It tells OnDifference about those. operation and fragments are those
+// of the request.
+func coerceVariables(ctx context.Context, schema Schema, operation *ast.OperationDefinition, fragments map[string]ast.Definition, inputs map[string]interface{}) (map[string]interface{}, error) {
+	config := schema.coercionConfig()
+	defs := operation.GetVariableDefinitions()
+	if config == nil || config.Mode != CoercionSpec && config.OnDifference == nil {
+		return getVariableValues(schema, defs, inputs)
+	}
+	var differences []CoercionDifference
+	var rejection error
+	values := map[string]interface{}{}
+	// nulls are the definitions of the variables sent as null.
+	var nulls []*ast.VariableDefinition
+	for _, def := range defs {
+		if def == nil || def.Variable == nil || def.Variable.Name == nil {
+			continue
+		}
+		name := def.Variable.Name.Value
+		input, sent := inputs[name]
+		check := variableCheck{reject: config.Mode == CoercionSpec && rejection == nil, collect: config.OnDifference != nil}
+		var value interface{}
+		var err error
+		if rejection == nil {
+			value, err = getVariableValue(schema, def, input, &check)
+			if err != nil && (check.invalid || !check.rejected || !check.collect) {
+				return values, err
+			}
+			rejection = err
+		} else if panicked := catchPanic(func() { value, err = getVariableValue(schema, def, input, &check) }); panicked != nil || err != nil {
+			// Legacy mode rejects the request too, so there is no difference.
+			return values, rejection
+		}
+		for _, d := range check.differences {
+			differences = append(differences, CoercionDifference{Kind: d.kind, Variable: name, Argument: d.path, LegacyValue: d.legacy})
+			if err != nil && len(d.path) == 0 {
+				// A directive may use the variable.
+				value = d.legacy
+			}
+		}
+		values[name] = value
+		if sent && isNullish(input) {
+			nulls = append(nulls, def)
+		}
+	}
+	if len(nulls) > 0 {
+		used := nullDirectiveVariables(operation, fragments, values, nulls)
+		for _, def := range nulls {
+			name := def.Variable.Name.Value
+			if !used[name] {
+				continue
+			}
+			differences = append(differences, CoercionDifference{Kind: CoercionNullRejected, Variable: name, LegacyValue: values[name]})
+			if config.Mode == CoercionSpec && rejection == nil {
+				rejection = gqlerrors.NewError(
+					fmt.Sprintf(`Argument "if" of @skip or @include has invalid value: Expected variable "$%s" provided to non-null type "Boolean!" not to be null.`, name),
+					[]ast.Node{def}, "", nil, []int{}, nil,
+				)
+			}
+		}
+	}
+	if config.OnDifference != nil {
+		for _, d := range differences {
+			config.OnDifference(ctx, d)
+		}
+	}
+	return values, rejection
+}
+
+// nullDirectiveVariables returns which of the variables sent as null a @skip
+// or @include directive evaluates, in the selections of the operation that the
+// directives above them include. values holds the variables of the request.
+func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[string]ast.Definition, values map[string]interface{}, nulls []*ast.VariableDefinition) map[string]bool {
+	isNull := make(map[string]bool, len(nulls))
+	for _, def := range nulls {
+		isNull[def.Variable.Name.Value] = true
+	}
+	used := map[string]bool{}
+	eCtx := &executionContext{VariableValues: values}
+	// evaluate evaluates the directives called name, as shouldIncludeNode does.
+	evaluate := func(directives []*ast.Directive, name string) bool {
+		var found []*ast.Directive
+		for _, directive := range directives {
+			if directive != nil && directive.Name != nil && directive.Name.Value == name {
+				found = []*ast.Directive{directive}
+			}
+		}
+		if found == nil {
+			return true
+		}
+		var condition ast.Value
+		for _, arg := range found[0].Arguments {
+			if arg != nil && arg.Name != nil && arg.Name.Value == "if" {
+				condition = arg.Value
+			}
+		}
+		if v, ok := condition.(*ast.Variable); ok && v.Name != nil && isNull[v.Name.Value] {
+			used[v.Name.Value] = true
+		}
+		return shouldIncludeNode(eCtx, found)
+	}
+	included := func(directives []*ast.Directive) bool {
+		return evaluate(directives, SkipDirective.Name) && evaluate(directives, IncludeDirective.Name)
+	}
+	// Each fragment is walked once, after the selections that spread it.
+	var spread []*ast.FragmentDefinition
+	visited := map[string]bool{}
+	var walk func(*ast.SelectionSet)
+	visit := func(selection ast.Selection) {
+		switch sel := selection.(type) {
+		case *ast.Field:
+			if included(sel.Directives) {
+				walk(sel.SelectionSet)
+			}
+		case *ast.InlineFragment:
+			if included(sel.Directives) {
+				walk(sel.SelectionSet)
+			}
+		case *ast.FragmentSpread:
+			// As CollectFields in the specification does, the directives of
+			// another spread of a fragment are read too.
+			if !included(sel.Directives) || sel.Name == nil || visited[sel.Name.Value] {
+				return
+			}
+			visited[sel.Name.Value] = true
+			if fragment, ok := fragments[sel.Name.Value].(*ast.FragmentDefinition); ok {
+				spread = append(spread, fragment)
+			}
+		}
+	}
+	walk = func(selectionSet *ast.SelectionSet) {
+		if selectionSet == nil {
+			return
+		}
+		for _, selection := range selectionSet.Selections {
+			// A document built by hand may hold a selection that cannot be
+			// read, which is an error only where the execution reaches it.
+			_ = catchPanic(func() { visit(selection) })
+		}
+	}
+	walk(operation.GetSelectionSet())
+	for len(spread) > 0 {
+		next := spread[len(spread)-1]
+		spread = spread[:len(spread)-1]
+		walk(next.GetSelectionSet())
+	}
+	return used
 }
 
 // invalidSpecValue returns the path of the first null that specValueFromAST
