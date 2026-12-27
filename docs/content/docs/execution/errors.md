@@ -26,7 +26,8 @@ When that happens, the errors raised before the failure are kept, and the
 fields of the same parent that come after the failing one are not resolved, as
 the specification allows. With
 [concurrent resolvers]({{< relref "../resolvers/concurrent-resolvers" >}}), they
-may have started already; their errors are not reported.
+may have started already; those whose results were not collected yet are not
+waited for, so their errors are not reported.
 
 ## FormattedError
 

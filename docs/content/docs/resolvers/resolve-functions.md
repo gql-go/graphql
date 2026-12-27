@@ -301,7 +301,8 @@ When a non-null field fails, the errors raised before it are kept, and the
 fields of the same parent that come after it are not resolved, as the
 specification allows. With
 [concurrent resolvers]({{< relref "concurrent-resolvers" >}}), they may have
-started already; their errors are not reported.
+started already; those whose results were not collected yet are not waited for,
+so their errors are not reported.
 
 ## Returning null for absent objects
 
