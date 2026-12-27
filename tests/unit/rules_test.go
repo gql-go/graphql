@@ -7,7 +7,9 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -235,5 +237,20 @@ func TestDo_ConditionlessInlineFragmentOnWrappedField(t *testing.T) {
 				t.Fatalf("data = %v; want nil for an invalid spread", result.Data)
 			}
 		})
+	}
+}
+
+// An application may visit a part of a document with a rule: an argument
+// visited alone has no field or directive to be checked against.
+func TestKnownArgumentNamesRule_VisitsAnArgumentAlone(t *testing.T) {
+	argument := ast.NewArgument(&ast.Argument{
+		Name:  ast.NewName(&ast.Name{Value: "unknown"}),
+		Value: ast.NewIntValue(&ast.IntValue{Value: "1"}),
+	})
+	doc := ast.NewDocument(&ast.Document{})
+	context := graphql.NewValidationContext(testutil.TestSchema, doc, graphql.NewTypeInfo(&graphql.TypeInfoConfig{Schema: testutil.TestSchema}))
+	visitor.Visit(argument, graphql.KnownArgumentNamesRule(context).VisitorOpts, nil)
+	if errs := context.Errors(); len(errs) != 0 {
+		t.Errorf("errors = %v, want none", errs)
 	}
 }

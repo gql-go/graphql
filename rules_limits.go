@@ -62,23 +62,22 @@ func reportLimitError(context *ValidationContext, rule string, limit error, mess
 // type, such as __schema and __type, as the rule of the same purpose in
 // graphql-js does; __typename stays allowed.
 func NoSchemaIntrospectionRule(context *ValidationContext) *ValidationRuleInstance {
-	return &ValidationRuleInstance{
-		VisitorOpts: &visitor.VisitorOptions{
-			KindFuncMap: map[string]visitor.NamedVisitFuncs{
-				kinds.Field: {
-					Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-						field, ok := p.Node.(*ast.Field)
-						if !ok || field.Name == nil || !isIntrospectionType(GetNamed(context.Type())) {
-							return visitor.ActionNoChange, nil
-						}
-						return reportRuleError(context, "NoSchemaIntrospectionRule",
-							fmt.Sprintf(`GraphQL introspection has been disabled, but the requested query contained the field "%s".`, field.Name.Value),
-							[]ast.Node{field})
-					},
-				},
-			},
+	return noSchemaIntrospectionVisits.instance(context)
+}
+
+var noSchemaIntrospectionVisits = ruleVisits{
+	kinds.Field: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			field, ok := p.Node.(*ast.Field)
+			if !ok || field.Name == nil || !isIntrospectionType(GetNamed(context.Type())) {
+				return visitor.ActionNoChange, nil
+			}
+			return reportRuleError(context, "NoSchemaIntrospectionRule",
+				fmt.Sprintf(`GraphQL introspection has been disabled, but the requested query contained the field "%s".`, field.Name.Value),
+				[]ast.Node{field})
 		},
-	}
+	},
 }
 
 func isIntrospectionType(t Named) bool {
