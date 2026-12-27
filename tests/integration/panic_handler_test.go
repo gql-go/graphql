@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -441,7 +442,7 @@ func (tracingExtension) ExecutionDidStart(ctx context.Context) (context.Context,
 }
 
 func (tracingExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
-	return context.WithValue(ctx, panicContextKey{}, info.FieldName), func(interface{}, error) {}
+	return context.WithValue(ctx, panicContextKey{}, info.Path.Key), func(interface{}, error) {}
 }
 
 func (tracingExtension) HasResult() bool { return false }
@@ -463,24 +464,37 @@ func TestPanicHandler_ContextOfTheField(t *testing.T) {
 				t.Errorf("%s, %s: the handler did not get the context of the field, once: %v", name, field, log.ctxs)
 			}
 		}
+		// The second part of a loader's batch is that of the second field.
+		log := &panicLog{}
+		schema := panicSchema(t, graphql.SchemaConfig{PanicHandler: log.handle, Concurrency: concurrency, Extensions: []graphql.Extension{tracingExtension{}}})
+		graphql.Do(graphql.Params{Schema: schema, RequestString: `{ first: small(key: "a") second: small(key: "b") }`})
+		if len(log.ctxs) != 1 || log.ctxs[0].Value(panicContextKey{}) != "second" || !reflect.DeepEqual(log.panics[0].Path, []interface{}{"second"}) {
+			t.Errorf("%s: the panic of the second part was reported at %v with the context %v", name, log.panics, log.ctxs)
+		}
 	}
 }
 
 // A handler that ends its goroutine, as one that calls t.Fatal does, leaves the
 // execution as it is.
 func TestPanicHandler_Goexit(t *testing.T) {
-	exit := func(context.Context, graphql.PanicInfo) { runtime.Goexit() }
+	var calls atomic.Int32
+	exit := func(context.Context, graphql.PanicInfo) {
+		calls.Add(1)
+		runtime.Goexit()
+	}
 	for name, concurrency := range map[string]graphql.ConcurrencyConfig{"serial": {}, "concurrent": {Resolvers: true, MaxPerRequest: 1}} {
 		schema := panicSchema(t, graphql.SchemaConfig{PanicHandler: exit, Concurrency: concurrency})
 		for _, c := range []struct {
 			query     string
 			variables map[string]interface{}
 			want      string
+			calls     int32
 		}{
-			{`{ ok a: resolver b: resolver }`, nil, "resolver"},
-			{`{ items { loaded batched } }`, nil, ""},
-			{`query($b: Broken) { takes(b: $b) }`, map[string]interface{}{"b": 1}, "parse value"},
+			{`{ ok a: resolver b: resolver }`, nil, "resolver", 2},
+			{`{ items { loaded batched } }`, nil, "", 2},
+			{`query($b: Broken) { takes(b: $b) }`, map[string]interface{}{"b": 1}, "parse value", 1},
 		} {
+			calls.Store(0)
 			done := make(chan *graphql.Result, 1)
 			go func() {
 				done <- graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, VariableValues: c.variables})
@@ -489,6 +503,9 @@ func TestPanicHandler_Goexit(t *testing.T) {
 			case result := <-done:
 				if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, c.want) {
 					t.Errorf("%s, %s: got %v", name, c.query, result.Errors)
+				}
+				if got := calls.Load(); got != c.calls {
+					t.Errorf("%s, %s: the handler was called %d times, want %d", name, c.query, got, c.calls)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatalf("%s, %s: the execution did not end", name, c.query)
@@ -525,10 +542,17 @@ func TestPanicHandler_CallOfAnotherRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := &panicLog{}, &panicLog{}
-	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`, PanicHandler: first.handle})
+	request := func(name string, log *panicLog) *graphql.Result {
+		ctx := context.WithValue(context.Background(), panicContextKey{}, name)
+		return graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`, PanicHandler: log.handle, Context: ctx})
+	}
+	request("first", first)
 	fail = true
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ f }`, PanicHandler: second.handle})
-	if len(result.Errors) != 1 || len(first.take()) != 0 || len(second.take()) != 1 {
+	result := request("second", second)
+	if len(second.ctxs) != 1 || second.ctxs[0].Value(panicContextKey{}) != "second" {
+		t.Errorf("the handler of the second request got the contexts %v, want its own once", second.ctxs)
+	}
+	if len(result.Errors) != 1 || len(first.take()) != 0 {
 		t.Errorf("errors %v; want one, reported to the second request alone", result.Errors)
 	}
 }

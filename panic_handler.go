@@ -78,6 +78,18 @@ func reportPanic(ctx context.Context, handler PanicHandler, r interface{}, path 
 	return raised{value: r, kind: gqlerrors.KindPanic}
 }
 
+// panicReport is where a panic is reported: to handler, if not nil, as one of
+// the field at path, with its context.
+type panicReport struct {
+	handler PanicHandler
+	ctx     context.Context
+	path    *ResponsePath
+}
+
+func (p panicReport) of(r interface{}) interface{} {
+	return reportPanic(p.ctx, p.handler, r, p.path)
+}
+
 // raiseAgain panics with the value of a panic already reported, on its way
 // through the code of a resolver, which may recover it and must not see a
 // value of this package.

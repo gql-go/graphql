@@ -142,11 +142,11 @@ func loaded[V any](r resolved) (V, error) {
 // fetchAlone fetches key alone, for p from outside an execution, and panics
 // with the panic of the fetch function.
 func (l *Loader[K, V]) fetchAlone(p ResolveParams, key K) resolved {
-	var handler PanicHandler
+	report := panicReport{ctx: p.Context, path: p.Info.Path}
 	if p.exec != nil {
-		handler = p.exec.panicHandler
+		report.handler = p.exec.panicHandler
 	}
-	r := l.fetchKeys(p.Context, []K{key}, handler, p.Info.Path)[0]
+	r := l.fetchKeys(p.Context, []K{key}, report)[0]
 	if r.panicked {
 		r.raise()
 	}
@@ -185,7 +185,7 @@ func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
 		lb.index[key] = index
 		lb.keys = append(lb.keys, key)
 		if eCtx.panicHandler != nil {
-			lb.paths = append(lb.paths, p.Info.Path)
+			lb.loads = append(lb.loads, panicReport{ctx: p.Context, path: p.Info.Path})
 		}
 	}
 	call := &batchCall{batch: b, index: index}
@@ -266,12 +266,12 @@ func (l *Loader[K, V]) concurrent(eCtx *executionContext) bool {
 }
 
 // fetchKeys calls the fetch function of l for keys and returns what each key
-// resolved to. A panic is reported to handler, if not nil, at path.
-func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, handler PanicHandler, path *ResponsePath) (results []resolved) {
+// resolved to. A panic is reported to report.
+func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, report panicReport) (results []resolved) {
 	results = make([]resolved, len(keys))
 	defer func() {
 		if p := recover(); p != nil {
-			p = reportPanic(ctx, handler, p, path)
+			p = report.of(p)
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}
@@ -306,19 +306,22 @@ type loaderBatch[K comparable, V any] struct {
 	ctx    context.Context
 	keys   []K
 	index  map[K]int
-	// paths holds, for a panic handler, the field that first loaded each key.
-	paths []*ResponsePath
+	// loads holds, for a panic handler, the context and path of the field that
+	// first loaded each key.
+	loads []panicReport
 }
 
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 
-func (lb *loaderBatch[K, V]) fetch(from, to int, handler PanicHandler) []resolved {
+func (lb *loaderBatch[K, V]) fetch(from, to int, report panicReport) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
-	var path *ResponsePath
-	if len(lb.paths) > from {
-		path = lb.paths[from]
+	if len(lb.loads) > from {
+		report.path = lb.loads[from].path
+		if report.ctx == nil {
+			report.ctx = lb.loads[from].ctx
+		}
 	}
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], handler, path)
+	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], report)
 }
