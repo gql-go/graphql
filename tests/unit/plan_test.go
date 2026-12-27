@@ -3848,7 +3848,10 @@ func TestExecutePlan_ErrorsBeforeANullRoot(t *testing.T) {
 		for _, concurrent := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/concurrent=%t", kind, concurrent), func(t *testing.T) {
 				var called atomic.Bool
-				after := resolve("after")
+				after := func(p graphql.ResolveParams) (interface{}, error) {
+					called.Store(true)
+					return resolve("after")(p)
+				}
 				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
 					"a":       {Type: graphql.String, Resolve: resolve("a")},
 					"nonNull": {Type: graphql.NewNonNull(graphql.String), Resolve: resolve("nonNull")},
@@ -3856,12 +3859,9 @@ func TestExecutePlan_ErrorsBeforeANullRoot(t *testing.T) {
 				}})
 				one := func(graphql.ResolveParams) (interface{}, error) { return map[string]interface{}{}, nil }
 				fields := graphql.Fields{
-					"a":       {Type: graphql.String, Resolve: resolve("a")},
-					"nonNull": {Type: graphql.NewNonNull(graphql.String), Resolve: resolve("nonNull")},
-					"after": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-						called.Store(true)
-						return after(p)
-					}},
+					"a":        {Type: graphql.String, Resolve: resolve("a")},
+					"nonNull":  {Type: graphql.NewNonNull(graphql.String), Resolve: resolve("nonNull")},
+					"after":    {Type: graphql.String, Resolve: after},
 					"item":     {Type: item, Resolve: one},
 					"required": {Type: graphql.NewNonNull(item), Resolve: one},
 				}
