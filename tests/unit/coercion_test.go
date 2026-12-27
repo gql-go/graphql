@@ -1511,6 +1511,7 @@ func TestCoercion_UnreadableDirectiveCondition(t *testing.T) {
 // the field for a stream that ends without an event.
 func TestCoercion_UnreadableNodesInSubscribe(t *testing.T) {
 	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
+		subscribed := 0
 		item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"name": {Type: graphql.String}}})
 		schema, err := graphql.NewSchema(graphql.SchemaConfig{
 			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"item": {Type: item}}}),
@@ -1518,6 +1519,7 @@ func TestCoercion_UnreadableNodesInSubscribe(t *testing.T) {
 				Type: item,
 				Args: graphql.FieldConfigArgument{"n": {Type: graphql.Int}},
 				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					subscribed++
 					events := make(chan interface{})
 					close(events)
 					return events, nil
@@ -1540,9 +1542,13 @@ func TestCoercion_UnreadableNodesInSubscribe(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			subscribed = 0
 			breakNode(document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).SelectionSet)
 			for result := range graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"n": nil}}) {
 				t.Errorf("mode %d, %s: %v", mode, name, result.Errors)
+			}
+			if subscribed != 1 {
+				t.Errorf("mode %d, %s: Subscribe ran %d times, want 1", mode, name, subscribed)
 			}
 		}
 	}
