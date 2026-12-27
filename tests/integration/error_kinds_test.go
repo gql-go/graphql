@@ -182,8 +182,8 @@ func TestErrorKinds(t *testing.T) {
 				"cache hit":        graphql.Do(cached),
 				"normalized miss":  graphql.Do(alike),
 				"normalized hit":   graphql.Do(alike),
-				"plan cache's Get": planned(&schema, cache, params),
-				"normalized Get":   planned(&schema, normalized, params),
+				"plan cache's Get": planned(&schema, graphql.NewPlanCache(graphql.PlanCacheOptions{}), params),
+				"normalized Get":   planned(&schema, graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true}), params),
 			}
 			if document, err := parser.Parse(parser.ParseParams{Source: c.query}); err == nil && c.want != gqlerrors.KindValidation {
 				results["Execute"] = graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: c.variables, OperationName: c.operation})
@@ -441,6 +441,20 @@ func TestErrorRules(t *testing.T) {
 				t.Errorf("%s: rule %q and kind %d of %q", name, e.Rule(), e.Kind(), e.Message)
 			}
 		}
+	}
+}
+
+// A directive where a document built by hand puts it, outside every location.
+func TestErrorRules_DirectiveWithoutALocation(t *testing.T) {
+	schema := kindsSchema(t, graphql.SchemaConfig{})
+	document, err := parser.Parse(parser.ParseParams{Source: `query @skip(if: true) { ok }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document.Definitions[0].(*ast.OperationDefinition).Operation = "other"
+	errs := graphql.ValidateDocument(&schema, document, []graphql.ValidationRuleFn{graphql.KnownDirectivesRule}).Errors
+	if len(errs) != 1 || errs[0].Rule() != "KnownDirectivesRule" {
+		t.Errorf("got %v, want one error of KnownDirectivesRule", errs)
 	}
 }
 
