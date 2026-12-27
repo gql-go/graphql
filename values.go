@@ -92,9 +92,6 @@ func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, inpu
 	m := inputMessages{check: check}
 	m.checkValue(input, ttype)
 	messages := m.messages
-	if check != nil {
-		check.invalid = len(messages) > check.rejected
-	}
 	if len(messages) == 0 {
 		if isNullish(input) {
 			if definitionAST.DefaultValue != nil {
@@ -250,13 +247,25 @@ type inputMessages struct {
 	check *variableCheck
 }
 
+// add adds an error of the value by the legacy rules.
 func (m *inputMessages) add(format string, args ...interface{}) {
+	if m.check != nil {
+		m.check.invalid = true
+	}
+	m.write(format, args...)
+}
+
+func (m *inputMessages) write(format string, args ...interface{}) {
 	if m.full {
 		return
 	}
-	if len(m.messages) == maxInputMessages {
-		m.full = true
-		m.messages = append(m.messages, "Too many errors, error limit reached.")
+	if len(m.messages) >= maxInputMessages {
+		if len(m.messages) == maxInputMessages {
+			m.messages = append(m.messages, "Too many errors, error limit reached.")
+		}
+		// To tell the differences, the rest of the value is checked until an
+		// error of the legacy rules shows that there are none.
+		m.full = m.check == nil || !m.check.collect || m.check.invalid
 		return
 	}
 	var b strings.Builder

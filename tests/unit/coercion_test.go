@@ -1259,6 +1259,10 @@ func TestCoercion_NullDirectiveVariable(t *testing.T) {
 		{"not sent", reached, nil, false},
 		{"set", reached, map[string]interface{}{"v": false}, false},
 		{"in a fragment of another operation", other, map[string]interface{}{"v": nil}, false},
+		{"below a skipped fragment", `query A($v: Boolean = true) { fInt ... @skip(if: true) { fString @include(if: $v) } }`, map[string]interface{}{"v": nil}, false},
+		{"below a skipped field", `query A($v: Boolean = true, $w: Boolean!) { fInt ...F @include(if: $w) } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil, "w": false}, false},
+		{"after a skip", `query A($v: Boolean = true) { fInt fString @include(if: $v) @skip(if: true) }`, map[string]interface{}{"v": nil}, false},
+		{"in a fragment spread again", `query A($v: Boolean = true) { fInt ...F @skip(if: true) ...F } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil}, true},
 	} {
 		for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
 			var received interface{}
@@ -1310,10 +1314,15 @@ func TestCoercion_VariableValuesOnEveryPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	results := 0
 	for result := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription($v: Int) { s(v: $v) }`, VariableValues: map[string]interface{}{"v": "3"}}) {
-		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Expected type "Int", found "3".`) || subscribed {
-			t.Errorf("Subscribe: errors %v, subscribed %t", result.Errors, subscribed)
+		results++
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Expected type "Int", found "3".`) {
+			t.Errorf("Subscribe: errors %v", result.Errors)
 		}
+	}
+	if results != 1 || subscribed {
+		t.Errorf("Subscribe: %d results, subscribed %t; want one, without a call of Subscribe", results, subscribed)
 	}
 
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
@@ -1325,6 +1334,57 @@ func TestCoercion_VariableValuesOnEveryPath(t *testing.T) {
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache})
 		if len(result.Errors) != 0 || received != want {
 			t.Errorf("%s: errors %v, resolver got %v (%T), want %v", query, result.Errors, received, received, want)
+		}
+	}
+}
+
+// A scalar of the application parses the value of a variable as often in the
+// check of spec mode as without one, and one that panics on a later variable
+// does not replace the error.
+func TestCoercion_VariableCheckRunsScalarsOnce(t *testing.T) {
+	parsed := 0
+	custom := graphql.NewScalar(graphql.ScalarConfig{
+		Name:      "Custom",
+		Serialize: func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} {
+			parsed++
+			if v == "panic" {
+				panic("cannot parse")
+			}
+			return v
+		},
+		ParseLiteral: func(ast.Value) interface{} { return nil },
+	})
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{
+		"c": {Type: custom}, "n": {Type: graphql.Int},
+	}})
+	told := 0
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"f": {
+			Type: graphql.Int, Args: graphql.FieldConfigArgument{"in": {Type: input}, "c": {Type: custom}},
+		}}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec, OnDifference: func(context.Context, graphql.CoercionDifference) { told++ }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		c            interface{}
+		parsed, told int
+	}{{"x", 3, 1}, {"panic", 2, 0}} {
+		parsed, told = 0, 0
+		result := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: `query($in: In, $c: Custom) { f(in: $in, c: $c) }`,
+			VariableValues: map[string]interface{}{
+				"in": map[string]interface{}{"c": "x", "n": "3"}, "c": tc.c,
+			},
+		})
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `In field "n": Expected type "Int", found "3".`) {
+			t.Errorf("%v: errors %v", tc.c, result.Errors)
+		}
+		if parsed != tc.parsed || told != tc.told {
+			t.Errorf("%v: parsed %d times and %d differences, want %d and %d", tc.c, parsed, told, tc.parsed, tc.told)
 		}
 	}
 }

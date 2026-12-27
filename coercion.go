@@ -657,12 +657,10 @@ func specArgumentValues(argDefs []*Argument, argASTs []*ast.Argument, variables 
 // variableCheck collects the values of a variable that legacy mode converts to
 // a built-in scalar and spec mode rejects.
 type variableCheck struct {
-	// reject makes each of them an error of the variable.
-	reject bool
-	// rejected counts the errors made so. invalid is set when the variable has
-	// others, which make legacy mode reject the request too.
-	rejected int
-	invalid  bool
+	// reject makes each of them an error of the variable, and rejected tells
+	// that there was one. invalid is set when the variable has an error that
+	// makes legacy mode reject the request too.
+	reject, rejected, invalid bool
 	// collect records them in differences, up to maxInputMessages, since the
 	// path of each costs its depth.
 	collect     bool
@@ -676,9 +674,8 @@ func (c *variableCheck) converted(m *inputMessages, scalar *Scalar, value, parse
 		c.differences = append(c.differences, coercionDifference{kind: CoercionValueRejected, path: slices.Clone(m.path), legacy: parsed})
 	}
 	if c.reject {
-		before := len(m.messages)
-		m.add(`Expected type "%v", found "%v".`, scalar.Name(), value)
-		c.rejected += len(m.messages) - before
+		c.rejected = true
+		m.write(`Expected type "%v", found "%v".`, scalar.Name(), value)
 	}
 }
 
@@ -744,68 +741,135 @@ func coerceVariables(ctx context.Context, schema Schema, operation *ast.Operatio
 	if config == nil || config.Mode != CoercionSpec && config.OnDifference == nil {
 		return getVariableValues(schema, defs, inputs)
 	}
-	type rejection struct {
-		variable string
-		coercionDifference
-	}
-	var rejections []rejection
-	tell := func() {
-		if config.OnDifference == nil {
-			return
-		}
-		for _, r := range rejections {
-			config.OnDifference(ctx, CoercionDifference{Kind: r.kind, Variable: r.variable, Argument: r.path, LegacyValue: r.legacy})
-		}
-	}
-	// directiveVars is read once a variable is null.
-	var directiveVars map[string]bool
+	var differences []CoercionDifference
+	var rejection error
 	values := map[string]interface{}{}
-	for i, def := range defs {
+	// nulls are the definitions of the variables sent as null.
+	var nulls []*ast.VariableDefinition
+	for _, def := range defs {
 		if def == nil || def.Variable == nil || def.Variable.Name == nil {
 			continue
 		}
 		name := def.Variable.Name.Value
 		input, sent := inputs[name]
+		if rejection != nil {
+			// The request is rejected; the rest only tells whether legacy
+			// mode rejects it too, as it does when a scalar panics.
+			var err error
+			if panicked := catchPanic(func() { _, err = getVariableValue(schema, def, input, nil) }); panicked != nil || err != nil {
+				return values, rejection
+			}
+			continue
+		}
 		check := variableCheck{reject: config.Mode == CoercionSpec, collect: config.OnDifference != nil}
 		value, err := getVariableValue(schema, def, input, &check)
-		if err != nil && (check.invalid || check.rejected == 0) {
-			// Legacy mode rejects the request too, so there is no difference.
+		if err != nil && (check.invalid || !check.rejected || !check.collect) {
 			return values, err
 		}
+		rejection = err
 		for _, d := range check.differences {
-			rejections = append(rejections, rejection{variable: name, coercionDifference: d})
-		}
-		if err == nil && sent && isNullish(input) {
-			if directiveVars == nil {
-				directiveVars = map[string]bool{}
-				for _, used := range directiveVariables(operation, fragments) {
-					directiveVars[used] = true
-				}
-			}
-			if directiveVars[name] {
-				rejections = append(rejections, rejection{variable: name, coercionDifference: coercionDifference{kind: CoercionNullRejected, legacy: value}})
-				if config.Mode == CoercionSpec {
-					err = gqlerrors.NewError(
-						fmt.Sprintf(`Argument "if" of @skip or @include has invalid value: Expected variable "$%s" provided to non-null type "Boolean!" not to be null.`, name),
-						[]ast.Node{def}, "", nil, []int{}, nil,
-					)
-				}
-			}
-		}
-		if err != nil {
-			// The check may have stopped before an error that legacy mode
-			// reports too, in this variable or in the next ones.
-			if config.OnDifference != nil {
-				if _, legacyErr := getVariableValues(schema, defs[i:], inputs); legacyErr == nil {
-					tell()
-				}
-			}
-			return values, err
+			differences = append(differences, CoercionDifference{Kind: d.kind, Variable: name, Argument: d.path, LegacyValue: d.legacy})
 		}
 		values[name] = value
+		if sent && isNullish(input) {
+			nulls = append(nulls, def)
+		}
 	}
-	tell()
-	return values, nil
+	if len(nulls) > 0 && rejection == nil {
+		used := nullDirectiveVariables(operation, fragments, values, nulls)
+		for _, def := range nulls {
+			name := def.Variable.Name.Value
+			if !used[name] {
+				continue
+			}
+			differences = append(differences, CoercionDifference{Kind: CoercionNullRejected, Variable: name, LegacyValue: values[name]})
+			if config.Mode == CoercionSpec {
+				rejection = gqlerrors.NewError(
+					fmt.Sprintf(`Argument "if" of @skip or @include has invalid value: Expected variable "$%s" provided to non-null type "Boolean!" not to be null.`, name),
+					[]ast.Node{def}, "", nil, []int{}, nil,
+				)
+				break
+			}
+		}
+	}
+	if config.OnDifference != nil {
+		for _, d := range differences {
+			config.OnDifference(ctx, d)
+		}
+	}
+	return values, rejection
+}
+
+// nullDirectiveVariables returns which of the variables sent as null a @skip
+// or @include directive evaluates, in the selections of the operation that the
+// directives above them include. values holds the variables of the request.
+func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[string]ast.Definition, values map[string]interface{}, nulls []*ast.VariableDefinition) map[string]bool {
+	isNull := make(map[string]bool, len(nulls))
+	for _, def := range nulls {
+		isNull[def.Variable.Name.Value] = true
+	}
+	used := map[string]bool{}
+	eCtx := &executionContext{VariableValues: values}
+	// evaluate evaluates the directives called name, as shouldIncludeNode does.
+	evaluate := func(directives []*ast.Directive, name string) bool {
+		var found []*ast.Directive
+		for _, directive := range directives {
+			if directive != nil && directive.Name != nil && directive.Name.Value == name {
+				found = []*ast.Directive{directive}
+			}
+		}
+		if found == nil {
+			return true
+		}
+		for _, arg := range found[0].Arguments {
+			if arg == nil {
+				continue
+			}
+			if v, ok := arg.Value.(*ast.Variable); ok && v.Name != nil && isNull[v.Name.Value] {
+				used[v.Name.Value] = true
+			}
+		}
+		return shouldIncludeNode(eCtx, found)
+	}
+	included := func(directives []*ast.Directive) bool {
+		return evaluate(directives, SkipDirective.Name) && evaluate(directives, IncludeDirective.Name)
+	}
+	// Each fragment is walked once, after the selections that spread it.
+	var spread []*ast.FragmentDefinition
+	visited := map[string]bool{}
+	var walk func(*ast.SelectionSet)
+	walk = func(selectionSet *ast.SelectionSet) {
+		if selectionSet == nil {
+			return
+		}
+		for _, selection := range selectionSet.Selections {
+			switch sel := selection.(type) {
+			case *ast.Field:
+				if included(sel.Directives) {
+					walk(sel.SelectionSet)
+				}
+			case *ast.InlineFragment:
+				if included(sel.Directives) {
+					walk(sel.SelectionSet)
+				}
+			case *ast.FragmentSpread:
+				if !included(sel.Directives) || sel.Name == nil || visited[sel.Name.Value] {
+					continue
+				}
+				visited[sel.Name.Value] = true
+				if fragment, ok := fragments[sel.Name.Value].(*ast.FragmentDefinition); ok {
+					spread = append(spread, fragment)
+				}
+			}
+		}
+	}
+	walk(operation.GetSelectionSet())
+	for len(spread) > 0 {
+		next := spread[len(spread)-1]
+		spread = spread[:len(spread)-1]
+		walk(next.GetSelectionSet())
+	}
+	return used
 }
 
 // invalidSpecValue returns the path of the first null that specValueFromAST
