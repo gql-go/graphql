@@ -27,19 +27,19 @@ counted resolver calls to expect the calls of one execution of the operation,
 and tests that checked the errors in the page to expect the output of
 `FormatErrorFn`.
 
-### gql-go/handler requires gql-go/graphql v0.19.1 or later
+### gql-go/handler requires gql-go/graphql v0.20.0 or later
 
 **Who is affected:** applications that build with a version of
-`gql-go/graphql` older than `v0.19.1`, whether they require it themselves or
+`gql-go/graphql` older than `v0.20.0`, whether they require it themselves or
 through another module; `go list -m github.com/gql-go/graphql` prints the
 version a build selects.
 
-**What changed:** `gql-go/handler` requires at least `v0.19.1` of
-`gql-go/graphql`, for `Params.PlanCache`, which `Config.PlanCache` uses.
-`v0.19.1` is the first release whose normalizing plan cache keeps operations
-with different names apart. Go builds the highest version that any module
-requires, so upgrading the handler brings the library to at least `v0.19.1`,
-with the behaviour changes of each release in between.
+**What changed:** `gql-go/handler` requires at least `v0.20.0` of
+`gql-go/graphql`, the first release with `Params.ResponseCache` and
+`ResultJSON`, which `Config.ResponseCache` and `Config.OmitEmptyLocations`
+use. Go builds the highest version that any module requires, so upgrading the
+handler brings the library to at least `v0.20.0`, with the behaviour changes
+of each release in between.
 
 **How to adjust:** before you upgrade the handler, read the pages of this guide
 for the `gql-go/graphql` releases after the one your build selects today, up
