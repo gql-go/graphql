@@ -1,0 +1,9 @@
+{{- /*
+Shows the entries in the directory of the page, one file for each, by file
+name. Call it with percent signs, so that the headings of the entries reach the
+table of contents of the page. .github/scripts/upgrading_guide.py says what an
+entry has to follow.
+*/ -}}
+{{- range sort (.Page.Resources.ByType "page") "Name" }}
+{{ .RenderShortcodes }}
+{{ end -}}
