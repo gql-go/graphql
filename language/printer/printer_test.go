@@ -305,3 +305,37 @@ func BenchmarkPrint(b *testing.B) {
 		_ = printer.Print(astDoc)
 	}
 }
+
+// A definition prints with the block it was parsed with, or without one, so
+// that the text parses to the same definition again.
+func TestPrinter_DefinitionsWithoutABlock(t *testing.T) {
+	type parse = func(parser.ParseParams) (*ast.Document, error)
+	for _, source := range []string{
+		"type Foo", "type Foo implements I @d", "interface I", "input In @d", "enum E", "union U",
+		"extend type Foo @d", "extend type Foo implements I",
+		"\"\"\"Described\"\"\"\ntype Foo",
+	} {
+		for name, parse := range map[string]parse{"Parse": parser.Parse, "ParseSDL": parser.ParseSDL} {
+			document, err := parse(parser.ParseParams{Source: source})
+			if err != nil {
+				t.Fatalf("%s(%q): %v", name, source, err)
+			}
+			if got := printer.Print(document); got != source+"\n" {
+				t.Errorf("%s(%q) prints as %q", name, source, got)
+			}
+		}
+	}
+	for _, source := range []string{"type Foo {}", "interface I {}", "input In {}", "enum E {}", "extend type Foo {}"} {
+		document, err := parser.Parse(parser.ParseParams{Source: source})
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", source, err)
+		}
+		if got := printer.Print(document); got != source+"\n" {
+			t.Errorf("Parse(%q) prints as %q", source, got)
+		}
+	}
+	built := ast.NewObjectDefinition(&ast.ObjectDefinition{Name: ast.NewName(&ast.Name{Value: "Foo"})})
+	if got := printer.Print(built); got != "type Foo" {
+		t.Errorf("a definition built without fields prints as %q", got)
+	}
+}
