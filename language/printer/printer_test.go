@@ -353,7 +353,9 @@ func TestPrinter_DefinitionsWithoutABlock(t *testing.T) {
 	for want, node := range map[string]ast.Node{
 		"type Foo":           omitted,
 		"type Foo {}":        empty,
-		"extend type Foo {}": ast.NewTypeSystemExtension(empty, nil),
+		"extend type Foo {}": ast.NewTypeExtensionDefinition(&ast.TypeExtensionDefinition{Definition: empty}),
+		// The extensions of ParseSDL have no empty block.
+		"extend type Foo": ast.NewTypeSystemExtension(empty, nil),
 	} {
 		if got := printer.Print(node); got != want {
 			t.Errorf("a definition built by hand prints as %q, want %q", got, want)

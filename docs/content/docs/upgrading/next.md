@@ -20,7 +20,8 @@ of its minor version.
 it wrote `type Foo {}`, which is not valid GraphQL and which `ParseSDL`
 rejects. An empty list that is not nil still prints as `{}`. In the tree, the
 list of a definition without a block is nil, where it was an empty list. The
-same holds for interfaces, enums, input objects and extensions.
+same holds for interfaces, enums and input objects. An
+`ast.TypeSystemExtension` still prints without an empty block.
 
 `parser.Parse` also accepts these definitions, such as `type Foo`, `enum E` and
 `extend type Foo @d`, which were syntax errors, and still accepts `type Foo {}`.
