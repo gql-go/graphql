@@ -635,6 +635,7 @@ type opAddress struct {
 type opLine struct {
 	Name string  `json:"name" gql:"input"`
 	Note *string `json:"note" gql:"input"`
+	Unit string  `json:"unit" gql:"create;update?"`
 }
 
 type opRecord struct {
@@ -707,8 +708,18 @@ func TestRegisterMutations_PatchNull(t *testing.T) {
 			nil,
 		},
 		{
+			`mutation { patchRecord(id: 1, lines: [{name: "a"}, {name: "b", unit: null}]) { id } }`,
+			`{"data":{"patchRecord":null},"errors":[{"message":"graphql: argument lines[1].unit cannot be null: field Lines.Unit of type string has no null","locations":[{"line":1,"column":12}],"path":["patchRecord"]}]}`,
+			nil,
+		},
+		{
 			`mutation { patchRecord(id: 1, lines: [{name: "a"}, {name: null}]) { id } }`,
-			`{"data":{"patchRecord":null},"errors":[{"message":"graphql: argument lines[1].name cannot be null: field Lines.Name of type string has no null","locations":[{"line":1,"column":12}],"path":["patchRecord"]}]}`,
+			`{"data":null,"errors":[{"message":"Argument \"lines\" has invalid value [{name: \"a\"}, {name: null}].\nIn element #1: In field \"name\": Expected \"String!\", found null.","locations":[{"line":1,"column":38}]}]}`,
+			nil,
+		},
+		{
+			`mutation { patchRecord(id: 1, lines: [{note: "a"}]) { id } }`,
+			`{"data":null,"errors":[{"message":"Argument \"lines\" has invalid value [{note: \"a\"}].\nIn element #0: In field \"name\": Expected \"String!\", found null.","locations":[{"line":1,"column":38}]}]}`,
 			nil,
 		},
 		{

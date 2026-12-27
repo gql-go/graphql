@@ -20,8 +20,9 @@ import (
 // required, as in create!, or optional, as in update?; without one, the Go
 // type decides, as for InputOf. A key is required in Update and Patch, and
 // every other field of a Patch is optional. The input of Delete has the keys
-// only, all required, a struct key with the input it has in Update. A field
-// with none of them is in the input of no operation.
+// only, all required. A value given as a whole, a struct key or an item of a
+// list, has in Patch and Delete the input it has in Update. A field with none
+// of them is in the input of no operation.
 type Operation int
 
 const (
@@ -75,9 +76,10 @@ type InputOfConfig struct {
 	Input *InputObject
 	// Operation selects the input of an operation, whose fields are those
 	// the gql tag puts in it, as Operation describes. The input object types
-	// of its struct fields are those of the same operation. The input of
-	// each operation is configured on its own; zero is the input without an
-	// operation.
+	// of its struct fields are those of the same operation, except the keys
+	// and the items of a list in Patch, which are those of Update. The input
+	// of each operation is configured on its own; zero is the input without
+	// an operation.
 	Operation Operation
 }
 
@@ -343,9 +345,9 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 	derived := derivedFields{owner: k, input: reg.inputs[k]}
 	for _, f := range selected {
 		op := k.op
-		if op == Delete {
-			// The fields of a delete are keys; a struct key takes the input
-			// it has in Update, so that both take the same key.
+		if op == Delete || op == Patch && f.key {
+			// A struct key takes the input it has in Update, so that every
+			// operation takes the same whole key.
 			op = Update
 		}
 		input, err := reg.inputType(f.field.Type, f.options, op)
@@ -814,6 +816,10 @@ func (reg *TypeRegistry) inputBase(t reflect.Type, op Operation) (Input, bool, e
 		// A GraphQL list has no length, so a value would not fit the array.
 		return nil, false, fmt.Errorf("no GraphQL input type for the array %v; use a slice", t)
 	case reflect.Slice:
+		if op == Patch {
+			// A list is given as a whole, and so is each of its items.
+			op = Update
+		}
 		reg.expanding[t] = true
 		item, itemNullable, err := reg.inputBase(t.Elem(), op)
 		delete(reg.expanding, t)

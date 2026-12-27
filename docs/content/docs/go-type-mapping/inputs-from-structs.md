@@ -334,6 +334,13 @@ above, where every field that is not left out is an input.
 - A struct field of a struct type is derived with the same operation, from
   the tokens of its own fields, which it needs as well: an `Address` in a
   patch is a `PatchAddressInput`.
+- The items of a list in a patch have the input they have in an update: with
+  `Lines []Line`, both take `lines: [UpdateLineInput!]`. A patch replaces a
+  list as a whole, so an item that left out a field would write its zero
+  value. To keep a field of an item optional, mark it `update?`. Before
+  `v0.21.0`, the items were a `PatchLineInput` with every field optional.
+- A key whose type is a struct has in a patch the input it has in an update
+  too, since a part of a key can select another record.
 
 Contradictions are errors when the type is derived: an unknown suffix such as
 `create*`, a suffix on `key`, the same token twice, `input` with `create` or

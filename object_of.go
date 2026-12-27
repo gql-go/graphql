@@ -715,6 +715,9 @@ type structField struct {
 	throughPointer bool
 	// embedded holds the embedded struct types on the path, outermost first.
 	embedded []reflect.Type
+	// key means the field identifies the record, in the input of an
+	// operation.
+	key bool
 }
 
 // selectFields returns the fields that k derives from its struct type: those
@@ -781,13 +784,14 @@ func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]str
 	}
 	var selected []structField
 	for _, f := range fields {
+		f.key = isKey(f)
 		var token opToken
 		switch k.op {
 		case Create:
 			token = f.options.create
 		case Update:
 			token = f.options.update
-			if isKey(f) {
+			if f.key {
 				token = opToken{in: true, suffix: "!"}
 				// A client always selects the record.
 				f.options.defaultValue = ""
@@ -795,14 +799,14 @@ func (reg *TypeRegistry) operationFields(k typeKey, fields []structField) ([]str
 		case Patch:
 			token = f.options.update
 			switch {
-			case isKey(f):
+			case f.key:
 				token = opToken{in: true, suffix: "!"}
 			case token.in:
 				token.suffix = "?"
 			}
 		case Delete:
 			token = opToken{}
-			if isKey(f) {
+			if f.key {
 				token = opToken{in: true, suffix: "!"}
 				f.options.defaultValue = ""
 			}

@@ -156,7 +156,12 @@ func TestOperationInputs_NestedAndNames(t *testing.T) {
 		if address.Name() != tt.address || inputFields(t, address)[tt.addressField] == nil {
 			t.Errorf("%v: address %s", tt.op, address.Name())
 		}
-		if lines := fields["lines"].Type.String(); lines != "["+tt.op.String()+"OpLineInput!]" {
+		item := tt.op
+		if item == graphql.Patch {
+			// A list is given as a whole.
+			item = graphql.Update
+		}
+		if lines := fields["lines"].Type.String(); lines != "["+item.String()+"OpLineInput!]" {
 			t.Errorf("%v: lines %s", tt.op, lines)
 		}
 		if billing := fields["billing"]; tt.billing == "" && billing != nil ||
@@ -284,4 +289,138 @@ func refusedArgs() graphql.FieldConfigArgument {
 		panic("another operation must not be refused")
 	}
 	return graphql.ArgsOf[OpLine](reg, graphql.Create)
+}
+
+type WholePart struct {
+	Name string `gql:"input"`
+}
+
+type WholeItem struct {
+	SKU      string                `gql:"key"`
+	Name     string                `gql:"input"`
+	Qty      int                   `gql:"input;default:1"`
+	Unit     string                `gql:"create;update?"`
+	Note     *string               `gql:"input"`
+	Discount graphql.Optional[int] `gql:"input"`
+	Part     WholePart             `gql:"input"`
+	Parts    []WholePart           `gql:"input"`
+}
+
+type WholeKey struct {
+	Shop   string `gql:"input"`
+	Number int    `gql:"input"`
+}
+
+type WholeModel struct {
+	ID    WholeKey                       `gql:"key"`
+	Title string                         `gql:"input"`
+	Main  WholeItem                      `gql:"input"`
+	Items []WholeItem                    `gql:"input"`
+	More  graphql.Optional[[]*WholeItem] `gql:"input"`
+}
+
+// WholeTree is a type that has a list of its own.
+type WholeTree struct {
+	ID       int         `gql:"key"`
+	Name     string      `gql:"input"`
+	Parent   *WholeTree  `gql:"input"`
+	Children []WholeTree `gql:"input"`
+}
+
+// In a patch, a value given as a whole, an item of a list or a struct key,
+// has the input it has in an update; a nested input is a patch of its own.
+func TestOperationInputs_PatchWholeValues(t *testing.T) {
+	whole := map[string]string{
+		"sku": "String!", "name": "String!", "qty": "Int!", "unit": "String", "note": "String",
+		"discount": "Int", "part": "UpdateWholePartInput!", "parts": "[UpdateWholePartInput!]",
+	}
+	patched := map[string]string{
+		"sku": "String!", "name": "String", "qty": "Int", "unit": "String", "note": "String",
+		"discount": "Int", "part": "PatchWholePartInput", "parts": "[UpdateWholePartInput!]",
+	}
+	model := map[string]string{
+		"id": "UpdateWholeKeyInput!", "title": "String", "main": "PatchWholeItemInput",
+		"items": "[UpdateWholeItemInput!]", "more": "[UpdateWholeItemInput]",
+	}
+	types := func(input graphql.Type) map[string]string {
+		got := map[string]string{}
+		for name, field := range inputFields(t, graphql.GetNamed(input).(*graphql.InputObject)) {
+			got[name] = field.Type.String()
+		}
+		return got
+	}
+	hooked := graphql.NewTypeRegistry()
+	hooked.KeyField = func(_ reflect.Type, field reflect.StructField) bool { return field.Name == "ID" || field.Name == "SKU" }
+	for name, reg := range map[string]*graphql.TypeRegistry{"key option": graphql.NewTypeRegistry(), "KeyField": hooked} {
+		args := graphql.ArgsOf[WholeModel](reg, graphql.Patch)
+		if got := argTypes(t, args); !reflect.DeepEqual(got, model) {
+			t.Errorf("%s: args\ngot  %v\nwant %v", name, got, model)
+		}
+		if got := types(graphql.InputOf[WholeModel](reg, graphql.InputOfConfig{Operation: graphql.Patch})); !reflect.DeepEqual(got, model) {
+			t.Errorf("%s: input\ngot  %v\nwant %v", name, got, model)
+		}
+		if got := types(args["items"].Type); !reflect.DeepEqual(got, whole) {
+			t.Errorf("%s: item of a list\ngot  %v\nwant %v", name, got, whole)
+		}
+		if got := types(args["main"].Type); !reflect.DeepEqual(got, patched) {
+			t.Errorf("%s: nested input\ngot  %v\nwant %v", name, got, patched)
+		}
+		if got, want := types(args["id"].Type), map[string]string{"shop": "String!", "number": "Int!"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: struct key\ngot  %v\nwant %v", name, got, want)
+		}
+	}
+
+	tree := argTypes(t, graphql.ArgsOf[WholeTree](graphql.NewTypeRegistry(), graphql.Patch))
+	if want := map[string]string{"id": "Int!", "name": "String", "parent": "PatchWholeTreeInput", "children": "[UpdateWholeTreeInput!]"}; !reflect.DeepEqual(tree, want) {
+		t.Errorf("recursive type\ngot  %v\nwant %v", tree, want)
+	}
+}
+
+// RegisterMutations refuses a patch with a part of an item or of a struct
+// key, and gives an item the defaults of the fields it leaves out.
+func TestRegisterMutations_PatchWholeValues(t *testing.T) {
+	var got WholeModel
+	fields := graphql.Fields{}
+	err := graphql.RegisterMutations(fields, graphql.NewTypeRegistry(), graphql.MutationsConfig[WholeModel]{
+		Patch: graphql.OperationConfig[WholeModel, WholeModel]{
+			Name: "patch",
+			Handle: func(p graphql.OperationParams[WholeModel]) (WholeModel, error) {
+				got = p.Input
+				return p.Input, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": {Type: graphql.Boolean}}}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: fields}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = `id: {shop: "s", number: 1}`
+	for _, tc := range []struct{ args, wantErr string }{
+		{key + `, items: [{sku: "a", name: "Lamp", part: {name: "p"}}]`, ""},
+		{key + `, main: {sku: "a"}`, ""},
+		{key + `, items: [{sku: "a", part: {name: "p"}}]`, `In field "name": Expected "String!", found null.`},
+		{key + `, items: [{sku: "a", name: "Lamp", part: {}}]`, `In field "name": Expected "String!", found null.`},
+		{`id: {shop: "s"}, title: "t"`, `In field "number": Expected "Int!", found null.`},
+	} {
+		got = WholeModel{}
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation { patch(` + tc.args + `) { title } }`})
+		if tc.wantErr != "" {
+			if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, tc.wantErr) {
+				t.Errorf("%s: errors %v, want %q", tc.args, result.Errors, tc.wantErr)
+			}
+			continue
+		}
+		if len(result.Errors) != 0 || got.ID != (WholeKey{Shop: "s", Number: 1}) {
+			t.Errorf("%s: errors %v, input %+v", tc.args, result.Errors, got)
+		}
+		if len(got.Items) == 1 && got.Items[0].Qty != 1 {
+			t.Errorf("%s: qty = %d, want its default, 1", tc.args, got.Items[0].Qty)
+		}
+	}
 }
