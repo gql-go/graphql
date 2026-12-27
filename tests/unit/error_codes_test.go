@@ -87,16 +87,23 @@ func TestWithExtensions(t *testing.T) {
 	}
 	outer := map[string]interface{}{"code": "OUTER"}
 	merged := map[string]interface{}{"code": "OUTER", "inner": true}
+	var nilLocated *gqlerrors.Error
+	hidden := gqlerrors.FormatError(extendedTestError{})
+	hidden.Extensions = nil
 	for name, c := range map[string]struct {
 		err  error
 		want map[string]interface{}
 	}{
+		"nil located":   {graphql.WithExtensions(wrappingError{nilLocated}, outer), outer},
+		"under another": {graphql.WithExtensions(wrappingError{hidden}, outer), merged},
 		"plain":         {graphql.WithExtensions(cause, outer), outer},
 		"extended":      {graphql.WithExtensions(extendedTestError{}, outer), merged},
 		"wrapped":       {graphql.WithExtensions(fmt.Errorf("wrapping: %w", extendedTestError{}), outer), merged},
 		"formatted":     {graphql.WithExtensions(gqlerrors.FormatError(extendedTestError{}), outer), merged},
 		"twice":         {graphql.WithExtensions(graphql.WithExtensions(cause, map[string]interface{}{"code": "INNER", "inner": true}), outer), merged},
 		"wrapped again": {fmt.Errorf("outside: %w", graphql.WithExtensions(cause, outer)), outer},
+		"between":       {graphql.WithExtensions(wrappingError{graphql.WithExtensions(wrappingError{extendedTestError{}}, map[string]interface{}{"code": "MIDDLE", "middle": true})}, outer), map[string]interface{}{"code": "OUTER", "middle": true, "inner": true}},
+		"joined":        {graphql.WithExtensions(errors.Join(cause, extendedTestError{}), outer), merged},
 		"no extensions": {graphql.WithExtensions(cause, nil), nil},
 	} {
 		if got := gqlerrors.FormatError(c.err).Extensions; !reflect.DeepEqual(got, c.want) {
@@ -114,15 +121,62 @@ func TestWithExtensions(t *testing.T) {
 
 // A resolver may add the extensions of each item of a list to one error.
 func TestWithExtensions_CostOfManyLayers(t *testing.T) {
-	testutil.ExpectLinearCost(t, 1000, func(n int) func() {
-		err := errors.New("cause")
-		for i := range n {
-			err = graphql.WithExtensions(err, map[string]interface{}{fmt.Sprint(i): i})
+	for name, wrap := range map[string]func(error) error{
+		"alone":   func(err error) error { return err },
+		"wrapped": func(err error) error { return wrappingError{err} },
+		"empty":   func(err error) error { return emptyExtendedError{wrappingError{err}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 1000, func(n int) func() {
+				err := errors.New("cause")
+				for i := range n {
+					err = graphql.WithExtensions(wrap(err), map[string]interface{}{fmt.Sprint(i): i})
+				}
+				return func() {
+					if got := len(gqlerrors.FormatError(err).Extensions); got != n {
+						t.Fatalf("%d extensions, want %d", got, n)
+					}
+				}
+			})
+		})
+	}
+}
+
+type wrappingError struct{ err error }
+
+func (e wrappingError) Error() string { return "wrapped" }
+
+func (e wrappingError) Unwrap() error { return e.err }
+
+type emptyExtendedError struct{ wrappingError }
+
+func (emptyExtendedError) Extensions() map[string]interface{} { return nil }
+
+// An application's error that wraps another one and has extensions of its own
+// hides those below it, and is asked for them once.
+func TestWithExtensions_AroundAnExtendedError(t *testing.T) {
+	for name, own := range map[string]map[string]interface{}{"own": {"own": true}, "none": {}} {
+		calls := 0
+		inner := graphql.WithExtensions(errors.New("cause"), map[string]interface{}{"inner": true})
+		middle := countingExtendedError{wrappingError{inner}, own, &calls}
+		want := map[string]interface{}{"code": "OUTER"}
+		for key, value := range own {
+			want[key] = value
 		}
-		return func() {
-			if got := len(gqlerrors.FormatError(err).Extensions); got != n {
-				t.Fatalf("%d extensions, want %d", got, n)
-			}
+		got := gqlerrors.FormatError(graphql.WithExtensions(middle, map[string]interface{}{"code": "OUTER"})).Extensions
+		if !reflect.DeepEqual(got, want) || calls != 1 {
+			t.Errorf("%s: extensions %v in %d calls, want %v in one", name, got, calls, want)
 		}
-	})
+	}
+}
+
+type countingExtendedError struct {
+	wrappingError
+	extensions map[string]interface{}
+	calls      *int
+}
+
+func (e countingExtendedError) Extensions() map[string]interface{} {
+	*e.calls++
+	return e.extensions
 }

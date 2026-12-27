@@ -90,19 +90,34 @@ func (e *extendedError) Error() string { return e.err.Error() }
 
 func (e *extendedError) Unwrap() error { return e.err }
 
-// Extensions merges the layers in one pass, since a resolver may add one for
-// each item of a list.
+// Extensions merges in one pass the layers of the chain, also those with an
+// error that wraps between them, since a resolver may add one for each item of
+// a list. What the error under the last layer reports is read as for any error.
 func (e *extendedError) Extensions() map[string]interface{} {
 	layers := []*extendedError{e}
-	for {
-		inner, ok := layers[len(layers)-1].err.(*extendedError)
-		if !ok {
-			break
+	base := e.err
+	// Kept when found: asking for them again would double the work of an
+	// error that merges its own, for each one in the chain.
+	var reported map[string]interface{}
+	for next := base; next != nil; {
+		if layer, ok := next.(*extendedError); ok {
+			layers = append(layers, layer)
+			base = layer.err
+			next = base
+			continue
 		}
-		layers = append(layers, inner)
+		if extended, ok := next.(gqlerrors.ExtendedError); ok {
+			if reported = extended.Extensions(); reported != nil {
+				break
+			}
+		}
+		next = errors.Unwrap(next)
+	}
+	if reported == nil {
+		reported = gqlerrors.FormatError(base).Extensions
 	}
 	merged := map[string]interface{}{}
-	maps.Copy(merged, gqlerrors.FormatError(layers[len(layers)-1].err).Extensions)
+	maps.Copy(merged, reported)
 	for _, layer := range slices.Backward(layers) {
 		maps.Copy(merged, layer.extensions)
 	}
