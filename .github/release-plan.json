@@ -21,7 +21,12 @@
     {"name": "Executor allocations", "required": false, "issues": [522]},
     {"name": "Derived fields without goroutines", "required": false, "issues": [561]},
     {"name": "Validation of small documents", "required": false, "issues": [527]},
-    {"name": "Result when the context ends", "required": false, "issues": [608]}
+    {"name": "Result when the context ends", "required": false, "issues": [608]},
+    {"name": "Duplicate fields in nested inputs", "required": false, "issues": [618]},
+    {"name": "Valuers in the 64-bit integer scalars", "required": false, "issues": [619]},
+    {"name": "Variable of a rounded integer", "required": false, "issues": [620]},
+    {"name": "Invalid 64-bit integer defaults", "required": false, "issues": [621]},
+    {"name": "Arguments without a name", "required": false, "issues": [622]}
   ],
   "dependencies": {"73": [532], "534": [532]},
   "stabilization": []
