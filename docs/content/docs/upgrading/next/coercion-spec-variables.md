@@ -7,9 +7,10 @@ or send `null` for a variable that a `@skip` or `@include` directive uses. The
 default mode, `CoercionLegacy`, does not change. With `CoercionReport`,
 `OnDifference` receives these values too.
 
-**What changed:** the request is rejected before any resolver runs, as the
-specification and `graphql-js` do. Before, the value was converted, and the
-directive received the default of the variable, as in the default mode.
+**What changed:** the request is rejected before any resolver runs. For a value
+of another JSON type, that is what the specification and `graphql-js` do.
+Before, the value was converted, and the directive received the default of the
+variable, as in the default mode.
 
 ```text
 Variable "$pages" got invalid value "3".
@@ -17,11 +18,12 @@ Expected type "Int", found "3".
 ```
 
 The directives are checked before the execution, where `graphql-js` evaluates
-them as it goes. So a `null` variable also rejects the request when its
-directive is in a selection that the execution would not reach, such as below a
-field that resolves to `null`, to an empty list or to an error, or in a fragment
-on another type than the one of the object. The directives on another spread of
-a fragment count too, as in the `CollectFields` of the specification.
+them as it goes and a `null` variable below a nullable field fails that field
+only. So the whole request is rejected here, also when the directive is in a
+selection that the execution would not reach, such as below a field that
+resolves to `null`, to an empty list or to an error, or in a fragment on another
+type than the one of the object. The directives on another spread of a fragment
+count too, as in the `CollectFields` of the specification.
 
 **How to adjust:**
 
