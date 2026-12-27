@@ -432,8 +432,8 @@ func TestRegisterMutations_PatchWholeValues(t *testing.T) {
 		if len(result.Errors) != 0 || got.ID != (WholeKey{Shop: "s", Number: 1}) {
 			t.Errorf("%s: errors %v, input %+v", tc.args, result.Errors, got)
 		}
-		if len(got.Items) == 1 && got.Items[0].Qty != 1 {
-			t.Errorf("%s: qty = %d, want its default, 1", tc.args, got.Items[0].Qty)
+		if strings.Contains(tc.args, "items:") && (len(got.Items) != 1 || got.Items[0].Name != "Lamp" || got.Items[0].Qty != 1) {
+			t.Errorf("%s: items %+v, want one with the default qty, 1", tc.args, got.Items)
 		}
 	}
 }

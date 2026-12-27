@@ -34,6 +34,9 @@ change: a patch writes only the fields it gives.
 - Clients send whole items. An operation that declares a variable as
   `[PatchLineInput!]` changes it to `[UpdateLineInput!]`, even when it already
   sends whole items.
+- Clients send every required field of a struct key, and an operation that
+  declares a variable as `PatchOrderKeyInput!` changes it to
+  `UpdateOrderKeyInput!`.
 - A resolver that merges partial items, reading `p.Args`, keeps a field of the
   item optional with `gql:"create;update?"`. It is then optional in updates
   too.
