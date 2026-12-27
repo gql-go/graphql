@@ -346,11 +346,13 @@ any other item leaves the list.
 - Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
 - Persisted and trusted documents: execute only operations registered in
   advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
-- An option to keep panic details out of the errors sent to clients. ([#73](https://github.com/gql-go/graphql/issues/73))
+- An option to keep panic details out of the errors sent to clients. In the
+  next release. ([#73](https://github.com/gql-go/graphql/issues/73))
 - An option to disable field suggestions in validation errors. ([#74](https://github.com/gql-go/graphql/issues/74))
 - Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
 - A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
-- An error presenter that hides errors not marked as safe for clients. ([#534](https://github.com/gql-go/graphql/issues/534))
+- An error presenter that hides errors not marked as safe for clients. In the
+  next release. ([#534](https://github.com/gql-go/graphql/issues/534))
 - More opt-in limits (directives, repeated fields, document size, result
   size) and a preset with a report-only mode. ([#544](https://github.com/gql-go/graphql/issues/544))
 - An option to limit the size of the request body, in `gql-go/handler`. ([handler#47](https://github.com/gql-go/handler/issues/47))

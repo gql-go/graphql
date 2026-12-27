@@ -205,11 +205,82 @@ exception is the errors of the document limits (`v0.18.0`), which `errors.Is`
 matches with their sentinels, such as `gqlerrors.ErrLimit`; see
 [Parser limits]({{< relref "do-and-execute#parser-limits" >}}).
 
+## Hiding internal errors
+
+The message of an error that a resolver returns, or of a runtime panic, goes to
+the client as it is, and can reveal internal details such as an address or a
+query. `graphql.MaskErrors` (`v0.21.0`) is an [error presenter](#presenting-errors)
+that shows clients only what is meant for them. Set it in a service whose
+clients are not your own team:
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query: queryType,
+	ErrorPresenter: graphql.MaskErrors(graphql.MaskErrorsConfig{
+		Hidden: func(ctx context.Context, err gqlerrors.FormattedError) {
+			log.Printf("%v: %v", err.Path, err.Message)
+		},
+	}),
+})
+```
+
+A resolver says what clients may read with a client error:
+
+```go
+user, err := store.User(ctx, id)
+if errors.Is(err, sql.ErrNoRows) {
+	return nil, graphql.NewClientError("user not found")
+}
+if errors.Is(err, errTimeout) {
+	// Hidden does not receive a client error, so log it here.
+	log.Printf("user %v: %v", id, err)
+	return nil, graphql.WrapClientError(err, "try again in a minute")
+}
+return user, err // clients read "Internal server error"
+```
+
+An error type of your own is one too when it has a `ClientMessage() string`
+method, as `graphql.ClientError` describes. Only that message reaches the
+client, not the text of the errors around it, whether they wrap it with `%w` or
+join it.
+
+| Error | What clients see |
+|-------|------------------|
+| A client error, returned or from a panic | Its client message, with its extensions |
+| Syntax, validation, operation, variables and context | The message, without the text of a panic of a scalar in it |
+| Raised by the library for a field, naming only the schema and the request, such as a `null` in a non-null field | The message |
+| Raised by the library for a field, when it may describe a value or your code, such as a value that a type cannot represent | `Internal server error` |
+| Any other: from a resolver, a panic, or the hook of an extension | `Internal server error` |
+
+A hidden error keeps its `path` and `locations` and loses its `extensions`, and
+so does one that only loses the text of a panic.
+`Hidden` receives it before, and `Cause()` still reaches the original.
+`Message` replaces the fixed text.
+
+With `PanicsOnly: true` it hides only what comes from a panic, in a resolver, a
+scalar or the hook of an extension, and leaves the errors that resolvers return
+as they are. An error of `KindUnknown` counts as a panic, so an extension that
+adds an error of its own to a result builds it with
+`gqlerrors.FormatError(graphql.NewClientError(message))`.
+
+Run it before other presenters, since a client error keeps its `extensions`,
+with what an earlier presenter put there. `graphql.ErrorCodes` after it gives a
+[code](#codes-for-every-error) to the hidden errors too:
+
+```go
+ErrorPresenter: graphql.ErrorPresenters(graphql.MaskErrors(config), graphql.ErrorCodes),
+```
+
+The `FormatErrorFn` of
+[gql-go/handler]({{< relref "../serving-over-http" >}}) receives the
+original error and replaces what a presenter returned, so use one or the other.
+
 ## Presenting errors
 
-The message of an error a resolver returns, or of a runtime panic such as a nil
-map assignment, goes to the client as it is, and can reveal internal details.
 An error presenter (`v0.16.0`) rewrites each error before the client sees it.
+[`MaskErrors`](#hiding-internal-errors) and
+[`ErrorCodes`](#codes-for-every-error) are ready ones; write your own for another
+policy.
 `SchemaConfig.ErrorPresenter` is a function that receives each error of a
 result, already formatted, with the context of the call, and returns the error
 the client gets:

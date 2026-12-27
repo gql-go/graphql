@@ -60,38 +60,102 @@ var walkedKindNames = [walkedKinds]string{
 	walkedNonNull:             kinds.NonNull,
 }
 
-// walkedRules holds, by code pointer, the rules that documentWalk can run,
-// with the set of kinds each visits, one bit for each walkedKind. The rules
-// for type system documents are not among them: some read VisitFuncParams.Path.
-var walkedRules = kindsOfRules(append(append([]ValidationRuleFn{}, SpecifiedRules...),
-	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule))
-
-func kindsOfRules(rules []ValidationRuleFn) map[uintptr]uint32 {
-	context := NewValidationContext(&Schema{}, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{}))
-	visited := make(map[uintptr]uint32, len(rules))
-	for _, rule := range rules {
-		var set uint32
-		opts := rule(context).VisitorOpts
-		for kind, name := range walkedKindNames {
-			if visitor.GetVisitFn(opts, name, false) != nil || visitor.GetVisitFn(opts, name, true) != nil {
-				set |= 1 << kind
-			}
-		}
-		visited[reflect.ValueOf(rule).Pointer()] = set
-	}
-	return visited
+// libraryRule is what documentWalk knows of a rule before a document.
+type libraryRule struct {
+	// id is one bit, different for each rule.
+	id uint64
+	// kinds is the set of kinds the rule visits, one bit for each walkedKind.
+	kinds uint32
+	// enter and leave are the functions of a rule written as ruleVisits. A
+	// rule that is not, with static false, is built for each document.
+	static       bool
+	enter, leave [walkedKinds]ruleVisitFunc
 }
 
-// walkedCall is the visit function of a rule, by its index, for a kind.
+// walkedRules holds, by code pointer, the rules that documentWalk can run.
+// The rules for type system documents are not among them: some read
+// VisitFuncParams.Path.
+var walkedRules = describeRules(append(append([]ValidationRuleFn{}, SpecifiedRules...),
+	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule))
+
+// staticRules returns the rules written as ruleVisits, by code pointer.
+func staticRules() map[uintptr]ruleVisits {
+	visits := map[uintptr]ruleVisits{}
+	for _, rule := range []struct {
+		fn     ValidationRuleFn
+		visits ruleVisits
+	}{
+		{ArgumentsOfCorrectTypeRule, argumentsOfCorrectTypeVisits},
+		{DefaultValuesOfCorrectTypeRule, defaultValuesOfCorrectTypeVisits},
+		{FieldsOnCorrectTypeRule, fieldsOnCorrectTypeVisits},
+		{FragmentsOnCompositeTypesRule, fragmentsOnCompositeTypesVisits},
+		{KnownArgumentNamesRule, knownArgumentNamesVisits},
+		{KnownDirectivesRule, knownDirectivesVisits},
+		{KnownFragmentNamesRule, knownFragmentNamesVisits},
+		{KnownTypeNamesRule, knownTypeNamesVisits},
+		{PossibleFragmentSpreadsRule, possibleFragmentSpreadsVisits},
+		{ProvidedNonNullArgumentsRule, providedNonNullArgumentsVisits},
+		{ScalarLeafsRule, scalarLeafsVisits},
+		{VariablesAreInputTypesRule, variablesAreInputTypesVisits},
+		{ExecutableDefinitionsRule, executableDefinitionsVisits},
+		{LoneAnonymousOperationRule, loneAnonymousOperationVisits},
+		{NoFragmentCyclesRule, noFragmentCyclesVisits},
+		{NoUndefinedVariablesRule, noUndefinedVariablesVisits},
+		{NoUnusedFragmentsRule, noUnusedFragmentsVisits},
+		{NoUnusedVariablesRule, noUnusedVariablesVisits},
+		{UniqueArgumentNamesRule, uniqueArgumentNamesVisits},
+		{UniqueFragmentNamesRule, uniqueFragmentNamesVisits},
+		{UniqueInputFieldNamesRule, uniqueInputFieldNamesVisits},
+		{UniqueOperationNamesRule, uniqueOperationNamesVisits},
+		{UniqueVariableNamesRule, uniqueVariableNamesVisits},
+		{VariablesInAllowedPositionRule, variablesInAllowedPositionVisits},
+		{NoSchemaIntrospectionRule, noSchemaIntrospectionVisits},
+	} {
+		visits[reflect.ValueOf(rule.fn).Pointer()] = rule.visits
+	}
+	return visits
+}
+
+func describeRules(rules []ValidationRuleFn) map[uintptr]*libraryRule {
+	context := NewValidationContext(&Schema{}, &ast.Document{}, NewTypeInfo(&TypeInfoConfig{}))
+	static := staticRules()
+	described := make(map[uintptr]*libraryRule, len(rules))
+	for _, fn := range rules {
+		pointer := reflect.ValueOf(fn).Pointer()
+		rule := &libraryRule{id: 1 << len(described)}
+		visits, isStatic := static[pointer]
+		rule.static = isStatic
+		opts := fn(context).VisitorOpts
+		for kind, name := range walkedKindNames {
+			if visitor.GetVisitFn(opts, name, false) != nil || visitor.GetVisitFn(opts, name, true) != nil {
+				rule.kinds |= 1 << kind
+			}
+			visit := visits[name]
+			rule.enter[kind], rule.leave[kind] = visit.Kind, visit.Leave
+			if visit.Kind == nil {
+				rule.enter[kind] = visit.Enter
+			}
+		}
+		described[pointer] = rule
+	}
+	return described
+}
+
+// walkedCall is a visit function of a rule, by its index: static, or fn for
+// a rule built for the document.
 type walkedCall struct {
-	rule int
-	fn   visitor.VisitFunc
+	rule   int
+	static ruleVisitFunc
+	fn     visitor.VisitFunc
 }
 
 // walkedRule is a rule of a documentWalk.
 type walkedRule struct {
-	kinds uint32
-	// opts is nil until the first node that the rule visits.
+	*libraryRule
+	// built tells that the rule is built for the document, with a state of
+	// its own: it is not static, or it appears earlier in the set.
+	built bool
+	// opts is nil until the first node that a rule to build visits.
 	opts *visitor.VisitorOptions
 	// skipped is the depth of the node whose children the rule skips, or -1.
 	skipped int
@@ -105,6 +169,7 @@ type documentWalk struct {
 	context      *ValidationContext
 	typeInfo     *TypeInfo
 	fns          []ValidationRuleFn
+	state        ruleState
 	rules        []walkedRule
 	prepared     uint32
 	enter, leave [walkedKinds][]walkedCall
@@ -126,12 +191,14 @@ type documentWalk struct {
 // validated with visitor.Visit.
 func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) (errs []gqlerrors.FormattedError, ok bool) {
 	walked := make([]walkedRule, len(rules))
+	var seen uint64
 	for i, rule := range rules {
-		visited, ok := walkedRules[reflect.ValueOf(rule).Pointer()]
+		described, ok := walkedRules[reflect.ValueOf(rule).Pointer()]
 		if !ok {
 			return nil, false
 		}
-		walked[i] = walkedRule{kinds: visited, skipped: -1}
+		walked[i] = walkedRule{libraryRule: described, built: !described.static || seen&described.id != 0, skipped: -1}
+		seen |= described.id
 	}
 	context := NewValidationContext(schema, doc, NewTypeInfo(&TypeInfoConfig{Schema: schema}))
 	context.options = options
@@ -139,6 +206,7 @@ func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, o
 		context:   context,
 		typeInfo:  context.typeInfo,
 		fns:       rules,
+		state:     ruleState{context: context},
 		rules:     walked,
 		ancestors: make([]ast.Node, 0, 16),
 	}
@@ -173,11 +241,21 @@ func (w *documentWalk) prepare(kind walkedKind) {
 			if rule.kinds&(1<<kind) == 0 {
 				continue
 			}
+			if !rule.built {
+				visit := rule.enter[kind]
+				if leaving {
+					visit = rule.leave[kind]
+				}
+				if visit != nil {
+					calls = append(calls, walkedCall{rule: i, static: visit})
+				}
+				continue
+			}
 			if rule.opts == nil {
 				rule.opts = w.fns[i](w.context).VisitorOpts
 			}
 			if fn := visitor.GetVisitFn(rule.opts, walkedKindNames[kind], leaving); fn != nil {
-				calls = append(calls, walkedCall{i, fn})
+				calls = append(calls, walkedCall{rule: i, fn: fn})
 			}
 		}
 		if !leaving {
@@ -221,7 +299,7 @@ func (w *documentWalk) node(kind walkedKind, node, parent ast.Node) {
 			if w.rules[call.rule].skipped >= 0 {
 				continue
 			}
-			if action, _ := call.fn(p); action == visitor.ActionSkip {
+			if action := w.call(call, p); action == visitor.ActionSkip {
 				w.rules[call.rule].skipped = w.depth
 				w.skipping++
 			}
@@ -241,7 +319,7 @@ func (w *documentWalk) node(kind walkedKind, node, parent ast.Node) {
 		p := w.params(node, parent)
 		for _, call := range calls {
 			if w.rules[call.rule].skipped < 0 {
-				call.fn(p)
+				w.call(call, p)
 			}
 		}
 	}
@@ -254,6 +332,15 @@ func (w *documentWalk) node(kind walkedKind, node, parent ast.Node) {
 		}
 	}
 	w.typeInfo.Leave(node)
+}
+
+func (w *documentWalk) call(call walkedCall, p visitor.VisitFuncParams) (action string) {
+	if call.static != nil {
+		action, _ = call.static(&w.state, p)
+	} else {
+		action, _ = call.fn(p)
+	}
+	return action
 }
 
 func (w *documentWalk) params(node, parent ast.Node) visitor.VisitFuncParams {

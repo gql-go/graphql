@@ -139,7 +139,7 @@ func completePlannedLeafValue(eCtx *executionContext, returnType Leaf, fp *field
 	if config.Mode == SerializationStrict {
 		if kind == SerializationInvalid {
 			err := NewLocatedErrorWithPath(message, FieldASTsToNodeASTs(fp.fieldASTs), path.AsArray())
-			panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindExecution})
+			panic(raised{value: gqlerrors.FormatError(err), kind: kindOpaque})
 		}
 		return strictResult
 	}

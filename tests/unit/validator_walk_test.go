@@ -41,6 +41,7 @@ var documentsWithErrors = []string{
 	`{ complicatedArgs { complexArgField(complexArg: { requiredField: 1, requiredField: $v, nope: {a: 1, a: [2, {b: 1, b: $w}]} }) } } subscription S { a b ...X } fragment X on Query { c }`,
 	`query Q($v: [Nope!]! @nope(a: 1) @nope) { ...A } fragment A on QueryRoot @skip { ...B dog { ...C } } fragment B on QueryRoot { ...A } fragment C on Cat { meows { x } }`,
 	`query Q($a: Boolean, $b: Boolean) { dog { isHousetrained(atOtherHomes: $a) ... @include(if: $c) { name } } human(id: $b) { name(surname: "s") } } query R($c: Int) { __schema { types { fields { type { fields { type { fields { name } } } } } } } }`,
+	`{ complicatedArgs { multipleReqs(req1: 1) { unknown } b: multipleReqs } } fragment Unused on Dog { name }`,
 	`type T { a: Int a: Int } { dog { unknown } } extend type U { b: Int }`,
 }
 
@@ -57,7 +58,10 @@ func TestValidationWalk_ReportsTheErrorsOfTheVisitor(t *testing.T) {
 	}
 	reversed := slices.Clone(graphql.SpecifiedRules)
 	slices.Reverse(reversed)
-	sets = append(sets, reversed)
+	// A rule that appears twice reports its errors twice, each time from a
+	// state of its own.
+	twice := append(slices.Clone(graphql.SpecifiedRules), graphql.SpecifiedRules...)
+	sets = append(sets, reversed, twice)
 	for _, rule := range graphql.SpecifiedRules {
 		sets = append(sets, []graphql.ValidationRuleFn{rule})
 	}
@@ -102,6 +106,17 @@ func TestValidationWalk_ASTBuiltByHand(t *testing.T) {
 		op.VariableDefinitions = []*ast.VariableDefinition{nil, ast.NewVariableDefinition(&definition)}
 		return op
 	}
+	variableOfForeignType := query(field(ast.Field{Name: name("dog"), SelectionSet: ast.NewSelectionSet(&ast.SelectionSet{Selections: []ast.Selection{
+		field(ast.Field{Name: name("isHousetrained"), Arguments: []*ast.Argument{
+			ast.NewArgument(&ast.Argument{Name: name("atOtherHomes"), Value: ast.NewVariable(&ast.Variable{Name: name("v")})}),
+		}}),
+	}})}))
+	variableOfForeignType.VariableDefinitions = []*ast.VariableDefinition{
+		ast.NewVariableDefinition(&ast.VariableDefinition{
+			Variable: ast.NewVariable(&ast.Variable{Name: name("v")}),
+			Type:     foreignType{&ast.Named{Kind: "Foreign", Name: name("Boolean")}},
+		}),
+	}
 	for title, definition := range map[string]ast.Node{
 		"nil operation":        (*ast.OperationDefinition)(nil),
 		"nil fragment":         (*ast.FragmentDefinition)(nil),
@@ -121,6 +136,7 @@ func TestValidationWalk_ASTBuiltByHand(t *testing.T) {
 		"foreign selection":    query(foreignSelection{field(ast.Field{Name: name("unknown")})}, field(ast.Field{Name: name("other")})),
 		"foreign value":        argument(foreignValue{ast.NewIntValue(&ast.IntValue{Value: "1"})}),
 		"foreign type":         variable(ast.VariableDefinition{Type: foreignType{ast.NewNamed(&ast.Named{Name: name("Nope")})}}),
+		"foreign type in use":  variableOfForeignType,
 		"no type":              variable(ast.VariableDefinition{}),
 		"nil type":             variable(ast.VariableDefinition{Type: (*ast.Named)(nil)}),
 		"no directives":        variable(ast.VariableDefinition{Type: ast.NewNamed(&ast.Named{Name: name("Int")}), Directives: &[]*ast.Directive{nil}}),

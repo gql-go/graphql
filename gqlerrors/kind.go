@@ -68,6 +68,8 @@ func (g FormattedError) Rule() string {
 func init() {
 	errkind.Set = func(err error, kind int, rule string) {
 		formatted := err.(*FormattedError)
-		formatted.kind, formatted.rule = Kind(kind), rule
+		formatted.kind, formatted.rule, formatted.mask = Kind(kind), rule, errkind.Mask{}
 	}
+	errkind.SetMask = func(err error, mask errkind.Mask) { err.(*FormattedError).mask = mask }
+	errkind.MaskOf = func(err error) errkind.Mask { return err.(*FormattedError).mask }
 }

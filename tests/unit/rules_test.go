@@ -7,7 +7,10 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -235,5 +238,42 @@ func TestDo_ConditionlessInlineFragmentOnWrappedField(t *testing.T) {
 				t.Fatalf("data = %v; want nil for an invalid spread", result.Data)
 			}
 		})
+	}
+}
+
+// An application may visit a part of a document with a rule: an argument
+// visited alone has no field or directive to be checked against.
+func TestKnownArgumentNamesRule_VisitsAnArgumentAlone(t *testing.T) {
+	argument := ast.NewArgument(&ast.Argument{
+		Name:  ast.NewName(&ast.Name{Value: "unknown"}),
+		Value: ast.NewIntValue(&ast.IntValue{Value: "1"}),
+	})
+	doc := ast.NewDocument(&ast.Document{})
+	context := graphql.NewValidationContext(testutil.TestSchema, doc, graphql.NewTypeInfo(&graphql.TypeInfoConfig{Schema: testutil.TestSchema}))
+	visitor.Visit(argument, graphql.KnownArgumentNamesRule(context).VisitorOpts, nil)
+	if errs := context.Errors(); len(errs) != 0 {
+		t.Errorf("errors = %v, want none", errs)
+	}
+}
+
+// A rule of an application may drop variable usages from the list that the
+// validation context keeps, which the other rules read too.
+func TestNoUndefinedVariablesRule_UsagesDroppedByAnotherRule(t *testing.T) {
+	drop := func(context *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.OperationDefinition: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				usages := context.RecursiveVariableUsages(p.Node.(*ast.OperationDefinition))
+				usages[0], usages[1].Node = nil, nil
+				return visitor.ActionNoChange, nil
+			}},
+		}}}
+	}
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ a: human(id: $a) { iq } b: human(id: $b) { iq } c: human(id: $c) { iq } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.ValidateDocument(testutil.TestSchema, doc, append([]graphql.ValidationRuleFn{drop}, graphql.SpecifiedRules...))
+	if len(result.Errors) != 1 || result.Errors[0].Message != graphql.UndefinedVarMessage("c", "") {
+		t.Errorf("errors = %v, want the one of $c", result.Errors)
 	}
 }
