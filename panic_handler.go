@@ -43,12 +43,8 @@ func (gq *Schema) panicHandler() PanicHandler {
 	return *gq.options.panicHandler
 }
 
-// reportPanic is the function reportPanic with the handler of the execution. A
-// nil eCtx has none.
+// reportPanic is the function reportPanic with the handler of the execution.
 func (eCtx *executionContext) reportPanic(ctx context.Context, r interface{}, path *ResponsePath) interface{} {
-	if eCtx == nil {
-		return r
-	}
 	return reportPanic(ctx, eCtx.panicHandler, r, path)
 }
 

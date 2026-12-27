@@ -44,11 +44,12 @@ type batch struct {
 	concurrent bool
 	calls      []ResolveParams
 	// load holds the keys of a loader's batch, which has no calls.
-	load loadBatch
-	// waiter is the execution that calls the batch when it is not exec, for a
-	// call that field middleware kept from another request.
-	waiter *executionContext
+	load   loadBatch
 	called bool
+	// handler is told about a panic of the batch. It is that of the execution
+	// that calls it, which is not exec for a call that field middleware kept
+	// from another request.
+	handler PanicHandler
 	size   int
 	parts  []batchPart
 }
@@ -58,7 +59,7 @@ type batch struct {
 type loadBatch interface {
 	count() int
 	maxBatch() int
-	fetch(from, to int, eCtx *executionContext) []resolved
+	fetch(from, to int, handler PanicHandler) []resolved
 }
 
 // batchPart is one call of a batch resolver: results is what each of its
@@ -189,14 +190,14 @@ func enqueueBatchCall(field *FieldDefinition, p ResolveParams) (interface{}, err
 }
 
 // callBatchResolver calls the batch resolver of field for calls and returns
-// what each call resolved to. A panic is reported to eCtx, if not nil.
-func callBatchResolver(field *FieldDefinition, parent Composite, calls []ResolveParams, eCtx *executionContext) (results []resolved) {
+// what each call resolved to. A panic is reported to handler, if not nil.
+func callBatchResolver(field *FieldDefinition, parent Composite, calls []ResolveParams, handler PanicHandler) (results []resolved) {
 	results = make([]resolved, len(calls))
 	// Read before the resolver, which may change calls.
 	ctx, path := calls[0].Context, calls[0].Info.Path
 	defer func() {
 		if p := recover(); p != nil {
-			p = eCtx.reportPanic(ctx, p, path)
+			p = reportPanic(ctx, handler, p, path)
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}
@@ -244,6 +245,11 @@ func (eCtx *executionContext) callBatches(depth int) {
 // is returned so another request sharing a retained batchCall is not
 // poisoned by this waiter's cancellation.
 func (b *batch) call(concurrent bool, ctx context.Context) error {
+	return b.callReporting(concurrent, ctx, b.exec.panicHandler)
+}
+
+// callReporting is call for an execution with the given panic handler.
+func (b *batch) callReporting(concurrent bool, ctx context.Context, handler PanicHandler) error {
 	batching := &b.exec.batching
 	batching.mu.Lock()
 	if b.called {
@@ -257,6 +263,7 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 		}
 	}
 	b.called = true
+	b.handler = handler
 	if batching.open[b.key] == b {
 		delete(batching.open, b.key)
 	}
@@ -308,16 +315,12 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 // resolvePart calls the batch resolver of b for calls[from:to], or the fetch
 // function of its loader for its keys from from to to.
 func (b *batch) resolvePart(calls []ResolveParams, from, to int) []resolved {
-	eCtx := b.exec
-	if b.waiter != nil {
-		eCtx = b.waiter
-	}
 	if b.load != nil {
-		return b.load.fetch(from, to, eCtx)
+		return b.load.fetch(from, to, b.handler)
 	}
 	// Capped, so that a batch resolver that appends to its calls cannot
 	// write over those of the next part.
-	return callBatchResolver(b.key.field, b.parent, calls[from:to:to], eCtx)
+	return callBatchResolver(b.key.field, b.parent, calls[from:to:to], b.handler)
 }
 
 // callPart calls the batch resolver of b for the calls of part, or fetches
@@ -433,14 +436,7 @@ func (call *batchCall) take(waiter *executionContext) bool {
 // has ended counts for the request that uses it.
 func (call *batchCall) result(waiter *executionContext) (ready chan struct{}, r *resolved, err error) {
 	b := call.batch
-	if waiter != b.exec {
-		b.exec.batching.mu.Lock()
-		if !b.called {
-			b.waiter = waiter
-		}
-		b.exec.batching.mu.Unlock()
-	}
-	if err := b.call(false, waiter.callerContext); err != nil {
+	if err := b.callReporting(false, waiter.callerContext, waiter.panicHandler); err != nil {
 		return nil, nil, err
 	}
 	part := &b.parts[call.index/b.size]

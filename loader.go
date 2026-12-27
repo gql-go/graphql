@@ -142,7 +142,11 @@ func loaded[V any](r resolved) (V, error) {
 // fetchAlone fetches key alone, for p from outside an execution, and panics
 // with the panic of the fetch function.
 func (l *Loader[K, V]) fetchAlone(p ResolveParams, key K) resolved {
-	r := l.fetchKeys(p.Context, []K{key}, p.exec, p.Info.Path)[0]
+	var handler PanicHandler
+	if p.exec != nil {
+		handler = p.exec.panicHandler
+	}
+	r := l.fetchKeys(p.Context, []K{key}, handler, p.Info.Path)[0]
 	if r.panicked {
 		r.raise()
 	}
@@ -262,12 +266,12 @@ func (l *Loader[K, V]) concurrent(eCtx *executionContext) bool {
 }
 
 // fetchKeys calls the fetch function of l for keys and returns what each key
-// resolved to. A panic is reported to eCtx, if not nil, at path.
-func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, eCtx *executionContext, path *ResponsePath) (results []resolved) {
+// resolved to. A panic is reported to handler, if not nil, at path.
+func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, handler PanicHandler, path *ResponsePath) (results []resolved) {
 	results = make([]resolved, len(keys))
 	defer func() {
 		if p := recover(); p != nil {
-			p = eCtx.reportPanic(ctx, p, path)
+			p = reportPanic(ctx, handler, p, path)
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}
@@ -309,12 +313,12 @@ type loaderBatch[K comparable, V any] struct {
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 
-func (lb *loaderBatch[K, V]) fetch(from, to int, eCtx *executionContext) []resolved {
+func (lb *loaderBatch[K, V]) fetch(from, to int, handler PanicHandler) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
 	var path *ResponsePath
 	if len(lb.paths) > from {
 		path = lb.paths[from]
 	}
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], eCtx, path)
+	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], handler, path)
 }
