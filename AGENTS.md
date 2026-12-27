@@ -412,13 +412,16 @@ Ask again only when the pull request then gets Go code that is not such a fix,
 or its implementation approach is replaced by another.
 
 PR-Agent's review comment records the commit it last reviewed as `head_sha`,
-in the hidden `last_run` data. The last of these commands lists the
-commits that call for the second review; no output means that none is needed.
-Use the base branch of the pull request when it is not `master`:
+in the hidden `last_run` data. These commands print an id of the Go changes of
+the pull request at that commit and at `HEAD`; the second review is needed when
+the ids differ. Run them where `origin` is this repository, with the base branch
+of the pull request when it is not `master`:
 
 ```sh
 git fetch origin master <head_sha>
-git log --oneline --no-merges <head_sha>..HEAD --not origin/master -- '*.go' ':!*_test.go'
+for c in <head_sha> HEAD; do
+  echo "$c $(git diff "origin/master...$c" -- '*.go' ':!*_test.go' | git patch-id --stable)"
+done
 ```
 
 Merging depends on the threads and not on PR-Agent's summary, which keeps
