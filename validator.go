@@ -56,10 +56,14 @@ func validateDocument(schema *Schema, astDoc *ast.Document, rules []ValidationRu
 		return vr
 	}
 
-	typeInfo := NewTypeInfo(&TypeInfoConfig{
-		Schema: schema,
-	})
-	vr.Errors = visitUsingRules(schema, typeInfo, astDoc, rules, options)
+	errs, ok := walkDocument(schema, astDoc, rules, options)
+	if !ok {
+		typeInfo := NewTypeInfo(&TypeInfoConfig{
+			Schema: schema,
+		})
+		errs = visitUsingRules(schema, typeInfo, astDoc, rules, options)
+	}
+	vr.Errors = errs
 	if len(vr.Errors) == 0 {
 		vr.IsValid = true
 	}
