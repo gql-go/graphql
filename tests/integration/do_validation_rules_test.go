@@ -340,3 +340,38 @@ func TestDo_LimitsIntrospectionDepth(t *testing.T) {
 		}
 	}
 }
+
+// An application may build a document itself and validate it with
+// SpecifiedRules, more than once and between requests that use rules of its
+// own.
+func TestValidateDocument_DocumentBuiltByTheApplication(t *testing.T) {
+	schema := validationRulesSchema(t)
+	doc := ast.NewDocument(&ast.Document{Definitions: []ast.Node{
+		ast.NewOperationDefinition(&ast.OperationDefinition{
+			Operation: ast.OperationTypeQuery,
+			SelectionSet: ast.NewSelectionSet(&ast.SelectionSet{Selections: []ast.Selection{
+				ast.NewField(&ast.Field{Name: ast.NewName(&ast.Name{Value: "unknown"})}),
+				ast.NewFragmentSpread(&ast.FragmentSpread{Name: ast.NewName(&ast.Name{Value: "Missing"})}),
+			}}),
+		}),
+	}})
+	for i := range 3 {
+		result := graphql.ValidateDocument(&schema, doc, graphql.SpecifiedRules)
+		if len(result.Errors) != 2 || result.Errors[0].Message != `Cannot query field "unknown" on type "Query".` ||
+			result.Errors[1].Message != `Unknown fragment "Missing".` {
+			t.Errorf("validation %d: errors = %v, want the ones of the field and the fragment, in this order", i, result.Errors)
+		}
+		if i == 1 {
+			deep := graphql.Do(graphql.Params{
+				Schema: schema, RequestString: `{ __schema { queryType { name } } }`,
+				ValidationRules: []graphql.ValidationRuleFn{graphql.MaxDepthRule(1)},
+			})
+			if len(deep.Errors) != 1 {
+				t.Errorf("errors with MaxDepthRule = %v, want the one of the depth", deep.Errors)
+			}
+			if some := graphql.ValidateDocument(&schema, doc, graphql.SpecifiedRules[:3]); !some.IsValid {
+				t.Errorf("errors of the first three rules = %v, want none", some.Errors)
+			}
+		}
+	}
+}
