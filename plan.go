@@ -1111,9 +1111,13 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		// field that its resolver waits for.
 		defer eCtx.concurrency.running.Wait()
 	}
-	// Before out is sent, so that the errors of the hooks are in it.
+	// Before out is sent, so that the errors of the hooks are in it, and those
+	// collected before a failure that ends the execution.
 	defer func() {
 		reported := len(eCtx.Errors)
+		if exited {
+			reported = 0
+		}
 		eCtx.finishDiscarded()
 		out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
 	}()

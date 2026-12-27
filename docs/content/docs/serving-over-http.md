@@ -186,6 +186,7 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 |--------|--------|
 | `Pretty` | Indents the JSON response. |
 | `GraphiQL` | Serves GraphiQL to browsers, which send `Accept: text/html`; its scripts load from a CDN. |
+| `GraphiQLConfig` | Its `Endpoint` is the URL that GraphiQL sends operations to, for a page served at another path than the API. Empty, or with a nil `GraphiQLConfig`, the default, it is the URL of the page (`v0.5.0`). |
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. The handler has already read the body, so `r.Body` is empty unless `RestoreRequestBody` is set; the fields of a form body are in `r.FormValue`. |
 | `RestoreRequestBody` | Leaves `r.Body` readable from the start after the handler has read a JSON or `application/graphql` body, for `RootObjectFn` and the code around the handler. It is restored once: a reader that consumes it, such as `RootObjectFn`, leaves it empty for the next unless it restores it in turn. A form body is still consumed (`v0.5.0`). |
