@@ -220,7 +220,7 @@ func buildExecutionContext(p buildExecutionCtxParams) (*executionContext, error)
 		return nil, fmt.Errorf(`Must provide an operation.`)
 	}
 
-	variableValues, err := getVariableValues(p.Schema, operation.GetVariableDefinitions(), p.Args)
+	variableValues, err := coerceVariables(p.Context, p.Schema, operation, fragments, p.Args)
 	if err != nil {
 		return nil, err
 	}

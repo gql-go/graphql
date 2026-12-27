@@ -433,3 +433,60 @@ func TestArgumentsThatPanicAreCoercedOnce(t *testing.T) {
 		}
 	}
 }
+
+// Checking a variable for the values that spec mode rejects walks it once,
+// however deep those values are and however many uses it has.
+func TestVariableCheckCostIsLinear(t *testing.T) {
+	var tree *graphql.InputObject
+	tree = graphql.NewInputObject(graphql.InputObjectConfig{Name: "Tree", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		return graphql.InputObjectConfigFieldMap{"child": {Type: tree}, "values": {Type: graphql.NewList(graphql.Int)}}
+	})})
+	shapes := map[string]func(n int) interface{}{
+		"a list": func(n int) interface{} {
+			return map[string]interface{}{"values": rejectedList(n)}
+		},
+		"a deep list": func(n int) interface{} {
+			value := map[string]interface{}{"values": rejectedList(n)}
+			for range n {
+				value = map[string]interface{}{"child": value}
+			}
+			return value
+		},
+	}
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
+		told := 0
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"f": {
+				Type:    graphql.Int,
+				Args:    graphql.FieldConfigArgument{"t": {Type: tree}},
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+			}}}),
+			Coercion: graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) { told++ }},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, shape := range shapes {
+			t.Run(fmt.Sprintf("%d/%s", mode, name), func(t *testing.T) {
+				testutil.ExpectLinearCost(t, 500, func(n int) func() {
+					params := graphql.Params{Schema: schema, RequestString: `query($t: Tree) { a: f(t: $t) b: f(t: $t) }`, VariableValues: map[string]interface{}{"t": shape(n)}}
+					return func() {
+						told = 0
+						if graphql.Do(params); told != 50 {
+							t.Fatalf("size %d: %d differences, want 50", n, told)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// rejectedList returns n strings that legacy mode converts to an Int.
+func rejectedList(n int) []interface{} {
+	list := make([]interface{}, n)
+	for i := range list {
+		list[i] = "1"
+	}
+	return list
+}

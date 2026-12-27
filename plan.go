@@ -305,7 +305,7 @@ func variantKey(names []string, vars map[string]interface{}) string {
 }
 
 // directiveVariables returns, sorted, the variables used by @include and
-// @skip anywhere in the operation or its fragments.
+// @skip anywhere in the operation or the fragments it spreads.
 func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.Definition) []string {
 	seen := map[string]bool{}
 	collect := func(directives []*ast.Directive) {
@@ -328,6 +328,10 @@ func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.De
 			}
 		}
 	}
+	// The fragments are walked one after the other, since a chain of them may
+	// be long.
+	var spread []*ast.FragmentDefinition
+	visited := map[string]bool{}
 	var walk func(*ast.SelectionSet)
 	walk = func(selectionSet *ast.SelectionSet) {
 		if selectionSet == nil {
@@ -343,14 +347,25 @@ func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.De
 				walk(sel.SelectionSet)
 			case *ast.FragmentSpread:
 				collect(sel.Directives)
+				name := ""
+				if sel.Name != nil {
+					name = sel.Name.Value
+				}
+				if visited[name] {
+					continue
+				}
+				visited[name] = true
+				if fragment, ok := fragments[name].(*ast.FragmentDefinition); ok {
+					spread = append(spread, fragment)
+				}
 			}
 		}
 	}
 	walk(op.GetSelectionSet())
-	for _, def := range fragments {
-		if fragDef, ok := def.(*ast.FragmentDefinition); ok {
-			walk(fragDef.GetSelectionSet())
-		}
+	for len(spread) > 0 {
+		next := spread[len(spread)-1]
+		spread = spread[:len(spread)-1]
+		walk(next.GetSelectionSet())
 	}
 	names := make([]string, 0, len(seen))
 	for name := range seen {
@@ -1084,7 +1099,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 	// ignored to avoid silent drift if the caller passes a rebuilt
 	// schema with the same shape but different *Object pointers.
 	execSchema := *plan.schema
-	variableValues, err := getVariableValues(execSchema, plan.operation.GetVariableDefinitions(), p.Args)
+	variableValues, err := coerceVariables(execCtx, execSchema, plan.operation, plan.fragments, p.Args)
 	if err != nil {
 		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
 		exited = false

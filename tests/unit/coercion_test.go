@@ -2,6 +2,10 @@ package unit_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -541,6 +545,7 @@ func TestCoercion_Strings(t *testing.T) {
 		graphql.CoercionNullDefaulted.String():     "null defaulted",
 		graphql.CoercionDefaultApplied.String():    "default applied",
 		graphql.CoercionNullRejected.String():      "null rejected",
+		graphql.CoercionValueRejected.String():     "value rejected",
 		graphql.CoercionDifferenceKind(0).String(): "CoercionDifferenceKind(0)",
 		graphql.ArgumentOmitted.String():           "omitted",
 		graphql.ArgumentNull.String():              "null",
@@ -1005,6 +1010,280 @@ func TestArgumentState_ManyRepeatedNames(t *testing.T) {
 		want := []graphql.ArgumentState{graphql.ArgumentSet, graphql.ArgumentNull, graphql.ArgumentNull, graphql.ArgumentOmitted}
 		if len(result.Errors) != 0 || !reflect.DeepEqual(got, want) {
 			t.Errorf("%d repetitions: got %v, %v; want %v", count, got, result.Errors, want)
+		}
+	}
+}
+
+type coercionName string
+
+// coercionValueSchema has a field for each built-in scalar, with arguments of
+// that scalar, a list of it and an input object with it.
+func coercionValueSchema(t *testing.T, config graphql.CoercionConfig, received *interface{}) graphql.Schema {
+	t.Helper()
+	upper := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Upper",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return strings.ToUpper(fmt.Sprint(v)) },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
+	})
+	fields := graphql.Fields{}
+	for _, scalar := range []*graphql.Scalar{graphql.Int, graphql.Float, graphql.String, graphql.Boolean, graphql.ID, graphql.DateTime, upper} {
+		input := graphql.NewInputObject(graphql.InputObjectConfig{Name: scalar.Name() + "Input", Fields: graphql.InputObjectConfigFieldMap{
+			"v": {Type: scalar},
+		}})
+		fields["f"+scalar.Name()] = &graphql.Field{
+			Type: graphql.Boolean,
+			Args: graphql.FieldConfigArgument{"v": {Type: scalar}, "list": {Type: graphql.NewList(scalar)}, "in": {Type: input}},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				*received = p.Args["v"]
+				return true, nil
+			},
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+		Coercion: config,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// Spec mode takes for a built-in scalar only values of its JSON type, as the
+// coerceInputValue and getVariableValues of graphql-js do; the other modes
+// convert the rest, and tell OnDifference in report mode.
+func TestCoercion_VariableValues(t *testing.T) {
+	three, text := 3, "3"
+	for _, tc := range []struct {
+		scalar string
+		value  interface{}
+		legacy interface{}
+		valid  bool
+	}{
+		{"Int", 1, 1, true},
+		{"Int", 3.0, 3, true},
+		{"Int", int64(3), 3, true},
+		{"Int", uint8(3), 3, true},
+		{"Int", &three, 3, true},
+		{"Int", json.Number("3"), 3, true},
+		{"Int", json.Number("3.0"), 3, true},
+		{"Int", 3.5, 3, false},
+		{"Int", "3", 3, false},
+		{"Int", &text, 3, false},
+		{"Int", true, 1, false},
+		{"Float", 3.5, 3.5, true},
+		{"Float", 3, 3.0, true},
+		{"Float", json.Number("3.5"), 3.5, true},
+		{"Float", "3.5", 3.5, false},
+		{"Float", true, 1.0, false},
+		{"String", "a", "a", true},
+		{"String", "", "", true},
+		{"String", &text, "3", true},
+		{"String", coercionName("a"), "a", true},
+		{"String", 3.0, "3", false},
+		{"String", json.Number("3"), "3", false},
+		{"String", true, "true", false},
+		{"String", map[string]interface{}{"a": 1}, "map[a:1]", false},
+		{"String", []interface{}{1}, "[1]", false},
+		{"Boolean", true, true, true},
+		{"Boolean", false, false, true},
+		{"Boolean", 1.0, true, false},
+		{"Boolean", 0.0, false, false},
+		{"Boolean", "x", true, false},
+		{"ID", "a", "a", true},
+		{"ID", 3, "3", true},
+		{"ID", 3.0, "3", true},
+		{"ID", json.Number("3"), "3", true},
+		{"ID", 3.5, "3.5", false},
+		{"ID", json.Number("3.5"), "3.5", false},
+		{"ID", true, "true", false},
+		{"ID", map[string]interface{}{"a": 1}, "map[a:1]", false},
+		{"Upper", 3.5, "3.5", true},
+		{"Upper", true, "TRUE", true},
+	} {
+		for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
+			t.Run(fmt.Sprintf("%s/%T(%v)/%d", tc.scalar, tc.value, tc.value, mode), func(t *testing.T) {
+				var received interface{}
+				var differences []graphql.CoercionDifference
+				schema := coercionValueSchema(t, graphql.CoercionConfig{Mode: mode, OnDifference: func(_ context.Context, d graphql.CoercionDifference) {
+					differences = append(differences, d)
+				}}, &received)
+				result := graphql.Do(graphql.Params{
+					Schema:         schema,
+					RequestString:  fmt.Sprintf(`query($v: %s) { f%s(v: $v) }`, tc.scalar, tc.scalar),
+					VariableValues: map[string]interface{}{"v": tc.value},
+				})
+				if !tc.valid && mode == graphql.CoercionSpec {
+					want := fmt.Sprintf(`Expected type "%s", found "`, tc.scalar)
+					if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) || len(result.Errors[0].Locations) != 1 || result.Data != nil || received != nil {
+						t.Errorf("data %v, errors %v, resolver got %v; want the error %s", result.Data, result.Errors, received, want)
+					}
+				} else if len(result.Errors) != 0 || !reflect.DeepEqual(received, tc.legacy) {
+					t.Errorf("errors %v, resolver got %v (%T); want %v (%T)", result.Errors, received, received, tc.legacy, tc.legacy)
+				}
+				var want []graphql.CoercionDifference
+				if !tc.valid && mode != graphql.CoercionLegacy {
+					want = []graphql.CoercionDifference{{Kind: graphql.CoercionValueRejected, Variable: "v", LegacyValue: tc.legacy}}
+				}
+				if !reflect.DeepEqual(differences, want) {
+					t.Errorf("differences %+v, want %+v", differences, want)
+				}
+			})
+		}
+	}
+}
+
+// A value is checked wherever it is in a variable, an infinity is no Float,
+// and a single value is a list of one.
+func TestCoercion_VariableValuesInside(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		value interface{}
+		want  string
+		paths []string
+	}{
+		{`query($v: [Int]) { fInt(list: $v) }`, []interface{}{1.0, "2", nil, true}, "In element #1: Expected type \"Int\", found \"2\".\nIn element #3: Expected type \"Int\", found \"true\".", []string{"[1]", "[3]"}},
+		{`query($v: [Int]) { fInt(list: $v) }`, "2", `Expected type "Int", found "2".`, []string{"[]"}},
+		{`query($v: [Int]) { fInt(list: $v) }`, 2.0, "", nil},
+		{`query($v: IntInput) { fInt(in: $v) }`, map[string]interface{}{"v": 1.5}, `In field "v": Expected type "Int", found "1.5".`, []string{"[v]"}},
+		{`query($v: Float) { fFloat(v: $v) }`, math.Inf(1), `Expected type "Float", found "+Inf".`, []string{"[]"}},
+		{`query($v: String = "a") { fString(v: $v) }`, nil, "", nil},
+	} {
+		var received interface{}
+		var paths []string
+		schema := coercionValueSchema(t, graphql.CoercionConfig{Mode: graphql.CoercionSpec, OnDifference: func(_ context.Context, d graphql.CoercionDifference) {
+			if d.Kind == graphql.CoercionValueRejected {
+				paths = append(paths, fmt.Sprint(d.Argument))
+			}
+		}}, &received)
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query, VariableValues: map[string]interface{}{"v": tc.value}})
+		if tc.want == "" && len(result.Errors) != 0 || tc.want != "" && (len(result.Errors) != 1 || !strings.HasSuffix(result.Errors[0].Message, "\n"+tc.want)) {
+			t.Errorf("%s with %v: errors %v, want %q", tc.query, tc.value, result.Errors, tc.want)
+		}
+		if !reflect.DeepEqual(paths, tc.paths) {
+			t.Errorf("%s with %v: differences at %q, want %q", tc.query, tc.value, paths, tc.paths)
+		}
+	}
+}
+
+// A request that the legacy rules reject too has no difference to tell, and at
+// most 50 values of a variable are told.
+func TestCoercion_VariableDifferences(t *testing.T) {
+	many := make([]interface{}, 60)
+	for i := range many {
+		many[i] = "1"
+	}
+	for _, tc := range []struct {
+		name      string
+		query     string
+		variables map[string]interface{}
+		want      int
+		report    int // errors in report mode
+	}{
+		{"an invalid value in the same variable", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": []interface{}{"1", "x"}}, 0, 1},
+		{"an invalid value in another variable", `query($v: Int, $w: Int) { a: fInt(v: $v) b: fInt(v: $w) }`, map[string]interface{}{"v": 1, "w": "x"}, 0, 1},
+		{"many values", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": many}, 50, 0},
+	} {
+		for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
+			var received interface{}
+			told := 0
+			schema := coercionValueSchema(t, graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) { told++ }}, &received)
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query, VariableValues: tc.variables})
+			errors := tc.report
+			if mode == graphql.CoercionSpec {
+				errors = 1
+			}
+			want := tc.want
+			if len(result.Errors) != errors || told != want {
+				t.Errorf("%s, mode %d: %d errors and %d differences, want %d and %d", tc.name, mode, len(result.Errors), told, errors, want)
+			}
+		}
+	}
+}
+
+// A null variable of a @skip or @include directive that the request reaches
+// is a request error in spec mode, where the others use the directive's own
+// default.
+func TestCoercion_NullDirectiveVariable(t *testing.T) {
+	const reached = `query A($v: Boolean = true) { ...F fInt } fragment F on Query { fString @include(if: $v) }`
+	const other = `query A($v: Boolean) { fBoolean(v: $v) } query B($v: Boolean = true) { ...F } fragment F on Query { fString @include(if: $v) }`
+	for _, tc := range []struct {
+		name, query string
+		variables   map[string]interface{}
+		rejected    bool
+	}{
+		{"null", reached, map[string]interface{}{"v": nil}, true},
+		{"skip", `query A($v: Boolean = true) { fInt @skip(if: $v) }`, map[string]interface{}{"v": nil}, true},
+		{"not sent", reached, nil, false},
+		{"set", reached, map[string]interface{}{"v": false}, false},
+		{"in a fragment of another operation", other, map[string]interface{}{"v": nil}, false},
+	} {
+		for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
+			var received interface{}
+			var differences []graphql.CoercionDifference
+			schema := coercionValueSchema(t, graphql.CoercionConfig{Mode: mode, OnDifference: func(_ context.Context, d graphql.CoercionDifference) {
+				if d.Variable != "" {
+					differences = append(differences, d)
+				}
+			}}, &received)
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tc.query, OperationName: "A", VariableValues: tc.variables})
+			if tc.rejected && mode == graphql.CoercionSpec {
+				want := `Expected variable "$v" provided to non-null type "Boolean!" not to be null.`
+				if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, want) || result.Data != nil {
+					t.Errorf("%s, mode %d: data %v, errors %v; want %s", tc.name, mode, result.Data, result.Errors, want)
+				}
+			} else if len(result.Errors) != 0 {
+				t.Errorf("%s, mode %d: %v", tc.name, mode, result.Errors)
+			}
+			var want []graphql.CoercionDifference
+			if tc.rejected && mode != graphql.CoercionLegacy {
+				want = []graphql.CoercionDifference{{Kind: graphql.CoercionNullRejected, Variable: "v", LegacyValue: true}}
+			}
+			if !reflect.DeepEqual(differences, want) {
+				t.Errorf("%s, mode %d: differences %+v, want %+v", tc.name, mode, differences, want)
+			}
+		}
+	}
+}
+
+// Subscribe checks the variables too, before it calls the field's Subscribe,
+// and so does the plan of a normalizing cache, whose literals become
+// variables.
+func TestCoercion_VariableValuesOnEveryPath(t *testing.T) {
+	var received interface{}
+	base := coercionValueSchema(t, graphql.CoercionConfig{}, &received)
+	subscribed := false
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: base.QueryType(),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{"s": {
+			Type: graphql.Int,
+			Args: graphql.FieldConfigArgument{"v": {Type: graphql.Int}},
+			Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+				subscribed = true
+				return nil, errors.New("subscribed")
+			},
+		}}}),
+		Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for result := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription($v: Int) { s(v: $v) }`, VariableValues: map[string]interface{}{"v": "3"}}) {
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `Expected type "Int", found "3".`) || subscribed {
+			t.Errorf("Subscribe: errors %v, subscribed %t", result.Errors, subscribed)
+		}
+	}
+
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for query, want := range map[string]interface{}{
+		`{ fInt(v: 3) }`: 3, `{ fFloat(v: 3) }`: 3.0, `{ fFloat(v: 3.5) }`: 3.5, `{ fString(v: "a") }`: "a",
+		`{ fBoolean(v: true) }`: true, `{ fID(v: 3) }`: "3", `{ fID(v: "a") }`: "a",
+	} {
+		received = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache})
+		if len(result.Errors) != 0 || received != want {
+			t.Errorf("%s: errors %v, resolver got %v (%T), want %v", query, result.Errors, received, received, want)
 		}
 	}
 }

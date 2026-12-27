@@ -260,7 +260,8 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
   `graphql-js` do: `p.Args["limit"]` is `nil` for `books(limit: null)`, even
   though `limit` has a `DefaultValue`, and an input object keeps a field sent
   as `null` as a key with a `nil` value. A `DefaultValue` applies only when the
-  value is omitted.
+  value is omitted. A variable of a built-in scalar takes only its JSON type
+  (`v0.21.0`), as [the table below](#variables-in-spec-mode) shows.
 - `CoercionReport` keeps the `CoercionLegacy` result in `p.Args` and calls `OnDifference` wherever
   spec mode would behave differently, with a `Kind`:
   - `CoercionNullDropped` (`null dropped`): the key is absent by default;
@@ -271,6 +272,16 @@ schema, err := graphql.NewSchema(graphql.SchemaConfig{
     is sent as `null` for a non-null argument or field. By default the
     default is used; spec mode returns a field error, such as `Argument "id"
     of non-null type "ID!" must not be null.`, and the resolver does not run.
+    When a `@skip` or `@include` directive uses the variable, spec mode rejects
+    the request (`v0.21.0`);
+  - `CoercionValueRejected` (`value rejected`, `v0.21.0`): a value in a variable
+    is of another JSON type, which the default converts, and spec mode rejects
+    the request.
+
+  For the last two cases that reject the request, the difference is in the
+  request and not in a field: `Variable` has the name of the variable,
+  `Argument` is the path inside its value, and `Path`, `ParentType` and
+  `FieldName` are empty. At most 50 values of one variable are told.
 
 Spec mode changes `p.Args` for every resolver of the schema, and a resolver
 written for the default can fail: in spec mode, `books(limit: null)` makes
@@ -295,6 +306,31 @@ if !ok {
 	limit = len(books) // limit: null returns every book
 }
 ```
+
+### Variables in spec mode
+
+The default mode converts a variable of a built-in scalar from other JSON
+types. `CoercionSpec` rejects them with a request error, wherever they are in
+the value of the variable (`v0.21.0`):
+
+| Type | `CoercionSpec` takes | It rejects, and the default converts |
+|------|----------------------|--------------------------------------|
+| `Int` | whole numbers, `3.0` included | `3.5` to `3`, `"3"` to `3`, `true` to `1` |
+| `Float` | numbers | `"3.5"` to `3.5`, `true` to `1` |
+| `String` | strings | `3` to `"3"`, `true` to `"true"`, objects and lists to their text in Go |
+| `Boolean` | booleans | `1` and `"x"` to `true` |
+| `ID` | strings and whole numbers | `3.5` to `"3.5"`, `true` to `"true"`, objects and lists to their text in Go |
+
+```text
+Variable "$pages" got invalid value 3.5.
+Expected type "Int", found "3.5".
+```
+
+Variables that Go code gives may have an equivalent Go type, such as an `int64`
+or a `json.Number` for an `Int`, or a type defined as a string for a `String`.
+Custom scalars and `DateTime` decide in their own `ParseValue`. A `DefaultValue`
+in the schema is not coerced in any mode: give it the Go value that the resolver
+expects.
 
 ## Lists and non-null
 

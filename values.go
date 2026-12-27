@@ -27,7 +27,7 @@ func getVariableValues(
 			continue
 		}
 		varName := defAST.Variable.Name.Value
-		if varValue, err := getVariableValue(schema, defAST, inputs[varName]); err != nil {
+		if varValue, err := getVariableValue(schema, defAST, inputs[varName], nil); err != nil {
 			return values, err
 		} else {
 			values[varName] = varValue
@@ -68,8 +68,9 @@ func getArgumentValues(
 }
 
 // Given a variable definition, and any value of input, return a value which
-// adheres to the variable definition, or throw an error.
-func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, input interface{}) (interface{}, error) {
+// adheres to the variable definition, or throw an error. check, which may be
+// nil, takes the values that the spec rules reject.
+func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, input interface{}, check *variableCheck) (interface{}, error) {
 	ttype, err := typeFromAST(schema, definitionAST.Type)
 	if err != nil {
 		return nil, err
@@ -88,8 +89,13 @@ func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, inpu
 		)
 	}
 
-	isValid, messages := isValidInputValue(input, ttype)
-	if isValid {
+	m := inputMessages{check: check}
+	m.checkValue(input, ttype)
+	messages := m.messages
+	if check != nil {
+		check.invalid = len(messages) > check.rejected
+	}
+	if len(messages) == 0 {
 		if isNullish(input) {
 			if definitionAST.DefaultValue != nil {
 				return valueFromAST(definitionAST.DefaultValue, ttype, nil), nil
@@ -240,6 +246,8 @@ type inputMessages struct {
 	messages []string
 	// full is set past maxInputMessages: the rest of the value is not checked.
 	full bool
+	// check is set for a variable of a schema whose mode is not the legacy one.
+	check *variableCheck
 }
 
 func (m *inputMessages) add(format string, args ...interface{}) {
@@ -350,8 +358,11 @@ func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 			m.addOneOfInput(ttype, valueMap)
 		}
 	case *Scalar:
-		if parsedVal := ttype.ParseValue(value); isNullish(parsedVal) {
+		parsedVal := ttype.ParseValue(value)
+		if isNullish(parsedVal) {
 			m.add(`Expected type "%v", found "%v".`, ttype.Name(), value)
+		} else if m.check != nil && !fitsScalar(ttype, value) {
+			m.check.converted(m, ttype, value, parsedVal)
 		}
 	case *Enum:
 		if parsedVal := ttype.ParseValue(value); isNullish(parsedVal) {
