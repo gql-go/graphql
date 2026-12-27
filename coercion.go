@@ -821,13 +821,14 @@ func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[st
 		if found == nil {
 			return true
 		}
+		var condition ast.Value
 		for _, arg := range found[0].Arguments {
-			if arg == nil {
-				continue
+			if arg != nil && arg.Name != nil && arg.Name.Value == "if" {
+				condition = arg.Value
 			}
-			if v, ok := arg.Value.(*ast.Variable); ok && v.Name != nil && isNull[v.Name.Value] {
-				used[v.Name.Value] = true
-			}
+		}
+		if v, ok := condition.(*ast.Variable); ok && v.Name != nil && isNull[v.Name.Value] {
+			used[v.Name.Value] = true
 		}
 		return shouldIncludeNode(eCtx, found)
 	}

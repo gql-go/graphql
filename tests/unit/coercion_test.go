@@ -15,6 +15,7 @@ import (
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -1260,7 +1261,9 @@ func TestCoercion_NullDirectiveVariable(t *testing.T) {
 		{"set", reached, map[string]interface{}{"v": false}, false},
 		{"in a fragment of another operation", other, map[string]interface{}{"v": nil}, false},
 		{"below a skipped fragment", `query A($v: Boolean = true) { fInt ... @skip(if: true) { fString @include(if: $v) } }`, map[string]interface{}{"v": nil}, false},
-		{"below a skipped field", `query A($v: Boolean = true, $w: Boolean!) { fInt ...F @include(if: $w) } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil, "w": false}, false},
+		{"below a skipped fragment spread", `query A($v: Boolean = true, $w: Boolean!) { fInt ...F @include(if: $w) } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil, "w": false}, false},
+		{"below a field", `query A($v: Boolean = true) { __schema { types @include(if: $v) { name } } }`, map[string]interface{}{"v": nil}, true},
+		{"below a skipped field", `query A($v: Boolean = true) { fInt __schema @skip(if: true) { types @include(if: $v) { name } } }`, map[string]interface{}{"v": nil}, false},
 		{"after a skip", `query A($v: Boolean = true) { fInt fString @include(if: $v) @skip(if: true) }`, map[string]interface{}{"v": nil}, false},
 		{"in a fragment spread again", `query A($v: Boolean = true) { fInt ...F @skip(if: true) ...F } fragment F on Query { fString @include(if: $v) }`, map[string]interface{}{"v": nil}, true},
 	} {
@@ -1386,5 +1389,20 @@ func TestCoercion_VariableCheckRunsScalarsOnce(t *testing.T) {
 		if parsed != tc.parsed || told != tc.told {
 			t.Errorf("%v: parsed %d times and %d differences, want %d and %d", tc.c, parsed, told, tc.parsed, tc.told)
 		}
+	}
+}
+
+// Only the argument that a directive evaluates counts, in a document that was
+// not validated.
+func TestCoercion_NullVariableInOtherDirectiveArguments(t *testing.T) {
+	var received interface{}
+	schema := coercionValueSchema(t, graphql.CoercionConfig{Mode: graphql.CoercionSpec}, &received)
+	document, err := parser.Parse(parser.ParseParams{Source: `query($v: Int) { fInt @include(if: true, extra: $v) }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"v": nil}})
+	if len(result.Errors) != 0 {
+		t.Error(result.Errors)
 	}
 }
