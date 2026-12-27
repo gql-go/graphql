@@ -14,7 +14,7 @@ adds limits on depth and aliases and turns introspection off.
 
 ## The specified rules
 
-`graphql.SpecifiedRules` holds the 27 rules that `graphql.Do` applies. A
+`graphql.SpecifiedRules` holds the 28 rules that `graphql.Do` applies. A
 document that breaks one of them is not executed: the response has `data: null`
 and an error for every problem found, with its location and, for misspelled
 names, a suggestion:
@@ -43,6 +43,12 @@ more than one root field, such as `subscription S { a b }`, with
 none, or a root field of introspection such as `__typename`, and `@skip` or
 `@include` on its root selections, as the September 2025 edition of the
 specification requires.
+
+The last rule (`v0.19.2`) rejects a query of `__schema` or `__type` that nests
+three lists among `fields`, `interfaces`, `possibleTypes` and `inputFields`,
+with `Maximum introspection depth exceeded`. It is not in the specification:
+`graphql-js` applies it by default too, since each such list multiplies the
+size of the answer. The queries of tools such as GraphiQL nest one.
 
 ## Validating a document
 

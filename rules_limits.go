@@ -83,6 +83,58 @@ func isIntrospectionType(t Named) bool {
 	return false
 }
 
+// maxIntrospectionLists is how many lists of introspection fields may nest: a
+// third one would multiply the answer once more by the size of a type.
+const maxIntrospectionLists = 2
+
+// maxIntrospectionDepthRule rejects a query of __schema or __type that nests
+// three lists among fields, interfaces, possibleTypes and inputFields,
+// following fragment spreads, as MaxIntrospectionDepthRule of graphql-js does.
+// Each such list multiplies the size of the answer, and tools ask for one.
+func maxIntrospectionDepthRule(context *ValidationContext) *ValidationRuleInstance {
+	m := &fragmentMeasure{context: context, limit: maxIntrospectionLists, levels: true, counts: isIntrospectionList}
+	return &ValidationRuleInstance{
+		VisitorOpts: &visitor.VisitorOptions{
+			KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.Field: {
+					Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+						field, ok := p.Node.(*ast.Field)
+						if !ok || !readsSchema(field, context.Type()) {
+							return visitor.ActionNoChange, nil
+						}
+						if m.selectionSet(field.SelectionSet) > maxIntrospectionLists {
+							reportError(context, "Maximum introspection depth exceeded", []ast.Node{field})
+						}
+						// The fields below are measured already.
+						return visitor.ActionSkip, nil
+					},
+				},
+			},
+		},
+	}
+}
+
+// readsSchema reports whether a field of type t is __schema or __type. The type
+// tells them from fields of the application with the same names.
+func readsSchema(field *ast.Field, t Type) bool {
+	if field.Name == nil || field.Name.Value != SchemaMetaFieldDef.Name && field.Name.Value != TypeMetaFieldDef.Name {
+		return false
+	}
+	named := GetNamed(t)
+	return named == SchemaType || named == TypeType
+}
+
+func isIntrospectionList(field *ast.Field) bool {
+	if field.Name == nil {
+		return false
+	}
+	switch field.Name.Value {
+	case "fields", "interfaces", "possibleTypes", "inputFields":
+		return true
+	}
+	return false
+}
+
 // operationRule returns a rule instance that calls check for each operation
 // of the document.
 func operationRule(check func(op *ast.OperationDefinition)) *ValidationRuleInstance {
@@ -111,6 +163,8 @@ type fragmentMeasure struct {
 	context *ValidationContext
 	limit   int
 	levels  bool
+	// counts tells which fields are a level; every field is when it is nil.
+	counts func(*ast.Field) bool
 	// fragments holds the measure of each fragment, or -1 while it is being
 	// measured, so that a cycle, which NoFragmentCyclesRule reports, adds
 	// nothing.
@@ -129,7 +183,7 @@ func (m *fragmentMeasure) selectionSet(set *ast.SelectionSet) int {
 		switch s := selection.(type) {
 		case *ast.Field:
 			n = m.selectionSet(s.SelectionSet)
-			if m.levels || s.Alias != nil {
+			if m.levels && (m.counts == nil || m.counts(s)) || !m.levels && s.Alias != nil {
 				n = m.add(n, 1)
 			}
 		case *ast.InlineFragment:
@@ -191,7 +245,7 @@ func (m *fragmentMeasure) measureFragments(name string) {
 			continue
 		}
 		def := m.context.Fragment(name)
-		if def == nil {
+		if def == nil || def.SelectionSet == nil {
 			m.fragments[name] = 0
 			stack = stack[:len(stack)-1]
 			continue
