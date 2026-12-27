@@ -17,6 +17,12 @@ const internalError = "Internal server error"
 
 var errSecret = errors.New("secret")
 
+type delegatingMarshaler struct{}
+
+func (delegatingMarshaler) MarshalJSON() ([]byte, error) {
+	return nil, graphql.Int64.Serialize("secret").(error)
+}
+
 type panickingMarshaler struct{}
 
 func (panickingMarshaler) MarshalJSON() ([]byte, error) { panic("secret") }
@@ -91,6 +97,8 @@ func maskedSchema(t *testing.T, config graphql.SchemaConfig) graphql.Schema {
 			return graphql.Int64.Serialize("secret"), nil
 		}},
 		"marshals":       {Type: graphql.JSON, Resolve: returns(panickingMarshaler{}, nil)},
+		"marshalsScalar": {Type: graphql.JSON, Resolve: returns(delegatingMarshaler{}, nil)},
+		"int64Marshals":  {Type: graphql.Int64, Resolve: returns(delegatingMarshaler{}, nil)},
 		"serialize":      {Type: date, Resolve: returns("secret", nil)},
 		"serializeKnown": {Type: date, Resolve: returns("marked", nil)},
 		"loaded":         {Type: graphql.String, Resolve: load("plain")},
@@ -161,6 +169,8 @@ func TestMaskErrors(t *testing.T) {
 		{query: `{ panics }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ panicsMarked }`, want: "not found", wantPanicOnly: "not found"},
 		{query: `{ delegates }`, want: internalError, wantPanicOnly: internalError, hidden: true},
+		{query: `{ marshalsScalar }`, want: internalError, wantPanicOnly: internalError, hidden: true},
+		{query: `{ int64Marshals }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ marshals }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ serialize }`, want: internalError, wantPanicOnly: internalError, hidden: true},
 		{query: `{ serializeKnown }`, want: "not a date", wantPanicOnly: "not a date"},

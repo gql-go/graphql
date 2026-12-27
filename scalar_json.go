@@ -57,7 +57,7 @@ func serializeJSON(name string, value interface{}, objectOnly bool) interface{} 
 	if err != nil {
 		// Encoding visits map keys in order, so that the error is the same
 		// each time when several values have no JSON.
-		if _, encodeErr := json.Marshal(value); encodeErr != nil {
+		if _, encodeErr := marshalResult(value); encodeErr != nil {
 			err = encodeErr
 		}
 		panic(scalarError{fmt.Errorf("%s cannot represent value: %w", name, err)})
@@ -116,7 +116,7 @@ func jsonKind(value interface{}, depth int) (byte, error) {
 			return '[', nil
 		}
 	}
-	text, err := json.Marshal(value)
+	text, err := marshalResult(value)
 	if err != nil {
 		return 0, err
 	}
@@ -124,6 +124,21 @@ func jsonKind(value interface{}, depth int) (byte, error) {
 		return 0, fmt.Errorf("nested more than %d levels deep", maxJSONDepth)
 	}
 	return text[0], nil
+}
+
+// marshalResult is json.Marshal for a value of the application, whose
+// MarshalJSON may call a library scalar: its scalarError is then a panic of the
+// application, and leaves as the error alone.
+func marshalResult(value interface{}) ([]byte, error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if err, ok := r.(scalarError); ok {
+				r = err.err
+			}
+			panic(r)
+		}
+	}()
+	return json.Marshal(value)
 }
 
 // jsonDepth returns how deep the lists and objects of a valid JSON text are

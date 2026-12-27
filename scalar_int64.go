@@ -160,7 +160,7 @@ func describeScalarValue(value interface{}) string {
 	if f, ok := value.(float64); ok {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
-	if text, err := json.Marshal(value); err == nil {
+	if text, err := marshalResult(value); err == nil {
 		return string(text)
 	}
 	return fmt.Sprintf("a value of type %T", value)
