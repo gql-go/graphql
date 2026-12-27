@@ -9,6 +9,7 @@
     {"name": "Selection look-ahead", "required": true, "issues": [15]},
     {"name": "Strict coercion of variables", "required": true, "issues": [10]},
     {"name": "List items in patch inputs", "required": true, "issues": [514]},
+    {"name": "Hooks for tracing", "required": true, "issues": [615]},
     {"name": "Arguments of the parent field", "required": false, "issues": [16]},
     {"name": "Request extensions", "required": false, "issues": [533]},
     {"name": "Field suggestions option", "required": false, "issues": [74]},
