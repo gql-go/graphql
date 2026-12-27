@@ -167,6 +167,40 @@ func TestValidationWalk_DeepDocument(t *testing.T) {
 	}
 }
 
+// A document the walk does not support is validated once: the scalars of the
+// application do not see its literals twice.
+func TestValidationWalk_ParsesLiteralsOnce(t *testing.T) {
+	parsed := 0
+	scalar := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Counted",
+		Serialize:    func(value interface{}) interface{} { return value },
+		ParseValue:   func(value interface{}) interface{} { return value },
+		ParseLiteral: func(value ast.Value) interface{} { parsed++; return value.GetValue() },
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name:   "Query",
+		Fields: graphql.Fields{"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"a": {Type: scalar}}}},
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, document := range []string{`{ f(a: 1) }`, `{ f(a: 1) } type T { a: Int }`} {
+		doc, err := parser.Parse(parser.ParseParams{Source: document})
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := func(rules []graphql.ValidationRuleFn) int {
+			parsed = 0
+			graphql.ValidateDocument(&schema, doc, rules)
+			return parsed
+		}
+		got, want := count(nil), count(append(slices.Clone(graphql.SpecifiedRules), genericVisitRule))
+		if got != want || got == 0 {
+			t.Errorf("%s: the literal was parsed %d times, want %d", document, got, want)
+		}
+	}
+}
+
 // The walk stops at ValidationOptions.MaxErrors as the visitor does.
 func TestValidationWalk_MaxErrors(t *testing.T) {
 	document := "{" + strings.Repeat(" unknown", 5) + " }"

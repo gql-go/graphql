@@ -113,6 +113,10 @@ type documentWalk struct {
 	depth    int
 	// ancestors holds nil for a list, as the ancestors of visitor.Visit do.
 	ancestors []ast.Node
+	// checking makes the walk look for unsupported nodes only, before a rule
+	// is called: a rule may call a scalar of the application, which must not
+	// see the document again from visitor.Visit.
+	checking bool
 	// unsupported is set by a node the walk does not know, or too deep.
 	unsupported bool
 }
@@ -138,6 +142,12 @@ func walkDocument(schema *Schema, doc *ast.Document, rules []ValidationRuleFn, o
 		rules:     walked,
 		ancestors: make([]ast.Node, 0, 16),
 	}
+	w.checking = true
+	w.node(walkedDocument, doc, nil)
+	if w.unsupported {
+		return nil, false
+	}
+	w.checking = false
 	w.node(walkedDocument, doc, nil)
 	return context.errors, !w.unsupported
 }
@@ -195,6 +205,12 @@ func (w *documentWalk) node(kind walkedKind, node, parent ast.Node) {
 		w.unsupported = true
 		return
 	}
+	if w.checking {
+		w.depth++
+		w.children(node)
+		w.depth--
+		return
+	}
 	if w.prepared&(1<<kind) == 0 {
 		w.prepare(kind)
 	}
@@ -249,8 +265,8 @@ func (w *documentWalk) children(node ast.Node) {
 	switch n := node.(type) {
 	case *ast.Document:
 		w.ancestors = append(w.ancestors, n)
-		for _, definition := range n.Definitions {
-			w.definition(definition)
+		for i := 0; i < len(n.Definitions) && !w.stopped(); i++ {
+			w.definition(n.Definitions[i])
 		}
 		w.ancestors = w.ancestors[:len(w.ancestors)-1]
 	case *ast.OperationDefinition:
@@ -267,8 +283,8 @@ func (w *documentWalk) children(node ast.Node) {
 		}
 	case *ast.SelectionSet:
 		w.ancestors = append(w.ancestors, n)
-		for _, selection := range n.Selections {
-			w.selection(selection)
+		for i := 0; i < len(n.Selections) && !w.stopped(); i++ {
+			w.selection(n.Selections[i])
 		}
 		w.ancestors = w.ancestors[:len(w.ancestors)-1]
 	case *ast.Field:
@@ -305,8 +321,8 @@ func (w *documentWalk) children(node ast.Node) {
 		w.typeReference(n.Type, n)
 	case *ast.ListValue:
 		w.ancestors = append(w.ancestors, n)
-		for _, value := range n.Values {
-			w.value(value, nil)
+		for i := 0; i < len(n.Values) && !w.stopped(); i++ {
+			w.value(n.Values[i], nil)
 		}
 		w.ancestors = w.ancestors[:len(w.ancestors)-1]
 	case *ast.ObjectValue:
@@ -334,8 +350,8 @@ func walkList[N any, P nodePointer[N]](w *documentWalk, kind walkedKind, nodes [
 		return
 	}
 	w.ancestors = append(w.ancestors, of)
-	for _, node := range nodes {
-		walkChild(w, kind, node, nil)
+	for i := 0; i < len(nodes) && !w.stopped(); i++ {
+		walkChild(w, kind, nodes[i], nil)
 	}
 	w.ancestors = w.ancestors[:len(w.ancestors)-1]
 }
