@@ -200,7 +200,7 @@ func callBatchResolver(field *FieldDefinition, parent Composite, calls []Resolve
 	if len(returned) != len(calls) {
 		err := fmt.Errorf("graphql: BatchResolve of %v.%v returned %d results for %d calls", parent, field.Name, len(returned), len(calls))
 		for i := range results {
-			results[i] = resolved{err: err}
+			results[i] = resolved{err: err, kind: gqlerrors.KindExecution}
 		}
 		return results
 	}
@@ -286,7 +286,7 @@ func (b *batch) call(concurrent bool, ctx context.Context) error {
 			part := &b.parts[next]
 			if part.state.CompareAndSwap(partWaiting, partRunByExecution) {
 				for i := range part.results {
-					part.results[i].err = errResolverExited
+					part.results[i] = resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 				}
 				part.calls = nil
 				close(part.ready)
@@ -317,7 +317,7 @@ func (b *batch) callPart(part *batchPart, concurrent bool, ctx context.Context) 
 	eCtx := b.exec
 	fail := func(err error) {
 		for i := range part.results {
-			part.results[i].err = gqlerrors.FormatError(err)
+			part.results[i] = resolved{err: gqlerrors.FormatError(err), kind: gqlerrors.KindContext}
 		}
 		part.calls = nil
 		close(part.ready)
@@ -377,7 +377,7 @@ func (b *batch) runPart(part *batchPart) {
 	// A resolver may also leave through runtime.Goexit; see
 	// resolveConcurrently.
 	for i := range part.results {
-		part.results[i].err = errResolverExited
+		part.results[i] = resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 	}
 	defer func() {
 		// A batch call that field middleware keeps must not keep the calls.
@@ -524,13 +524,13 @@ func (eCtx *executionContext) resolveBatched(call *batchCall, fp *fieldPlan, inf
 func (eCtx *executionContext) batchCallValue(call *batchCall) interface{} {
 	r, err := eCtx.receive(nil, call)
 	if err != nil {
-		panic(gqlerrors.FormatError(err))
+		panic(raised{value: gqlerrors.FormatError(err), kind: waitErrorKind(err)})
 	}
 	if r.panicked {
 		panic(r.panic)
 	}
 	if r.err != nil {
-		panic(gqlerrors.FormatError(r.err))
+		panic(raised{value: gqlerrors.FormatError(r.err), kind: r.errorKind()})
 	}
 	return r.value
 }

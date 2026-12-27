@@ -80,8 +80,10 @@ Each limit error matches a sentinel with `errors.Is` (`v0.18.0`), so that a
 server can tell a document that is too large or too costly from one that is
 malformed or invalid without comparing messages: `parser.ErrMaxTokens`,
 `parser.ErrMaxDepth`, and, for the [validation limits]({{< relref "validation#validation-limits" >}}),
-`graphql.ErrMaxMergedFields` and `graphql.ErrMaxErrors`. All four match
-`gqlerrors.ErrLimit`. They match the error `parser.Parse` returns and each
+`graphql.ErrMaxMergedFields` and `graphql.ErrMaxErrors`; the
+[depth and alias rules]({{< relref "validation#limits-and-introspection" >}})
+have `graphql.ErrMaxOperationDepth` and `graphql.ErrMaxAliases` (`v0.21.0`). All
+of them match `gqlerrors.ErrLimit`. They match the error `parser.Parse` returns and each
 `FormattedError` in `Result.Errors` or `PlanResult.Errors`, a cached result
 included:
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/gql-go/graphql/internal/errlimit"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/visitor"
@@ -24,7 +25,7 @@ func MaxDepthRule(limit int) ValidationRuleFn {
 			if m.selectionSet(op.SelectionSet) <= limit {
 				return
 			}
-			reportError(context,
+			reportLimitError(context, "MaxDepthRule", ErrMaxOperationDepth,
 				fmt.Sprintf("Operation is nested more than %d levels deep.", limit),
 				[]ast.Node{m.past(op.SelectionSet, 0)})
 		})
@@ -42,12 +43,19 @@ func MaxAliasesRule(limit int) ValidationRuleFn {
 		m := &fragmentMeasure{context: context, limit: limit}
 		return operationRule(func(op *ast.OperationDefinition) {
 			if m.selectionSet(op.SelectionSet) > limit {
-				reportError(context,
+				reportLimitError(context, "MaxAliasesRule", ErrMaxAliases,
 					fmt.Sprintf("Operation has more than %d aliases.", limit),
 					[]ast.Node{op})
 			}
 		})
 	}
+}
+
+// reportLimitError is reportRuleError with the sentinel of a document limit.
+func reportLimitError(context *ValidationContext, rule string, limit error, message string, nodes []ast.Node) {
+	err := newValidationError(message, nodes)
+	errlimit.Tag(err, limit)
+	context.report(rule, err)
 }
 
 // NoSchemaIntrospectionRule rejects the fields whose type is an introspection
@@ -63,7 +71,7 @@ func NoSchemaIntrospectionRule(context *ValidationContext) *ValidationRuleInstan
 						if !ok || field.Name == nil || !isIntrospectionType(GetNamed(context.Type())) {
 							return visitor.ActionNoChange, nil
 						}
-						return reportError(context,
+						return reportRuleError(context, "NoSchemaIntrospectionRule",
 							fmt.Sprintf(`GraphQL introspection has been disabled, but the requested query contained the field "%s".`, field.Name.Value),
 							[]ast.Node{field})
 					},
@@ -103,7 +111,7 @@ func MaxIntrospectionDepthRule(context *ValidationContext) *ValidationRuleInstan
 							return visitor.ActionNoChange, nil
 						}
 						if m.selectionSet(field.SelectionSet) > maxIntrospectionLists {
-							reportError(context, "Maximum introspection depth exceeded", []ast.Node{field})
+							reportRuleError(context, "MaxIntrospectionDepthRule", "Maximum introspection depth exceeded", []ast.Node{field})
 						}
 						// The fields below are measured already.
 						return visitor.ActionSkip, nil

@@ -29,6 +29,47 @@ the specification allows. With
 may have started already; those whose results were not collected yet are not
 waited for, so their errors are not reported.
 
+## Kinds of error
+
+`Kind()` (`v0.21.0`) tells where an error of a result comes from, without
+matching its message:
+
+| `gqlerrors` constant | The error |
+|----------------------|-----------|
+| `KindSyntax`     | The document does not parse. |
+| `KindValidation` | A validation rule reported it. |
+| `KindOperation`  | The operation cannot be selected: none, an unknown or ambiguous name, or a root type that the schema does not have. |
+| `KindVariables`  | The values of the variables do not fit their types. |
+| `KindResolver`   | A resolver, a batch resolver, a `Subscribe` function or the fetch function of a loader returned it. |
+| `KindPanic`      | The application's code panicked: a resolver, or a function of a scalar. |
+| `KindExecution`  | The library raised it for a field, such as a `null` in a non-null field or a value that a type cannot represent. |
+| `KindContext`    | The context of the request was cancelled, or its deadline passed. |
+| `KindUnknown`    | Built by hand, or reported by the hook of an [extension]({{< relref "extensions" >}}). |
+
+`Kind().IsRequestError()` is true for the first four, which end the request
+before any resolver runs. For a validation error, `Rule()` returns the name of
+the rule, such as `FieldsOnCorrectTypeRule`; see
+[Names of the rules]({{< relref "validation#names-of-the-rules" >}}). A server
+can use them to log only what is not the client's to fix:
+
+```go
+for _, err := range result.Errors {
+	if !err.Kind().IsRequestError() {
+		log.Printf("%v: %v", err.Path, err.Cause())
+	}
+}
+```
+
+The kind is that of this result: an error from a nested `graphql.Do` that a
+resolver returns is `KindResolver`. The [error presenter](#presenting-errors)
+receives errors with their kind, and so do the hooks of the extensions that
+receive the errors of validation or a result; the hook that ends parsing gets the
+error of the parser itself. The kind does not appear in the response. A document rejected for its size keeps the kind
+of the stage that rejected it, and matches `gqlerrors.ErrLimit`; see
+[Parser limits]({{< relref "do-and-execute#parser-limits" >}}). The error that
+`parser.Parse` or `graphql.PlanQuery` returns is not in a result, so it has no
+kind.
+
 ## FormattedError
 
 `result.Errors` is a slice of `gqlerrors.FormattedError`, which encodes to the
@@ -97,6 +138,43 @@ panicked with, keeps them too (`v0.16.0`), and so does an error wrapped with
 the response gets the extensions of the outermost error in the chain that has
 some.
 
+`graphql.WithExtensions` (`v0.21.0`) adds extensions to any error, without a
+type of its own:
+
+```go
+return nil, graphql.WithExtensions(err, map[string]interface{}{"code": "NOT_FOUND"})
+```
+
+The message stays that of `err`, and `errors.Is` and `errors.As` see through it.
+The extensions are merged with those that `err` already reports, and win for a
+key in both.
+
+### Codes for every error
+
+`graphql.ErrorCodes` (`v0.21.0`) is an [error presenter](#presenting-errors)
+that gives a `code` to each error that has none, from its [kind](#kinds-of-error):
+
+```go
+schema, err := graphql.NewSchema(graphql.SchemaConfig{
+	Query:          queryType,
+	ErrorPresenter: graphql.ErrorCodes,
+})
+```
+
+| `extensions.code` | Error |
+|-------------------|-------|
+| `GRAPHQL_PARSE_FAILED` | Syntax |
+| `GRAPHQL_VALIDATION_FAILED` | Validation |
+| `OPERATION_RESOLUTION_FAILURE` | Operation |
+| `BAD_USER_INPUT` | Variables |
+| `DOCUMENT_LIMIT_EXCEEDED` | One of those four that matches `gqlerrors.ErrLimit` |
+| `REQUEST_CANCELLED` | Context |
+| `INTERNAL_SERVER_ERROR` | Every other |
+
+The codes are constants of the package, such as `graphql.ErrorCodeBadUserInput`.
+The specification defines no codes. For other names, write a presenter that
+reads `Kind()`.
+
 ## Reaching the original error
 
 `result.ErrorsJoined()` (`v0.12.0`) joins the errors into one `error` whose
@@ -150,7 +228,8 @@ replace it with its own, in the `ErrorPresenter` field of `graphql.Params` or
 `graphql.ExecuteParams`. A panic in the presenter leaves the error as it came.
 The errors it returns keep their original error, so `result.ErrorsJoined()`
 and `Cause()` still work after presenting, unless it builds a new
-`FormattedError`. See the
+`FormattedError`. `graphql.ErrorPresenters(first, second)` (`v0.21.0`) returns a
+presenter that applies several in order. See the
 [example](https://pkg.go.dev/github.com/gql-go/graphql#ErrorPresenter) on
 pkg.go.dev.
 
@@ -158,7 +237,7 @@ This presenter masks internal errors:
 
 ```go
 // presentError is the schema's error presenter. A client error keeps only its
-// own message and code; an error in the client's document is kept; every
+// own message and code; an error in the client's request is kept; every
 // other error becomes "internal error", without extensions, after being
 // logged.
 func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.FormattedError {
@@ -168,8 +247,8 @@ func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.Forma
 		// Drop the messages of any errors that wrap it.
 		e.Message = coded.Message
 		e.Extensions = coded.Extensions()
-	case isDocumentError(e):
-		// Kept: it describes the client's document.
+	case e.Kind().IsRequestError():
+		// Kept: it describes the client's request.
 	default:
 		log.Printf("internal error at %v: %v", e.Path, e.Message)
 		e.Message = "internal error"
@@ -184,32 +263,12 @@ It applies three rules:
 - **Client errors** keep only the `CodedError`'s own message and code. When a
   resolver wraps one, for example `fmt.Errorf("query reviews on replica-3: %w",
   err)`, the wrapper's message is dropped.
-- **Errors in the client's document** (syntax, validation and variable errors)
-  are kept. The library raises them without wrapping another error, while an
-  error from a resolver wraps the error it returned, even one built with
-  `graphql.NewLocatedError`; that tells them apart more reliably than a missing
-  path. The exception is a resolver that builds a `gqlerrors.Error` without an
-  original error itself, which this check keeps, so do not build internal
-  errors that way:
-
-  ```go
-  // isDocumentError reports whether the library raised e for the client's
-  // document: a syntax, validation or variable error, which wraps no other
-  // error. Errors from resolvers wrap the error they returned, unless a resolver
-  // builds a gqlerrors.Error without one itself.
-  func isDocumentError(e gqlerrors.FormattedError) bool {
-  	located, ok := e.OriginalError().(*gqlerrors.Error)
-  	return ok && located.OriginalError == nil
-  }
-  ```
-
+- **Errors in the client's request** (syntax, validation, operation and variable
+  errors) are kept. `Kind().IsRequestError()` (`v0.21.0`) tells them from the
+  others, those that a resolver returns included, whatever their type.
 - **Everything else** becomes `internal error`, without extensions, and the real
   message goes to your logs. That includes errors such as a cancelled context or
-  a panic in an extension's hook, and also the operation selection errors
-  (`Unknown operation named "C".`), which the library returns as plain errors
-  that cannot be told apart from internal ones. To give clients those messages,
-  check `OperationName` against the document's operations before calling
-  `graphql.Do`.
+  a panic in an extension's hook.
 
 ## Building errors
 
@@ -313,17 +372,8 @@ func newSchema() (graphql.Schema, error) {
 	})
 }
 
-// isDocumentError reports whether the library raised e for the client's
-// document: a syntax, validation or variable error, which wraps no other
-// error. Errors from resolvers wrap the error they returned, unless a resolver
-// builds a gqlerrors.Error without one itself.
-func isDocumentError(e gqlerrors.FormattedError) bool {
-	located, ok := e.OriginalError().(*gqlerrors.Error)
-	return ok && located.OriginalError == nil
-}
-
 // presentError is the schema's error presenter. A client error keeps only its
-// own message and code; an error in the client's document is kept; every
+// own message and code; an error in the client's request is kept; every
 // other error becomes "internal error", without extensions, after being
 // logged.
 func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.FormattedError {
@@ -333,8 +383,8 @@ func presentError(_ context.Context, e gqlerrors.FormattedError) gqlerrors.Forma
 		// Drop the messages of any errors that wrap it.
 		e.Message = coded.Message
 		e.Extensions = coded.Extensions()
-	case isDocumentError(e):
-		// Kept: it describes the client's document.
+	case e.Kind().IsRequestError():
+		// Kept: it describes the client's request.
 	default:
 		log.Printf("internal error at %v: %v", e.Path, e.Message)
 		e.Message = "internal error"

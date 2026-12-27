@@ -67,7 +67,7 @@ func Execute(p ExecuteParams) (result *Result) {
 func execute(p ExecuteParams) *Result {
 	plan, err := PlanQuery(&p.Schema, p.AST, p.OperationName)
 	if err != nil {
-		return &Result{Errors: gqlerrors.FormatErrors(err)}
+		return failedWith(err, gqlerrors.KindOperation)
 	}
 	return executePlan(plan, p)
 }
@@ -222,7 +222,7 @@ func buildExecutionContext(p buildExecutionCtxParams) (*executionContext, error)
 
 	variableValues, err := coerceVariables(p.Context, p.Schema, operation, fragments, p.Args)
 	if err != nil {
-		return nil, err
+		return nil, formatKind(err, gqlerrors.KindVariables)
 	}
 
 	eCtx.Schema = p.Schema
@@ -505,12 +505,13 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
-	err := NewLocatedErrorWithPath(r, fieldNodes, path.AsArray())
+	value, kind := failureOf(r, gqlerrors.KindExecution)
+	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {
-		panic(err)
+		panic(raised{value: err, kind: kind})
 	}
-	eCtx.Errors = append(eCtx.Errors, gqlerrors.FormatError(err))
+	eCtx.Errors = append(eCtx.Errors, formatKind(err, kind))
 }
 
 // completeLeafValue complete a leaf value (Scalar / Enum) by serializing to a valid value, returning nil if serialization is not possible.

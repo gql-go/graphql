@@ -45,6 +45,77 @@ that an `ast.TypeSystemExtension` still prints without an empty block.
 **How to adjust:** test for an empty list with `len`, not by comparing with
 nil. To print `{}`, set the list to an empty one.
 
+### Errors of a result compare by their kind too
+
+**Who is affected:** code, usually a test, that compares a
+`gqlerrors.FormattedError` of a result, or the whole `Result`, with
+`reflect.DeepEqual` against an error it built by hand.
+
+**What changed:** an error of a result records its
+[kind and rule]({{< relref "../execution/errors#kinds-of-error" >}}) in
+unexported fields, which `reflect.DeepEqual` compares, so it differs from an
+error built by hand with the same message, locations and path. The JSON of the
+response and the exported fields are the same.
+
+**How to adjust:** compare the JSON of the results, or the exported fields:
+
+```go
+got := result.Errors[0]
+if got.Message != want.Message || !reflect.DeepEqual(got.Path, want.Path) {
+	t.Errorf("got %v, want %v", got, want)
+}
+```
+
+### Errors of MaxDepthRule and MaxAliasesRule match ErrLimit
+
+**Who is affected:** code that uses `graphql.MaxDepthRule` or
+`graphql.MaxAliasesRule` and checks errors with
+`errors.Is(err, gqlerrors.ErrLimit)`.
+
+**What changed:** the errors of the two rules match `gqlerrors.ErrLimit`, as
+those of the other document limits do, and the new sentinels
+`graphql.ErrMaxOperationDepth` and `graphql.ErrMaxAliases`. Before, they matched
+neither.
+
+**How to adjust:** nothing, unless the code must treat these errors apart from
+the other limits: check the sentinel of the rule first.
+
+### Patch inputs take whole list items and whole struct keys
+
+**Who is affected:** schemas with an input of `graphql.Patch`, from `ArgsOf`,
+`InputOf` or `RegisterMutations`, whose model has a list of structs or a key
+whose type is a struct.
+
+**What changed:** the items of a list, and a struct key, have in a patch the
+input they have in an update, with the same required fields. Before, all their
+fields were optional. A list is written as a whole, so a field that a client
+left out of an item was stored as its zero value, without an error, and a part
+of a key could select another record.
+
+```graphql
+# Before
+patchOrder(id: Int!, lines: [PatchLineInput!]): Order
+# Now
+patchOrder(id: Int!, lines: [UpdateLineInput!]): Order
+```
+
+A nested input outside a list, such as `address: PatchAddressInput`, does not
+change: a patch writes only the fields it gives.
+
+**How to adjust:**
+
+- Clients send whole items. An operation that declares a variable as
+  `[PatchLineInput!]` changes it to `[UpdateLineInput!]`, even when it already
+  sends whole items.
+- Clients send every required field of a struct key, and an operation that
+  declares a variable as `PatchOrderKeyInput!` changes it to
+  `UpdateOrderKeyInput!`.
+- A resolver that merges partial items, reading `p.Args`, keeps a field of the
+  item optional with `gql:"create;update?"`. It is then optional in updates
+  too.
+- An `InputOfConfig` with `Operation: graphql.Patch`, for a type used only in
+  lists or as a key, moves to `graphql.Update`.
+
 ### CoercionSpec rejects variables of another JSON type
 
 **Who is affected:** schemas with `Coercion.Mode` set to `CoercionSpec`, when

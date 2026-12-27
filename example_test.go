@@ -842,6 +842,30 @@ func ExampleArgsAs() {
 	// {"data":{"updateBook":{"pages":412,"subtitle":null,"title":"Dune Messiah"}}}
 }
 
+// A resolver gives its error a code. ErrorCodes adds one to the errors that have
+// none, such as those of the library.
+func ExampleWithExtensions() {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"order": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, graphql.WithExtensions(errors.New("order not found"), map[string]interface{}{"code": "NOT_FOUND"})
+			}},
+		}}),
+		ErrorPresenter: graphql.ErrorCodes,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{`{ order }`, `{ orders }`} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+		fmt.Println(result.Errors[0].Extensions["code"])
+	}
+	// Output:
+	// NOT_FOUND
+	// GRAPHQL_VALIDATION_FAILED
+}
+
 type exampleEvent struct {
 	ID      int64                  `json:"id"`
 	Payload map[string]interface{} `json:"payload"`

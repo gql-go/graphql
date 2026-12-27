@@ -433,7 +433,7 @@ func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[
 	defer func() {
 		// Too deep is a field error here, located at the field.
 		if r := recover(); r != nil {
-			panic(errors.New(planTooDeep(r).Error()))
+			panic(raised{value: errors.New(planTooDeep(r).Error()), kind: gqlerrors.KindExecution})
 		}
 	}()
 	if fp.abstractAlternatives == nil {
@@ -959,7 +959,7 @@ func ExecutePlan(plan *Plan, p ExecuteParams) (result *Result) {
 // executePlan is ExecutePlan without presenting the errors.
 func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	if plan == nil {
-		return &Result{Errors: gqlerrors.FormatErrors(errors.New("graphql: ExecutePlan: plan is nil"))}
+		return failedWith(errors.New("graphql: ExecutePlan: plan is nil"), gqlerrors.KindOperation)
 	}
 	// Execution uses the plan's schema, so the extension hooks come from it
 	// too, whatever ExecuteParams.Schema holds.
@@ -1010,7 +1010,7 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 		defer func() {
 			// The result of a context that ended is its error, as below.
 			if err := ctx.Err(); err != nil {
-				*result = Result{Errors: gqlerrors.FormatErrors(err)}
+				*result = *failedWith(err, gqlerrors.KindContext)
 			}
 		}()
 	}
@@ -1033,7 +1033,7 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 
 	select {
 	case <-ended:
-		return &Result{Errors: gqlerrors.FormatErrors(ctx.Err())}
+		return failedWith(ctx.Err(), gqlerrors.KindContext)
 	case r := <-resultChannel:
 		return r
 	}
@@ -1055,15 +1055,17 @@ func growStack(i int) byte {
 // execCtx the one resolvers receive.
 func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Context, done chan<- *Result) {
 	exited := true
+	stage := gqlerrors.KindVariables
 	defer func() {
-		if err := recover(); err != nil {
+		if r := recover(); r != nil {
+			err, kind := failureOf(r, stage)
 			if e, ok := err.(error); ok {
-				out.Errors = append(out.Errors, gqlerrors.FormatError(e))
+				out.Errors = append(out.Errors, formatKind(e, kind))
 			} else {
-				out.Errors = append(out.Errors, gqlerrors.FormatError(fmt.Errorf("%v", err)))
+				out.Errors = append(out.Errors, formatKind(fmt.Errorf("%v", err), kind))
 			}
 		} else if exited {
-			out.Errors = append(out.Errors, gqlerrors.FormatError(errResolverExited))
+			out.Errors = append(out.Errors, formatKind(errResolverExited, gqlerrors.KindExecution))
 		}
 		if done != nil {
 			done <- out
@@ -1072,7 +1074,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 
 	// The caller already has the context's error; resolvers do not run.
 	if err := ctx.Err(); err != nil {
-		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+		out.Errors = append(out.Errors, formatKind(err, gqlerrors.KindContext))
 		exited = false
 		return
 	}
@@ -1086,10 +1088,11 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 	execSchema := *plan.schema
 	variableValues, err := coerceVariables(execCtx, execSchema, plan.operation, plan.fragments, p.Args)
 	if err != nil {
-		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+		out.Errors = append(out.Errors, formatKind(err, gqlerrors.KindVariables))
 		exited = false
 		return
 	}
+	stage = gqlerrors.KindExecution
 
 	eCtx := &executionContext{
 		Schema:         execSchema,
@@ -1121,7 +1124,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 
 	root, err := plan.rootFor(variableValues)
 	if err != nil {
-		out.Errors = append(out.Errors, gqlerrors.FormatError(err))
+		out.Errors = append(out.Errors, formatKind(err, gqlerrors.KindOperation))
 		exited = false
 		return
 	}
@@ -1313,7 +1316,8 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			err := NewLocatedErrorWithPath(r, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
+			value, kind := failureOf(r, gqlerrors.KindExecution)
+			err := NewLocatedErrorWithPath(value, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
 			if eCtx.nonNullSet == nil {
@@ -1330,10 +1334,10 @@ func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 				}
 			}
 			if at == nil {
-				panic(err)
+				panic(raised{value: err, kind: kind})
 			}
 			eCtx.setNull(at)
-			eCtx.Errors = append(eCtx.Errors, gqlerrors.FormatError(err))
+			eCtx.Errors = append(eCtx.Errors, formatKind(err, kind))
 		}
 	}()
 	switch holder := p.holder.(type) {
@@ -1436,7 +1440,7 @@ func (eCtx *executionContext) stopIfCallerDone() {
 		return
 	}
 	if err := eCtx.callerContext.Err(); err != nil {
-		panic(gqlerrors.FormatError(err))
+		panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindContext})
 	}
 }
 
@@ -1471,7 +1475,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	args := eCtx.legacyArguments(&fp.args)
 	args, argsErr := resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
 	if argsErr != nil {
-		panic(argsErr)
+		panic(raised{value: argsErr, kind: gqlerrors.KindExecution})
 	}
 
 	info := ResolveInfo{
@@ -1542,7 +1546,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			}
 		}
 		if resolveFnError != nil {
-			panic(resolveFnError)
+			panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
 		}
 		return completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result), true
 	}
@@ -1584,7 +1588,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		}
 	}
 	if resolveFnError != nil {
-		panic(resolveFnError)
+		panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
 	}
 
 	completed := completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result)
@@ -1623,7 +1627,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 				FieldASTsToNodeASTs(fp.fieldASTs),
 				path.AsArray(),
 			)
-			panic(gqlerrors.FormatError(err))
+			panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindExecution})
 		}
 		return completed
 	}
@@ -1653,7 +1657,7 @@ func completePlannedValue(eCtx *executionContext, returnType Type, fp *fieldPlan
 	}
 	err := invariantf(false, `Cannot complete value of unexpected type "%v."`, returnType)
 	if err != nil {
-		panic(gqlerrors.FormatError(err))
+		panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindExecution})
 	}
 	return nil
 }
@@ -1782,7 +1786,7 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 		// of a batch field gave it: the value is the result of that call.
 		if call, ok := result.(*batchCall); ok {
 			if err := chain.visit(call); err != nil {
-				panic(gqlerrors.FormatError(err))
+				panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindExecution})
 			}
 			result = eCtx.batchCallValue(call)
 			continue
@@ -1793,11 +1797,11 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 		propertyFn, ok := result.(func() (interface{}, error))
 		if !ok {
 			err := gqlerrors.NewFormattedError("Error resolving func. Expected `func() (interface{}, error)` signature")
-			panic(gqlerrors.FormatError(err))
+			panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindExecution})
 		}
 		fnResult, err := propertyFn()
 		if err != nil {
-			panic(gqlerrors.FormatError(err))
+			panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindResolver})
 		}
 		result = fnResult
 	}
@@ -1821,7 +1825,7 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 		"User Error: expected iterable, but did not find one "+
 			"for field %v.%v.", parentTypeName, info.FieldName)
 	if err != nil {
-		panic(gqlerrors.FormatError(err))
+		panic(raised{value: gqlerrors.FormatError(err), kind: gqlerrors.KindExecution})
 	}
 	itemType := returnType.OfType
 	completedResults := make([]interface{}, 0, resultVal.Len())
@@ -1867,9 +1871,9 @@ func completePlannedObjectValue(eCtx *executionContext, returnType *Object, fp *
 	if returnType.IsTypeOf != nil {
 		p := IsTypeOfParams{Value: result, Info: info, Context: eCtx.Context}
 		if !returnType.IsTypeOf(p) {
-			panic(gqlerrors.NewFormattedError(
+			panic(raised{value: gqlerrors.NewFormattedError(
 				fmt.Sprintf(`Expected value of type "%v" but got: %T.`, returnType, result),
-			))
+			), kind: gqlerrors.KindExecution})
 		}
 	}
 	if fp.sub != nil {
@@ -1896,12 +1900,12 @@ func completePlannedAbstractValue(eCtx *executionContext, returnType Abstract, f
 			`for field %v.%v with value "%v", received "%v".`,
 		returnType, info.ParentType, info.FieldName, result, runtimeType,
 	); err != nil {
-		panic(err)
+		panic(raised{value: err, kind: gqlerrors.KindExecution})
 	}
 	if !eCtx.Schema.IsPossibleType(returnType, runtimeType) {
-		panic(gqlerrors.NewFormattedError(
+		panic(raised{value: gqlerrors.NewFormattedError(
 			fmt.Sprintf(`Runtime Object type "%v" is not a possible type for "%v".`, runtimeType, returnType),
-		))
+		), kind: gqlerrors.KindExecution})
 	}
 	// Plan (and cache) the concrete type's sub-selection on first use.
 	// Abstract alternatives are planned lazily so that only the types a

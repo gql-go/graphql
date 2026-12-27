@@ -449,16 +449,25 @@ func addDocumentSeeds(f *testing.F) {
 
 // FuzzValidateDocument validates documents with the specified rules against
 // a schema with most kinds of types: no document may make validation panic,
-// or take more time or memory than its budget.
+// or take more time or memory than its budget, and the library's walk reports
+// what the visitor does.
 func FuzzValidateDocument(f *testing.F) {
 	addDocumentSeeds(f)
+	for _, document := range documentsWithErrors {
+		f.Add(document)
+	}
 	f.Fuzz(func(t *testing.T, document string) {
+		var doc *ast.Document
 		testutil.ExpectWithinBudget(t, len(document), func() {
-			doc, err := parser.Parse(parser.ParseParams{Source: document})
+			var err error
+			doc, err = parser.Parse(parser.ParseParams{Source: document})
 			if err == nil {
 				graphql.ValidateDocument(testutil.TestSchema, doc, graphql.SpecifiedRules)
 			}
 		})
+		if doc != nil {
+			expectSameErrorsAsVisitor(t, doc, graphql.SpecifiedRules)
+		}
 	})
 }
 

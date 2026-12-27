@@ -271,11 +271,11 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	src := source.NewSource(&source.Source{Body: []byte(query), Name: "GraphQL request"})
 	doc, parseErr := parser.Parse(parser.ParseParams{Source: src, Options: c.opts.ParseOptions})
 	if parseErr != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr)}
+		return PlanResult{Errors: failedWith(parseErr, gqlerrors.KindSyntax).Errors}
 	}
 	normDoc, synthArgs, normKey, normErr := normalizedKey(schema, doc, query, operationName)
 	if normErr != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(normErr)}
+		return PlanResult{Errors: failedWith(normErr, gqlerrors.KindOperation).Errors}
 	}
 	cacheKey := planCacheKey{normalized: true, operation: operationName, query: normKey}
 	gen := schemaGeneration(schema)
@@ -296,7 +296,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	}
 	plan, err := planSnapshot(schema, normDoc, operationName)
 	if err != nil {
-		pr := PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions}
+		pr := PlanResult{Errors: failedWith(err, gqlerrors.KindOperation).Errors, planFailed: true, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions}
 		c.store(gen, cacheKey, pr)
 		return pr
 	}
@@ -458,7 +458,7 @@ func doCached(p *Params, shared *Schema, c *PlanCache) *Result {
 	}
 	extErrs = parseFinishFn(parseErr)
 	if parseErr != nil {
-		return &Result{Errors: append(extErrs, gqlerrors.FormatErrors(parseErr)...)}
+		return &Result{Errors: append(extErrs, formatKind(parseErr, gqlerrors.KindSyntax))}
 	}
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
@@ -592,7 +592,7 @@ func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, ru
 	}
 	plan, err := planSnapshot(schema, doc, operationName)
 	if err != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(err), planFailed: true}
+		return PlanResult{Errors: failedWith(err, gqlerrors.KindOperation).Errors, planFailed: true}
 	}
 	return PlanResult{Plan: plan}
 }
@@ -604,7 +604,7 @@ func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, ru
 func planAndValidate(schema *Schema, query, operationName string, opts parser.ParseOptions, within ValidationOptions) PlanResult {
 	doc, parseErr := parseRequest(query, opts)
 	if parseErr != nil {
-		return PlanResult{Errors: gqlerrors.FormatErrors(parseErr), parseFailed: true, parsedWith: opts, validatedWithin: within}
+		return PlanResult{Errors: failedWith(parseErr, gqlerrors.KindSyntax).Errors, parseFailed: true, parsedWith: opts, validatedWithin: within}
 	}
 	pr := validateAndPlan(schema, doc, operationName, nil, within)
 	pr.parsedWith = opts
