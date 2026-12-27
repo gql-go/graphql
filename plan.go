@@ -1598,6 +1598,9 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
 	}
 
+	if isPlainValue(returnType, result) {
+		return result, true
+	}
 	completed := completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result)
 	return completed, true
 }
@@ -1845,7 +1848,10 @@ func completePlannedListValue(eCtx *executionContext, returnType *List, fp *fiel
 		// through a pointer, and the loop completes the new items too.
 		fieldPath := paths.next(resultVal.Len()-i, path, i)
 		noted := eCtx.noted
-		completedItem := completePlannedValueCatchingError(eCtx, itemType, fp, info, fieldPath, val)
+		completedItem := val
+		if !isPlainValue(itemType, val) {
+			completedItem = completePlannedValueCatchingError(eCtx, itemType, fp, info, fieldPath, val)
+		}
 		completedResults = append(completedResults, completedItem)
 		if eCtx.thunks {
 			if _, _, ok := resultFunction(completedItem); ok {
