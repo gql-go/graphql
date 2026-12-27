@@ -296,9 +296,8 @@ any other item leaves the list.
   that returns one. ([#8](https://github.com/gql-go/graphql/issues/8))
 - Strict default resolver: a field it cannot find on the source becomes an
   error instead of a silent `null`. ([#9](https://github.com/gql-go/graphql/issues/9))
-- Coercion of variables and default values aligned with the current
-  specification, including a single value passed to a list argument through
-  a variable. In the next release, in `CoercionSpec`. ([#10](https://github.com/gql-go/graphql/issues/10))
+- Variables of the built-in scalars take only the JSON type that the
+  specification gives each one, in `CoercionSpec`. In the next release. ([#10](https://github.com/gql-go/graphql/issues/10))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - A failing non-null field keeps the errors raised before it, also when

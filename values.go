@@ -90,7 +90,7 @@ func getVariableValue(schema Schema, definitionAST *ast.VariableDefinition, inpu
 	}
 
 	m := inputMessages{check: check}
-	m.checkValue(input, ttype)
+	m.checkVariable(input, ttype)
 	messages := m.messages
 	if len(messages) == 0 {
 		if isNullish(input) {
@@ -293,6 +293,22 @@ func sortedFieldNames[V any](object map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// checkVariable is checkValue for a whole variable. Once the errors of the
+// spec rules reach the limit, the rest of the value only tells whether legacy
+// mode rejects it too, as it does when a scalar panics, so a panic there does
+// not replace those errors.
+func (m *inputMessages) checkVariable(value interface{}, ttype Input) {
+	defer func() {
+		if len(m.messages) <= maxInputMessages {
+			return
+		}
+		if r := recover(); r != nil {
+			m.check.invalid = true
+		}
+	}()
+	m.checkValue(value, ttype)
 }
 
 // checkValue adds what is wrong with a value of a variable, given the input

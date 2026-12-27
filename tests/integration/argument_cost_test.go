@@ -469,7 +469,9 @@ func TestVariableCheckCostIsLinear(t *testing.T) {
 		for name, shape := range shapes {
 			t.Run(fmt.Sprintf("%d/%s", mode, name), func(t *testing.T) {
 				testutil.ExpectLinearCost(t, 500, func(n int) func() {
-					params := graphql.Params{Schema: schema, RequestString: `query($t: Tree) { a: f(t: $t) b: f(t: $t) }`, VariableValues: map[string]interface{}{"t": shape(n)}}
+					// As many uses of the variable as values in it.
+					uses := repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: f(t: $t)", i) })
+					params := graphql.Params{Schema: schema, RequestString: `query($t: Tree) { ` + uses + ` }`, VariableValues: map[string]interface{}{"t": shape(n)}}
 					return func() {
 						told = 0
 						if graphql.Do(params); told != 50 {

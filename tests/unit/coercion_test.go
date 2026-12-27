@@ -1429,3 +1429,113 @@ func TestCoercion_NullVariableInOtherDirectiveArguments(t *testing.T) {
 		t.Error(result.Errors)
 	}
 }
+
+// Past the limit of errors, a scalar that panics in the same variable does not
+// replace the errors of the check, with or without an OnDifference.
+func TestCoercion_PanicPastTheLimitOfErrors(t *testing.T) {
+	custom := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Custom",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(interface{}) interface{} { panic("cannot parse") },
+		ParseLiteral: func(ast.Value) interface{} { return nil },
+	})
+	input := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{
+		"a": {Type: graphql.NewList(graphql.Int)}, "b": {Type: custom},
+	}})
+	for _, tc := range []struct {
+		values int
+		want   string
+	}{{60, "Too many errors, error limit reached."}, {1, "cannot parse"}} {
+		told := 0
+		for name, onDifference := range map[string]func(context.Context, graphql.CoercionDifference){
+			"with OnDifference": func(context.Context, graphql.CoercionDifference) { told++ }, "without": nil,
+		} {
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"f": {
+					Type: graphql.Int, Args: graphql.FieldConfigArgument{"in": {Type: input}},
+				}}}),
+				Coercion: graphql.CoercionConfig{Mode: graphql.CoercionSpec, OnDifference: onDifference},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := make([]interface{}, tc.values)
+			for i := range list {
+				list[i] = "1"
+			}
+			result := graphql.Do(graphql.Params{
+				Schema: schema, RequestString: `query($in: In) { f(in: $in) }`,
+				VariableValues: map[string]interface{}{"in": map[string]interface{}{"a": list, "b": 1}},
+			})
+			if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, tc.want) || told != 0 {
+				t.Errorf("%d values, %s: %d differences, errors %v; want %q", tc.values, name, told, result.Errors, tc.want)
+			}
+		}
+	}
+}
+
+// A condition that cannot be read, in a document built by hand, does not fail
+// a request whose execution does not reach it.
+func TestCoercion_UnreadableDirectiveCondition(t *testing.T) {
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"name": {Type: graphql.String}}})
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"item": {
+				Type:    graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{"name": {Type: graphql.String}}, ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return item }}),
+				Args:    graphql.FieldConfigArgument{"n": {Type: graphql.Int}},
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return nil, nil },
+			}}}),
+			Coercion: graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) {}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, condition := range map[string]ast.Value{
+			"variable without a name": ast.NewVariable(nil), "nil boolean": (*ast.BooleanValue)(nil),
+		} {
+			document, err := parser.Parse(parser.ParseParams{Source: `query($n: Int) { item(n: $n) { name @include(if: true) } }`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+			field.SelectionSet.Selections[0].(*ast.Field).Directives[0].Arguments[0].Value = condition
+			result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"n": nil}})
+			if len(result.Errors) != 0 {
+				t.Errorf("mode %d, %s: %v", mode, name, result.Errors)
+			}
+		}
+	}
+}
+
+// Subscribe checks the variables without a plan, and calls no resolver below
+// the field for a stream that ends without an event.
+func TestCoercion_UnreadableDirectiveConditionInSubscribe(t *testing.T) {
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionReport, graphql.CoercionSpec} {
+		item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"name": {Type: graphql.String}}})
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"item": {Type: item}}}),
+			Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{"item": {
+				Type: item,
+				Args: graphql.FieldConfigArgument{"n": {Type: graphql.Int}},
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					events := make(chan interface{})
+					close(events)
+					return events, nil
+				},
+			}}}),
+			Coercion: graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) {}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		document, err := parser.Parse(parser.ParseParams{Source: `subscription($n: Int) { item(n: $n) { name @include(if: true) } }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		field := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+		field.SelectionSet.Selections[0].(*ast.Field).Directives[0].Arguments[0].Value = (*ast.Variable)(nil)
+		for result := range graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document, Args: map[string]interface{}{"n": nil}}) {
+			t.Errorf("mode %d: %v", mode, result.Errors)
+		}
+	}
+}

@@ -828,10 +828,16 @@ func nullDirectiveVariables(operation *ast.OperationDefinition, fragments map[st
 				condition = arg.Value
 			}
 		}
-		if v, ok := condition.(*ast.Variable); ok && v.Name != nil && isNull[v.Name.Value] {
+		if v, ok := condition.(*ast.Variable); ok && v != nil && v.Name != nil && isNull[v.Name.Value] {
 			used[v.Name.Value] = true
 		}
-		return shouldIncludeNode(eCtx, found)
+		include := true
+		// A document built by hand may hold a condition that cannot be read,
+		// which is an error only where the execution reaches it.
+		if catchPanic(func() { include = shouldIncludeNode(eCtx, found) }) != nil {
+			return true
+		}
+		return include
 	}
 	included := func(directives []*ast.Directive) bool {
 		return evaluate(directives, SkipDirective.Name) && evaluate(directives, IncludeDirective.Name)
