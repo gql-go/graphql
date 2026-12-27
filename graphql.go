@@ -156,7 +156,7 @@ func doRequest(p *Params, shared *Schema, request string) *Result {
 		extErrs = parseFinishFn(err)
 
 		// merge the errors from extensions and the original error from parser
-		extErrs = append(extErrs, gqlerrors.FormatErrors(err)...)
+		extErrs = append(extErrs, formatKind(err, gqlerrors.KindSyntax))
 		return &Result{
 			Errors: extErrs,
 		}

@@ -79,8 +79,9 @@ func UniqueDirectivesPerLocationRule(context *ValidationContext) *ValidationRule
 			}
 			name := directive.Name.Value
 			if first, ok := seen[name]; ok {
-				reportError(
+				reportRuleError(
 					context,
+					"UniqueDirectivesPerLocationRule",
 					fmt.Sprintf(`The directive "@%v" can only be used once at this location.`, name),
 					[]ast.Node{first, directive},
 				)

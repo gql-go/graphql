@@ -19,6 +19,20 @@ import (
 // A panic in it leaves the error as it came.
 type ErrorPresenter func(ctx context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError
 
+// ErrorPresenters returns a presenter that applies presenters in order, each
+// to the error that the one before it returned. A nil presenter is skipped.
+func ErrorPresenters(presenters ...ErrorPresenter) ErrorPresenter {
+	presenters = slices.Clone(presenters)
+	return func(ctx context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError {
+		for _, present := range presenters {
+			if present != nil {
+				err = present(ctx, err)
+			}
+		}
+		return err
+	}
+}
+
 func (gq *Schema) errorPresenter() ErrorPresenter {
 	if gq == nil || gq.options == nil || gq.options.errorPresenter == nil {
 		return nil

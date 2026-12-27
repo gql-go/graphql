@@ -17,6 +17,8 @@ type FormattedError struct {
 	Path          []interface{}             `json:"path,omitempty"`
 	Extensions    map[string]interface{}    `json:"extensions,omitempty"`
 	originalError error
+	kind          Kind
+	rule          string
 }
 
 func (g FormattedError) OriginalError() error {
