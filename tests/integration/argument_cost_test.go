@@ -490,3 +490,27 @@ func rejectedList(n int) []interface{} {
 	}
 	return list
 }
+
+// Null variables are looked up among those of the directives, both as many as
+// the client writes.
+func TestNullVariablesCostIsLinear(t *testing.T) {
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
+		schema := argumentCostSchema(t, graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) {}})
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 500, func(n int) func() {
+				document := "query(" + repeatParts(n, func(i int) string { return fmt.Sprintf("$n%d: Int, $d%d: Boolean = true", i, i) }) +
+					") { one { " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: f(w: $n%d) @include(if: $d%d)", i, i, i) }) + "} }"
+				variables := map[string]interface{}{}
+				for i := range n {
+					variables[fmt.Sprintf("n%d", i)] = nil
+				}
+				params := graphql.Params{Schema: schema, RequestString: document, VariableValues: variables}
+				return func() {
+					if result := graphql.Do(params); len(result.Errors) != 0 || countLeaves(result.Data) != n {
+						t.Fatalf("size %d: %d values: %v", n, countLeaves(result.Data), result.Errors)
+					}
+				}
+			})
+		})
+	}
+}

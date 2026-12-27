@@ -2,11 +2,13 @@ package unit_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1016,6 +1018,39 @@ func TestArgumentState_ManyRepeatedNames(t *testing.T) {
 
 type coercionName string
 
+// coercionValuer is a boolean type that says itself what it stands for.
+type coercionValuer bool
+
+func (coercionValuer) Value() (driver.Value, error) { return true, nil }
+
+// Go values that ParseValue does not read as what they hold are rejected in
+// spec mode, instead of reaching the resolver as something else.
+func TestCoercion_VariableValuesOfOtherGoTypes(t *testing.T) {
+	number, name, boolean := 3, coercionName("a"), true
+	for _, tc := range []struct {
+		scalar string
+		value  interface{}
+		valid  bool
+	}{
+		{"ID", &number, false},
+		{"ID", &name, false},
+		{"String", &name, false},
+		{"Boolean", coercionValuer(true), false},
+		{"Boolean", &boolean, true},
+	} {
+		var received interface{}
+		schema := coercionValueSchema(t, graphql.CoercionConfig{Mode: graphql.CoercionSpec}, &received)
+		result := graphql.Do(graphql.Params{
+			Schema:         schema,
+			RequestString:  fmt.Sprintf(`query($v: %s) { f%s(v: $v) }`, tc.scalar, tc.scalar),
+			VariableValues: map[string]interface{}{"v": tc.value},
+		})
+		if (len(result.Errors) == 0) != tc.valid {
+			t.Errorf("%s with a %T: errors %v, resolver got %v", tc.scalar, tc.value, result.Errors, received)
+		}
+	}
+}
+
 // coercionValueSchema has a field for each built-in scalar, with arguments of
 // that scalar, a list of it and an input object with it.
 func coercionValueSchema(t *testing.T, config graphql.CoercionConfig, received *interface{}) graphql.Schema {
@@ -1097,6 +1132,9 @@ func TestCoercion_VariableValues(t *testing.T) {
 		{"ID", json.Number("3"), "3", true},
 		{"ID", 3.5, "3.5", false},
 		{"ID", json.Number("3.5"), "3.5", false},
+		{"ID", json.Number("1e400"), "1e400", true},
+		{"ID", json.Number("{}"), "{}", false},
+		{"ID", json.Number(""), "", false},
 		{"ID", true, "true", false},
 		{"ID", map[string]interface{}{"a": 1}, "map[a:1]", false},
 		{"Upper", 3.5, "3.5", true},
@@ -1182,7 +1220,9 @@ func TestCoercion_VariableDifferences(t *testing.T) {
 		report    int // errors in report mode
 	}{
 		{"an invalid value in the same variable", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": []interface{}{"1", "x"}}, 0, 1},
-		{"an invalid value in another variable", `query($v: Int, $w: Int) { a: fInt(v: $v) b: fInt(v: $w) }`, map[string]interface{}{"v": 1, "w": "x"}, 0, 1},
+		{"an invalid value in another variable", `query($v: Int, $w: Int) { a: fInt(v: $v) b: fInt(v: $w) }`, map[string]interface{}{"v": "1", "w": "x"}, 0, 1},
+		{"an invalid value after many", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": append(slices.Clone(many), "x")}, 0, 1},
+		{"an invalid value after a null directive variable", `query($v: Boolean = true, $w: Int) { fInt(v: $w) @include(if: $v) }`, map[string]interface{}{"v": nil, "w": "x"}, 0, 1},
 		{"many values", `query($v: [Int]) { fInt(list: $v) }`, map[string]interface{}{"v": many}, 50, 0},
 	} {
 		for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
@@ -1203,8 +1243,8 @@ func TestCoercion_VariableDifferences(t *testing.T) {
 }
 
 // A null variable of a @skip or @include directive that the request reaches
-// is a request error in spec mode, where the others use the directive's own
-// default.
+// is a request error in spec mode, where the others use the default of the
+// variable.
 func TestCoercion_NullDirectiveVariable(t *testing.T) {
 	const reached = `query A($v: Boolean = true) { ...F fInt } fragment F on Query { fString @include(if: $v) }`
 	const other = `query A($v: Boolean) { fBoolean(v: $v) } query B($v: Boolean = true) { ...F } fragment F on Query { fString @include(if: $v) }`

@@ -17,8 +17,8 @@ default mode, `CoercionLegacy`, does not change. With `CoercionReport`,
 `OnDifference` receives these values too.
 
 **What changed:** the request is rejected before any resolver runs, as the
-specification and `graphql-js` do. Before, the value was converted, as the
-default mode still does, and the directive used its own default.
+specification and `graphql-js` do. Before, the value was converted, and the
+directive received the default of the variable, as in the default mode.
 
 ```text
 Variable "$pages" got invalid value "3".

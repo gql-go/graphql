@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -693,11 +694,20 @@ func fitsScalar(scalar *Scalar, value interface{}) bool {
 	}
 	v := reflect.ValueOf(value)
 	if v.Kind() == reflect.Pointer {
+		if _, isText := value.(*string); !isText && (scalar == String || scalar == ID) {
+			// ParseValue gives the address of any other.
+			return false
+		}
 		v = v.Elem()
 	}
 	if v.IsValid() && v.Type() == jsonNumberType {
 		if scalar == ID {
-			_, whole := jsonNumberDigits(json.Number(v.String()), math.MaxInt16)
+			// ParseValue takes any text, and Valid any JSON.
+			text := v.String()
+			if text == "" || text[0] != '-' && (text[0] < '0' || text[0] > '9') {
+				return false
+			}
+			_, _, whole := wholeJSONNumber(json.Number(text))
 			return whole
 		}
 		// Int.ParseValue takes only whole ones.
@@ -716,7 +726,9 @@ func fitsScalar(scalar *Scalar, value interface{}) bool {
 	case reflect.String:
 		return scalar == String || scalar == ID
 	case reflect.Bool:
-		return scalar == Boolean
+		// ParseValue does not read a type with a Value method.
+		_, isValuer := value.(driver.Valuer)
+		return scalar == Boolean && !isValuer
 	}
 	return false
 }
@@ -744,9 +756,10 @@ func coerceVariables(ctx context.Context, schema Schema, operation *ast.Operatio
 			config.OnDifference(ctx, CoercionDifference{Kind: r.kind, Variable: r.variable, Argument: r.path, LegacyValue: r.legacy})
 		}
 	}
-	var directiveVars []string
+	// directiveVars is read once a variable is null.
+	var directiveVars map[string]bool
 	values := map[string]interface{}{}
-	for _, def := range defs {
+	for i, def := range defs {
 		if def == nil || def.Variable == nil || def.Variable.Name == nil {
 			continue
 		}
@@ -763,9 +776,12 @@ func coerceVariables(ctx context.Context, schema Schema, operation *ast.Operatio
 		}
 		if err == nil && sent && isNullish(input) {
 			if directiveVars == nil {
-				directiveVars = append([]string{""}, directiveVariables(operation, fragments)...)
+				directiveVars = map[string]bool{}
+				for _, used := range directiveVariables(operation, fragments) {
+					directiveVars[used] = true
+				}
 			}
-			if slices.Contains(directiveVars, name) {
+			if directiveVars[name] {
 				rejections = append(rejections, rejection{variable: name, coercionDifference: coercionDifference{kind: CoercionNullRejected, legacy: value}})
 				if config.Mode == CoercionSpec {
 					err = gqlerrors.NewError(
@@ -776,7 +792,13 @@ func coerceVariables(ctx context.Context, schema Schema, operation *ast.Operatio
 			}
 		}
 		if err != nil {
-			tell()
+			// The check may have stopped before an error that legacy mode
+			// reports too, in this variable or in the next ones.
+			if config.OnDifference != nil {
+				if _, legacyErr := getVariableValues(schema, defs[i:], inputs); legacyErr == nil {
+					tell()
+				}
+			}
 			return values, err
 		}
 		values[name] = value
