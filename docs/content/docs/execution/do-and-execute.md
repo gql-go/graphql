@@ -143,9 +143,10 @@ the request:
 Variable "$n" of required type "String!" was not provided.
 ```
 
-Coercion is more lenient than the specification in some cases: for example, the
-number `3` given for a `String!` variable reaches the resolver as `"3"` instead
-of being rejected ([#10](https://github.com/gql-go/graphql/issues/10)).
+Coercion is more lenient than the specification by default: for example, the
+number `3` given for a `String!` variable reaches the resolver as `"3"`. With
+[`CoercionSpec`]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}),
+such a value is rejected (`v0.21.0`).
 
 ## Root value
 

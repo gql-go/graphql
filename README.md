@@ -1,10 +1,11 @@
-![gql-go/graphql: code-first GraphQL for Go](.github/banner.webp)
+[![gql-go/graphql: code-first GraphQL for Go](.github/banner.webp)](https://gql-go.github.io/graphql/)
 
 # graphql
 
 [![CI](https://github.com/gql-go/graphql/actions/workflows/ci.yml/badge.svg)](https://github.com/gql-go/graphql/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/gql-go/graphql?sort=semver)](https://github.com/gql-go/graphql/releases/latest)
 [![Coverage](https://codecov.io/gh/gql-go/graphql/graph/badge.svg)](https://codecov.io/gh/gql-go/graphql)
+[![Documentation](https://img.shields.io/badge/docs-guides-e10098)](https://gql-go.github.io/graphql/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/gql-go/graphql.svg)](https://pkg.go.dev/github.com/gql-go/graphql)
 
 A code-first implementation of GraphQL in Go, following the official reference
@@ -296,9 +297,8 @@ any other item leaves the list.
   that returns one. ([#8](https://github.com/gql-go/graphql/issues/8))
 - Strict default resolver: a field it cannot find on the source becomes an
   error instead of a silent `null`. ([#9](https://github.com/gql-go/graphql/issues/9))
-- Coercion of variables and default values aligned with the current
-  specification, including a single value passed to a list argument through
-  a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
+- Variables of the built-in scalars take only the JSON type that the
+  specification gives each one, in `CoercionSpec`. In the next release. ([#10](https://github.com/gql-go/graphql/issues/10))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
 - A failing non-null field keeps the errors raised before it, also when

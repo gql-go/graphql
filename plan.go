@@ -1106,7 +1106,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 	// ignored to avoid silent drift if the caller passes a rebuilt
 	// schema with the same shape but different *Object pointers.
 	execSchema := *plan.schema
-	variableValues, err := getVariableValues(execSchema, plan.operation.GetVariableDefinitions(), p.Args)
+	variableValues, err := coerceVariables(execCtx, execSchema, plan.operation, plan.fragments, p.Args)
 	if err != nil {
 		out.Errors = append(out.Errors, formatKind(err, gqlerrors.KindVariables))
 		exited = false

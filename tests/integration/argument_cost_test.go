@@ -433,3 +433,86 @@ func TestArgumentsThatPanicAreCoercedOnce(t *testing.T) {
 		}
 	}
 }
+
+// Checking a variable for the values that spec mode rejects walks it once,
+// however deep those values are and however many uses it has.
+func TestVariableCheckCostIsLinear(t *testing.T) {
+	var tree *graphql.InputObject
+	tree = graphql.NewInputObject(graphql.InputObjectConfig{Name: "Tree", Fields: graphql.InputObjectConfigFieldMapThunk(func() graphql.InputObjectConfigFieldMap {
+		return graphql.InputObjectConfigFieldMap{"child": {Type: tree}, "values": {Type: graphql.NewList(graphql.Int)}}
+	})})
+	shapes := map[string]func(n int) interface{}{
+		"a list": func(n int) interface{} {
+			return map[string]interface{}{"values": rejectedList(n)}
+		},
+		"a deep list": func(n int) interface{} {
+			value := map[string]interface{}{"values": rejectedList(n)}
+			for range n {
+				value = map[string]interface{}{"child": value}
+			}
+			return value
+		},
+	}
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
+		told := 0
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"f": {
+				Type:    graphql.Int,
+				Args:    graphql.FieldConfigArgument{"t": {Type: tree}},
+				Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil },
+			}}}),
+			Coercion: graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) { told++ }},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, shape := range shapes {
+			t.Run(fmt.Sprintf("%d/%s", mode, name), func(t *testing.T) {
+				testutil.ExpectLinearCost(t, 500, func(n int) func() {
+					// As many uses of the variable as values in it.
+					uses := repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: f(t: $t)", i) })
+					params := graphql.Params{Schema: schema, RequestString: `query($t: Tree) { ` + uses + ` }`, VariableValues: map[string]interface{}{"t": shape(n)}}
+					return func() {
+						told = 0
+						if graphql.Do(params); told != 50 {
+							t.Fatalf("size %d: %d differences, want 50", n, told)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// rejectedList returns n strings that legacy mode converts to an Int.
+func rejectedList(n int) []interface{} {
+	list := make([]interface{}, n)
+	for i := range list {
+		list[i] = "1"
+	}
+	return list
+}
+
+// Null variables are looked up among those of the directives, both as many as
+// the client writes.
+func TestNullVariablesCostIsLinear(t *testing.T) {
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionReport, graphql.CoercionSpec} {
+		schema := argumentCostSchema(t, graphql.CoercionConfig{Mode: mode, OnDifference: func(context.Context, graphql.CoercionDifference) {}})
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 500, func(n int) func() {
+				document := "query(" + repeatParts(n, func(i int) string { return fmt.Sprintf("$n%d: Int, $d%d: Boolean = true", i, i) }) +
+					") { one { " + repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: f(w: $n%d) @include(if: $d%d)", i, i, i) }) + "} }"
+				variables := map[string]interface{}{}
+				for i := range n {
+					variables[fmt.Sprintf("n%d", i)] = nil
+				}
+				params := graphql.Params{Schema: schema, RequestString: document, VariableValues: variables}
+				return func() {
+					if result := graphql.Do(params); len(result.Errors) != 0 || countLeaves(result.Data) != n {
+						t.Fatalf("size %d: %d values: %v", n, countLeaves(result.Data), result.Errors)
+					}
+				}
+			})
+		})
+	}
+}
