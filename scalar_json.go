@@ -60,13 +60,13 @@ func serializeJSON(name string, value interface{}, objectOnly bool) interface{} 
 		if _, encodeErr := json.Marshal(value); encodeErr != nil {
 			err = encodeErr
 		}
-		panic(fmt.Errorf("%s cannot represent value: %w", name, err))
+		panic(scalarError{fmt.Errorf("%s cannot represent value: %w", name, err)})
 	}
 	if kind == 'n' {
 		return nil
 	}
 	if objectOnly && kind != '{' {
-		panic(fmt.Errorf("%s cannot represent value: not an object", name))
+		panic(scalarError{fmt.Errorf("%s cannot represent value: not an object", name)})
 	}
 	return value
 }
@@ -266,7 +266,7 @@ func jsonFromLiteral(name string, valueAST ast.Value) (interface{}, error) {
 		if valueAST == nil || valueAST.Name == nil {
 			return nil, errJSONLiteral
 		}
-		panic(fmt.Errorf("a %s literal cannot contain variables, such as $%s; send the whole value as one variable", name, valueAST.Name.Value))
+		panic(scalarError{fmt.Errorf("a %s literal cannot contain variables, such as $%s; send the whole value as one variable", name, valueAST.Name.Value)})
 	}
 	return nil, errJSONLiteral
 }

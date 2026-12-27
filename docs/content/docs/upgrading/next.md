@@ -45,6 +45,41 @@ that an `ast.TypeSystemExtension` still prints without an empty block.
 **How to adjust:** test for an empty list with `len`, not by comparing with
 nil. To print `{}`, set the list to an empty one.
 
+### Errors of a result compare by their kind too
+
+**Who is affected:** code, usually a test, that compares a
+`gqlerrors.FormattedError` of a result, or the whole `Result`, with
+`reflect.DeepEqual` against an error it built by hand.
+
+**What changed:** an error of a result records its
+[kind and rule]({{< relref "../execution/errors#kinds-of-error" >}}) in
+unexported fields, which `reflect.DeepEqual` compares, so it differs from an
+error built by hand with the same message, locations and path. The JSON of the
+response and the exported fields are the same.
+
+**How to adjust:** compare the JSON of the results, or the exported fields:
+
+```go
+got := result.Errors[0]
+if got.Message != want.Message || !reflect.DeepEqual(got.Path, want.Path) {
+	t.Errorf("got %v, want %v", got, want)
+}
+```
+
+### Errors of MaxDepthRule and MaxAliasesRule match ErrLimit
+
+**Who is affected:** code that uses `graphql.MaxDepthRule` or
+`graphql.MaxAliasesRule` and checks errors with
+`errors.Is(err, gqlerrors.ErrLimit)`.
+
+**What changed:** the errors of the two rules match `gqlerrors.ErrLimit`, as
+those of the other document limits do, and the new sentinels
+`graphql.ErrMaxOperationDepth` and `graphql.ErrMaxAliases`. Before, they matched
+neither.
+
+**How to adjust:** nothing, unless the code must treat these errors apart from
+the other limits: check the sentinel of the rule first.
+
 ### Patch inputs take whole list items and whole struct keys
 
 **Who is affected:** schemas with an input of `graphql.Patch`, from `ArgsOf`,

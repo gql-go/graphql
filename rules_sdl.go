@@ -526,9 +526,9 @@ func UniqueDirectiveNamesRule(context *ValidationContext) *ValidationRuleInstanc
 		name := definition.Name.Value
 		switch {
 		case existing[name]:
-			return reportError(context, fmt.Sprintf(`Directive "@%s" already exists in the schema. It cannot be redefined.`, name), []ast.Node{definition.Name})
+			return reportRuleError(context, "UniqueDirectiveNamesRule", fmt.Sprintf(`Directive "@%s" already exists in the schema. It cannot be redefined.`, name), []ast.Node{definition.Name})
 		case defined[name] != nil:
-			return reportError(context, fmt.Sprintf(`There can be only one directive named "@%s".`, name), []ast.Node{defined[name], definition.Name})
+			return reportRuleError(context, "UniqueDirectiveNamesRule", fmt.Sprintf(`There can be only one directive named "@%s".`, name), []ast.Node{defined[name], definition.Name})
 		}
 		defined[name] = definition.Name
 		return visitor.ActionNoChange, nil

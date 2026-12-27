@@ -291,3 +291,22 @@ func TestErrorPresenter_Panic(t *testing.T) {
 		t.Errorf("no panic: %v", got)
 	}
 }
+
+func TestErrorPresenters(t *testing.T) {
+	add := func(text string) graphql.ErrorPresenter {
+		return func(_ context.Context, err gqlerrors.FormattedError) gqlerrors.FormattedError {
+			err.Message += text
+			return err
+		}
+	}
+	presenters := []graphql.ErrorPresenter{add(" one"), nil, add(" two")}
+	present := graphql.ErrorPresenters(presenters...)
+	presenters[0] = add(" changed")
+	err := gqlerrors.NewFormattedError("error")
+	if got := present(context.Background(), err).Message; got != "error one two" {
+		t.Errorf("got %q", got)
+	}
+	if got := graphql.ErrorPresenters()(context.Background(), err).Message; got != "error" {
+		t.Errorf("without presenters: got %q", got)
+	}
+}

@@ -89,7 +89,7 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 	var pending *conflict
 	reportedInDefinition := false
 	reportConflict := func(c conflict) {
-		reportError(context, fieldsConflictMessage(c.Reason.Name, c.Reason), append(c.FieldsLeft, c.FieldsRight...))
+		reportRuleError(context, "OverlappingFieldsCanBeMergedRule", fieldsConflictMessage(c.Reason.Name, c.Reason), append(c.FieldsLeft, c.FieldsRight...))
 	}
 
 	visitorOpts := &visitor.VisitorOptions{
@@ -126,7 +126,7 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 								tooMany = true
 								err := newValidationError(mergedFieldsMessage(context.options.maxMergedFields()), []ast.Node{definition})
 								errlimit.Tag(err, ErrMaxMergedFields)
-								context.ReportError(err)
+								context.report("OverlappingFieldsCanBeMergedRule", err)
 								return visitor.ActionNoChange, nil
 							}
 						}
@@ -155,7 +155,7 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 							if rule.tooDeepAt != nil {
 								nodes = []ast.Node{rule.tooDeepAt}
 							}
-							reportError(context, errPlanTooDeep{}.Error(), nodes)
+							reportRuleError(context, "OverlappingFieldsCanBeMergedRule", errPlanTooDeep{}.Error(), nodes)
 						}
 						if len(conflicts) > 0 {
 							reportedInDefinition = true
@@ -179,7 +179,7 @@ func OverlappingFieldsCanBeMergedRule(context *ValidationContext) *ValidationRul
 								reportConflict(*pending)
 							} else if !reportedTooDeep {
 								tooMany = true
-								reportError(context, comparedFieldsMessage(), []ast.Node{definition})
+								reportRuleError(context, "OverlappingFieldsCanBeMergedRule", comparedFieldsMessage(), []ast.Node{definition})
 							}
 						}
 						pending = nil
