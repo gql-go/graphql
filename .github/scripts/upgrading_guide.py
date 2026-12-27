@@ -16,8 +16,9 @@ from pathlib import Path
 
 GUIDE = Path("docs/content/docs/upgrading")
 VERSION = re.compile(r"v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-# A code block may start in a list item, indented or right after its marker.
-FENCE = re.compile(r"\s*(?:(?:[-*+]|[0-9]+[.)])\s+)*(`{3,}|~{3,})(.*)")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+# Whether these start a code block depends on the list around them.
+NESTED_FENCE = re.compile(r"(?: {4}|\s*\t|\s*(?:[-*+>]|[0-9]+[.)])\s)\s*(?:`{3}|~{3})")
 HEADING = re.compile(r" {0,3}(#{1,6})(\s|$)")
 UNDERLINE = re.compile(r" {0,3}(=+|-+)\s*")
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.md")
@@ -44,6 +45,8 @@ def headings(text):
                 fence = ""
         elif match and not (match[1][0] == "`" and "`" in match[2]):
             fence = match[1]
+        elif NESTED_FENCE.match(line):
+            raise ValueError("start a code block in a line of its own, indented by three spaces at most")
         elif match := HEADING.match(line):
             found.append((len(match[1]), number))
         elif previous and UNDERLINE.fullmatch(line):
@@ -115,9 +118,8 @@ def prepare(guide, version):
     if existing:
         at = next((number for number in sections if number > existing[0]), len(lines))
     else:
-        older = (f"## v0.{minor}.{patch}" for patch in range(int(match[2])))
-        titles = {lines[number].strip(): number for number in sections}
-        at = min((titles[title] for title in older if title in titles), default=len(lines))
+        patches = ((number, VERSION.fullmatch(lines[number][3:].strip())) for number in sections)
+        at = next((number for number, found in patches if found and int(found[2]) < int(match[2])), len(lines))
         added = [f"## {version}", "", *added]
     before, after = "\n".join(lines[:at]).rstrip("\n"), "\n".join(lines[at:]).strip("\n")
     parts = [before, "\n".join(added), after]

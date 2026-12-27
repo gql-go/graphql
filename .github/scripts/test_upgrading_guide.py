@@ -106,10 +106,9 @@ class UpgradingGuideTests(unittest.TestCase):
         self.assertTrue(upgrading.read(self.guide / "v0.19.md").endswith("Text.\n\n## v0.19.1\n\n### A\n"))
 
     def test_prepare_reads_code_in_lists(self):
-        for start in ("- ```md\n", "1. Text.\n\n    ```md\n", "- a\n  - ~~~md\n"):
-            with self.subTest(start):
-                fence = "~~~" if "~~~" in start else "```"
-                entry = f"### A\n\n{start}  ## Example\n    {fence}\n"
+        for block in ("- B:\n\n  ```md\n  ## C\n  ```\n", "1. B:\n\n   ~~~md\n   ## C\n   - ~~~\n   ~~~\n"):
+            with self.subTest(block):
+                entry = f"### A\n\n{block}"
                 self.add("next/a.md", entry)
                 self.assertEqual(self.run_main("prepare", "v0.21.0"), (0, f"Moved 1 entries to {(self.guide / 'v0.21.md').as_posix()}.\n"))
                 self.assertIn(entry, upgrading.read(self.guide / "v0.21.md"))
@@ -136,6 +135,8 @@ class UpgradingGuideTests(unittest.TestCase):
             ("empty file", {"next/a.md": ""}, "v0.21.0"),
             ("front matter", {"next/a.md": "---\ntitle: A\n---\n\n### A\n"}, "v0.21.0"),
             ("open code block", {"next/a.md": "### A\n\n```go\nx := 1\n"}, "v0.21.0"),
+            ("code block in a list marker", {"next/a.md": "### A\n\n- ```md\n  ## B\n  ```\n"}, "v0.21.0"),
+            ("indented code block", {"next/a.md": "### A\n\n    ~~~\n\n## B\n\n    ~~~\n"}, "v0.21.0"),
             ("other extension", {"next/a.markdown": "### A\n"}, "v0.21.0"),
             ("section page", {"next/_index.md": "### A\n"}, "v0.21.0"),
             ("hidden file", {"next/.a.md": "### A\n"}, "v0.21.0"),
