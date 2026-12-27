@@ -395,29 +395,33 @@ gh api graphql -f id="$thread" -f query='mutation($id: ID!) {
 }'
 ```
 
-Do not comment `/review` after each round of fixes: every request is billed,
-merging depends on the threads and not on PR-Agent's summary, and the review
-before each push already covers the fixes. The summary keeps listing resolved
-findings as active until a complete review runs again; leave it that way. Ask
-for a review, after pushing, only when:
+Do not comment `/review` after each push. Ask for a review, after pushing,
+only when:
 
 - the pull request has no PR-Agent review yet and gets no automatic one, such
   as when it comes from a fork, was opened by a bot or targets a `release-*`
   branch;
-- since the commit PR-Agent last reviewed, the pull request got code changes
-  other than fixes to review findings, fixes to failing checks and updates from
-  its base branch;
-- since the commit PR-Agent last reviewed, the implementation approach was
-  replaced by another, even when a review asked for it.
+- a Go file other than a test changed since the commit PR-Agent last reviewed,
+  fixes to its findings included. Changes that came from the base branch do not
+  count. Ask once, when no more changes are planned, the checks pass and all
+  threads are resolved. Changes to documentation, tests or the release plan
+  alone need no other review.
 
-Any other fix to a finding does not count, whatever its size. When in doubt,
-ask the person you are working for whether they want a review; do not decide
-alone.
+The fixes to the findings of that second review do not call for a third one.
+Ask again only when the pull request then gets Go code that is not such a fix,
+or its implementation approach is replaced by another.
 
 PR-Agent's review comment records the commit it last reviewed as `head_sha`,
-in the hidden `last_run` data. For the last two conditions, wait until no more
-changes are planned, the checks pass and all threads are resolved, then ask
-once for everything since that commit, not after each push.
+in the hidden `last_run` data. After fetching that commit, this command lists
+the commits that call for the second review; no output means that none is
+needed:
+
+```sh
+git log --oneline --first-parent --no-merges <head_sha>..HEAD -- '*.go' ':!*_test.go'
+```
+
+Merging depends on the threads and not on PR-Agent's summary, which keeps
+listing resolved findings as active until a complete review runs again.
 
 Only someone with write access can request a review; a contributor without it
 asks a maintainer to. In Git Bash on Windows, run `gh` with
