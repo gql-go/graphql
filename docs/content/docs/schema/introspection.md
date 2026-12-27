@@ -109,7 +109,7 @@ for how to define those types in Go.
 Introspection is enabled by default, up to two nested lists of `fields`,
 `interfaces`, `possibleTypes` or `inputFields`
 ([`MaxIntrospectionDepthRule`]({{< relref "../execution/validation#the-specified-rules" >}}),
-since `v0.19.2`). To turn it off for a request, add
+applied since `v0.19.2` and `v0.9.6`, exported in `v0.20.0`). To turn it off for a request, add
 `graphql.NoSchemaIntrospectionRule` to `ValidationRules` alongside any other
 rules you use.
 
