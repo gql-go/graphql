@@ -98,39 +98,37 @@ func reportLiteralError(context *ValidationContext, rule, message string, m *inp
 // A GraphQL document is only valid if all field argument literal values are
 // of the type expected by their position.
 func ArgumentsOfCorrectTypeRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Argument: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if argAST, ok := p.Node.(*ast.Argument); ok {
-						if argDef := context.Argument(); argDef != nil {
-							var m inputMessages
-							if m.checkLiteral(argDef.Type, argAST.Value); len(m.messages) > 0 {
-								var argNameValue string
-								if argAST.Name != nil {
-									argNameValue = argAST.Name.Value
-								}
+	return argumentsOfCorrectTypeVisits.instance(context)
+}
 
-								reportLiteralError(
-									context,
-									"ArgumentsOfCorrectTypeRule",
-									fmt.Sprintf(`Argument "%v" has invalid value %v.`,
-										argNameValue, printer.Print(argAST.Value)),
-									&m,
-									argAST.Value,
-								)
-							}
-
+var argumentsOfCorrectTypeVisits = ruleVisits{
+	kinds.Argument: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if argAST, ok := p.Node.(*ast.Argument); ok {
+				if argDef := context.Argument(); argDef != nil {
+					var m inputMessages
+					if m.checkLiteral(argDef.Type, argAST.Value); len(m.messages) > 0 {
+						var argNameValue string
+						if argAST.Name != nil {
+							argNameValue = argAST.Name.Value
 						}
+
+						reportLiteralError(
+							context,
+							"ArgumentsOfCorrectTypeRule",
+							fmt.Sprintf(`Argument "%v" has invalid value %v.`,
+								argNameValue, printer.Print(argAST.Value)),
+							&m,
+							argAST.Value,
+						)
 					}
-					return visitor.ActionSkip, nil
-				},
-			},
+
+				}
+			}
+			return visitor.ActionSkip, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 // DefaultValuesOfCorrectTypeRule Variable default values of correct type
@@ -138,61 +136,60 @@ func ArgumentsOfCorrectTypeRule(context *ValidationContext) *ValidationRuleInsta
 // A GraphQL document is only valid if all variable default values are of the
 // type expected by their definition.
 func DefaultValuesOfCorrectTypeRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.VariableDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if varDefAST, ok := p.Node.(*ast.VariableDefinition); ok {
-						var (
-							name         string
-							defaultValue = varDefAST.DefaultValue
-							m            inputMessages
-						)
-						if varDefAST.Variable != nil && varDefAST.Variable.Name != nil {
-							name = varDefAST.Variable.Name.Value
-						}
-						ttype := context.InputType()
-
-						// when input variable value must be nonNull, and set default value is unnecessary
-						if ttype, ok := ttype.(*NonNull); ok && defaultValue != nil {
-							reportRuleError(
-								context,
-								"DefaultValuesOfCorrectTypeRule",
-								fmt.Sprintf(`Variable "$%v" of type "%v" is required and will not use the default value. Perhaps you meant to use type "%v".`,
-									name, ttype, ttype.OfType),
-								[]ast.Node{defaultValue},
-							)
-						}
-						if m.checkLiteral(ttype, defaultValue); len(m.messages) > 0 && defaultValue != nil {
-							reportLiteralError(
-								context,
-								"DefaultValuesOfCorrectTypeRule",
-								fmt.Sprintf(`Variable "$%v" has invalid default value: %v.`,
-									name, printer.Print(defaultValue)),
-								&m,
-								defaultValue,
-							)
-						}
-					}
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.SelectionSet: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.FragmentDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	return defaultValuesOfCorrectTypeVisits.instance(context)
 }
+
+var defaultValuesOfCorrectTypeVisits = ruleVisits{
+	kinds.VariableDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if varDefAST, ok := p.Node.(*ast.VariableDefinition); ok {
+				var (
+					name         string
+					defaultValue = varDefAST.DefaultValue
+					m            inputMessages
+				)
+				if varDefAST.Variable != nil && varDefAST.Variable.Name != nil {
+					name = varDefAST.Variable.Name.Value
+				}
+				ttype := context.InputType()
+
+				// when input variable value must be nonNull, and set default value is unnecessary
+				if ttype, ok := ttype.(*NonNull); ok && defaultValue != nil {
+					reportRuleError(
+						context,
+						"DefaultValuesOfCorrectTypeRule",
+						fmt.Sprintf(`Variable "$%v" of type "%v" is required and will not use the default value. Perhaps you meant to use type "%v".`,
+							name, ttype, ttype.OfType),
+						[]ast.Node{defaultValue},
+					)
+				}
+				if m.checkLiteral(ttype, defaultValue); len(m.messages) > 0 && defaultValue != nil {
+					reportLiteralError(
+						context,
+						"DefaultValuesOfCorrectTypeRule",
+						fmt.Sprintf(`Variable "$%v" has invalid default value: %v.`,
+							name, printer.Print(defaultValue)),
+						&m,
+						defaultValue,
+					)
+				}
+			}
+			return visitor.ActionSkip, nil
+		},
+	},
+	kinds.SelectionSet: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
+		},
+	},
+	kinds.FragmentDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
+		},
+	},
+}
+
 func quoteStrings(slice []string) []string {
 	quoted := []string{}
 	for _, s := range slice {
@@ -235,53 +232,51 @@ func UndefinedFieldMessage(fieldName string, ttypeName string, suggestedTypeName
 // A GraphQL document is only valid if all fields selected are defined by the
 // parent type, or are an allowed meta field such as __typenamme
 func FieldsOnCorrectTypeRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Field: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					var action = visitor.ActionNoChange
-					if node, ok := p.Node.(*ast.Field); ok {
-						var ttype Composite
-						if ttype = context.ParentType(); ttype == nil {
-							return action, nil
-						}
-						switch ttype.(type) {
-						case *Object, *Interface, *Union:
-							if reflect.ValueOf(ttype).IsNil() {
-								return action, nil
-							}
-						}
-						fieldDef := context.FieldDef()
-						if fieldDef == nil {
-							// This field doesn't exist, lets look for suggestions.
-							var nodeName string
-							if node.Name != nil {
-								nodeName = node.Name.Value
-							}
-							// First determine if there are any suggested types to condition on.
-							suggestedTypeNames := getSuggestedTypeNames(context.Schema(), ttype, nodeName)
+	return fieldsOnCorrectTypeVisits.instance(context)
+}
 
-							// If there are no suggested types, then perhaps this was a typo?
-							suggestedFieldNames := []string{}
-							if len(suggestedTypeNames) == 0 {
-								suggestedFieldNames = getSuggestedFieldNames(context.Schema(), ttype, nodeName)
-							}
-							reportRuleError(
-								context,
-								"FieldsOnCorrectTypeRule",
-								UndefinedFieldMessage(nodeName, ttype.Name(), suggestedTypeNames, suggestedFieldNames),
-								[]ast.Node{node},
-							)
-						}
-					}
+var fieldsOnCorrectTypeVisits = ruleVisits{
+	kinds.Field: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			var action = visitor.ActionNoChange
+			if node, ok := p.Node.(*ast.Field); ok {
+				var ttype Composite
+				if ttype = context.ParentType(); ttype == nil {
 					return action, nil
-				},
-			},
+				}
+				switch ttype.(type) {
+				case *Object, *Interface, *Union:
+					if reflect.ValueOf(ttype).IsNil() {
+						return action, nil
+					}
+				}
+				fieldDef := context.FieldDef()
+				if fieldDef == nil {
+					// This field doesn't exist, lets look for suggestions.
+					var nodeName string
+					if node.Name != nil {
+						nodeName = node.Name.Value
+					}
+					// First determine if there are any suggested types to condition on.
+					suggestedTypeNames := getSuggestedTypeNames(context.Schema(), ttype, nodeName)
+
+					// If there are no suggested types, then perhaps this was a typo?
+					suggestedFieldNames := []string{}
+					if len(suggestedTypeNames) == 0 {
+						suggestedFieldNames = getSuggestedFieldNames(context.Schema(), ttype, nodeName)
+					}
+					reportRuleError(
+						context,
+						"FieldsOnCorrectTypeRule",
+						UndefinedFieldMessage(nodeName, ttype.Name(), suggestedTypeNames, suggestedFieldNames),
+						[]ast.Node{node},
+					)
+				}
+			}
+			return action, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 // getSuggestedTypeNames Go through all of the implementations of type, as well as the interfaces
@@ -399,49 +394,48 @@ func (s suggestedInterfaceSortedSlice) Less(i, j int) bool {
 // can only be spread into a composite type (object, interface, or union), the
 // type condition must also be a composite type.
 func FragmentsOnCompositeTypesRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.InlineFragment: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.InlineFragment); ok {
-						ttype := context.Type()
-						if node.TypeCondition != nil && ttype != nil && !IsCompositeType(ttype) {
-							reportRuleError(
-								context,
-								"FragmentsOnCompositeTypesRule",
-								fmt.Sprintf(`Fragment cannot condition on non composite type "%v".`, ttype),
-								[]ast.Node{node.TypeCondition},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.FragmentDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.FragmentDefinition); ok {
-						ttype := context.Type()
-						if ttype != nil && !IsCompositeType(ttype) {
-							nodeName := ""
-							if node.Name != nil {
-								nodeName = node.Name.Value
-							}
-							reportRuleError(
-								context,
-								"FragmentsOnCompositeTypesRule",
-								fmt.Sprintf(`Fragment "%v" cannot condition on non composite type "%v".`, nodeName, printer.Print(node.TypeCondition)),
-								[]ast.Node{node.TypeCondition},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+	return fragmentsOnCompositeTypesVisits.instance(context)
+}
+
+var fragmentsOnCompositeTypesVisits = ruleVisits{
+	kinds.InlineFragment: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.InlineFragment); ok {
+				ttype := context.Type()
+				if node.TypeCondition != nil && ttype != nil && !IsCompositeType(ttype) {
+					reportRuleError(
+						context,
+						"FragmentsOnCompositeTypesRule",
+						fmt.Sprintf(`Fragment cannot condition on non composite type "%v".`, ttype),
+						[]ast.Node{node.TypeCondition},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.FragmentDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.FragmentDefinition); ok {
+				ttype := context.Type()
+				if ttype != nil && !IsCompositeType(ttype) {
+					nodeName := ""
+					if node.Name != nil {
+						nodeName = node.Name.Value
+					}
+					reportRuleError(
+						context,
+						"FragmentsOnCompositeTypesRule",
+						fmt.Sprintf(`Fragment "%v" cannot condition on non composite type "%v".`, nodeName, printer.Print(node.TypeCondition)),
+						[]ast.Node{node.TypeCondition},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 func unknownArgMessage(argName string, fieldName string, parentTypeName string, suggestedArgs []string) string {
@@ -469,89 +463,87 @@ func unknownDirectiveArgMessage(argName string, directiveName string, suggestedA
 // A GraphQL field is only valid if all supplied arguments are defined by
 // that field.
 func KnownArgumentNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Argument: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					var action = visitor.ActionNoChange
-					if node, ok := p.Node.(*ast.Argument); ok {
-						var argumentOf ast.Node
-						if len(p.Ancestors) > 0 {
-							argumentOf = p.Ancestors[len(p.Ancestors)-1]
-						}
-						if argumentOf == nil {
-							return action, nil
-						}
-						//  verify node, if the node's name exists in Arguments{Field, Directive}
-						var (
-							fieldArgDef    *Argument
-							fieldDef       = context.FieldDef()
-							directive      = context.Directive()
-							argNames       []string
-							parentTypeName string
-						)
-						switch argumentOf.GetKind() {
-						case kinds.Field:
-							// get field definition
-							if fieldDef == nil {
-								return action, nil
-							}
-							for _, arg := range fieldDef.Args {
-								if arg.Name() == node.Name.Value {
-									fieldArgDef = arg
-									break
-								}
-								argNames = append(argNames, arg.Name())
-							}
-							if fieldArgDef == nil {
-								parentType := context.ParentType()
-								if parentType != nil {
-									parentTypeName = parentType.Name()
-								}
-								reportRuleError(
-									context,
-									"KnownArgumentNamesRule",
-									unknownArgMessage(
-										node.Name.Value,
-										fieldDef.Name,
-										parentTypeName, suggestionList(node.Name.Value, argNames),
-									),
-									[]ast.Node{node},
-								)
-							}
-						case kinds.Directive:
-							if directive = context.Directive(); directive == nil {
-								return action, nil
-							}
-							for _, arg := range directive.Args {
-								if arg.Name() == node.Name.Value {
-									fieldArgDef = arg
-									break
-								}
-								argNames = append(argNames, arg.Name())
-							}
-							if fieldArgDef == nil {
-								reportRuleError(
-									context,
-									"KnownArgumentNamesRule",
-									unknownDirectiveArgMessage(
-										node.Name.Value,
-										directive.Name,
-										suggestionList(node.Name.Value, argNames),
-									),
-									[]ast.Node{node},
-								)
-							}
-						}
-					}
+	return knownArgumentNamesVisits.instance(context)
+}
+
+var knownArgumentNamesVisits = ruleVisits{
+	kinds.Argument: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			var action = visitor.ActionNoChange
+			if node, ok := p.Node.(*ast.Argument); ok {
+				var argumentOf ast.Node
+				if len(p.Ancestors) > 0 {
+					argumentOf = p.Ancestors[len(p.Ancestors)-1]
+				}
+				if argumentOf == nil {
 					return action, nil
-				},
-			},
+				}
+				//  verify node, if the node's name exists in Arguments{Field, Directive}
+				var (
+					fieldArgDef    *Argument
+					fieldDef       = context.FieldDef()
+					directive      = context.Directive()
+					argNames       []string
+					parentTypeName string
+				)
+				switch argumentOf.GetKind() {
+				case kinds.Field:
+					// get field definition
+					if fieldDef == nil {
+						return action, nil
+					}
+					for _, arg := range fieldDef.Args {
+						if arg.Name() == node.Name.Value {
+							fieldArgDef = arg
+							break
+						}
+						argNames = append(argNames, arg.Name())
+					}
+					if fieldArgDef == nil {
+						parentType := context.ParentType()
+						if parentType != nil {
+							parentTypeName = parentType.Name()
+						}
+						reportRuleError(
+							context,
+							"KnownArgumentNamesRule",
+							unknownArgMessage(
+								node.Name.Value,
+								fieldDef.Name,
+								parentTypeName, suggestionList(node.Name.Value, argNames),
+							),
+							[]ast.Node{node},
+						)
+					}
+				case kinds.Directive:
+					if directive = context.Directive(); directive == nil {
+						return action, nil
+					}
+					for _, arg := range directive.Args {
+						if arg.Name() == node.Name.Value {
+							fieldArgDef = arg
+							break
+						}
+						argNames = append(argNames, arg.Name())
+					}
+					if fieldArgDef == nil {
+						reportRuleError(
+							context,
+							"KnownArgumentNamesRule",
+							unknownDirectiveArgMessage(
+								node.Name.Value,
+								directive.Name,
+								suggestionList(node.Name.Value, argNames),
+							),
+							[]ast.Node{node},
+						)
+					}
+				}
+			}
+			return action, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 func MisplaceDirectiveMessage(directiveName string, location string) string {
@@ -563,69 +555,67 @@ func MisplaceDirectiveMessage(directiveName string, location string) string {
 // A GraphQL document is only valid if all `@directives` are known by the
 // schema and legally positioned.
 func KnownDirectivesRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Directive: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					var action = visitor.ActionNoChange
-					var result interface{}
-					if node, ok := p.Node.(*ast.Directive); ok {
+	return knownDirectivesVisits.instance(context)
+}
 
-						nodeName := ""
-						if node.Name != nil {
-							nodeName = node.Name.Value
-						}
+var knownDirectivesVisits = ruleVisits{
+	kinds.Directive: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			var action = visitor.ActionNoChange
+			var result interface{}
+			if node, ok := p.Node.(*ast.Directive); ok {
 
-						var directiveDef *Directive
-						for _, def := range context.Schema().Directives() {
-							if def.Name == nodeName {
-								directiveDef = def
-							}
-						}
-						if directiveDef == nil {
-							return reportRuleError(
-								context,
-								"KnownDirectivesRule",
-								fmt.Sprintf(`Unknown directive "%v".`, nodeName),
-								[]ast.Node{node},
-							)
-						}
+				nodeName := ""
+				if node.Name != nil {
+					nodeName = node.Name.Value
+				}
 
-						candidateLocation := getDirectiveLocationForASTPath(p.Ancestors)
-
-						directiveHasLocation := false
-						for _, loc := range directiveDef.Locations {
-							if loc == candidateLocation {
-								directiveHasLocation = true
-								break
-							}
-						}
-
-						if candidateLocation == "" {
-							reportRuleError(
-								context,
-								"KnownDirectivesRule",
-								MisplaceDirectiveMessage(nodeName, node.GetKind()),
-								[]ast.Node{node},
-							)
-						} else if !directiveHasLocation {
-							reportRuleError(
-								context,
-								"KnownDirectivesRule",
-								MisplaceDirectiveMessage(nodeName, candidateLocation),
-								[]ast.Node{node},
-							)
-						}
-
+				var directiveDef *Directive
+				for _, def := range context.Schema().Directives() {
+					if def.Name == nodeName {
+						directiveDef = def
 					}
-					return action, result
-				},
-			},
+				}
+				if directiveDef == nil {
+					return reportRuleError(
+						context,
+						"KnownDirectivesRule",
+						fmt.Sprintf(`Unknown directive "%v".`, nodeName),
+						[]ast.Node{node},
+					)
+				}
+
+				candidateLocation := getDirectiveLocationForASTPath(p.Ancestors)
+
+				directiveHasLocation := false
+				for _, loc := range directiveDef.Locations {
+					if loc == candidateLocation {
+						directiveHasLocation = true
+						break
+					}
+				}
+
+				if candidateLocation == "" {
+					reportRuleError(
+						context,
+						"KnownDirectivesRule",
+						MisplaceDirectiveMessage(nodeName, node.GetKind()),
+						[]ast.Node{node},
+					)
+				} else if !directiveHasLocation {
+					reportRuleError(
+						context,
+						"KnownDirectivesRule",
+						MisplaceDirectiveMessage(nodeName, candidateLocation),
+						[]ast.Node{node},
+					)
+				}
+
+			}
+			return action, result
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 func getDirectiveLocationForASTPath(ancestors []ast.Node) string {
@@ -710,37 +700,35 @@ func getDirectiveLocationForASTPath(ancestors []ast.Node) string {
 // A GraphQL document is only valid if all `...Fragment` fragment spreads refer
 // to fragments defined in the same document.
 func KnownFragmentNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.FragmentSpread: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					var action = visitor.ActionNoChange
-					var result interface{}
-					if node, ok := p.Node.(*ast.FragmentSpread); ok {
+	return knownFragmentNamesVisits.instance(context)
+}
 
-						fragmentName := ""
-						if node.Name != nil {
-							fragmentName = node.Name.Value
-						}
+var knownFragmentNamesVisits = ruleVisits{
+	kinds.FragmentSpread: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			var action = visitor.ActionNoChange
+			var result interface{}
+			if node, ok := p.Node.(*ast.FragmentSpread); ok {
 
-						fragment := context.Fragment(fragmentName)
-						if fragment == nil {
-							reportRuleError(
-								context,
-								"KnownFragmentNamesRule",
-								fmt.Sprintf(`Unknown fragment "%v".`, fragmentName),
-								[]ast.Node{node.Name},
-							)
-						}
-					}
-					return action, result
-				},
-			},
+				fragmentName := ""
+				if node.Name != nil {
+					fragmentName = node.Name.Value
+				}
+
+				fragment := context.Fragment(fragmentName)
+				if fragment == nil {
+					reportRuleError(
+						context,
+						"KnownFragmentNamesRule",
+						fmt.Sprintf(`Unknown fragment "%v".`, fragmentName),
+						[]ast.Node{node.Name},
+					)
+				}
+			}
+			return action, result
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 func unknownTypeMessage(typeName string, suggestedTypes []string) string {
@@ -757,58 +745,56 @@ func unknownTypeMessage(typeName string, suggestedTypes []string) string {
 // A GraphQL document is only valid if referenced types (specifically
 // variable definitions and fragment conditions) are defined by the type schema.
 func KnownTypeNamesRule(context *ValidationContext) *ValidationRuleInstance {
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.ObjectDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.InterfaceDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.UnionDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.InputObjectDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					return visitor.ActionSkip, nil
-				},
-			},
-			kinds.Named: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.Named); ok {
-						typeNameValue := ""
-						typeName := node.Name
-						if typeName != nil {
-							typeNameValue = typeName.Value
-						}
-						ttype := context.Schema().Type(typeNameValue)
-						if ttype == nil {
-							suggestedTypes := []string{}
-							for key := range context.Schema().TypeMap() {
-								suggestedTypes = append(suggestedTypes, key)
-							}
-							reportRuleError(
-								context,
-								"KnownTypeNamesRule",
-								unknownTypeMessage(typeNameValue, suggestionList(typeNameValue, suggestedTypes)),
-								[]ast.Node{node},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+	return knownTypeNamesVisits.instance(context)
+}
+
+var knownTypeNamesVisits = ruleVisits{
+	kinds.ObjectDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.InterfaceDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
+		},
+	},
+	kinds.UnionDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
+		},
+	},
+	kinds.InputObjectDefinition: {
+		Kind: func(_ *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			return visitor.ActionSkip, nil
+		},
+	},
+	kinds.Named: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.Named); ok {
+				typeNameValue := ""
+				typeName := node.Name
+				if typeName != nil {
+					typeNameValue = typeName.Value
+				}
+				ttype := context.Schema().Type(typeNameValue)
+				if ttype == nil {
+					suggestedTypes := []string{}
+					for key := range context.Schema().TypeMap() {
+						suggestedTypes = append(suggestedTypes, key)
+					}
+					reportRuleError(
+						context,
+						"KnownTypeNamesRule",
+						unknownTypeMessage(typeNameValue, suggestionList(typeNameValue, suggestedTypes)),
+						[]ast.Node{node},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 // LoneAnonymousOperationRule Lone anonymous operation
@@ -1260,58 +1246,56 @@ func doTypesOverlap(schema *Schema, t1 Type, t2 Type) bool {
 // be true: if there is a non-empty intersection of the possible parent types,
 // and possible types which pass the type condition.
 func PossibleFragmentSpreadsRule(context *ValidationContext) *ValidationRuleInstance {
+	return possibleFragmentSpreadsVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.InlineFragment: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.InlineFragment); ok && node != nil {
-						var fragType Type = context.Type()
-						if node.TypeCondition == nil {
-							fragType, _ = GetNamed(fragType).(Type)
-						}
-						parentType, _ := context.ParentType().(Type)
+var possibleFragmentSpreadsVisits = ruleVisits{
+	kinds.InlineFragment: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.InlineFragment); ok && node != nil {
+				var fragType Type = context.Type()
+				if node.TypeCondition == nil {
+					fragType, _ = GetNamed(fragType).(Type)
+				}
+				parentType, _ := context.ParentType().(Type)
 
-						if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
-							reportRuleError(
-								context,
-								"PossibleFragmentSpreadsRule",
-								fmt.Sprintf(`Fragment cannot be spread here as objects of `+
-									`type "%v" can never be of type "%v".`, parentType, fragType),
-								[]ast.Node{node},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.FragmentSpread: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.FragmentSpread); ok && node != nil {
-						fragName := ""
-						if node.Name != nil {
-							fragName = node.Name.Value
-						}
-						fragType := getFragmentType(context, fragName)
-						parentType, _ := context.ParentType().(Type)
-						if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
-							reportRuleError(
-								context,
-								"PossibleFragmentSpreadsRule",
-								fmt.Sprintf(`Fragment "%v" cannot be spread here as objects of `+
-									`type "%v" can never be of type "%v".`, fragName, parentType, fragType),
-								[]ast.Node{node},
-							)
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+				if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
+					reportRuleError(
+						context,
+						"PossibleFragmentSpreadsRule",
+						fmt.Sprintf(`Fragment cannot be spread here as objects of `+
+							`type "%v" can never be of type "%v".`, parentType, fragType),
+						[]ast.Node{node},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.FragmentSpread: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.FragmentSpread); ok && node != nil {
+				fragName := ""
+				if node.Name != nil {
+					fragName = node.Name.Value
+				}
+				fragType := getFragmentType(context, fragName)
+				parentType, _ := context.ParentType().(Type)
+				if fragType != nil && parentType != nil && !doTypesOverlap(context.Schema(), fragType, parentType) {
+					reportRuleError(
+						context,
+						"PossibleFragmentSpreadsRule",
+						fmt.Sprintf(`Fragment "%v" cannot be spread here as objects of `+
+							`type "%v" can never be of type "%v".`, fragName, parentType, fragType),
+						[]ast.Node{node},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 // ProvidedNonNullArgumentsRule Provided required arguments
@@ -1320,97 +1304,95 @@ func PossibleFragmentSpreadsRule(context *ValidationContext) *ValidationRuleInst
 // provided. An argument is required when its type is non-null and it has no
 // default value.
 func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleInstance {
+	return providedNonNullArgumentsVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Field: {
-				Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
-					// Validate on leave to allow for deeper errors to appear first.
-					if fieldAST, ok := p.Node.(*ast.Field); ok && fieldAST != nil {
-						fieldDef := context.FieldDef()
-						if fieldDef == nil {
-							return visitor.ActionSkip, nil
-						}
+var providedNonNullArgumentsVisits = ruleVisits{
+	kinds.Field: {
+		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			// Validate on leave to allow for deeper errors to appear first.
+			if fieldAST, ok := p.Node.(*ast.Field); ok && fieldAST != nil {
+				fieldDef := context.FieldDef()
+				if fieldDef == nil {
+					return visitor.ActionSkip, nil
+				}
 
-						argASTs := fieldAST.Arguments
+				argASTs := fieldAST.Arguments
 
-						argASTMap := map[string]*ast.Argument{}
-						for _, arg := range argASTs {
-							name := ""
-							if arg.Name != nil {
-								name = arg.Name.Value
+				argASTMap := map[string]*ast.Argument{}
+				for _, arg := range argASTs {
+					name := ""
+					if arg.Name != nil {
+						name = arg.Name.Value
+					}
+					argASTMap[name] = arg
+				}
+				for _, argDef := range fieldDef.Args {
+					argAST, _ := argASTMap[argDef.Name()]
+					if argAST == nil && argDef.DefaultValue == nil {
+						if argDefType, ok := argDef.Type.(*NonNull); ok {
+							fieldName := ""
+							if fieldAST.Name != nil {
+								fieldName = fieldAST.Name.Value
 							}
-							argASTMap[name] = arg
-						}
-						for _, argDef := range fieldDef.Args {
-							argAST, _ := argASTMap[argDef.Name()]
-							if argAST == nil && argDef.DefaultValue == nil {
-								if argDefType, ok := argDef.Type.(*NonNull); ok {
-									fieldName := ""
-									if fieldAST.Name != nil {
-										fieldName = fieldAST.Name.Value
-									}
-									reportRuleError(
-										context,
-										"ProvidedNonNullArgumentsRule",
-										fmt.Sprintf(`Field "%v" argument "%v" of type "%v" `+
-											`is required but not provided.`, fieldName, argDef.Name(), argDefType),
-										[]ast.Node{fieldAST},
-									)
-								}
-							}
+							reportRuleError(
+								context,
+								"ProvidedNonNullArgumentsRule",
+								fmt.Sprintf(`Field "%v" argument "%v" of type "%v" `+
+									`is required but not provided.`, fieldName, argDef.Name(), argDefType),
+								[]ast.Node{fieldAST},
+							)
 						}
 					}
-					return visitor.ActionNoChange, nil
-				},
-			},
-			kinds.Directive: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					// Validate on leave to allow for deeper errors to appear first.
-
-					if directiveAST, ok := p.Node.(*ast.Directive); ok && directiveAST != nil {
-						directiveDef := context.Directive()
-						if directiveDef == nil {
-							return visitor.ActionSkip, nil
-						}
-						argASTs := directiveAST.Arguments
-
-						argASTMap := map[string]*ast.Argument{}
-						for _, arg := range argASTs {
-							name := ""
-							if arg.Name != nil {
-								name = arg.Name.Value
-							}
-							argASTMap[name] = arg
-						}
-
-						for _, argDef := range directiveDef.Args {
-							argAST, _ := argASTMap[argDef.Name()]
-							if argAST == nil && argDef.DefaultValue == nil {
-								if argDefType, ok := argDef.Type.(*NonNull); ok {
-									directiveName := ""
-									if directiveAST.Name != nil {
-										directiveName = directiveAST.Name.Value
-									}
-									reportRuleError(
-										context,
-										"ProvidedNonNullArgumentsRule",
-										fmt.Sprintf(`Directive "@%v" argument "%v" of type `+
-											`"%v" is required but not provided.`, directiveName, argDef.Name(), argDefType),
-										[]ast.Node{directiveAST},
-									)
-								}
-							}
-						}
-					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
+	kinds.Directive: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			// Validate on leave to allow for deeper errors to appear first.
+
+			if directiveAST, ok := p.Node.(*ast.Directive); ok && directiveAST != nil {
+				directiveDef := context.Directive()
+				if directiveDef == nil {
+					return visitor.ActionSkip, nil
+				}
+				argASTs := directiveAST.Arguments
+
+				argASTMap := map[string]*ast.Argument{}
+				for _, arg := range argASTs {
+					name := ""
+					if arg.Name != nil {
+						name = arg.Name.Value
+					}
+					argASTMap[name] = arg
+				}
+
+				for _, argDef := range directiveDef.Args {
+					argAST, _ := argASTMap[argDef.Name()]
+					if argAST == nil && argDef.DefaultValue == nil {
+						if argDefType, ok := argDef.Type.(*NonNull); ok {
+							directiveName := ""
+							if directiveAST.Name != nil {
+								directiveName = directiveAST.Name.Value
+							}
+							reportRuleError(
+								context,
+								"ProvidedNonNullArgumentsRule",
+								fmt.Sprintf(`Directive "@%v" argument "%v" of type `+
+									`"%v" is required but not provided.`, directiveName, argDef.Name(), argDefType),
+								[]ast.Node{directiveAST},
+							)
+						}
+					}
+				}
+			}
+			return visitor.ActionNoChange, nil
+		},
+	},
 }
 
 // ScalarLeafsRule Scalar leafs
@@ -1418,45 +1400,42 @@ func ProvidedNonNullArgumentsRule(context *ValidationContext) *ValidationRuleIns
 // A GraphQL document is valid only if all leaf fields (fields without
 // sub selections) are of scalar or enum types.
 func ScalarLeafsRule(context *ValidationContext) *ValidationRuleInstance {
+	return scalarLeafsVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.Field: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.Field); ok && node != nil {
-						nodeName := ""
-						if node.Name != nil {
-							nodeName = node.Name.Value
+var scalarLeafsVisits = ruleVisits{
+	kinds.Field: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.Field); ok && node != nil {
+				nodeName := ""
+				if node.Name != nil {
+					nodeName = node.Name.Value
+				}
+				ttype := context.Type()
+				if ttype != nil {
+					if IsLeafType(ttype) {
+						if node.SelectionSet != nil {
+							reportRuleError(
+								context,
+								"ScalarLeafsRule",
+								fmt.Sprintf(`Field "%v" of type "%v" must not have a sub selection.`, nodeName, ttype),
+								[]ast.Node{node.SelectionSet},
+							)
 						}
-						ttype := context.Type()
-						if ttype != nil {
-							if IsLeafType(ttype) {
-								if node.SelectionSet != nil {
-									reportRuleError(
-										context,
-										"ScalarLeafsRule",
-										fmt.Sprintf(`Field "%v" of type "%v" must not have a sub selection.`, nodeName, ttype),
-										[]ast.Node{node.SelectionSet},
-									)
-								}
-							} else if node.SelectionSet == nil {
-								reportRuleError(
-									context,
-									"ScalarLeafsRule",
-									fmt.Sprintf(`Field "%v" of type "%v" must have a sub selection.`, nodeName, ttype),
-									[]ast.Node{node},
-								)
-							}
-						}
+					} else if node.SelectionSet == nil {
+						reportRuleError(
+							context,
+							"ScalarLeafsRule",
+							fmt.Sprintf(`Field "%v" of type "%v" must have a sub selection.`, nodeName, ttype),
+							[]ast.Node{node},
+						)
 					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 // UniqueArgumentNamesRule Unique argument names
@@ -1696,37 +1675,34 @@ func UniqueVariableNamesRule(context *ValidationContext) *ValidationRuleInstance
 // A GraphQL operation is only valid if all the variables it defines are of
 // input types (scalar, enum, or input object).
 func VariablesAreInputTypesRule(context *ValidationContext) *ValidationRuleInstance {
+	return variablesAreInputTypesVisits.instance(context)
+}
 
-	visitorOpts := &visitor.VisitorOptions{
-		KindFuncMap: map[string]visitor.NamedVisitFuncs{
-			kinds.VariableDefinition: {
-				Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
-					if node, ok := p.Node.(*ast.VariableDefinition); ok && node != nil {
-						ttype, _ := typeFromAST(*context.Schema(), node.Type)
+var variablesAreInputTypesVisits = ruleVisits{
+	kinds.VariableDefinition: {
+		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
+			context := rule.context
+			if node, ok := p.Node.(*ast.VariableDefinition); ok && node != nil {
+				ttype, _ := typeFromAST(*context.Schema(), node.Type)
 
-						// If the variable type is not an input type, return an error.
-						if ttype != nil && !IsInputType(ttype) {
-							variableName := ""
-							if node.Variable != nil && node.Variable.Name != nil {
-								variableName = node.Variable.Name.Value
-							}
-							reportRuleError(
-								context,
-								"VariablesAreInputTypesRule",
-								fmt.Sprintf(`Variable "$%v" cannot be non-input type "%v".`,
-									variableName, printer.Print(node.Type)),
-								[]ast.Node{node.Type},
-							)
-						}
+				// If the variable type is not an input type, return an error.
+				if ttype != nil && !IsInputType(ttype) {
+					variableName := ""
+					if node.Variable != nil && node.Variable.Name != nil {
+						variableName = node.Variable.Name.Value
 					}
-					return visitor.ActionNoChange, nil
-				},
-			},
+					reportRuleError(
+						context,
+						"VariablesAreInputTypesRule",
+						fmt.Sprintf(`Variable "$%v" cannot be non-input type "%v".`,
+							variableName, printer.Print(node.Type)),
+						[]ast.Node{node.Type},
+					)
+				}
+			}
+			return visitor.ActionNoChange, nil
 		},
-	}
-	return &ValidationRuleInstance{
-		VisitorOpts: visitorOpts,
-	}
+	},
 }
 
 // If a variable definition has a default value, it's effectively non-null.

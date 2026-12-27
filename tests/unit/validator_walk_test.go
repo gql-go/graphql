@@ -41,6 +41,7 @@ var documentsWithErrors = []string{
 	`{ complicatedArgs { complexArgField(complexArg: { requiredField: 1, requiredField: $v, nope: {a: 1, a: [2, {b: 1, b: $w}]} }) } } subscription S { a b ...X } fragment X on Query { c }`,
 	`query Q($v: [Nope!]! @nope(a: 1) @nope) { ...A } fragment A on QueryRoot @skip { ...B dog { ...C } } fragment B on QueryRoot { ...A } fragment C on Cat { meows { x } }`,
 	`query Q($a: Boolean, $b: Boolean) { dog { isHousetrained(atOtherHomes: $a) ... @include(if: $c) { name } } human(id: $b) { name(surname: "s") } } query R($c: Int) { __schema { types { fields { type { fields { type { fields { name } } } } } } } }`,
+	`{ complicatedArgs { multipleReqs(req1: 1) { unknown } b: multipleReqs } } fragment Unused on Dog { name }`,
 	`type T { a: Int a: Int } { dog { unknown } } extend type U { b: Int }`,
 }
 
