@@ -702,9 +702,10 @@ func fitsScalar(scalar *Scalar, value interface{}) bool {
 	}
 	if v.IsValid() && v.Type() == jsonNumberType {
 		if scalar == ID {
-			// ParseValue takes any text, and Valid any JSON.
+			// ParseValue takes any text, and wholeJSONNumber other JSON and the
+			// white space around it.
 			text := v.String()
-			if text == "" || text[0] != '-' && (text[0] < '0' || text[0] > '9') {
+			if text == "" || text[0] != '-' && !isDigit(text[0]) || !isDigit(text[len(text)-1]) {
 				return false
 			}
 			_, _, whole := wholeJSONNumber(json.Number(text))

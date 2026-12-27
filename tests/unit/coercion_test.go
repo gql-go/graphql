@@ -1134,6 +1134,7 @@ func TestCoercion_VariableValues(t *testing.T) {
 		{"ID", json.Number("3.5"), "3.5", false},
 		{"ID", json.Number("1e400"), "1e400", true},
 		{"ID", json.Number("{}"), "{}", false},
+		{"ID", json.Number("1 "), "1 ", false},
 		{"ID", json.Number(""), "", false},
 		{"ID", true, "true", false},
 		{"ID", map[string]interface{}{"a": 1}, "map[a:1]", false},
