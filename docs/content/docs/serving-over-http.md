@@ -132,6 +132,9 @@ The handler is the place to add work around execution:
 - **Caching** the parsed and validated document of repeated queries, with
   a [`PlanCache`]({{< relref "execution/query-plans" >}}), which `graphql.Do` takes
   in `Params.PlanCache` and `gql-go/handler` in `Config.PlanCache`.
+- **Serving a result from a store**, without running the resolvers again, with
+  a [`ResponseCache`]({{< relref "execution/response-cache" >}}), in
+  `Params.ResponseCache` or in `Config.ResponseCache` of `gql-go/handler`.
 - **Validation rules of your own**, such as a depth limit, by running the
   parse, validate and execute steps yourself, as in
   [Adding rules]({{< relref "execution/validation#adding-rules" >}}).
@@ -187,6 +190,8 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 | `RootObjectFn` | Builds the root value from the request. The handler has already read the body, so `r.Body` is empty unless `RestoreRequestBody` is set; the fields of a form body are in `r.FormValue`. |
 | `RestoreRequestBody` | Leaves `r.Body` readable from the start after the handler has read a JSON or `application/graphql` body, for `RootObjectFn` and the code around the handler. It is restored once: a reader that consumes it, such as `RootObjectFn`, leaves it empty for the next unless it restores it in turn. A form body is still consumed (`v0.5.0`). |
 | `PlanCache` | Passed to `graphql.Do` in `Params.PlanCache` for every request, so that a query the cache still holds skips validation and planning; see [Query plans and caching]({{< relref "execution/query-plans" >}}). Nil, the default, plans every request (`v0.5.0`). |
+| `ResponseCache` | Passed to `graphql.Do` in `Params.ResponseCache` for every request. A request that the cache holds a result for is served without running its resolvers; see [Response cache]({{< relref "execution/response-cache" >}}) and [its notes for the handler](#response-cache-in-the-handler). Nil, the default, executes every request (`v0.5.0`). |
+| `OmitEmptyLocations` | Leaves the `locations` key out of the errors that have no location, as in the specification, in every response and in the GraphiQL page. By default such an error has `"locations": []`, or `null` when `FormatErrorFn` sets none (`v0.5.0`). |
 | `FormatErrorFn` | Replaces each error with the one it returns. It receives an `error`: for errors in the document and in resolvers, a `*gqlerrors.Error` with `Locations`, `Path` and, for resolvers, `OriginalError`; other errors, such as an empty request, are plain errors, so use `errors.As` rather than a type assertion. The location and path reach the client only if the function copies them. |
 | `ResultCallbackFn` | Called after a JSON response is written, with the request's params, the result and the encoded body; not when GraphiQL or Playground is served. For a rejected mutation, `params.RootObject` is nil, since `RootObjectFn` does not run (`v0.4.2`, `v0.3.3`). |
 
@@ -207,6 +212,29 @@ gives empty options. It does not check the method or content type either, so a
 server that executes the options itself must apply the same rule as the
 handler: run mutations only from a `POST` with an `application/json` or
 `application/graphql` body.
+
+### Response cache in the handler
+
+A result served from the cache runs no resolver, nor the authorization inside
+it. Read [Before you enable it]({{< relref "execution/response-cache#before-you-enable-it" >}})
+first: the scopes must tell apart the callers that may see different data.
+
+Three options of `ResponseCacheConfig` matter with `Config.ResponseCache`:
+
+- **`AllowRoot`, with `RootObjectFn`.** The root object is not part of the
+  key, so a request whose `RootObjectFn` returns a non-empty root is not
+  cached unless `AllowRoot` is set. Set it only when the scopes cover whatever
+  the root holds that changes the result.
+- **`DecodeHits`, with `ResultCallbackFn`.** For a result served from the
+  cache, `Result.Data` is a `json.RawMessage`, not a map, unless `DecodeHits`
+  is set. `Result.FromCache` tells such a result apart.
+- **`AllowExtensions`, with a schema that has extensions.** Its requests are
+  not cached without it; see
+  [Schemas with extensions]({{< relref "execution/response-cache#schemas-with-extensions" >}}).
+
+The scopes read the request's context, so the middleware that authenticates
+the caller runs before the handler, as in
+[The request context](#the-request-context).
 
 ## Not covered yet
 
