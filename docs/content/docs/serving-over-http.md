@@ -205,6 +205,14 @@ request with the operation in its URL is read from there, whatever its body.
 `ServeHTTP` passes `r.Context()` to `graphql.Do`; `ContextHandler(ctx, w, r)`
 takes the context from you instead.
 
+To keep your own handler and use only the request reading,
+`handler.NewRequestOptions(r)` returns the query, variables and operation name
+from any of the forms above. It does not report errors: a request it cannot read
+gives empty options. It does not check the method or content type either, so a
+server that executes the options itself must apply the same rule as the
+handler: run mutations only from a `POST` with an `application/json` or
+`application/graphql` body.
+
 ### Response cache in the handler
 
 Three options of `ResponseCacheConfig` matter with `Config.ResponseCache`:
@@ -223,14 +231,6 @@ Three options of `ResponseCacheConfig` matter with `Config.ResponseCache`:
 The scopes read the request's context, so the middleware that authenticates
 the caller runs before the handler, as in
 [The request context](#the-request-context).
-
-To keep your own handler and use only the request reading,
-`handler.NewRequestOptions(r)` returns the query, variables and operation name
-from any of the forms above. It does not report errors: a request it cannot read
-gives empty options. It does not check the method or content type either, so a
-server that executes the options itself must apply the same rule as the
-handler: run mutations only from a `POST` with an `application/json` or
-`application/graphql` body.
 
 ## Not covered yet
 
