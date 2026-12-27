@@ -272,8 +272,8 @@ func resolveBook(p graphql.ResolveParams) (interface{}, error) {
 ```
 
 The field is `null`. If the field is nullable, the other fields resolve
-normally; if it is non-null, the `null` propagates to the parent, with the
-limitation described below.
+normally; if it is non-null, the `null` propagates to the parent, as described
+below.
 
 Return either a value or an error. When a resolver returns both, the value
 stays in the response next to the error, a behaviour inherited from
@@ -297,9 +297,12 @@ their details out of responses are on the roadmap
 ([#67](https://github.com/gql-go/graphql/issues/67),
 [#73](https://github.com/gql-go/graphql/issues/73)).
 
-When a non-null field fails, the fields of the same parent that come after it
-are not resolved, and their errors are not reported
-([#126](https://github.com/gql-go/graphql/issues/126)).
+When a non-null field fails, the errors raised before it are kept, and the
+fields of the same parent that come after it are not resolved, as the
+specification allows. With
+[concurrent resolvers]({{< relref "concurrent-resolvers" >}}), they may have
+started already; those whose results were not collected yet are not waited for,
+so their errors are not reported.
 
 ## Returning null for absent objects
 
