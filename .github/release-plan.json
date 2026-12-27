@@ -16,7 +16,9 @@
     {"name": "Default value validation", "required": false, "issues": [468]},
     {"name": "Errors before a null root", "required": false, "issues": [126]},
     {"name": "Type definitions without fields", "required": false, "issues": [117]},
-    {"name": "Release check of the Upgrading guide", "required": false, "issues": [573]}
+    {"name": "Release check of the Upgrading guide", "required": false, "issues": [573]},
+    {"name": "Derived fields without goroutines", "required": false, "issues": [561]},
+    {"name": "Validation of small documents", "required": false, "issues": [527]}
   ],
   "dependencies": {"73": [532], "534": [532]},
   "stabilization": []
