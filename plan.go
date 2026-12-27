@@ -1463,20 +1463,26 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	eCtx.stopIfCallerDone()
 	batched := fp.fieldDef.BatchResolve != nil
 	resolveFn := fp.resolve
+	argsUnused := false
 	if resolveFn == nil && !batched {
 		resolveFn = fp.fieldDef.Resolve
 		if resolveFn == nil {
 			resolveFn = eCtx.Schema.defaultResolveFn(parentType)
+			argsUnused = len(fp.fieldDef.Args) == 0 && eCtx.Schema.ignoresArguments(parentType, source)
 		}
 	}
 
 	// Resolvers expect a non-nil Args map (the existing resolveField
 	// path always passes the result of getArgumentValues, which is
 	// never nil even when empty). Match that contract.
-	args := eCtx.legacyArguments(&fp.args)
-	args, argsErr := resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
-	if argsErr != nil {
-		panic(raised{value: argsErr, kind: gqlerrors.KindExecution})
+	var args map[string]interface{}
+	if !argsUnused {
+		args = eCtx.legacyArguments(&fp.args)
+		var argsErr error
+		args, argsErr = resolveArguments(eCtx, args, &fp.args, path, parentType.Name(), fp.fieldName)
+		if argsErr != nil {
+			panic(raised{value: argsErr, kind: gqlerrors.KindExecution})
+		}
 	}
 
 	info := ResolveInfo{
