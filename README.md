@@ -301,7 +301,8 @@ any other item leaves the list.
   a variable. ([#10](https://github.com/gql-go/graphql/issues/10))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
-- A failing non-null field keeps the errors of its sibling fields. ([#126](https://github.com/gql-go/graphql/issues/126))
+- A failing non-null field keeps the errors raised before it, also when
+  `data` becomes `null`. In the next release. ([#126](https://github.com/gql-go/graphql/issues/126))
 - A cancelled mutation returns the fields that ran, instead of `null`. ([#239](https://github.com/gql-go/graphql/issues/239))
 - An option to skip a field's resolver when an extension's
   `ResolveFieldDidStart` fails. ([#182](https://github.com/gql-go/graphql/issues/182))
