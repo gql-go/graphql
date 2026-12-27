@@ -40,6 +40,7 @@ var SpecifiedRules = []ValidationRuleFn{
 	UniqueVariableNamesRule,
 	VariablesAreInputTypesRule,
 	VariablesInAllowedPositionRule,
+	maxIntrospectionDepthRule,
 }
 
 type ValidationRuleInstance struct {
@@ -1745,88 +1746,98 @@ func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleI
 // Note that this only validates literal values, variables are assumed to
 // provide values of the correct type.
 func isValidLiteralValue(ttype Input, valueAST ast.Value) (bool, []string) {
+	var m inputMessages
+	m.checkLiteral(ttype, valueAST)
+	return len(m.messages) == 0, m.messages
+}
+
+func (m *inputMessages) checkLiteral(ttype Input, valueAST ast.Value) {
 	if _, ok := ttype.(*NonNull); !ok {
 		if valueAST == nil {
-			return true, nil
+			return
 		}
 
 		// This function only tests literals, and assumes variables will provide
 		// values of the correct type.
 		if valueAST.GetKind() == kinds.Variable {
-			return true, nil
+			return
 		}
 	}
 	switch ttype := ttype.(type) {
 	case *NonNull:
 		// A value must be provided if the type is non-null.
 		if e := ttype.Error(); e != nil {
-			return false, []string{e.Error()}
+			m.add("%s", e.Error())
+			return
 		}
 		if valueAST == nil {
 			if ttype.OfType.Name() != "" {
-				return false, []string{fmt.Sprintf(`Expected "%v!", found null.`, ttype.OfType.Name())}
+				m.add(`Expected "%v!", found null.`, ttype.OfType.Name())
+			} else {
+				m.add("Expected non-null value, found null.")
 			}
-			return false, []string{"Expected non-null value, found null."}
+			return
 		}
 		ofType, _ := ttype.OfType.(Input)
-		return isValidLiteralValue(ofType, valueAST)
+		m.checkLiteral(ofType, valueAST)
 	case *List:
 		// Lists accept a non-list value as a list of one.
 		itemType, _ := ttype.OfType.(Input)
-		if valueAST, ok := valueAST.(*ast.ListValue); ok {
-			messagesReduce := []string{}
-			for _, value := range valueAST.Values {
-				_, messages := isValidLiteralValue(itemType, value)
-				for idx, message := range messages {
-					messagesReduce = append(messagesReduce, fmt.Sprintf(`In element #%v: %v`, idx+1, message))
-				}
-			}
-			return (len(messagesReduce) == 0), messagesReduce
+		list, ok := valueAST.(*ast.ListValue)
+		if !ok {
+			m.checkLiteral(itemType, valueAST)
+			return
 		}
-		return isValidLiteralValue(itemType, valueAST)
+		for _, value := range list.Values {
+			if m.full {
+				return
+			}
+			m.enter(listItem(len(m.messages)))
+			m.checkLiteral(itemType, value)
+			m.leave()
+		}
 	case *InputObject:
 		// Input objects check each defined field and look for undefined fields.
 		valueAST, ok := valueAST.(*ast.ObjectValue)
 		if !ok {
-			return false, []string{fmt.Sprintf(`Expected "%v", found not an object.`, ttype.Name())}
+			m.add(`Expected "%v", found not an object.`, ttype.Name())
+			return
 		}
 		fields := ttype.Fields()
-		messagesReduce := []string{}
 
 		// Ensure every provided field is defined.
-		fieldASTs := valueAST.Fields
 		fieldASTMap := map[string]*ast.ObjectField{}
-		for _, fieldAST := range fieldASTs {
+		for _, fieldAST := range valueAST.Fields {
 			fieldASTMap[fieldAST.Name.Value] = fieldAST
 			field, ok := fields[fieldAST.Name.Value]
 			if !ok || field == nil {
-				messagesReduce = append(messagesReduce, fmt.Sprintf(`In field "%v": Unknown field.`, fieldAST.Name.Value))
+				m.enter(fieldAST.Name.Value)
+				m.add("Unknown field.")
+				m.leave()
 			}
 		}
-		// Ensure every defined field is valid.
-		for fieldName, field := range fields {
+		// Ensure every defined field is valid, in a stable order.
+		for _, fieldName := range sortedFieldNames(fields) {
+			if m.full {
+				return
+			}
 			var fieldASTValue ast.Value
 			if fieldAST := fieldASTMap[fieldName]; fieldAST != nil {
 				fieldASTValue = fieldAST.Value
 			}
-			if isValid, messages := isValidLiteralValue(field.Type, fieldASTValue); !isValid {
-				for _, message := range messages {
-					messagesReduce = append(messagesReduce, fmt.Sprintf("In field \"%v\": %v", fieldName, message))
-				}
-			}
+			m.enter(fieldName)
+			m.checkLiteral(fields[fieldName].Type, fieldASTValue)
+			m.leave()
 		}
-		return (len(messagesReduce) == 0), messagesReduce
 	case *Scalar:
 		if isNullish(ttype.ParseLiteral(valueAST)) {
-			return false, []string{fmt.Sprintf(`Expected type "%v", found %v.`, ttype.Name(), printer.Print(valueAST))}
+			m.add(`Expected type "%v", found %v.`, ttype.Name(), printer.Print(valueAST))
 		}
 	case *Enum:
 		if isNullish(ttype.ParseLiteral(valueAST)) {
-			return false, []string{fmt.Sprintf(`Expected type "%v", found %v.`, ttype.Name(), printer.Print(valueAST))}
+			m.add(`Expected type "%v", found %v.`, ttype.Name(), printer.Print(valueAST))
 		}
 	}
-
-	return true, nil
 }
 
 // Internal struct to sort results from suggestionList()
