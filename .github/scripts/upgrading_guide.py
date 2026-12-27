@@ -16,9 +16,9 @@ from pathlib import Path
 
 GUIDE = Path("docs/content/docs/upgrading")
 VERSION = re.compile(r"v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-# Whether these start a code block depends on the list around them.
-NESTED_FENCE = re.compile(r"(?: {4}|\s*\t|\s*(?:[-*+>]|[0-9]+[.)])\s)\s*(?:`{3}|~{3})")
+FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)")
+# What these start depends on the lists and quotes around them.
+NESTED = re.compile(r"(?: {4}|\s*\t|\s*(?:[-*+>]|[0-9]+[.)])\s)\s*(?:`{3}|~{3}|#{1,6}\s)")
 HEADING = re.compile(r" {0,3}(#{1,6})(\s|$)")
 UNDERLINE = re.compile(r" {0,3}(=+|-+)\s*")
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\.md")
@@ -37,21 +37,27 @@ def headings(text):
     """Return the level and the line number of each heading outside code."""
     lines = text.splitlines()
     start = lines.index("---", 1) + 1 if lines[:1] == ["---"] and "---" in lines[1:] else 0
-    found, fence, previous = [], "", ""
+    found, fence, indent, previous = [], "", "", ""
     for number, line in enumerate(lines[start:], start):
         match = FENCE.match(line)
         if fence:
-            if match and match[1].startswith(fence) and not match[2].strip():
-                fence = ""
-        elif match and not (match[1][0] == "`" and "`" in match[2]):
-            fence = match[1]
-        elif NESTED_FENCE.match(line):
-            raise ValueError("start a code block in a line of its own, indented by three spaces at most")
-        elif match := HEADING.match(line):
+            if match and match[2].startswith(fence) and not match[3].strip():
+                if match[1] != indent:
+                    raise ValueError("close a code block with the indentation that it starts with")
+                fence = previous = ""
+            continue
+        if match and not (match[2][0] == "`" and "`" in match[3]):
+            indent, fence = match[1], match[2]
+            continue
+        if NESTED.match(line):
+            raise ValueError("start a heading or a code block in a line of its own, indented by three spaces at most")
+        if "<!--" in line and "-->" not in line:
+            raise ValueError("write a comment in one line")
+        if match := HEADING.match(line):
             found.append((len(match[1]), number))
         elif previous and UNDERLINE.fullmatch(line):
             raise ValueError("write a heading with #, and leave a blank line before a rule")
-        previous = "" if fence or FENCE.match(line) else line.strip()
+        previous = line.strip()
     if fence:
         raise ValueError("a code block is not closed")
     return found
@@ -118,7 +124,7 @@ def prepare(guide, version):
     if existing:
         at = next((number for number in sections if number > existing[0]), len(lines))
     else:
-        patches = ((number, VERSION.fullmatch(lines[number][3:].strip())) for number in sections)
+        patches = ((number, VERSION.fullmatch(lines[number].strip(" #"))) for number in sections)
         at = next((number for number, found in patches if found and int(found[2]) < int(match[2])), len(lines))
         added = [f"## {version}", "", *added]
     before, after = "\n".join(lines[:at]).rstrip("\n"), "\n".join(lines[at:]).strip("\n")
