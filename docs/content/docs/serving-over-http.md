@@ -240,9 +240,12 @@ this page:
 script-src 'unsafe-inline' https://esm.sh;
 style-src 'unsafe-inline' https://esm.sh;
 font-src data:;
+img-src data:;
 worker-src blob: https://esm.sh;
 connect-src 'self'
 ```
+
+With an `Endpoint` on another origin, add that origin to `connect-src`.
 
 A later release of the handler may serve a newer GraphiQL with `Current`.
 
