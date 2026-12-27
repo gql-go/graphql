@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"errors"
+	"reflect"
 	"sync"
 
 	"github.com/gql-go/graphql/gqlerrors"
@@ -20,8 +21,9 @@ const DefaultMaxConcurrentResolvers = 64
 type ConcurrencyConfig struct {
 	// Resolvers makes concurrent every field that has a Resolve or a
 	// BatchResolve function, unless its Field.Concurrency is
-	// FieldConcurrencyOff. Fields served by
-	// the default resolver and introspection fields are not. The root
+	// FieldConcurrencyOff. Fields served by the default resolver and
+	// introspection fields are not, nor are those that ObjectOf and
+	// BindFields derive, unless a FieldMiddleware wraps them. The root
 	// fields of a mutation always run one after the other; the fields below
 	// each of them follow this setting.
 	Resolvers bool
@@ -44,8 +46,8 @@ const (
 	// FieldConcurrencyDefault follows ConcurrencyConfig.Resolvers.
 	FieldConcurrencyDefault FieldConcurrency = iota
 	// FieldConcurrencyOn makes the field concurrent whatever the schema
-	// says, a field served by the default resolver included. A root field
-	// of a mutation still runs after the one before it is complete.
+	// says, one that only reads a value included. A root field of a
+	// mutation still runs after the one before it is complete.
 	FieldConcurrencyOn
 	// FieldConcurrencyOff keeps the resolver on the goroutine of the
 	// execution, for one that is cheap. Two such resolvers of one request
@@ -110,9 +112,9 @@ func (eCtx *executionContext) setConcurrency(options *concurrencyOptions, reques
 	}
 }
 
-// runsConcurrently reports whether the resolver of field, a field of
-// parent, is called in a goroutine of its own.
-func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefinition) bool {
+// runsConcurrently reports whether resolve, the resolver called for field, a
+// field of parent, or its BatchResolve, runs in a goroutine of its own.
+func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefinition, resolve FieldResolveFn) bool {
 	switch field.Concurrency {
 	case FieldConcurrencyOn:
 		return true
@@ -120,7 +122,15 @@ func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefin
 		return false
 	}
 	return eCtx.concurrency.resolvers && (field.Resolve != nil || field.BatchResolve != nil) && !isIntrospectionObject(parent) &&
-		field != SchemaMetaFieldDef && field != TypeMetaFieldDef && field != TypeNameMetaFieldDef
+		field != SchemaMetaFieldDef && field != TypeMetaFieldDef && field != TypeNameMetaFieldDef &&
+		(field.reader == 0 || codePointer(resolve) != field.reader)
+}
+
+// codePointer identifies the function literal or declaration of resolve, for
+// functions cannot be compared. The compiler may give the copies of an inlined
+// literal a pointer each, so compare it with that of the same value.
+func codePointer(resolve FieldResolveFn) uintptr {
+	return reflect.ValueOf(resolve).Pointer()
 }
 
 // acquire waits for a resolver of the request, and of the schema, to be

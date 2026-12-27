@@ -1526,7 +1526,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			Context: eCtx.Context,
 			exec:    eCtx,
 		}
-		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef)
+		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef, resolveFn)
 		var resolveFnError error
 		result, resolveFnError = callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
 		if call, ok := result.(*batchCall); ok {
@@ -1550,7 +1550,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	}
 
 	// The root fields of a mutation run one after the other.
-	if !serial && eCtx.runsConcurrently(parentType, fp.fieldDef) {
+	if !serial && eCtx.runsConcurrently(parentType, fp.fieldDef, resolveFn) {
 		return eCtx.resolveConcurrently(resolveFn, ResolveParams{
 			Source:  source,
 			Args:    args,

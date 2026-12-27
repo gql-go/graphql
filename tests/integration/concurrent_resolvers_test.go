@@ -2,6 +2,8 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -874,6 +876,106 @@ func TestConcurrency_ExtensionHooksWhenTheContextEnds(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+// tracedString is a value that records in readOn the goroutines it is read on.
+type tracedString struct{ sql.NullString }
+
+var readOn sync.Map
+
+func (s tracedString) Value() (driver.Value, error) {
+	readOn.Store(goroutine(), true)
+	return s.NullString.Value()
+}
+
+// With ConcurrencyConfig.Resolvers, the fields that ObjectOf derives are read
+// on one goroutine, that of the execution, unless a field middleware wraps
+// them or their resolver was replaced, also after the plan was made.
+func TestConcurrentResolvers_DerivedFields(t *testing.T) {
+	type item struct{ A, B tracedString }
+	same := func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		return next, nil
+	}
+	wrap := func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+		return func(p graphql.ResolveParams) (interface{}, error) { return next(p) }, nil
+	}
+	for name, test := range map[string]struct {
+		middleware []graphql.FieldMiddleware
+		replace    bool
+		goroutines int
+	}{
+		"derived":                          {nil, false, 1},
+		"middleware that returns next":     {[]graphql.FieldMiddleware{same}, false, 1},
+		"middleware that wraps":            {[]graphql.FieldMiddleware{wrap}, false, 6},
+		"resolver replaced after the plan": {nil, true, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			readOn.Clear()
+			object := graphql.ObjectOf[item](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{})
+			v := tracedString{sql.NullString{String: "v", Valid: true}}
+			schema := mustSchema(t, graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+					"items": {Type: graphql.NewList(object), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+						return []item{{v, v}, {v, v}, {v, v}}, nil
+					}},
+				}}),
+				Concurrency:     graphql.ConcurrencyConfig{Resolvers: true},
+				FieldMiddleware: test.middleware,
+			})
+			doc, err := parser.Parse(parser.ParseParams{Source: `{ items { a b } }`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := graphql.PlanQuery(&schema, doc, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.replace {
+				field := object.Fields()["b"]
+				read := field.Resolve
+				field.Resolve = func(p graphql.ResolveParams) (interface{}, error) { return read(p) }
+			}
+			result := graphql.ExecutePlan(plan, graphql.ExecuteParams{})
+			if got := dataJSON(t, result); got != `{"items":[{"a":"v","b":"v"},{"a":"v","b":"v"},{"a":"v","b":"v"}]}` || len(result.Errors) > 0 {
+				t.Errorf("data = %s, errors = %v", got, result.Errors)
+			}
+			goroutines := 0
+			readOn.Range(func(any, any) bool { goroutines++; return true })
+			if goroutines != test.goroutines {
+				t.Errorf("the fields were read on %d goroutines, want %d", goroutines, test.goroutines)
+			}
+		})
+	}
+}
+
+// BenchmarkConcurrentResolvers_DerivedFields runs a list of values whose type
+// ObjectOf derives, without and with concurrent resolvers.
+func BenchmarkConcurrentResolvers_DerivedFields(b *testing.B) {
+	type item struct{ A, B string }
+	items := make([]item, 200)
+	for name, config := range map[string]graphql.ConcurrencyConfig{
+		"serial":     {},
+		"concurrent": {Resolvers: true},
+	} {
+		schema := mustSchema(b, graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"items": {
+					Type:    graphql.NewList(graphql.ObjectOf[item](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{})),
+					Resolve: func(graphql.ResolveParams) (interface{}, error) { return items, nil },
+				},
+			}}),
+			Concurrency: config,
+		})
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { a b } }`, PlanCache: cache}); len(result.Errors) > 0 {
+					b.Fatal(result.Errors)
+				}
+			}
+		})
 	}
 }
 

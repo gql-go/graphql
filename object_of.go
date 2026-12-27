@@ -878,11 +878,13 @@ func (reg *TypeRegistry) deriveFields(t reflect.Type, given Fields, omit []strin
 		if err != nil {
 			return nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, t, err)
 		}
+		resolve := fieldReader(t, f.index, plan)
 		fields[f.name] = &Field{
 			Type:              output,
 			Description:       f.options.description,
 			DeprecationReason: f.options.deprecated,
-			Resolve:           fieldReader(t, f.index, plan),
+			Resolve:           resolve,
+			reader:            codePointer(resolve),
 		}
 	}
 	reg.addReaders(typeKey{t: t}, selected)
