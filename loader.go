@@ -133,6 +133,9 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 // with the panic of the fetch function.
 func loaded[V any](r resolved) (V, error) {
 	if r.panicked {
+		if reported, ok := r.panic.(raised); ok {
+			raiseAgain(reported.value)
+		}
 		panic(r.panic)
 	}
 	value, _ := r.value.(V)
@@ -142,7 +145,7 @@ func loaded[V any](r resolved) (V, error) {
 // fetchAlone fetches key alone, for p from outside an execution, and panics
 // with the panic of the fetch function.
 func (l *Loader[K, V]) fetchAlone(p ResolveParams, key K) resolved {
-	r := l.fetchKeys(p.Context, []K{key})[0]
+	r := l.fetchKeys(p.Context, []K{key}, nil, nil)[0]
 	if r.panicked {
 		panic(r.panic)
 	}
@@ -171,7 +174,7 @@ func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
 		}
 	}
 	if b == nil {
-		b = &batch{exec: eCtx, key: bk, concurrent: l.concurrent(eCtx), load: &loaderBatch[K, V]{loader: l, ctx: p.Context, index: map[K]int{}}}
+		b = &batch{exec: eCtx, key: bk, concurrent: l.concurrent(eCtx), load: &loaderBatch[K, V]{loader: l, exec: eCtx, ctx: p.Context, index: map[K]int{}}}
 		batching.openBatch(b)
 	}
 	lb := b.load.(*loaderBatch[K, V])
@@ -180,6 +183,9 @@ func (l *Loader[K, V]) enqueue(p ResolveParams, key K) *batchCall {
 		index = len(lb.keys)
 		lb.index[key] = index
 		lb.keys = append(lb.keys, key)
+		if eCtx.panicHandler != nil {
+			lb.paths = append(lb.paths, p.Info.Path)
+		}
 	}
 	call := &batchCall{batch: b, index: index}
 	if state.cache != nil {
@@ -259,11 +265,12 @@ func (l *Loader[K, V]) concurrent(eCtx *executionContext) bool {
 }
 
 // fetchKeys calls the fetch function of l for keys and returns what each key
-// resolved to.
-func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K) (results []resolved) {
+// resolved to. A panic is reported to eCtx, if not nil, at path.
+func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K, eCtx *executionContext, path *ResponsePath) (results []resolved) {
 	results = make([]resolved, len(keys))
 	defer func() {
 		if p := recover(); p != nil {
+			p = eCtx.reportPanic(ctx, p, path)
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}
@@ -295,9 +302,12 @@ func (l *Loader[K, V]) fetchKeys(ctx context.Context, keys []K) (results []resol
 // keys loaded, in order, and the context of the first Load.
 type loaderBatch[K comparable, V any] struct {
 	loader *Loader[K, V]
+	exec   *executionContext
 	ctx    context.Context
 	keys   []K
 	index  map[K]int
+	// paths holds, for a panic handler, the field that first loaded each key.
+	paths []*ResponsePath
 }
 
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
@@ -306,5 +316,9 @@ func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
 func (lb *loaderBatch[K, V]) fetch(from, to int) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to])
+	var path *ResponsePath
+	if len(lb.paths) > from {
+		path = lb.paths[from]
+	}
+	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], lb.exec, path)
 }

@@ -49,6 +49,12 @@ type SchemaConfig struct {
 	// its own, in Params or ExecuteParams.
 	ErrorPresenter ErrorPresenter
 
+	// PanicHandler is told about each panic of the application's code in the
+	// executions of the schema, from Do, Execute, ExecutePlan and
+	// subscriptions. A call can replace it with its own, in Params or
+	// ExecuteParams.
+	PanicHandler PanicHandler
+
 	// Description describes the schema. Introspection reports it in
 	// __Schema.description; empty means none.
 	Description string
@@ -108,6 +114,7 @@ type schemaOptions struct {
 	middleware      *fieldMiddleware
 	// errorPresenter is a pointer for the same reason as defaultResolver.
 	errorPresenter *ErrorPresenter
+	panicHandler   *PanicHandler
 	description    string
 	concurrency    *concurrencyOptions
 	completion     CompletionConfig
@@ -275,6 +282,10 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if config.ErrorPresenter != nil {
 		presenter := config.ErrorPresenter
 		options.errorPresenter = &presenter
+	}
+	if config.PanicHandler != nil {
+		handler := config.PanicHandler
+		options.panicHandler = &handler
 	}
 	if len(config.FieldMiddleware) > 0 {
 		options.middleware = &fieldMiddleware{chain: slices.Clone(config.FieldMiddleware), built: map[*FieldDefinition]FieldResolveFn{}}

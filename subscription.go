@@ -55,6 +55,7 @@ func Subscribe(p Params) chan *Result {
 	return ExecuteSubscription(ExecuteParams{
 		Schema:         p.Schema,
 		ErrorPresenter: p.ErrorPresenter,
+		PanicHandler:   p.PanicHandler,
 		Root:           p.rootValue(),
 		AST:            AST,
 		OperationName:  p.OperationName,
@@ -91,6 +92,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			Args:          p.Args,
 			Context:       p.Context,
 
+			PanicHandler:     p.PanicHandler,
 			MaxConcurrency:   p.MaxConcurrency,
 			WaitForResolvers: p.WaitForResolvers,
 			// An event must not end the goroutine that serves the next.
@@ -110,10 +112,16 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		}
 	}
 	go func() {
+		handler := p.PanicHandler
+		if handler == nil {
+			handler = p.Schema.panicHandler()
+		}
+		// fieldPath is nil until the field is known.
+		var fieldPath *ResponsePath
 		defer close(resultChannel)
 		defer func() {
 			if r := recover(); r != nil {
-				err, kind := failureOf(r)
+				err, kind := failureOf(reportPanic(p.Context, handler, r, fieldPath))
 				e, ok := err.(error)
 				if !ok {
 					e = fmt.Errorf("%v", err)
@@ -185,7 +193,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			send(failedWith(fmt.Errorf("the subscription function %q is not defined", fieldName), gqlerrors.KindOperation))
 			return
 		}
-		fieldPath := &ResponsePath{
+		fieldPath = &ResponsePath{
 			Key: responseName,
 		}
 

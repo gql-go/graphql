@@ -276,7 +276,7 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		r := resolved{err: errResolverExited, kind: gqlerrors.KindExecution}
 		defer func() {
 			if p := recover(); p != nil {
-				r = resolved{panicked: true, panic: p}
+				r = resolved{panicked: true, panic: eCtx.reportPanic(params.Context, p, path)}
 			}
 			result <- r
 			if slots != nil {

@@ -843,6 +843,31 @@ func ExampleArgsAs() {
 	// {"data":{"updateBook":{"pages":412,"subtitle":null,"title":"Dune Messiah"}}}
 }
 
+// The handler is told about a panic in a resolver, which is still an error of the
+// result.
+func ExamplePanicHandler() {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"stock": {Type: graphql.Int, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				rows := []int{}
+				return rows[len(rows)-1], nil
+			}},
+		}}),
+		PanicHandler: func(_ context.Context, p graphql.PanicInfo) {
+			fmt.Println("panic at", p.Path, "with a stack:", len(p.Stack) > 0)
+		},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ stock }`})
+	fmt.Println(result.Errors[0].Message)
+	// Output:
+	// panic at [stock] with a stack: true
+	// runtime error: index out of range [-1]
+}
+
 // Clients see the message of a ClientError, and a fixed one for any other error
 // of a resolver, which goes to the log.
 func ExampleMaskErrors() {

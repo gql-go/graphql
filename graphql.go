@@ -41,6 +41,10 @@ type Params struct {
 	// the schema's SchemaConfig.ErrorPresenter.
 	ErrorPresenter ErrorPresenter
 
+	// PanicHandler is told about the panics of this call instead of the
+	// schema's SchemaConfig.PanicHandler.
+	PanicHandler PanicHandler
+
 	// PlanCache, when set, keeps the validated document and plan of the
 	// request, so that a later call with the same request and schema skips
 	// validation and planning, and parsing too unless the cache normalizes,
@@ -216,6 +220,7 @@ func doRequest(p *Params, shared *Schema, request string) *Result {
 		Args:          p.VariableValues,
 		Context:       p.Context,
 
+		PanicHandler:     p.PanicHandler,
 		MaxConcurrency:   p.MaxConcurrency,
 		WaitForResolvers: p.WaitForResolvers,
 	})

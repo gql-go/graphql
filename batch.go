@@ -191,6 +191,9 @@ func callBatchResolver(field *FieldDefinition, parent Composite, calls []Resolve
 	results = make([]resolved, len(calls))
 	defer func() {
 		if p := recover(); p != nil {
+			if len(calls) > 0 {
+				p = calls[0].exec.reportPanic(calls[0].Context, p, calls[0].Info.Path)
+			}
 			for i := range results {
 				results[i] = resolved{panicked: true, panic: p}
 			}
