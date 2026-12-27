@@ -5,6 +5,12 @@ import (
 	"github.com/gql-go/graphql/internal/errkind"
 )
 
+// kindOpaque is gqlerrors.KindExecution for an error whose message may carry a
+// value from a resolver, or a detail of the application's code, so that
+// MaskErrors hides it. The other errors of that kind name only the schema and
+// the request.
+const kindOpaque gqlerrors.Kind = -1
+
 // raised is a panic value of the executor: value is what the field fails with,
 // which may belong to the application, so its kind goes beside it. A panic with
 // any other value is one of the application's code.
@@ -28,6 +34,10 @@ func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kin
 	case raised:
 		return r.value, r.kind
 	case scalarError:
+		if scalar == gqlerrors.KindExecution {
+			// It describes the value that the resolver returned.
+			return r, kindOpaque
+		}
 		return r, scalar
 	case errPlanTooDeep:
 		return r, gqlerrors.KindOperation
@@ -38,6 +48,11 @@ func failureOf(r interface{}, scalar gqlerrors.Kind) (interface{}, gqlerrors.Kin
 // formatKind is gqlerrors.FormatError with a kind.
 func formatKind(err error, kind gqlerrors.Kind) gqlerrors.FormattedError {
 	formatted := gqlerrors.FormatError(err)
+	if kind == kindOpaque {
+		errkind.Set(&formatted, int(gqlerrors.KindExecution), "")
+		errkind.SetMask(&formatted, errkind.Mask{Opaque: true})
+		return formatted
+	}
 	errkind.Set(&formatted, int(kind), "")
 	return formatted
 }

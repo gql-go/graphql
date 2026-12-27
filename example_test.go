@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/parser"
 )
 
@@ -840,6 +841,39 @@ func ExampleArgsAs() {
 	fmt.Println(string(out))
 	// Output:
 	// {"data":{"updateBook":{"pages":412,"subtitle":null,"title":"Dune Messiah"}}}
+}
+
+// Clients see the message of a ClientError, and a fixed one for any other error
+// of a resolver, which goes to the log.
+func ExampleMaskErrors() {
+	errNoRows := errors.New("sql: no rows in result set")
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"order": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, graphql.WrapClientError(errNoRows, "order not found")
+			}},
+			"report": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, errors.New("dial tcp 10.0.0.7:5432: connection refused")
+			}},
+		}}),
+		ErrorPresenter: graphql.MaskErrors(graphql.MaskErrorsConfig{
+			Hidden: func(_ context.Context, err gqlerrors.FormattedError) {
+				fmt.Println("log:", err.Path, err.Cause())
+			},
+		}),
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, query := range []string{`{ order }`, `{ report }`} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+		fmt.Println(result.Errors[0].Message)
+	}
+	// Output:
+	// order not found
+	// log: [report] dial tcp 10.0.0.7:5432: connection refused
+	// Internal server error
 }
 
 // A resolver gives its error a code. ErrorCodes adds one to the errors that have

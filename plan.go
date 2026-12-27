@@ -1873,7 +1873,7 @@ func completePlannedObjectValue(eCtx *executionContext, returnType *Object, fp *
 		if !returnType.IsTypeOf(p) {
 			panic(raised{value: gqlerrors.NewFormattedError(
 				fmt.Sprintf(`Expected value of type "%v" but got: %T.`, returnType, result),
-			), kind: gqlerrors.KindExecution})
+			), kind: kindOpaque})
 		}
 	}
 	if fp.sub != nil {
@@ -1900,7 +1900,7 @@ func completePlannedAbstractValue(eCtx *executionContext, returnType Abstract, f
 			`for field %v.%v with value "%v", received "%v".`,
 		returnType, info.ParentType, info.FieldName, result, runtimeType,
 	); err != nil {
-		panic(raised{value: err, kind: gqlerrors.KindExecution})
+		panic(raised{value: err, kind: kindOpaque})
 	}
 	if !eCtx.Schema.IsPossibleType(returnType, runtimeType) {
 		panic(raised{value: gqlerrors.NewFormattedError(

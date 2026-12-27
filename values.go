@@ -240,6 +240,11 @@ type inputMessages struct {
 	messages []string
 	// full is set past maxInputMessages: the rest of the value is not checked.
 	full bool
+
+	// masked holds, by index, the messages with the text of a panic as clients
+	// may see them; panicked is set when one leaves that text out.
+	masked   map[int]string
+	panicked bool
 }
 
 func (m *inputMessages) add(format string, args ...interface{}) {
@@ -251,6 +256,11 @@ func (m *inputMessages) add(format string, args ...interface{}) {
 		m.messages = append(m.messages, "Too many errors, error limit reached.")
 		return
 	}
+	m.messages = append(m.messages, m.located(format, args...))
+}
+
+// located returns a message that starts with the current path.
+func (m *inputMessages) located(format string, args ...interface{}) string {
 	var b strings.Builder
 	for _, key := range m.path {
 		if index, ok := key.(int); ok {
@@ -260,7 +270,34 @@ func (m *inputMessages) add(format string, args ...interface{}) {
 		}
 	}
 	fmt.Fprintf(&b, format, args...)
-	m.messages = append(m.messages, b.String())
+	return b.String()
+}
+
+// addPanic adds the message of a scalar that panicked with err for a literal.
+func (m *inputMessages) addPanic(name, literal string, err error) {
+	m.add(`Expected type "%v", found %v; %v`, name, literal, err)
+	if _, ok := err.(scalarError); ok || m.full {
+		return
+	}
+	if m.masked == nil {
+		m.masked = map[int]string{}
+	}
+	at := len(m.messages) - 1
+	if message, ok := clientMessage(err); ok {
+		m.masked[at] = m.located(`Expected type "%v", found %v; %v`, name, literal, message)
+		return
+	}
+	m.masked[at] = m.located(`Expected type "%v", found %v.`, name, literal)
+	m.panicked = true
+}
+
+// maskedMessages returns the messages as clients may see them.
+func (m *inputMessages) maskedMessages() []string {
+	messages := slices.Clone(m.messages)
+	for i, message := range m.masked {
+		messages[i] = message
+	}
+	return messages
 }
 
 // enter goes into the list item or input field at key, and leave back out.
