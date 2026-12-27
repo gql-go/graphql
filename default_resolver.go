@@ -47,6 +47,18 @@ func (gq *Schema) defaultResolveFn(parent *Object) FieldResolveFn {
 	return config.Resolve
 }
 
+// ignoresArguments reports whether nothing sees the arguments of a field of
+// parent that the default resolver reads from source: DefaultResolveFn passes
+// them on only to a FieldResolver.
+func (gq *Schema) ignoresArguments(parent *Object, source interface{}) bool {
+	config := gq.defaultResolverConfig()
+	if config != nil && config.Resolve != nil && !isIntrospectionObject(parent) {
+		return false
+	}
+	_, resolves := source.(FieldResolver)
+	return !resolves
+}
+
 // isIntrospectionObject reports whether o is one of the library's
 // introspection types, by identity, so that an application type with a name
 // that starts with "__" is not taken for one.

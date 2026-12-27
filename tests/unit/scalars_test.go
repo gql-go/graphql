@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -624,5 +625,35 @@ func TestIntLiteralOutOfRangeWithoutValidation(t *testing.T) {
 	want := map[string]interface{}{"x": []interface{}{nil, false}, "y": []interface{}{7, true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("arguments %v, want %v", got, want)
+	}
+}
+
+// A value that already has the type its scalar serializes to is returned as
+// it is, without a copy.
+func TestScalars_SerializeWithoutAllocating(t *testing.T) {
+	for name, test := range map[string]struct {
+		scalar *graphql.Scalar
+		value  interface{}
+	}{
+		"String":  {graphql.String, "text"},
+		"ID":      {graphql.ID, "id"},
+		"Int":     {graphql.Int, 100_000},
+		"Float":   {graphql.Float, 1.5},
+		"float32": {graphql.Float, float32(1.5)},
+	} {
+		if got := test.scalar.Serialize(test.value); got != test.value {
+			t.Errorf("%s: %#v, want %#v", name, got, test.value)
+		}
+		if n := testing.AllocsPerRun(100, func() { test.scalar.Serialize(test.value) }); n != 0 {
+			t.Errorf("%s: %v allocations, want none", name, n)
+		}
+	}
+	if strconv.IntSize < 64 {
+		return
+	}
+	for _, value := range []int64{math.MaxInt32 + 1, math.MinInt32 - 1} {
+		if got := graphql.Int.Serialize(int(value)); got != nil {
+			t.Errorf("Int of %d = %v, want nil", value, got)
+		}
 	}
 }
