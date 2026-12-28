@@ -308,6 +308,20 @@ when none was found, the document is rejected with
 `Document has too many fields of the same response name to compare; it is too
 costly to validate.` This bound is fixed.
 
+The rules on variables check each operation of a document against the variables
+of every fragment it reaches, so their work grows when many operations reach
+the same fragments. Fragments that lead to no variable are visited once for
+the document. The others are counted for each operation, with the fragments they
+spread, the variables they use and one more for each 100 characters of the names
+of these variables, and the document is rejected past
+1,000,000 (`v0.20.1` and `v0.9.7`), with an error that matches
+`gqlerrors.ErrLimit`. This limit is fixed, and a document of one operation is not
+limited:
+
+```text
+Validating the operations of the document visits its fragments more than 1000000 times; it is too costly to validate.
+```
+
 Validation also stops after `graphql.DefaultMaxErrors`, 100, errors
 (`v0.17.0`), as `graphql-js` does, so that a small document cannot produce a
 response of megabytes; the last error then reads `Too many validation errors,
