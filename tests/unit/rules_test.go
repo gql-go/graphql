@@ -302,47 +302,68 @@ func TestUniqueInputFieldNamesRule_NestedInDefaultValues(t *testing.T) {
 // A document built or edited in Go may leave out a name, which the parser
 // never does: whichever it is, validation does not panic.
 func TestValidateDocument_WithoutAName(t *testing.T) {
-	const query = `
-		query Q($a: Int = 1, $c: ComplexInput = {requiredField: true}, $if: Boolean = true) @onQuery {
-			dog { alias: name @include(if: $if) ...F isHousetrained(atOtherHomes: true) }
-			complicatedArgs { intArgField(intArg: $a) complexArgField(complexArg: {requiredField: true, intField: $a}) }
-			other: complicatedArgs { other: complexArgField(complexArg: $c) }
-			human(id: "1") { ... on Human @skip(if: false) { name } }
-			__type(name: "Dog") { fields { type { fields { name } } } }
-		}
-		fragment F on Dog { name name ...G }
-		fragment G on Dog { doesKnowCommand(dogCommand: SIT) }
-		subscription S { a: dog { name } }`
+	events, err := graphql.BuildSchema("type Query { a: Int } type Subscription { a(n: Int): Int b: Int }", graphql.BuildSchemaOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rules := append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
 		graphql.MaxDepthRule(20), graphql.MaxAliasesRule(20), graphql.NoSchemaIntrospectionRule)
+	// With a rule of the application, the rules run in visitor.Visit.
 	custom := append([]graphql.ValidationRuleFn{func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
 		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
 	}}, rules...)
-	parse := func() (doc *ast.Document, names []reflect.Value) {
-		doc, err := parser.Parse(parser.ParseParams{Source: query})
-		if err != nil {
-			t.Fatal(err)
+	for _, c := range []struct {
+		schema *graphql.Schema
+		query  string
+	}{
+		{testutil.TestSchema, `
+			query Q($a: Int = 1, $c: ComplexInput = {requiredField: true}, $if: Boolean = true) @onQuery {
+				dog { alias: name @include(if: $if) ...F isHousetrained(atOtherHomes: true) }
+				complicatedArgs { intArgField(intArg: $a) complexArgField(complexArg: {requiredField: true, intField: $a}) }
+				other: complicatedArgs { other: complexArgField(complexArg: $c) }
+				human(id: "1") { ... on Human @skip(if: false) { name } }
+				__type(name: "Dog") { fields { type { fields { name } } } }
+			}
+			fragment F on Dog { name name ...G }
+			fragment G on Dog { doesKnowCommand(dogCommand: SIT) }`},
+		{&events, `
+			subscription S($n: Int) { a(n: $n) ...F ... on Subscription { c: b @include(if: true) } }
+			fragment F on Subscription { a(n: $n) ...G }
+			fragment G on Subscription { d: b }`},
+	} {
+		parse := func() *ast.Document {
+			doc, err := parser.Parse(parser.ParseParams{Source: c.query})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return doc
 		}
-		return doc, namesOf(reflect.ValueOf(doc), nil)
+		withoutEachName(t, "library rules", parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, rules) })
+		withoutEachName(t, "with a rule of the application", parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, custom) })
 	}
-	_, all := parse()
-	if len(all) < 50 {
-		t.Fatalf("found %d names, want all those of the document", len(all))
+}
+
+// withoutEachName calls validate with the document of parse without one of its
+// names, for each of them, and fails for a panic.
+func withoutEachName(t *testing.T, title string, parse func() *ast.Document, validate func(*ast.Document)) {
+	t.Helper()
+	total := len(namesOf(reflect.ValueOf(parse()), nil))
+	if total == 0 {
+		t.Fatalf("%s: no names in the document", title)
 	}
-	for i := range all {
-		for path, set := range map[string][]graphql.ValidationRuleFn{"library rules": rules, "with a rule of the application": custom} {
-			doc, names := parse()
-			name := names[i].Interface().(*ast.Name)
-			names[i].SetZero()
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						t.Errorf("%s: without the name %q at %d: panic: %v", path, name.Value, name.Loc.Start, r)
-					}
-				}()
-				graphql.ValidateDocument(testutil.TestSchema, doc, set)
+	for i := range total {
+		doc := parse()
+		removed := namesOf(reflect.ValueOf(doc), nil)[i]
+		name := removed.Interface().(*ast.Name)
+		removed.SetZero()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: without the name %q at %d: panic: %v", title, name.Value, name.Loc.Start, r)
+				}
 			}()
-		}
+			validate(doc)
+		}()
 	}
 }
 
