@@ -188,6 +188,40 @@ The schema fingerprint is its SDL, which does not change when a resolver
 does. Put the build version in `Namespace`, or a deploy that changes what a
 resolver returns keeps reaching the old entries until their `MaxAge`.
 
+### Requests with extensions
+
+{{< callout type="warning" >}}
+`Params.RequestExtensions` (`v0.21.0`) is **not** in the key. When a resolver
+returns other data because of it, one request may receive the response of another.
+{{< /callout >}}
+
+Give such data a scope of its own, whose function returns what the resolvers read.
+The function receives only the context, so put the value there before `Do`:
+
+```go
+type previewKey struct{}
+
+const PreviewScope graphql.CacheScope = "preview"
+
+cache, err := graphql.NewResponseCache(graphql.ResponseCacheConfig{
+	Store: store,
+	Scopes: map[graphql.CacheScope]func(context.Context) (string, bool){
+		PreviewScope: func(ctx context.Context) (string, bool) {
+			preview, _ := ctx.Value(previewKey{}).(bool)
+			return strconv.FormatBool(preview), true
+		},
+	},
+})
+
+preview, _ := request.Extensions["preview"].(bool)
+ctx = context.WithValue(ctx, previewKey{}, preview)
+```
+
+The hint of each field that reads the extension then names the scope:
+`CacheHint: &graphql.CacheHint{MaxAge: time.Hour, Scope: PreviewScope}`. The value
+comes from the client, so it may choose among answers that any caller can see, and
+never whose data is returned.
+
 ## What is never cached
 
 - Mutations and subscriptions.
@@ -197,6 +231,9 @@ resolver returns keeps reaching the old entries until their `MaxAge`.
   [extensions]({{< relref "extensions" >}}) ran and before the
   [error presenter]({{< relref "errors#presenting-errors" >}}), which sees
   errors as it does without a cache.
+- A result to which a resolver added
+  [response extensions]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}})
+  (`v0.21.0`), such as a warning about incomplete data, which a hit would lose.
 - Introspection: `__schema` and `__type`.
 - A request with a root value: `Params.Root`, a non-empty `Params.RootObject`
   or `ExecuteParams.Root`. The root is not part of the key; set `AllowRoot`

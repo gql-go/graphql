@@ -505,7 +505,9 @@ func (r *cachedRequest) snapshot(result *Result) {
 		r.leave()
 		r.cache.flightsMu.Unlock()
 	}
-	if result == nil || len(result.Errors) != 0 || result.Data == nil {
+	// Only resolvers have written extensions by now. They tell about this
+	// execution, and a hit would lose them.
+	if result == nil || len(result.Errors) != 0 || result.Data == nil || len(result.Extensions) != 0 {
 		return
 	}
 	encoded, err := encodeCacheData(result.Data)

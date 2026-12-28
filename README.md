@@ -330,7 +330,7 @@ any other item leaves the list.
 - Errors classified by kind, with optional codes and the rule name on
   validation errors. In the next release. ([#532](https://github.com/gql-go/graphql/issues/532))
 - The `extensions` of a request available to resolvers, and resolvers that
-  add to the `extensions` of the response. ([#533](https://github.com/gql-go/graphql/issues/533))
+  add to the `extensions` of the response. In the next release. ([#533](https://github.com/gql-go/graphql/issues/533))
 - Declarative authorization, with guards on fields and object types. ([#537](https://github.com/gql-go/graphql/issues/537))
 - An analysis stage that sees the planned operation with its coerced
   variables. ([#542](https://github.com/gql-go/graphql/issues/542))

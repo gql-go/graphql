@@ -1391,3 +1391,31 @@ func ExampleSetChildContext() {
 	// Output:
 	// {"a":{"price":{"text":"10 EUR"}},"b":{"price":{"text":"10 BRL"}}}
 }
+
+// Each field that has something to report adds it to a list, which the response
+// carries next to the data.
+func ExampleAppendResponseExtension() {
+	price := func(name string, stale bool) *graphql.Field {
+		return &graphql.Field{Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			if stale {
+				graphql.AppendResponseExtension(p, "warnings", "the price of "+name+" may be out of date")
+			}
+			return 10, nil
+		}}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"tea": price("tea", true), "milk": price("milk", false),
+		}}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, query := range []string{`{ milk }`, `{ milk tea }`} {
+		out, _ := json.Marshal(graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		fmt.Println(string(out))
+	}
+	// Output:
+	// {"data":{"milk":10}}
+	// {"data":{"milk":10,"tea":10},"extensions":{"warnings":["the price of tea may be out of date"]}}
+}

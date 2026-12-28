@@ -209,6 +209,11 @@ like a query, so `ExecutionDidStart` runs once per event and
 `ResolveFieldDidStart` once per resolved field of each event, and each result
 carries the value of every extension whose `HasResult` returns true.
 
+`RequestExtensions` (`v0.21.0`) reaches the `Subscribe` function and the resolvers
+of every event. The entries that resolvers
+[add to the response]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}})
+are those of their event; a `Subscribe` function cannot add any.
+
 ## Serving subscriptions
 
 `graphql.Subscribe` produces the results; sending them to clients is up to the
