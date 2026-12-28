@@ -58,7 +58,7 @@ func reportPanic(ctx context.Context, handler PanicHandler, r interface{}, path 
 		return r
 	}
 	switch r.(type) {
-	case raised, errPlanTooDeep:
+	case raised, errPlanTooDeep, errTooManySelections:
 		return r
 	}
 	if !raisedAgain() {

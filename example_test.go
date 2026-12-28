@@ -1301,3 +1301,55 @@ func ExampleLoader_Thunk() {
 	// loading [herbert campbell austen]
 	// {"books":[{"credits":"Frank Herbert, edited by John W. Campbell"},{"credits":"Jane Austen, edited by John W. Campbell"}]}
 }
+
+// A resolver loads only the columns that the operation needs. Each field states
+// in its Metadata the columns it reads, which for a computed field are not its
+// name.
+func ExampleResolveParams_Selections() {
+	columns := func(names ...string) graphql.Metadata {
+		return graphql.NewMetadata(map[string]interface{}{"columns": names})
+	}
+	authorType := graphql.NewObject(graphql.ObjectConfig{Name: "Author", Fields: graphql.Fields{
+		"id":        &graphql.Field{Type: graphql.ID},
+		"biography": &graphql.Field{Type: graphql.String, Metadata: columns("biography")},
+		"fullName": &graphql.Field{
+			Type:     graphql.String,
+			Metadata: columns("first_name", "last_name"),
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				row := p.Source.(map[string]interface{})
+				return fmt.Sprint(row["first_name"], " ", row["last_name"]), nil
+			},
+		},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"authors": &graphql.Field{
+				Type: graphql.NewList(authorType),
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					selected := []string{"id"}
+					for _, s := range p.Selections() {
+						read, _ := graphql.MetadataValue[[]string](s.Definition().Metadata, "columns")
+						selected = append(selected, read...)
+					}
+					fmt.Println("SELECT", strings.Join(selected, ", "), "FROM authors")
+					return []map[string]interface{}{{"first_name": "Jane", "last_name": "Austen"}}, nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema: schema,
+		RequestString: `
+			query($bio: Boolean!) { authors { ...Names biography @include(if: $bio) } }
+			fragment Names on Author { name: fullName }`,
+		VariableValues: map[string]interface{}{"bio": false},
+	})
+	out, _ := json.Marshal(result.Data)
+	fmt.Println(string(out))
+	// Output:
+	// SELECT id, first_name, last_name FROM authors
+	// {"authors":[{"name":"Jane Austen"}]}
+}

@@ -213,7 +213,7 @@ handlers or resolvers shared by several models, see
 | `Path`           | Where the value goes in the response. `Path.AsArray()` returns it as a slice of response keys (aliases included) and list indexes, such as `[books 0 title]`. |
 | `ParentType`     | The object type the field belongs to. |
 | `ReturnType`     | The field's type, with its list and non-null wrappers. |
-| `FieldASTs`      | The selections of the field in the query, for reading sub-selections or directives; see [Directives]({{< relref "../schema/directives" >}}). |
+| `FieldASTs`      | The selections of the field in the query, for reading directives; see [Directives]({{< relref "../schema/directives" >}}). For the fields selected below it, use [`p.Selections`]({{< relref "selections" >}}). |
 | `Fragments`      | The fragment definitions of the document, by name. |
 | `Operation`      | The operation being executed, an `*ast.OperationDefinition`. |
 | `VariableValues` | The request's variables, after coercion. |

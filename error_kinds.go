@@ -54,7 +54,7 @@ func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 	switch r := r.(type) {
 	case raised:
 		return r.value, r.kind
-	case errPlanTooDeep:
+	case errPlanTooDeep, errTooManySelections:
 		return r, gqlerrors.KindOperation
 	}
 	return r, gqlerrors.KindPanic

@@ -151,6 +151,7 @@ type executionContext struct {
 	variableDefaultsValue map[string]ast.Value
 
 	decodedArgs decodedArguments
+	lookAheads  lookAheads
 
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.

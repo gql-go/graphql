@@ -912,6 +912,9 @@ type ResolveParams struct {
 	// ResolveParams built outside execution.
 	exec *executionContext
 
+	// field is the plan of the field, which Selections reads.
+	field *fieldPlan
+
 	// batch is set for a call of a field with a BatchResolve: where the
 	// call joins its batch.
 	batch *batchTicket
