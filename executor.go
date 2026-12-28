@@ -166,6 +166,8 @@ type executionContext struct {
 	decodedArgs decodedArguments
 	lookAheads  lookAheads
 
+	childContexts childContexts
+
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.
 	writtenValues sync.Map
@@ -525,6 +527,7 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
+	eCtx.takeChildContext(path)
 	value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, path))
 	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
 	// send panic upstream

@@ -115,15 +115,19 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 		}
 	}
 	call := l.enqueue(p, key)
+	receiver := p.path
+	if p.received != nil {
+		receiver = p.received
+	}
 	return func() (V, error) {
 		// A fetch that has not started is run here, since the caller may
 		// hold what it waits for: a place, or its turn in its batch.
 		call.takeIfWaiting(eCtx)
-		r, err := eCtx.receiveFor(p.path, nil, call)
+		r, err := eCtx.receiveFor(receiver, nil, call)
 		if err == nil {
 			// The value of key may be what Load returned for another key.
 			var chain loadChain
-			r, err = eCtx.follow(r, &chain, call, true, p.path)
+			r, err = eCtx.follow(r, &chain, call, true, receiver)
 		}
 		if err != nil {
 			var zero V

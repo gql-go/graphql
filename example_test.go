@@ -1353,3 +1353,41 @@ func ExampleResolveParams_Selections() {
 	// SELECT id, first_name, last_name FROM authors
 	// {"authors":[{"name":"Jane Austen"}]}
 }
+
+type exampleCurrencyKey struct{}
+
+// A field passes its argument to the fields below it, at any depth. Each alias
+// passes its own.
+func ExampleSetChildContext() {
+	price := graphql.NewObject(graphql.ObjectConfig{Name: "Price", Fields: graphql.Fields{
+		"text": &graphql.Field{Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return fmt.Sprint(p.Source, " ", p.Context.Value(exampleCurrencyKey{})), nil
+		}},
+	}})
+	product := graphql.NewObject(graphql.ObjectConfig{Name: "Product", Fields: graphql.Fields{
+		"price": &graphql.Field{Type: price, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 10, nil }},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"product": &graphql.Field{
+				Type: product,
+				Args: graphql.FieldConfigArgument{"currency": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					graphql.SetChildContext(p, context.WithValue(p.Context, exampleCurrencyKey{}, p.Args["currency"]))
+					return struct{}{}, nil
+				},
+			},
+		}}),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{
+		a: product(currency: "EUR") { price { text } }
+		b: product(currency: "BRL") { price { text } }
+	}`})
+	out, _ := json.Marshal(result.Data)
+	fmt.Println(string(out))
+	// Output:
+	// {"a":{"price":{"text":"10 EUR"}},"b":{"price":{"text":"10 BRL"}}}
+}

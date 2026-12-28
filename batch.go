@@ -518,7 +518,7 @@ func (b *batch) invokePart(part *batchPart, ctx context.Context, replaced bool) 
 		// What the resolver receives with any of the calls belongs to all.
 		all := &ResponsePath{}
 		for i := range calls {
-			calls[i].path = all
+			calls[i].received = all
 		}
 		b.exec.holdHookErrors(all)
 		defer func() {

@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"database/sql"
 	"fmt"
 	"math"
 	"strings"
@@ -2507,6 +2508,11 @@ func TestIntrospectionAndPrintSchema_DefaultEdgeCases(t *testing.T) {
 	}
 }
 
+// stringerIDs is a list whose text is a number.
+type stringerIDs []int
+
+func (stringerIDs) String() string { return "42" }
+
 // A default that holds a value its type cannot represent, such as the zero
 // value of a string-based enum, is left out of PrintSchema and introspection
 // instead of being printed as a literal that ValidateSDL rejects.
@@ -2620,6 +2626,12 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 	cycleA.AddFieldConfig("g", &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(cycleB), DefaultValue: cycleADefault})
 	cycleA.AddFieldConfig("h", &graphql.InputObjectFieldConfig{Type: cycleA})
 	cycleB.AddFieldConfig("f", &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.NewList(cycleA)), DefaultValue: cycleBDefault})
+	cyclicMap := map[string]interface{}{}
+	cyclicMap["self"] = cyclicMap
+	numbers := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Numbers", Fields: graphql.InputObjectConfigFieldMap{
+		"id":   {Type: graphql.Int64},
+		"size": {Type: graphql.Uint64},
+	}})
 	empty := Dialect("")
 
 	tests := []struct {
@@ -2659,6 +2671,25 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		{"absentStructField", relies, NameOnly{Name: "x"}, nil},
 		{"mutualCycleA", cycleA, cycleBDefault, nil},
 		{"mutualCycleB", cycleB, cycleADefault, nil},
+		{"int64FromString", graphql.Int64, "9007199254740993", "9007199254740993"},
+		{"int64FromText", graphql.Int64, "abc", nil},
+		{"int64FromFraction", graphql.Int64, 1.5, nil},
+		{"int64FromRoundedFloat", graphql.Int64, float64(1 << 60), nil},
+		{"int64Infinite", graphql.Int64, math.Inf(1), nil},
+		{"nonNullInt64Infinite", graphql.NewNonNull(graphql.Int64), math.Inf(1), nil},
+		{"uint64Infinite32", graphql.Uint64, float32(math.Inf(-1)), nil},
+		{"int64FromMap", graphql.Int64, map[string]interface{}{"a": 1}, nil},
+		{"int64FromCyclicMap", graphql.Int64, cyclicMap, nil},
+		{"int64FromStringer", graphql.Int64, stringerIDs{1, 2}, nil},
+		{"int64FromNullWrapper", graphql.Int64, sql.NullInt64{}, nil},
+		{"int64OutOfRange", graphql.Int64, uint64(math.MaxUint64), nil},
+		{"uint64Max", graphql.Uint64, uint64(math.MaxUint64), "18446744073709551615"},
+		{"uint64FromNegative", graphql.Uint64, -1, nil},
+		{"uint64FromNegativeWrapper", graphql.Uint64, sql.NullInt64{Int64: -1, Valid: true}, nil},
+		{"nonNullInt64", graphql.NewNonNull(graphql.Int64), "abc", nil},
+		{"listWithTextForInt64", graphql.NewList(graphql.Int64), []interface{}{1, "abc"}, nil},
+		{"listOfInt64", graphql.NewList(graphql.Int64), []interface{}{1, "2"}, "[1, 2]"},
+		{"int64Field", numbers, map[string]interface{}{"id": "abc", "size": 7}, "{size: 7}"},
 	}
 
 	args := graphql.FieldConfigArgument{}

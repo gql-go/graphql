@@ -207,8 +207,13 @@ func TestOperationExtension_SkipFields(t *testing.T) {
 		}
 	}
 	schema.AddExtensions(operationExtension{quietExtension: quietExtension{"third"}, log: log, skip: "A"})
-	if got, want := fields("A"), []string{"plain: a", "second: a"}; !slices.Equal(got, want) {
-		t.Errorf("field hooks: %q, want %q", got, want)
+	for name, want := range map[string][]string{
+		"A": {"plain: a", "second: a"},
+		"C": {"first: a", "plain: a", "second: a", "third: a"},
+	} {
+		if got := fields(name); !slices.Equal(got, want) {
+			t.Errorf("field hooks of %s once added: %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -910,6 +915,38 @@ func TestBatchExtension_ThunkInABatchResolver(t *testing.T) {
 				t.Errorf("concurrent %v, %s: errors %q, want %q", concurrent, query, messages, want)
 			}
 		}
+	}
+}
+
+// Each call of a batch resolver sets the context of the fields below its own,
+// also when an extension observes the batch.
+func TestBatchExtension_ChildContext(t *testing.T) {
+	below := graphql.NewObject(graphql.ObjectConfig{Name: "Below", Fields: graphql.Fields{
+		"set": &graphql.Field{Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return p.Context.Value(wrappedKey{}), nil
+		}},
+	}})
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"below": &graphql.Field{Type: below, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			results := make([]graphql.BatchResult, len(calls))
+			for i, call := range calls {
+				graphql.SetChildContext(call, context.WithValue(call.Context, wrappedKey{}, call.Source))
+				results[i].Value = i
+			}
+			return results
+		}},
+	}})
+	log := &eventLog{}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"items": &graphql.Field{Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []int{1, 2}, nil }},
+		}}),
+		Extensions: []graphql.Extension{batchExtension{quietExtension: quietExtension{"ext"}, log: log, span: true}},
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { below { set } } }`})
+	set := func(i int) interface{} { return map[string]interface{}{"below": map[string]interface{}{"set": i}} }
+	if want := map[string]interface{}{"items": []interface{}{set(1), set(2)}}; result.HasErrors() || !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("result = %v, %v, want %v", result.Data, result.Errors, want)
 	}
 }
 

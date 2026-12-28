@@ -1494,6 +1494,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// The context of the field, which is no longer that of eCtx once the
 	// field has failed.
 	fieldCtx := eCtx.Context
+	parentCtx := fieldCtx
 	// The finish hooks of the field until they are called, or left to the
 	// function that waits for its result.
 	var resolveFieldFinishFn resolveFieldFinishFuncHandler
@@ -1503,6 +1504,8 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			return
 		}
 		if r != nil {
+			// The resolver may have set another for the fields below.
+			eCtx.Context = parentCtx
 			eCtx.forgetNotedSince(noted)
 			r = eCtx.reportPanic(fieldCtx, r, path)
 		}
@@ -1566,7 +1569,6 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		// The context ResolveFieldDidStart returns applies to this field:
 		// restored after the sub-fields are completed, so that they see it
 		// and the next field starts from the parent's.
-		parentCtx := eCtx.Context
 		defer func() { eCtx.Context = parentCtx }()
 		extInfo = new(ResolveInfo)
 		*extInfo = info
@@ -1614,7 +1616,12 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		if resolveFnError != nil {
 			panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
 		}
-		return completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result), true
+		leave := eCtx.enterChildContext(returnType, path, result)
+		completed := completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result)
+		if leave != nil {
+			leave()
+		}
+		return completed, true
 	}
 
 	// The root fields of a mutation run one after the other.
@@ -1664,9 +1671,15 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	}
 
 	if isPlainValue(returnType, result) {
+		eCtx.takeChildContext(path)
 		return result, true
 	}
+	// Not deferred, since more defers make each field slower.
+	leave := eCtx.enterChildContext(returnType, path, result)
 	completed := completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result)
+	if leave != nil {
+		leave()
+	}
 	return completed, true
 }
 
@@ -1828,14 +1841,15 @@ func holdsFunc(value interface{}) bool {
 func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) resultFunc {
 	eCtx.thunks = true
 	// The thunk is completed after its field returns, so it carries the
-	// field's context, which extensions may have set, for its sub-fields.
+	// field's context, which extensions, or a resolver above, may have set,
+	// for its sub-fields.
 	var fieldCtx context.Context
-	withExtensions := len(eCtx.fieldExtensions) > 0
-	if withExtensions {
+	carries := len(eCtx.fieldExtensions) > 0 || eCtx.childContexts.used.Load()
+	if carries {
 		fieldCtx = eCtx.Context
 	}
 	return func() interface{} {
-		if withExtensions {
+		if carries {
 			parentCtx := eCtx.Context
 			eCtx.Context = fieldCtx
 			defer func() { eCtx.Context = parentCtx }()
@@ -1846,6 +1860,14 @@ func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info R
 
 func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
 	noted := eCtx.noted
+	// After the failure below is handled, with the context that the function
+	// that failed had.
+	var leave func()
+	defer func() {
+		if leave != nil {
+			leave()
+		}
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			eCtx.forgetNotedSince(noted)
@@ -1880,6 +1902,7 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 		}
 		result = fnResult
 	}
+	leave = eCtx.enterChildContext(returnType, path, result)
 	if rt, ok := returnType.(*NonNull); ok {
 		return completePlannedValue(eCtx, rt, fp, info, path, result)
 	}

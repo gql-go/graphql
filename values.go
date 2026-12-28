@@ -170,7 +170,12 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 		}
 		return obj
 	case *Scalar:
-		if parsed := parseVariable(ttype, value); !isNullish(parsed) {
+		parsed, err := parseVariable(ttype, value)
+		if err != nil {
+			// checkValue took the value, which has changed since.
+			panic(raised{value: err, kind: gqlerrors.KindVariables})
+		}
+		if !isNullish(parsed) {
 			return parsed
 		}
 	case *Enum:
@@ -182,12 +187,21 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 	return nil
 }
 
-// parseVariable returns ParseValue of t for a value of a variable.
-func parseVariable(t *Scalar, value interface{}) interface{} {
+// parseVariable returns ParseValue of t for a value of a variable, or the error
+// with which a library scalar rejects it. A panic of another scalar goes on.
+func parseVariable(t *Scalar, value interface{}) (parsed interface{}, err error) {
 	if isLibraryScalar(t) {
-		return callLibraryScalar(t.ParseValue, value, gqlerrors.KindVariables)
+		defer func() {
+			if r := recover(); r != nil {
+				rejected, ok := r.(scalarError)
+				if !ok {
+					panic(r)
+				}
+				err = rejected
+			}
+		}()
 	}
-	return t.ParseValue(value)
+	return t.ParseValue(value), nil
 }
 
 // addOneOfInput adds the errors of a variable value of a OneOf Input Object,
@@ -406,8 +420,10 @@ func (m *inputMessages) checkValue(value interface{}, ttype Input) {
 			m.addOneOfInput(ttype, valueMap)
 		}
 	case *Scalar:
-		parsedVal := parseVariable(ttype, value)
-		if isNullish(parsedVal) {
+		parsedVal, err := parseVariable(ttype, value)
+		if err != nil {
+			m.add("%v", err)
+		} else if isNullish(parsedVal) {
 			m.add(`Expected type "%v", found "%v".`, ttype.Name(), value)
 		} else if m.check != nil && !fitsScalar(ttype, value) {
 			m.check.converted(m, ttype, value, parsedVal)
