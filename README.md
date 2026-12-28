@@ -313,7 +313,8 @@ any other item leaves the list.
 - Selection look-ahead: a simple API for a resolver to see which fields were
   requested below it, enough for an ORM to load only those. In the next
   release. ([#15](https://github.com/gql-go/graphql/issues/15))
-- Access to the parent field's arguments from a child resolver. ([#16](https://github.com/gql-go/graphql/issues/16))
+- Access to the parent field's arguments from a child resolver. In the next
+  release. ([#16](https://github.com/gql-go/graphql/issues/16))
 - A hook to observe panics recovered in resolvers, for logging, metrics and
   crash reporting. In the next release. ([#67](https://github.com/gql-go/graphql/issues/67))
 - The information a resolver needs reachable in one call: arguments of

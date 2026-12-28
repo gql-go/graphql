@@ -915,6 +915,9 @@ type ResolveParams struct {
 	// field is the plan of the field, which Selections reads.
 	field *fieldPlan
 
+	// path is Info.Path as the executor made it, for SetChildContext.
+	path *ResponsePath
+
 	// batch is set for a call of a field with a BatchResolve: where the
 	// call joins its batch.
 	batch *batchTicket
