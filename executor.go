@@ -514,6 +514,7 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
+	eCtx.takeChildContext(path)
 	value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, path))
 	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
 	// send panic upstream

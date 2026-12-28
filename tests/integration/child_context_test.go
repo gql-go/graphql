@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"testing"
+	"weak"
 
 	"github.com/gql-go/graphql"
 )
@@ -160,7 +162,8 @@ func TestSetChildContext_WithExtensions(t *testing.T) {
 	}
 }
 
-// The functions that a list holds may set the context of their own item.
+// The functions that a list holds may set the context of their own item, which
+// no other item gets, also when the function fails.
 func TestSetChildContext_ItemFunctions(t *testing.T) {
 	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
 		"value": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) { return childValue(p.Context), nil }},
@@ -168,16 +171,19 @@ func TestSetChildContext_ItemFunctions(t *testing.T) {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
 		"items": {Type: graphql.NewList(item), Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 			setChildValue(p, "list")
-			items := make([]interface{}, 3)
-			for i := range items {
-				items[i] = func() (interface{}, error) {
-					if i != 1 {
-						setChildValue(p, fmt.Sprint("item ", i))
-					}
-					return i, nil
+			list := func() (interface{}, error) { return 1, nil }
+			setting := func(value string, then func() (interface{}, error)) func() (interface{}, error) {
+				return func() (interface{}, error) {
+					setChildValue(p, value)
+					return then()
 				}
 			}
-			return items, nil
+			return []interface{}{
+				setting("item 0", list), list,
+				setting("failed", func() (interface{}, error) { return nil, errors.New("failed") }), list,
+				setting("panicked", func() (interface{}, error) { panic("panicked") }), list,
+				setting("item 6", list),
+			}, nil
 		}},
 	}})})
 	if err != nil {
@@ -185,8 +191,46 @@ func TestSetChildContext_ItemFunctions(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { value } }`})
 	got, _ := json.Marshal(result.Data)
-	if want := `{"items":[{"value":"item 0"},{"value":"list"},{"value":"item 2"}]}`; string(got) != want || len(result.Errors) != 0 {
-		t.Errorf("got %s, %v, want %s", got, result.Errors, want)
+	want := `{"items":[{"value":"item 0"},{"value":"list"},null,{"value":"list"},null,{"value":"list"},{"value":"item 6"}]}`
+	if string(got) != want || len(result.Errors) != 2 {
+		t.Errorf("got %s, %v, want %s and two errors", got, result.Errors, want)
+	}
+}
+
+// A context set for a field without fields below it, or that failed, is not kept
+// until the end of the request.
+func TestSetChildContext_ReleasesUnusedContexts(t *testing.T) {
+	var kept []weak.Pointer[[64]byte]
+	set := func(value interface{}, err error) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			big := new([64]byte)
+			kept = append(kept, weak.Make(big))
+			graphql.SetChildContext(p, context.WithValue(p.Context, childKey{}, big))
+			return value, err
+		}
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"plain":  {Type: graphql.String, Resolve: set("a", nil)},
+		"failed": {Type: graphql.String, Resolve: set(nil, errors.New("failed"))},
+		"last": {Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			for range 10 {
+				runtime.GC()
+			}
+			alive := 0
+			for _, pointer := range kept {
+				if pointer.Value() != nil {
+					alive++
+				}
+			}
+			return alive, nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ plain failed last }`})
+	if data := result.Data.(map[string]interface{}); len(kept) != 2 || data["last"] != 0 {
+		t.Errorf("%v of %d contexts are kept", data["last"], len(kept))
 	}
 }
 

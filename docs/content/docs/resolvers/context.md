@@ -103,7 +103,10 @@ parent, so the parent passes the ones that matter:
 ```go
 "product": &graphql.Field{
 	Type: productType,
-	Args: graphql.FieldConfigArgument{"currency": {Type: graphql.String}},
+	Args: graphql.FieldConfigArgument{
+		"id":       {Type: graphql.NewNonNull(graphql.ID)},
+		"currency": {Type: graphql.String},
+	},
 	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 		currency, _ := p.Args["currency"].(string)
 		graphql.SetChildContext(p, WithCurrency(p.Context, currency))

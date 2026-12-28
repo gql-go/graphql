@@ -1649,6 +1649,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	}
 
 	if isPlainValue(returnType, result) {
+		eCtx.takeChildContext(path)
 		return result, true
 	}
 	// Not deferred, since more defers make each field slower.

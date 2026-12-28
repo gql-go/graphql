@@ -40,10 +40,11 @@ type childContexts struct {
 	byField map[*ResponsePath]context.Context
 }
 
-// enterChildContext makes the context set for the fields below the one at path,
-// or at the list items that path leads to, that of the execution, and returns
-// the function that puts back the one before, nil when none was set.
-func (eCtx *executionContext) enterChildContext(path *ResponsePath) (leave func()) {
+// takeChildContext removes and returns the context set for the fields below the
+// one at path, or at the list items that path leads to, or nil when none is. It
+// is also called for a value without fields and for a failure, so that none
+// stays for the next item of a list.
+func (eCtx *executionContext) takeChildContext(path *ResponsePath) context.Context {
 	c := &eCtx.childContexts
 	if !c.used.Load() {
 		return nil
@@ -55,10 +56,18 @@ func (eCtx *executionContext) enterChildContext(path *ResponsePath) (leave func(
 		path = path.Prev
 	}
 	c.mu.Lock()
-	ctx, ok := c.byField[path]
+	defer c.mu.Unlock()
+	ctx := c.byField[path]
 	delete(c.byField, path)
-	c.mu.Unlock()
-	if !ok {
+	return ctx
+}
+
+// enterChildContext makes the context that takeChildContext returns that of the
+// execution, and returns the function that puts back the one before, nil when
+// there is none.
+func (eCtx *executionContext) enterChildContext(path *ResponsePath) (leave func()) {
+	ctx := eCtx.takeChildContext(path)
+	if ctx == nil {
 		return nil
 	}
 	before := eCtx.Context
