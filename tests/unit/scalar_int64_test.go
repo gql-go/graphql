@@ -2,7 +2,10 @@ package unit_test
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -149,6 +152,19 @@ func TestInt64_JSONNumber(t *testing.T) {
 	}
 }
 
+// int64Valuer is a driver.Valuer that returns value and err.
+type int64Valuer struct {
+	value driver.Value
+	err   error
+}
+
+func (v int64Valuer) Value() (driver.Value, error) { return v.value, v.err }
+
+// int64ValuerID is an integer that a database stores as text.
+type int64ValuerID int64
+
+func (id int64ValuerID) Value() (driver.Value, error) { return fmt.Sprintf("id-%d", int64(id)), nil }
+
 func TestInt64_Serialize(t *testing.T) {
 	type userID int64
 	five := int32(5)
@@ -177,6 +193,15 @@ func TestInt64_Serialize(t *testing.T) {
 		{"whole float", graphql.Int64, 3.0, "3"},
 		{"string", graphql.Int64, "9223372036854775807", "9223372036854775807"},
 		{"unsigned max", graphql.Uint64, uint64(math.MaxUint64), "18446744073709551615"},
+		{"sql.NullInt64", graphql.Int64, sql.NullInt64{Int64: math.MaxInt64, Valid: true}, "9223372036854775807"},
+		{"null sql.NullInt64", graphql.Int64, sql.NullInt64{}, "null"},
+		{"pointer to sql.NullInt64", graphql.Int64, &sql.NullInt64{Int64: 7, Valid: true}, "7"},
+		{"nil pointer to sql.NullInt64", graphql.Int64, (*sql.NullInt64)(nil), "null"},
+		{"sql.Null", graphql.Int64, sql.Null[int64]{V: 7, Valid: true}, "7"},
+		{"embedded sql.NullInt64", graphql.Uint64, struct{ sql.NullInt64 }{sql.NullInt64{Int64: 7, Valid: true}}, "7"},
+		{"sql.NullString", graphql.Uint64, sql.NullString{String: "18446744073709551615", Valid: true}, "18446744073709551615"},
+		{"bytes of a driver.Valuer", graphql.Int64, int64Valuer{value: []byte("7")}, "7"},
+		{"defined type with a Value method", graphql.Int64, int64ValuerID(7), "7"},
 	} {
 		if got, want := resolve(c.scalar, c.value), `{"data":{"v":`+c.want+`}}`; got != want {
 			t.Errorf("%s: got %s, want %s", c.name, got, want)
@@ -199,6 +224,10 @@ func TestInt64_Serialize(t *testing.T) {
 		{"contains itself", graphql.Int64, cyclic, "Int64 cannot represent value: a value of type map[string]interface {}"},
 		{"boolean", graphql.Int64, true, "Int64 cannot represent value: true"},
 		{"text", graphql.Int64, "abc", `Int64 cannot represent value: \"abc\"`},
+		{"text in a sql.NullString", graphql.Int64, sql.NullString{String: "abc", Valid: true}, `Int64 cannot represent value: {\"String\":\"abc\",\"Valid\":true}`},
+		{"negative sql.NullInt64", graphql.Uint64, sql.NullInt64{Int64: -1, Valid: true}, `Uint64 cannot represent value: {\"Int64\":-1,\"Valid\":true}`},
+		{"time in a sql.NullTime", graphql.Int64, sql.NullTime{Valid: true}, `Int64 cannot represent value: {\"Time\":\"0001-01-01T00:00:00Z\",\"Valid\":true}`},
+		{"error of a driver.Valuer", graphql.Int64, int64Valuer{err: errors.New("closed")}, "Int64 cannot represent value: {}"},
 	} {
 		if got := resolve(c.scalar, c.value); !strings.HasPrefix(got, `{"data":{"v":null},"errors":[{"message":"`+c.want+`"`) {
 			t.Errorf("%s: got %s, want the error %s", c.name, got, c.want)
@@ -247,5 +276,32 @@ func TestInt64_ConfigureType(t *testing.T) {
 	got := typedDo(t, schema, nil, `{ record(id: 9223372036854775807, size: "18446744073709551615") { id parent ref size count } }`)
 	if want := `{"data":{"record":{"count":0,"id":9223372036854775807,"parent":null,"ref":9223372036854775806,"size":18446744073709551615}}}`; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// DefaultResolveFn returns the wrapper of a struct field as it is, and a null
+// one in a non-null field is an error.
+func TestInt64_WrapperFieldsOfAStruct(t *testing.T) {
+	type row struct {
+		ID     sql.NullInt64  `json:"id"`
+		Parent *sql.NullInt64 `json:"parent"`
+		Size   sql.NullInt64  `json:"size"`
+	}
+	object := graphql.NewObject(graphql.ObjectConfig{Name: "Row", Fields: graphql.Fields{
+		"id":     {Type: graphql.NewNonNull(graphql.Int64)},
+		"parent": {Type: graphql.Int64},
+		"size":   {Type: graphql.Uint64},
+	}})
+	schema := typedSchema(t, graphql.Fields{"rows": {
+		Type: graphql.NewList(object),
+		Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			id := sql.NullInt64{Int64: 1 << 60, Valid: true}
+			return []row{{ID: id, Parent: &id}, {}}, nil
+		},
+	}})
+	got := typedDo(t, schema, nil, `{ rows { id parent size } }`)
+	want := `{"data":{"rows":[{"id":1152921504606846976,"parent":1152921504606846976,"size":null},null]},"errors":[{"message":"Cannot return null for non-nullable field Row.id."`
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

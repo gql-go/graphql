@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,16 @@ func serializeInteger[T int64 | uint64](name string, value interface{}, parse fu
 		return n
 	}
 	n, err := convertInteger(value, parse)
+	if _, isValuer := value.(driver.Valuer); err != nil && isValuer {
+		// A defined integer type with a Value method is its integer, above.
+		unwrapped, null, ok := unwrapLeaf(Int, value)
+		if null {
+			return nil
+		}
+		if ok {
+			n, err = convertInteger(unwrapped, parse)
+		}
+	}
 	if err != nil {
 		panic(scalarError{fmt.Errorf("%s cannot represent value: %s", name, describeScalarValue(value))})
 	}

@@ -74,7 +74,9 @@ Int64 cannot represent 9007199254740992 exactly as a number; send it as a string
 An integer written in the query is exact, and so is a variable decoded with
 `json.Decoder.UseNumber`. A result that is not an integer in the range of the
 scalar is a field error, and so is a `float64` that is not below 2^53. A result
-that is itself `NaN` is `null`, as for the other scalars.
+that is itself `NaN` is `null`, as for the other scalars. A `driver.Valuer`, such
+as `sql.NullInt64`, stands for its value in every serialization mode, and is
+`null` when that is null (`v0.21.0`).
 
 `JSON` and `JSONObject` give a resolver the same value for a literal, such as
 `options: {tags: ["new"], limit: 10}`, and for a variable; the numbers of a

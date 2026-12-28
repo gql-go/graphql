@@ -208,6 +208,7 @@ the schema's [serialization mode]({{< relref "../execution/serialization" >}}):
 
 Strict serialization unwraps any `driver.Valuer`, and for `String` and `ID` any
 `encoding.TextMarshaler` or `fmt.Stringer`; an invalid wrapper becomes `null`.
+`Int64` and `Uint64` unwrap a `driver.Valuer` in every mode (`v0.21.0`).
 See [Custom scalars]({{< relref "../schema/custom-scalars#serializing" >}}) for
 serializers of your own, which receive the wrapper as it is.
 
