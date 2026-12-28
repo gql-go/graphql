@@ -179,7 +179,8 @@ type ResponseCacheStats struct {
 
 // ResponseCache serves the results of queries from a store the application
 // provides, as the cache hints of the schema allow. Only queries without
-// errors are cached, as execution gave them, before the hooks of extensions,
+// errors, and without response extensions added by resolvers, are cached, as
+// execution gave them, before the hooks of extensions,
 // under a key made of the schema, the document, the operation name, the
 // variables, the scopes of the request and the version.
 // Enable it with Params.ResponseCache or ExecuteParams.ResponseCache. It is

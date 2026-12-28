@@ -9,6 +9,17 @@ import (
 	"github.com/gql-go/graphql/language/parser"
 )
 
+// seeingExtension passes the ResolveInfo of each field to see.
+type seeingExtension struct {
+	trailExtension
+	see func(who string, info graphql.ResolveInfo)
+}
+
+func (e *seeingExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	e.see("ResolveFieldDidStart", *info)
+	return ctx, func(interface{}, error) {}
+}
+
 // The extensions of a request reach every function that receives a ResolveInfo,
 // on each path from a request to its execution.
 func TestRequestExtensions_EveryPath(t *testing.T) {
@@ -23,7 +34,14 @@ func TestRequestExtensions_EveryPath(t *testing.T) {
 			return child
 		},
 	})
+	typed := graphql.NewObject(graphql.ObjectConfig{Name: "Typed", Fields: graphql.Fields{"name": {Type: graphql.String}},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+			see("IsTypeOf", p.Info)
+			return true
+		},
+	})
 	child = graphql.NewObject(graphql.ObjectConfig{Name: "Child", Interfaces: []*graphql.Interface{named}, Fields: graphql.Fields{
+		"typed": {Type: typed, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
 		"name": {Type: graphql.String, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
 			see("BatchResolve", calls[0].Info)
 			return make([]graphql.BatchResult, len(calls))
@@ -47,11 +65,18 @@ func TestRequestExtensions_EveryPath(t *testing.T) {
 		Query:        graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
 		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: fields}),
 		Types:        []graphql.Type{child},
+		Extensions:   []graphql.Extension{&seeingExtension{trailExtension{seen: map[string]string{}}, see}},
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				see("middleware", p.Info)
+				return next(p)
+			}, nil
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	const query, subscription = `{ child { name } }`, `subscription { child { name } }`
+	const query, subscription = `{ child { name ... on Child { typed { name } } } }`, `subscription { child { name ... on Child { typed { name } } } }`
 	extensions := map[string]interface{}{"trace": "on"}
 	parse := func(source string) graphql.ExecuteParams {
 		document, err := parser.Parse(parser.ParseParams{Source: source})
@@ -84,7 +109,9 @@ func TestRequestExtensions_EveryPath(t *testing.T) {
 		if result := run(); len(result.Errors) != 0 {
 			t.Fatalf("%s: %v", name, result.Errors)
 		}
-		want := map[string]interface{}{"Resolve": "on", "ResolveType": "on", "BatchResolve": "on"}
+		want := map[string]interface{}{
+			"Resolve": "on", "ResolveType": "on", "BatchResolve": "on", "IsTypeOf": "on", "middleware": "on", "ResolveFieldDidStart": "on",
+		}
 		if name == "Subscribe" || name == "ExecuteSubscription" {
 			want["Subscribe"] = "on"
 		}

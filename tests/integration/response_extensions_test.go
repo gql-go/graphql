@@ -65,6 +65,39 @@ func TestResponseExtensions_ManyResolvers(t *testing.T) {
 	}
 }
 
+// Field middleware, and the function that a resolver returned, write too, the
+// latter also with what a loader fetched.
+func TestResponseExtensions_MiddlewareAndFunctions(t *testing.T) {
+	loader := graphql.NewLoader(func(_ context.Context, keys []string) []graphql.LoaderResult[int] {
+		return make([]graphql.LoaderResult[int], len(keys))
+	})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"loaded": {Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				load := loader.Thunk(p, "key")
+				return func() (interface{}, error) {
+					value, err := load()
+					graphql.AppendResponseExtension(p, "seen", "function")
+					return value, err
+				}, nil
+			}},
+		}}),
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				graphql.AppendResponseExtension(p, "seen", "middleware")
+				return next(p)
+			}, nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ loaded }`})
+	if got, want := resultJSON(t, result), `{"data":{"loaded":0},"extensions":{"seen":["middleware","function"]}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 func TestResponseExtensions_SetAndAppend(t *testing.T) {
 	set := func(value interface{}) func(p graphql.ResolveParams) bool {
 		return func(p graphql.ResolveParams) bool { return graphql.SetResponseExtension(p, "key", value) }

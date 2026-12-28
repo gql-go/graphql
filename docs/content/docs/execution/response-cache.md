@@ -217,10 +217,27 @@ preview, _ := request.Extensions["preview"].(bool)
 ctx = context.WithValue(ctx, previewKey{}, preview)
 ```
 
-The hint of each field that reads the extension then names the scope:
-`CacheHint: &graphql.CacheHint{MaxAge: time.Hour, Scope: PreviewScope}`. The value
-comes from the client, so it may choose among answers that any caller can see, and
-never whose data is returned.
+The hint of a field that reads the extension, and is otherwise the same for every
+caller, then names the scope:
+`CacheHint: &graphql.CacheHint{MaxAge: time.Hour, Scope: PreviewScope}`.
+
+A hint has one scope, so **do not put it in place of `CachePerCaller` or of a
+tenant's**: the callers would share their data. For such a field, keep its scope
+and add the value to what the function of that scope returns:
+
+```go
+graphql.CachePerCaller: func(ctx context.Context) (string, bool) {
+	user := UserFrom(ctx)
+	if user == nil {
+		return "", false
+	}
+	preview, _ := ctx.Value(previewKey{}).(bool)
+	return fmt.Sprintf("%t/%s", preview, user.ID), true
+},
+```
+
+The value comes from the client: it may choose among the answers that the caller
+can see, and never whose data is returned.
 
 ## What is never cached
 
