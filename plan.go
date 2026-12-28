@@ -1137,7 +1137,11 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		rawVariables:   p.Args,
 		callerContext:  ctx,
 		panicHandler:   handler,
+
+		requestExtensions: p.RequestExtensions,
 	}
+	// Runs once the resolvers that WaitForResolvers waits for returned.
+	defer func() { out.Extensions = eCtx.responseExtensions.take() }()
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
 	if p.WaitForResolvers {
 		// After the hooks below, which may end the context of a discarded
@@ -1535,6 +1539,8 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		RootValue:      eCtx.Root,
 		Operation:      eCtx.Operation,
 		VariableValues: eCtx.VariableValues,
+
+		RequestExtensions: eCtx.requestExtensions,
 	}
 
 	// Extensions allocate a per-field map + closure even when none are

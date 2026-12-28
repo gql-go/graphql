@@ -936,6 +936,10 @@ type ResolveInfo struct {
 	RootValue      interface{}
 	Operation      ast.Definition
 	VariableValues map[string]interface{}
+
+	// RequestExtensions is that of Params or ExecuteParams. The whole request
+	// shares the map: do not change it.
+	RequestExtensions map[string]interface{}
 }
 
 // FieldDefinition returns the definition of the field being resolved, looked

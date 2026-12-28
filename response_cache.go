@@ -179,7 +179,8 @@ type ResponseCacheStats struct {
 
 // ResponseCache serves the results of queries from a store the application
 // provides, as the cache hints of the schema allow. Only queries without
-// errors are cached, as execution gave them, before the hooks of extensions,
+// errors, and without response extensions added by resolvers, are cached, as
+// execution gave them, before the hooks of extensions,
 // under a key made of the schema, the document, the operation name, the
 // variables, the scopes of the request and the version.
 // Enable it with Params.ResponseCache or ExecuteParams.ResponseCache. It is
@@ -505,7 +506,9 @@ func (r *cachedRequest) snapshot(result *Result) {
 		r.leave()
 		r.cache.flightsMu.Unlock()
 	}
-	if result == nil || len(result.Errors) != 0 || result.Data == nil {
+	// Only resolvers have written extensions by now. They tell about this
+	// execution, and a hit would lose them.
+	if result == nil || len(result.Errors) != 0 || result.Data == nil || len(result.Extensions) != 0 {
 		return
 	}
 	encoded, err := encodeCacheData(result.Data)

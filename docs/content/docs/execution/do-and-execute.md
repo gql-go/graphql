@@ -26,6 +26,7 @@ result := graphql.Do(graphql.Params{
 | `RequestString`  | The GraphQL document, as sent by the client. |
 | `OperationName`  | Which operation to run, when the document has more than one. |
 | `VariableValues` | The values of the operation's variables, usually decoded from JSON. |
+| `RequestExtensions` | The `extensions` of the request (`v0.21.0`); see [Request extensions](#request-extensions). |
 | `Root` | An optional root value of any Go type; takes precedence over `RootObject` when non-nil (`v0.19.0`). |
 | `RootObject`     | The `Source` of the root fields; see [Root value](#root-value). |
 | `Context`        | The request's context; see [Context]({{< relref "../resolvers/context" >}}). |
@@ -149,6 +150,38 @@ number `3` given for a `String!` variable reaches the resolver as `"3"`. With
 [`CoercionSpec`]({{< relref "../schema/objects-and-fields#null-and-omitted-arguments" >}}),
 such a value is rejected (`v0.21.0`).
 
+## Request extensions
+
+Besides the document, the operation name and the variables, a request may carry
+`extensions`, a map for what the protocol does not define, such as the hash of a
+persisted document or a flag that asks for a trace. Pass it as
+`RequestExtensions` (`v0.21.0`), in `Params` or in `ExecuteParams`:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:            schema,
+	RequestString:     request.Query,
+	OperationName:     request.OperationName,
+	VariableValues:    request.Variables,
+	RequestExtensions: request.Extensions,
+})
+```
+
+The library does not interpret it. Resolvers and field middleware read it from
+`p.Info.RequestExtensions`, and an extension of the schema in `Init` or
+`ResolveFieldDidStart`. The whole request shares the map, so do not change it. It
+comes from the client: check it like any other input.
+
+{{< callout type="warning" >}}
+It does not enter the key of a [response cache]({{< relref "response-cache" >}}).
+When it changes what a resolver returns, separate the responses with
+[a scope]({{< relref "response-cache#requests-with-extensions" >}}), or a request
+may receive the response of another.
+{{< /callout >}}
+
+For the other direction, see
+[Adding to the response from a resolver]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}}).
+
 ## Root value
 
 The `Source` of the root fields is `Root` when non-nil, otherwise `RootObject`,
@@ -178,7 +211,7 @@ For values that depend on the request, such as the signed-in user, the
 |--------------|---------|
 | `Data`       | The response data, a `map[string]interface{}`, or `nil`. |
 | `Errors`     | The errors, as `gqlerrors.FormattedError` values with message, locations and path. Omitted from the JSON when empty. |
-| `Extensions` | Values added by [extensions](https://pkg.go.dev/github.com/gql-go/graphql#Extension). Omitted from the JSON when empty. |
+| `Extensions` | Values added by [extensions](https://pkg.go.dev/github.com/gql-go/graphql#Extension) and [by resolvers]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}}). Omitted from the JSON when empty. |
 
 `result.HasErrors()` tells whether there are errors, and `result.ErrorsJoined()`
 (`v0.12.0`) combines them into one Go `error` that works with `errors.Is` and

@@ -28,6 +28,12 @@ type Params struct {
 	// defined in the requestString.
 	VariableValues map[string]interface{}
 
+	// RequestExtensions is the "extensions" member of the request. The
+	// library does not interpret it, and resolvers read it from
+	// ResolveInfo.RequestExtensions. The whole request shares the map: do not
+	// change it. It enters the key of neither PlanCache nor ResponseCache.
+	RequestExtensions map[string]interface{}
+
 	// The name of the operation to use if requestString contains multiple
 	// possible operations. Can be omitted if requestString contains only
 	// one operation.
@@ -223,6 +229,8 @@ func doRequest(p *Params, shared *Schema, request string) *Result {
 		PanicHandler:     p.PanicHandler,
 		MaxConcurrency:   p.MaxConcurrency,
 		WaitForResolvers: p.WaitForResolvers,
+
+		RequestExtensions: p.RequestExtensions,
 	})
 }
 

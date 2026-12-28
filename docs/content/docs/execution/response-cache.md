@@ -188,6 +188,81 @@ The schema fingerprint is its SDL, which does not change when a resolver
 does. Put the build version in `Namespace`, or a deploy that changes what a
 resolver returns keeps reaching the old entries until their `MaxAge`.
 
+### Requests with extensions
+
+{{< callout type="warning" >}}
+`Params.RequestExtensions` (`v0.21.0`) is **not** in the key. When a resolver
+returns other data because of it, one request may receive the response of another.
+{{< /callout >}}
+
+Give such data a scope of its own, whose function returns what the resolvers read.
+The function receives only the context, so put the value there before `Do`:
+
+```go
+type previewKey struct{}
+
+const PreviewScope graphql.CacheScope = "preview"
+
+cache, err := graphql.NewResponseCache(graphql.ResponseCacheConfig{
+	Store: store,
+	Scopes: map[graphql.CacheScope]func(context.Context) (string, bool){
+		PreviewScope: func(ctx context.Context) (string, bool) {
+			preview, _ := ctx.Value(previewKey{}).(bool)
+			return strconv.FormatBool(preview), true
+		},
+	},
+})
+
+preview, _ := request.Extensions["preview"].(bool)
+ctx = context.WithValue(ctx, previewKey{}, preview)
+```
+
+The hint of a field that reads the extension, and is otherwise the same for every
+caller, then names the scope:
+`CacheHint: &graphql.CacheHint{MaxAge: time.Hour, Scope: PreviewScope}`.
+
+A hint has one scope, so **do not put it in place of `CachePerCaller` or of a
+tenant's**: the callers would share their data. For such a field, keep its scope
+and add the value to what the function of that scope returns:
+
+```go
+graphql.CachePerCaller: func(ctx context.Context) (string, bool) {
+	user := UserFrom(ctx)
+	if user == nil || user.ID == "" {
+		return "", false
+	}
+	preview, _ := ctx.Value(previewKey{}).(bool)
+	return fmt.Sprintf("%t/%s", preview, user.ID), true
+},
+```
+
+Still return `false` for a caller without an identifier: with the value added, the
+string is no longer empty, and such callers would share it. Quote a value that is
+a string, as in `fmt.Sprintf("%q/%q", locale, user.ID)`, so that no two pairs give
+the same scope.
+
+The value comes from the client: it may choose among the answers that the caller
+can see, and never whose data is returned.
+
+A request that asks for something about its own execution, such as a trace that
+resolvers [add to the response]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}}),
+must not be a hit, since no resolver runs on one. Leave the cache out of that
+call:
+
+```go
+params := graphql.Params{
+	Schema:            schema,
+	RequestString:     request.Query,
+	OperationName:     request.OperationName,
+	VariableValues:    request.Variables,
+	RequestExtensions: request.Extensions,
+	Context:           ctx, // with what the scopes read
+}
+if trace, _ := request.Extensions["trace"].(bool); !trace {
+	params.ResponseCache = cache
+}
+```
+
 ## What is never cached
 
 - Mutations and subscriptions.
@@ -197,6 +272,9 @@ resolver returns keeps reaching the old entries until their `MaxAge`.
   [extensions]({{< relref "extensions" >}}) ran and before the
   [error presenter]({{< relref "errors#presenting-errors" >}}), which sees
   errors as it does without a cache.
+- A result to which a resolver added
+  [response extensions]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}})
+  (`v0.21.0`), such as a warning about incomplete data, which a hit would lose.
 - Introspection: `__schema` and `__type`.
 - A request with a root value: `Params.Root`, a non-empty `Params.RootObject`
   or `ExecuteParams.Root`. The root is not part of the key; set `AllowRoot`
@@ -316,8 +394,9 @@ On a hit **no resolver runs**. What that means for an application:
 - **A scope must contain everything that decides what a caller sees**: the
   tenant, the role, the office. A scope that is too coarse serves one
   caller's data to another, and the library cannot detect it.
-- **Take the scope from what the server authenticated**, never from a value
-  the client controls, such as a header it sends.
+- **Take who the caller is from what the server authenticated**, never from a
+  value the client controls, such as a header it sends. Such a value may only be
+  added to it, as for [the extensions of a request](#requests-with-extensions).
 - **`CacheShared` is for data that is the same for everyone.** A field whose
   resolver filters by tenant and is marked shared leaks between tenants.
   Search the schema for `CacheShared` when you review it.

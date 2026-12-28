@@ -18,6 +18,10 @@ type ExecuteParams struct {
 	OperationName string
 	Args          map[string]interface{}
 
+	// RequestExtensions is the "extensions" member of the request, as
+	// Params.RequestExtensions.
+	RequestExtensions map[string]interface{}
+
 	// Context may be provided to pass application-specific per-request
 	// information to resolve functions.
 	Context context.Context
@@ -154,6 +158,9 @@ type executionContext struct {
 	lookAheads  lookAheads
 
 	childContexts childContexts
+
+	requestExtensions  map[string]interface{}
+	responseExtensions responseExtensions
 
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.
