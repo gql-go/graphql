@@ -661,6 +661,62 @@ func testDiscardedBatch(t *testing.T, wait bool, want ...string) {
 	}
 }
 
+// The errors of the hooks of a fetch that a concurrent resolver waits for itself
+// are in the result when that of the resolver is, and never when it is discarded.
+func TestBatchExtension_ThunkInAConcurrentResolver(t *testing.T) {
+	var before, after chan struct{}
+	loaded := make(chan struct{}, 1)
+	loader := graphql.NewLoader(func(_ context.Context, keys []int) []graphql.LoaderResult[int] {
+		return make([]graphql.LoaderResult[int], len(keys))
+	})
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
+		"required": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			<-before
+			return nil, errors.New("required failed")
+		}},
+		"waits": &graphql.Field{Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			<-after
+			defer func() { loaded <- struct{}{} }()
+			return loader.Thunk(p, 1)()
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"inner": &graphql.Field{Type: inner, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+		}}),
+		Extensions:  []graphql.Extension{batchExtension{quietExtension: quietExtension{"ext"}, fail: "start"}},
+		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
+	})
+	closed, late := make(chan struct{}), make(chan struct{})
+	close(closed)
+	defer close(late)
+	for _, tt := range []struct {
+		name, query   string
+		before, after chan struct{}
+		want          []string
+	}{
+		{"accepted", `{ inner { waits } }`, closed, closed, []string{"ext.BatchDidStart: no batch"}},
+		{"discarded once it has the value", `{ inner { required waits } }`, loaded, closed, []string{"required failed"}},
+		{"discarded before it waits", `{ inner { required waits } }`, closed, late, []string{"required failed"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before, after = tt.before, tt.after
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: tt.query})
+			var messages []string
+			for _, err := range result.Errors {
+				messages = append(messages, err.Message)
+			}
+			if !slices.Equal(messages, tt.want) {
+				t.Errorf("errors = %q, want %q", messages, tt.want)
+			}
+			select {
+			case <-loaded:
+			default:
+			}
+		})
+	}
+}
+
 // The errors of a batch that a later request calls, with parameters that field
 // middleware kept from an earlier one, are in the result of the later one.
 func TestBatchExtension_KeptParamsInALaterRequest(t *testing.T) {

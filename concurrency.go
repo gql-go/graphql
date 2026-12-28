@@ -274,6 +274,7 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		slots = nil
 	}
 	result := make(chan resolved, 1)
+	eCtx.holdHookErrors(path)
 	c.running.Add(1)
 	go func() {
 		defer c.running.Done()
@@ -319,6 +320,12 @@ func (eCtx *executionContext) awaitResult(result chan resolved, call *batchCall,
 // concurrent resolver or held by its batch for call, and returns the error
 // of the caller's context when that ends first.
 func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (resolved, error) {
+	return eCtx.receiveFor(nil, result, call)
+}
+
+// receiveFor is receive for the resolver of the field at path, which waits with
+// Thunk, or for the execution when path is nil.
+func (eCtx *executionContext) receiveFor(path *ResponsePath, result chan resolved, call *batchCall) (resolved, error) {
 	done := eCtx.callerContext.Done()
 	if call != nil {
 		ready, r, err := call.result(eCtx)
@@ -328,7 +335,7 @@ func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (re
 		part := &call.batch.parts[call.index/call.batch.size]
 		select {
 		case <-ready:
-			eCtx.collectHookErrors(part)
+			eCtx.collectHookErrors(part, path)
 			return *r, nil
 		case <-done:
 		}
@@ -336,7 +343,7 @@ func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (re
 		// concurrent would have returned it.
 		select {
 		case <-ready:
-			eCtx.collectHookErrors(part)
+			eCtx.collectHookErrors(part, path)
 			return *r, nil
 		default:
 			return resolved{}, eCtx.callerContext.Err()
@@ -367,11 +374,12 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 		}
 	}()
 	r, err := eCtx.receive(result, call)
+	eCtx.acceptHookErrors(path)
 	// A concurrent resolver, or a batch resolver, may resolve to what
 	// Loader.Load returned: the field's value is the value loaded.
 	if err == nil {
 		var chain loadChain
-		r, err = eCtx.follow(r, &chain, call, false)
+		r, err = eCtx.follow(r, &chain, call, false, nil)
 	}
 	if err != nil {
 		hook.call(eCtx, nil, err)

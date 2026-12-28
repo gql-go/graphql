@@ -128,27 +128,66 @@ type batching struct {
 	// hookErrors are the errors of the batch hooks of extensions, from the
 	// parts whose results the execution received.
 	hookErrors []gqlerrors.FormattedError
+	// unaccepted holds, for each field whose result the execution waits for, the
+	// parts with such errors that its resolver received, with Thunk.
+	unaccepted map[*ResponsePath][]*batchPart
 }
 
 // collectHookErrors takes the errors of the hooks of part, which is ready, once.
 // Those of a part whose results were all discarded are left out, whether or not
-// it ends before the execution, unless the execution waits for it.
-func (eCtx *executionContext) collectHookErrors(part *batchPart) {
-	if len(part.hookErrors) == 0 || !part.collected.CompareAndSwap(false, true) {
+// it ends before the execution, unless the execution waits for it. path is that
+// of the field whose resolver received the part, nil for the execution.
+func (eCtx *executionContext) collectHookErrors(part *batchPart, path *ResponsePath) {
+	if len(part.hookErrors) == 0 {
 		return
 	}
 	batching := &eCtx.batching
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
-	batching.hookErrors = append(batching.hookErrors, part.hookErrors...)
+	if parts, ok := batching.unaccepted[path]; ok {
+		batching.unaccepted[path] = append(parts, part)
+		return
+	}
+	batching.takeHookErrorsOf(part)
+}
+
+func (batching *batching) takeHookErrorsOf(part *batchPart) {
+	if part.collected.CompareAndSwap(false, true) {
+		batching.hookErrors = append(batching.hookErrors, part.hookErrors...)
+	}
+}
+
+// holdHookErrors keeps the parts that the resolver of the field at path receives
+// from now on, until acceptHookErrors takes their errors with its result.
+func (eCtx *executionContext) holdHookErrors(path *ResponsePath) {
+	if len(eCtx.batchExtensions) == 0 {
+		return
+	}
+	batching := &eCtx.batching
+	batching.mu.Lock()
+	defer batching.mu.Unlock()
+	if batching.unaccepted == nil {
+		batching.unaccepted = map[*ResponsePath][]*batchPart{}
+	}
+	batching.unaccepted[path] = nil
+}
+
+func (eCtx *executionContext) acceptHookErrors(path *ResponsePath) {
+	if len(eCtx.batchExtensions) == 0 {
+		return
+	}
+	batching := &eCtx.batching
+	batching.mu.Lock()
+	defer batching.mu.Unlock()
+	for _, part := range batching.unaccepted[path] {
+		batching.takeHookErrorsOf(part)
+	}
+	delete(batching.unaccepted, path)
 }
 
 // takeHookErrors returns the errors that collectHookErrors took, by message,
 // since concurrent resolvers may receive parts in any order.
 func (eCtx *executionContext) takeHookErrors() []gqlerrors.FormattedError {
-	if len(eCtx.batchExtensions) == 0 {
-		return nil
-	}
 	batching := &eCtx.batching
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
@@ -408,7 +447,7 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	defer func() {
 		part.hookErrors = finish(results)
 		if part.waiter != nil {
-			part.waiter.collectHookErrors(part)
+			part.waiter.collectHookErrors(part, nil)
 		}
 	}()
 	return b.invokePart(part, ctx, replaced)
@@ -597,8 +636,9 @@ func (c *loadChain) visit(call *batchCall) error {
 // follow waits for the value that r leads to when r holds a place in a
 // batch, as Loader.Load returns for a key whose value is another key's. A
 // waiter that may hold a place, the function of Thunk, sets taking: it runs
-// each part it waits for that still waits for a place, as for its first.
-func (eCtx *executionContext) follow(r resolved, chain *loadChain, first *batchCall, taking bool) (resolved, error) {
+// each part it waits for that still waits for a place, as for its first. path is
+// that of receiveFor.
+func (eCtx *executionContext) follow(r resolved, chain *loadChain, first *batchCall, taking bool, path *ResponsePath) (resolved, error) {
 	for !r.panicked {
 		loaded, ok := r.value.(*batchCall)
 		if !ok {
@@ -620,7 +660,7 @@ func (eCtx *executionContext) follow(r resolved, chain *loadChain, first *batchC
 			loaded.takeIfWaiting(eCtx)
 		}
 		var err error
-		if r, err = eCtx.receive(nil, loaded); err != nil {
+		if r, err = eCtx.receiveFor(path, nil, loaded); err != nil {
 			return resolved{}, err
 		}
 	}
@@ -638,6 +678,7 @@ func (eCtx *executionContext) resolveBatched(call *batchCall, fp *fieldPlan, inf
 		hook = &concurrentHook{finish: finish}
 		eCtx.concurrency.started = append(eCtx.concurrency.started, hook)
 	}
+	eCtx.holdHookErrors(path)
 	return eCtx.awaitResult(nil, call, fp, &info, path, extInfo, hook)
 }
 

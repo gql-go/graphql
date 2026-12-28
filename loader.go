@@ -119,11 +119,11 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 		// A fetch that has not started is run here, since the caller may
 		// hold what it waits for: a place, or its turn in its batch.
 		call.takeIfWaiting(eCtx)
-		r, err := eCtx.receive(nil, call)
+		r, err := eCtx.receiveFor(p.Info.Path, nil, call)
 		if err == nil {
 			// The value of key may be what Load returned for another key.
 			var chain loadChain
-			r, err = eCtx.follow(r, &chain, call, true)
+			r, err = eCtx.follow(r, &chain, call, true, p.Info.Path)
 		}
 		if err != nil {
 			var zero V
