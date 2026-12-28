@@ -228,13 +228,18 @@ and add the value to what the function of that scope returns:
 ```go
 graphql.CachePerCaller: func(ctx context.Context) (string, bool) {
 	user := UserFrom(ctx)
-	if user == nil {
+	if user == nil || user.ID == "" {
 		return "", false
 	}
 	preview, _ := ctx.Value(previewKey{}).(bool)
 	return fmt.Sprintf("%t/%s", preview, user.ID), true
 },
 ```
+
+Still return `false` for a caller without an identifier: with the value added, the
+string is no longer empty, and such callers would share it. Quote a value that is
+a string, as in `fmt.Sprintf("%q/%q", locale, user.ID)`, so that no two pairs give
+the same scope.
 
 The value comes from the client: it may choose among the answers that the caller
 can see, and never whose data is returned.
@@ -370,8 +375,9 @@ On a hit **no resolver runs**. What that means for an application:
 - **A scope must contain everything that decides what a caller sees**: the
   tenant, the role, the office. A scope that is too coarse serves one
   caller's data to another, and the library cannot detect it.
-- **Take the scope from what the server authenticated**, never from a value
-  the client controls, such as a header it sends.
+- **Take who the caller is from what the server authenticated**, never from a
+  value the client controls, such as a header it sends. Such a value may only be
+  added to it, as for [the extensions of a request](#requests-with-extensions).
 - **`CacheShared` is for data that is the same for everyone.** A field whose
   resolver filters by tenant and is marked shared leaks between tenants.
   Search the schema for `CacheShared` when you review it.
