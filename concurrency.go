@@ -335,7 +335,7 @@ func (eCtx *executionContext) receiveFor(path *ResponsePath, result chan resolve
 		part := &call.batch.parts[call.index/call.batch.size]
 		select {
 		case <-ready:
-			eCtx.collectHookErrors(part, path)
+			eCtx.collectHookErrors(part.hooks, path)
 			return *r, nil
 		case <-done:
 		}
@@ -343,7 +343,7 @@ func (eCtx *executionContext) receiveFor(path *ResponsePath, result chan resolve
 		// concurrent would have returned it.
 		select {
 		case <-ready:
-			eCtx.collectHookErrors(part, path)
+			eCtx.collectHookErrors(part.hooks, path)
 			return *r, nil
 		default:
 			return resolved{}, eCtx.callerContext.Err()
