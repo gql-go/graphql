@@ -286,33 +286,6 @@ func TestInt64_ConfigureType(t *testing.T) {
 	}
 }
 
-// DefaultResolveFn returns the wrapper of a struct field as it is, and a null
-// one in a non-null field is an error.
-func TestInt64_WrapperFieldsOfAStruct(t *testing.T) {
-	type row struct {
-		ID     sql.NullInt64  `json:"id"`
-		Parent *sql.NullInt64 `json:"parent"`
-		Size   sql.NullInt64  `json:"size"`
-	}
-	object := graphql.NewObject(graphql.ObjectConfig{Name: "Row", Fields: graphql.Fields{
-		"id":     {Type: graphql.NewNonNull(graphql.Int64)},
-		"parent": {Type: graphql.Int64},
-		"size":   {Type: graphql.Uint64},
-	}})
-	schema := typedSchema(t, graphql.Fields{"rows": {
-		Type: graphql.NewList(object),
-		Resolve: func(graphql.ResolveParams) (interface{}, error) {
-			id := sql.NullInt64{Int64: 1 << 60, Valid: true}
-			return []row{{ID: id, Parent: &id}, {}}, nil
-		},
-	}})
-	got := typedDo(t, schema, nil, `{ rows { id parent size } }`)
-	want := `{"data":{"rows":[{"id":1152921504606846976,"parent":1152921504606846976,"size":null},null]},"errors":[{"message":"Cannot return null for non-nullable field Row.id."`
-	if !strings.HasPrefix(got, want) {
-		t.Errorf("got %s, want %s", got, want)
-	}
-}
-
 // A default value that is a driver.Valuer is printed as its integer.
 func TestInt64_WrapperAsDefaultValue(t *testing.T) {
 	schema := typedSchema(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{

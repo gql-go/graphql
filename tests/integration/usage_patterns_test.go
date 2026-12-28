@@ -809,3 +809,44 @@ func TestAppendType_InterfacesErrorAfterFieldsDefinedAgain(t *testing.T) {
 		})
 	}
 }
+
+// TestUsagePattern_NullWrappersInInt64Fields pins DefaultResolveFn returning
+// the null.*-style wrapper of a field with a json tag as it is, which Int64
+// and Uint64 serialize as its value.
+func TestUsagePattern_NullWrappersInInt64Fields(t *testing.T) {
+	type nullInt struct{ sql.NullInt64 }
+	type row struct {
+		ID     nullInt        `json:"row_id"`
+		Parent *sql.NullInt64 `json:"parent"`
+		Size   sql.NullInt64  `json:"size"`
+	}
+	id := nullInt{sql.NullInt64{Int64: 1 << 60, Valid: true}}
+	full := row{ID: id, Parent: &id.NullInt64}
+
+	resolved, err := graphql.DefaultResolveFn(graphql.ResolveParams{Source: full, Info: graphql.ResolveInfo{FieldName: "row_id"}})
+	if err != nil || resolved != id {
+		t.Errorf("DefaultResolveFn = %#v, %v, want the wrapper %#v", resolved, err, id)
+	}
+
+	schema := mustSchema(t, graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"rows": {
+			Type: graphql.NewList(graphql.NewObject(graphql.ObjectConfig{Name: "Row", Fields: graphql.Fields{
+				"row_id": {Type: graphql.NewNonNull(graphql.Int64)},
+				"parent": {Type: graphql.Int64},
+				"size":   {Type: graphql.Uint64},
+			}})),
+			Resolve: func(graphql.ResolveParams) (interface{}, error) { return []row{full, {}}, nil },
+		},
+	}})})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ rows { row_id parent size } }`})
+	want := map[string]interface{}{"rows": []interface{}{
+		map[string]interface{}{"row_id": int64(1 << 60), "parent": int64(1 << 60), "size": nil},
+		nil,
+	}}
+	if !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("data = %v, want %v", result.Data, want)
+	}
+	if len(result.Errors) != 1 || result.Errors[0].Message != "Cannot return null for non-nullable field Row.row_id." {
+		t.Errorf("errors = %v, want one for the null row_id", result.Errors)
+	}
+}
