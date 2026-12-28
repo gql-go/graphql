@@ -384,7 +384,7 @@ Divergences from the specification:
 
 ### 5. Performance
 
-- Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
+- Fewer allocations in the parser. In the next release. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 - Fewer allocations in the executor. In the next release. ([#522](https://github.com/gql-go/graphql/issues/522))
 - Cheaper validation of small documents. In the next release. ([#527](https://github.com/gql-go/graphql/issues/527))

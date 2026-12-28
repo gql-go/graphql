@@ -1,7 +1,9 @@
 package graphql
 
 import (
+	"runtime"
 	"testing"
+	"weak"
 
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
@@ -115,4 +117,42 @@ func TestFingerprintDocument_DefinitionWithoutSource(t *testing.T) {
 	if fingerprintDocument(first, op, "") == fingerprintDocument(second, op, "") {
 		t.Error("two documents with definitions built in code share a key")
 	}
+}
+
+// A plan is kept with the normalized document, which must not keep the
+// literals that variables replaced.
+func TestNormalizeDocument_ReleasesTheLiterals(t *testing.T) {
+	arguments := FieldConfigArgument{"x": {Type: String}}
+	child := NewObject(ObjectConfig{Name: "Child", Fields: Fields{"b": {Type: String, Args: arguments}}})
+	schema, err := NewSchema(SchemaConfig{Query: NewObject(ObjectConfig{Name: "Query", Fields: Fields{
+		"a": {Type: child, Args: arguments},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalize := func() (*ast.Document, []weak.Pointer[ast.StringValue]) {
+		doc, err := parser.Parse(parser.ParseParams{Source: `{ c: a(x: "outer") { b(x: "inner") } }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		outer := doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field)
+		inner := outer.SelectionSet.Selections[0].(*ast.Field)
+		literals := []weak.Pointer[ast.StringValue]{
+			weak.Make(outer.Arguments[0].Value.(*ast.StringValue)),
+			weak.Make(inner.Arguments[0].Value.(*ast.StringValue)),
+		}
+		normalized, values, _, err := normalizeDocument(&schema, doc, "")
+		if err != nil || len(values) != 2 {
+			t.Fatalf("got %d values, %v, want 2", len(values), err)
+		}
+		return normalized, literals
+	}
+	normalized, literals := normalize()
+	runtime.GC()
+	for _, literal := range literals {
+		if value := literal.Value(); value != nil {
+			t.Errorf("the normalized document keeps %q", value.Value)
+		}
+	}
+	runtime.KeepAlive(normalized)
 }

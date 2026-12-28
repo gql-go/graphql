@@ -47,8 +47,9 @@ func BenchmarkParse(b *testing.B) {
 	}
 }
 
-// A list costs one allocation, made with its size, besides those of its items.
-func TestParse_AllocationsOfAList(t *testing.T) {
+// A name and the locations of it and of its node cost one allocation, and a
+// list one, made with its size, besides those of its items.
+func TestParse_Allocations(t *testing.T) {
 	allocations := func(fields int) float64 {
 		query := "{" + repeatParts(fields, func(int) string { return "ff(aa: 11, bb: 22, cc: 33)" }) + "}"
 		return testing.AllocsPerRun(20, func() {
@@ -57,10 +58,10 @@ func TestParse_AllocationsOfAList(t *testing.T) {
 			}
 		})
 	}
-	// Two sizes, so that what each parse costs cancels out. A field costs 5
-	// allocations: itself, its name, their locations and the text of the name.
-	// So does an argument, and its value 3 more.
-	const want = 5 + 3*8 + 1
+	// Two sizes, so that what each parse costs cancels out. A field costs 3
+	// allocations: itself, its name with their locations, and the text of the
+	// name. So does an argument, and its value 3 more.
+	const want = 3 + 3*6 + 1
 	if got := (allocations(2000) - allocations(1000)) / 1000; got > want+0.1 {
 		t.Errorf("a field with 3 arguments costs %.2f allocations, want %d", got, want)
 	}
