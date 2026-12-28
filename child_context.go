@@ -1,0 +1,67 @@
+package graphql
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+)
+
+// SetChildContext makes ctx the context of the resolvers below the field of p,
+// in place of p.Context, from which it is usually derived. Call it before the
+// resolver, or the function it returned, returns; the last call counts. It has
+// no effect on sibling fields, with a nil ctx, in a Subscribe function or on a
+// ResolveParams built outside execution, and is safe for concurrent use.
+//
+// A Loader fetches with the context of the first Load of a batch, which may hold
+// the keys of several parents. What a fetch depends on, such as a tenant, must
+// be part of the key, and not be read from a context set here.
+func SetChildContext(p ResolveParams, ctx context.Context) {
+	if p.exec == nil || p.path == nil || ctx == nil {
+		return
+	}
+	c := &p.exec.childContexts
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.byField == nil {
+		c.byField = map[*ResponsePath]context.Context{}
+	}
+	c.byField[p.path] = ctx
+	c.used.Store(true)
+}
+
+// childContexts holds the contexts that resolvers set for the fields below
+// theirs, by the place of the field in the response, until the value of the
+// field is completed.
+type childContexts struct {
+	// used is set by the first call, so that a request without one pays only
+	// for reading it.
+	used    atomic.Bool
+	mu      sync.Mutex
+	byField map[*ResponsePath]context.Context
+}
+
+// enterChildContext makes the context set for the fields below the one at path,
+// or at the list items that path leads to, that of the execution, and returns
+// the function that puts back the one before, nil when none was set.
+func (eCtx *executionContext) enterChildContext(path *ResponsePath) (leave func()) {
+	c := &eCtx.childContexts
+	if !c.used.Load() {
+		return nil
+	}
+	for path != nil {
+		if _, item := path.Key.(int); !item {
+			break
+		}
+		path = path.Prev
+	}
+	c.mu.Lock()
+	ctx, ok := c.byField[path]
+	delete(c.byField, path)
+	c.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	before := eCtx.Context
+	eCtx.Context = ctx
+	return func() { eCtx.Context = before }
+}

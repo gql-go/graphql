@@ -153,6 +153,8 @@ type executionContext struct {
 	decodedArgs decodedArguments
 	lookAheads  lookAheads
 
+	childContexts childContexts
+
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.
 	writtenValues sync.Map

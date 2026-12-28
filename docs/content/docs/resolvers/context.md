@@ -94,6 +94,53 @@ books by the same author cause one lookup. To load the authors of a whole
 level of the response together, use a
 [batch resolver]({{< relref "batch-resolvers" >}}) (`v0.19.0`).
 
+## Passing values to the fields below
+
+A resolver gives the resolvers below its field a context of their own with
+`graphql.SetChildContext` (`v0.21.0`). A child cannot see the arguments of its
+parent, so the parent passes the ones that matter:
+
+```go
+"product": &graphql.Field{
+	Type: productType,
+	Args: graphql.FieldConfigArgument{"currency": {Type: graphql.String}},
+	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		currency, _ := p.Args["currency"].(string)
+		graphql.SetChildContext(p, WithCurrency(p.Context, currency))
+		return loadProduct(p.Context, p.Args["id"])
+	},
+},
+```
+
+The `price` of that product, at any depth, reads `CurrencyFrom(p.Context)`. The
+same call passes what the parent computed, such as a transaction or a decision
+about permissions. The
+[example of `SetChildContext`](https://pkg.go.dev/github.com/gql-go/graphql#example-SetChildContext)
+is complete and runs.
+
+- **Only the fields below see it.** Siblings keep their context, and two aliases of
+  one field each pass their own. The items of a list share what the resolver of
+  the list set.
+- **Call it before the resolver returns**, or before the function that the
+  resolver returned does. It works in a batch resolver too, with the
+  `ResolveParams` of each call, and in a typed field with `p.Params`.
+- **Derive it from `p.Context`**, or the fields below lose the values and the
+  deadline of the request. Execution keeps watching the context of the request: a
+  shorter deadline is for the resolvers below to watch.
+
+{{< callout type="warning" >}}
+A [loader]({{< relref "loaders" >}}) fetches the keys of several parents at once,
+with the context of only one of them. A fetch that reads a tenant or a permission
+from a context set by a parent applies it to the keys of the others. Make it part
+of the key instead:
+
+```go
+type orderKey struct{ Tenant, ID string }
+
+return orders.Load(p, orderKey{TenantFrom(p.Context), id})
+```
+{{< /callout >}}
+
 ## Deadlines and cancellation
 
 When the context is done, because its deadline passed or it was cancelled,
