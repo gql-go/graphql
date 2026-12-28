@@ -89,6 +89,9 @@ type Parser struct {
 	tokens int
 	depth  int
 	sdl    bool
+
+	// items holds the items of the lists being parsed, the innermost last.
+	items []interface{}
 }
 
 func Parse(p ParseParams) (*ast.Document, error) {
@@ -300,17 +303,10 @@ func parseVariableDefinitions(parser *Parser) ([]*ast.VariableDefinition, error)
 	if !peek(parser, lexer.PAREN_L) {
 		return variableDefinitions, nil
 	}
-	if vdefs, err := reverse(parser,
+	return reverse[*ast.VariableDefinition](parser,
 		lexer.PAREN_L, parseVariableDefinition, lexer.PAREN_R,
 		true,
-	); err != nil {
-		return variableDefinitions, err
-	} else {
-		for _, vdef := range vdefs {
-			variableDefinitions = append(variableDefinitions, vdef.(*ast.VariableDefinition))
-		}
-	}
-	return variableDefinitions, nil
+	)
 }
 
 /**
@@ -392,18 +388,13 @@ func parseSelectionSet(parser *Parser) (*ast.SelectionSet, error) {
 	}
 	defer func() { parser.depth-- }()
 	start := parser.Token.Start
-	selections := []ast.Selection{}
-	if iSelections, err := reverse(parser,
+	selections, err := reverse[ast.Selection](parser,
 		lexer.BRACE_L, parseSelection, lexer.BRACE_R,
 		true,
-	); err != nil {
+	)
+	if err != nil {
 		return nil, err
-	} else {
-		for _, iSelection := range iSelections {
-			selections = append(selections, iSelection.(ast.Selection))
-		}
 	}
-
 	return ast.NewSelectionSet(&ast.SelectionSet{
 		Selections: selections,
 		Loc:        loc(parser, start),
@@ -480,20 +471,14 @@ func parseArguments(parser *Parser) ([]*ast.Argument, error) {
 // parseArgumentList parses Arguments, with constant values only when
 // isConst is set.
 func parseArgumentList(parser *Parser, isConst bool) ([]*ast.Argument, error) {
-	arguments := []*ast.Argument{}
-	if peek(parser, lexer.PAREN_L) {
-		if iArguments, err := reverse(parser,
-			lexer.PAREN_L, func(parser *Parser) (interface{}, error) { return parseArgumentWith(parser, isConst) }, lexer.PAREN_R,
-			true,
-		); err != nil {
-			return arguments, err
-		} else {
-			for _, iArgument := range iArguments {
-				arguments = append(arguments, iArgument.(*ast.Argument))
-			}
-		}
+	if !peek(parser, lexer.PAREN_L) {
+		return []*ast.Argument{}, nil
 	}
-	return arguments, nil
+	item := parseArgument
+	if isConst {
+		item = parseConstArgument
+	}
+	return reverse[*ast.Argument](parser, lexer.PAREN_L, item, lexer.PAREN_R, true)
 }
 
 /**
@@ -501,6 +486,10 @@ func parseArgumentList(parser *Parser, isConst bool) ([]*ast.Argument, error) {
  */
 func parseArgument(parser *Parser) (interface{}, error) {
 	return parseArgumentWith(parser, false)
+}
+
+func parseConstArgument(parser *Parser) (interface{}, error) {
+	return parseArgumentWith(parser, true)
 }
 
 func parseArgumentWith(parser *Parser, isConst bool) (interface{}, error) {
@@ -749,16 +738,12 @@ func parseList(parser *Parser, isConst bool) (*ast.ListValue, error) {
 	if isConst {
 		item = parseConstValue
 	}
-	values := []ast.Value{}
-	if iValues, err := reverse(parser,
+	values, err := reverse[ast.Value](parser,
 		lexer.BRACKET_L, item, lexer.BRACKET_R,
 		false,
-	); err != nil {
+	)
+	if err != nil {
 		return nil, err
-	} else {
-		for _, iValue := range iValues {
-			values = append(values, iValue.(ast.Value))
-		}
 	}
 	return ast.NewListValue(&ast.ListValue{
 		Values: values,
@@ -1200,19 +1185,10 @@ func parseArgumentDefs(parser *Parser) ([]*ast.InputValueDefinition, error) {
 	if !peek(parser, lexer.PAREN_L) {
 		return inputValueDefinitions, nil
 	}
-	iInputValueDefinitions, err := reverse(parser,
+	return reverse[*ast.InputValueDefinition](parser,
 		lexer.PAREN_L, parseInputValueDef, lexer.PAREN_R,
 		true,
 	)
-	if err != nil {
-		return inputValueDefinitions, err
-	}
-	for _, iInputValueDefinition := range iInputValueDefinitions {
-		if iInputValueDefinition != nil {
-			inputValueDefinitions = append(inputValueDefinitions, iInputValueDefinition.(*ast.InputValueDefinition))
-		}
-	}
-	return inputValueDefinitions, err
 }
 
 /**
@@ -1489,15 +1465,7 @@ func parseSDLBlock[T ast.Node](parser *Parser, parseItem parseFn, optional, requ
 	if optional && !peek(parser, lexer.BRACE_L) {
 		return nil, nil
 	}
-	nodes, err := reverse(parser, lexer.BRACE_L, parseItem, lexer.BRACE_R, requireItems)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]T, len(nodes))
-	for i, node := range nodes {
-		items[i] = node.(T)
-	}
-	return items, nil
+	return reverse[T](parser, lexer.BRACE_L, parseItem, lexer.BRACE_R, requireItems)
 }
 
 func parseTypeExtensionDefinition(parser *Parser) (ast.Node, error) {
@@ -1783,18 +1751,15 @@ func unexpectedEmpty(parser *Parser, beginLoc int, openKind, closeKind lexer.Tok
 	return gqlerrors.NewSyntaxError(parser.Source, beginLoc, description)
 }
 
-//	Returns list of parse nodes, determined by
-//
-// the parseFn. This list begins with a lex token of openKind
-// and ends with a lex token of closeKind. Advances the parser
-// to the next lex token after the closing token.
-// if zinteger is true, len(nodes) > 0
-func reverse(parser *Parser, openKind lexer.TokenKind, parseFn parseFn, closeKind lexer.TokenKind, zinteger bool) ([]interface{}, error) {
+// reverse parses the items between a token of openKind and one of closeKind,
+// and advances past the latter. An empty list is an error when zinteger is
+// true, and an empty slice, not nil, otherwise.
+func reverse[T any](parser *Parser, openKind lexer.TokenKind, parseFn parseFn, closeKind lexer.TokenKind, zinteger bool) ([]T, error) {
 	token, err := expect(parser, openKind)
 	if err != nil {
 		return nil, err
 	}
-	var nodes []interface{}
+	first := len(parser.items)
 	for {
 		if skp, err := skip(parser, closeKind); err != nil {
 			return nil, err
@@ -1803,12 +1768,19 @@ func reverse(parser *Parser, openKind lexer.TokenKind, parseFn parseFn, closeKin
 		}
 		node, err := parseFn(parser)
 		if err != nil {
-			return nodes, err
+			return nil, err
 		}
-		nodes = append(nodes, node)
+		parser.items = append(parser.items, node)
 	}
-	if zinteger && len(nodes) == 0 {
-		return nodes, unexpectedEmpty(parser, token.Start, openKind, closeKind)
+	parsed := parser.items[first:]
+	if zinteger && len(parsed) == 0 {
+		return nil, unexpectedEmpty(parser, token.Start, openKind, closeKind)
 	}
+	nodes := make([]T, len(parsed))
+	for i, node := range parsed {
+		nodes[i] = node.(T)
+	}
+	clear(parsed)
+	parser.items = parser.items[:first]
 	return nodes, nil
 }

@@ -100,21 +100,24 @@ type Lexer func(resetPosition int) (Token, error)
 func Lex(s *source.Source) Lexer {
 	// A caller may lex a source again after changing its body in place.
 	linebreaks.Forget(s)
-	var prevByteEnd int
-	// A name token after a byte order mark reports offsets that count the
-	// mark as one position, so its End is not the byte offset where lexing
-	// resumes. The parser only resumes after the current or the peeked token,
-	// so the byte offsets of the last two tokens are enough.
 	type resume struct{ end, byteEnd int }
-	var recent [2]resume
-	var next int
+	// One variable, so that the closure takes one allocation.
+	var state struct {
+		prevByteEnd int
+		// A name token after a byte order mark reports offsets that count the
+		// mark as one position, so its End is not the byte offset where lexing
+		// resumes. The parser only resumes after the current or the peeked token,
+		// so the byte offsets of the last two tokens are enough.
+		recent [2]resume
+		next   int
+	}
 	return func(resetPosition int) (Token, error) {
 		if resetPosition == 0 {
-			resetPosition = prevByteEnd
-		} else if r := recent[1-next]; r.end == resetPosition {
+			resetPosition = state.prevByteEnd
+		} else if r := state.recent[1-state.next]; r.end == resetPosition {
 			// The newest token first, in case both ends are equal.
 			resetPosition = r.byteEnd
-		} else if r := recent[next]; r.end == resetPosition {
+		} else if r := state.recent[state.next]; r.end == resetPosition {
 			resetPosition = r.byteEnd
 		}
 		position, runePosition := positionAfterWhitespace(s.Body, resetPosition)
@@ -126,9 +129,9 @@ func Lex(s *source.Source) Lexer {
 		if token.Kind == NAME {
 			byteEnd = position + len(token.Value)
 		}
-		recent[next] = resume{end: token.End, byteEnd: byteEnd}
-		next = 1 - next
-		prevByteEnd = byteEnd
+		state.recent[state.next] = resume{end: token.End, byteEnd: byteEnd}
+		state.next = 1 - state.next
+		state.prevByteEnd = byteEnd
 		return token, nil
 	}
 }
@@ -359,6 +362,9 @@ func readString(s *source.Source, start int) (Token, error) {
 		return Token{}, gqlerrors.NewSyntaxError(s, runePosition, "Unterminated string.")
 	}
 	stringContent := body[chunkStart:position]
+	if valueBuffer.Len() == 0 {
+		return makeToken(STRING, start, position+1, string(stringContent)), nil
+	}
 	valueBuffer.Write(stringContent)
 	value := valueBuffer.String()
 	return makeToken(STRING, start, position+1, value), nil
