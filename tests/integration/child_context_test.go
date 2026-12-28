@@ -157,6 +157,9 @@ func TestSetChildContext_WithExtensions(t *testing.T) {
 	if len(result.Errors) != 0 {
 		t.Fatal(result.Errors)
 	}
+	if got, _ := json.Marshal(result.Data); string(got) != `{"plain":{"child":{"value":"A"}},"value":""}` {
+		t.Errorf("got %s, want A below the field alone", got)
+	}
 	if want := map[string]string{"plain": "", "plain.child": "/plain", "plain.child.value": "/plain/child", "value": ""}; !reflect.DeepEqual(ext.seen, want) {
 		t.Errorf("got the trails %v, want %v", ext.seen, want)
 	}
@@ -329,6 +332,55 @@ func TestSetChildContext_ChangedPath(t *testing.T) {
 	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ plain(v: "A") { value } }`})
 	got, _ := json.Marshal(result.Data)
 	if want := `{"plain":{"value":"A"}}`; string(got) != want {
+		t.Errorf("got %s, %v, want %s", got, result.Errors, want)
+	}
+}
+
+// A scalar has no fields below it, so a panic of its Serialize is reported with
+// the context of the field, in a list or a function too.
+func TestSetChildContext_Scalar(t *testing.T) {
+	broken := graphql.NewScalar(graphql.ScalarConfig{Name: "Broken", Serialize: func(interface{}) interface{} { panic("broken") }})
+	set := func(value interface{}) graphql.FieldResolveFn {
+		return func(p graphql.ResolveParams) (interface{}, error) {
+			setChildValue(p, "child")
+			return value, nil
+		}
+	}
+	var reported []string
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"one":      {Type: broken, Resolve: set(1)},
+			"list":     {Type: graphql.NewNonNull(graphql.NewList(broken)), Resolve: set([]int{1})},
+			"function": {Type: broken, Resolve: set(func() (interface{}, error) { return 1, nil })},
+		}}),
+		PanicHandler: func(ctx context.Context, _ graphql.PanicInfo) { reported = append(reported, childValue(ctx)) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), childKey{}, "request")
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one list function }`, Context: ctx})
+	if want := []string{"request", "request", "request"}; !reflect.DeepEqual(reported, want) {
+		t.Errorf("reported with the values %v, want %v", reported, want)
+	}
+}
+
+// Middleware that answers in place of a batch resolver sets the context too.
+func TestSetChildContext_MiddlewareOfABatchField(t *testing.T) {
+	schema := childContextSchema(t, graphql.SchemaConfig{FieldMiddleware: []graphql.FieldMiddleware{
+		func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			if field.Name != "batch" {
+				return next, nil
+			}
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				setChildValue(p, "middleware")
+				return 1, nil
+			}, nil
+		},
+	}})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ batch(v: "A") { value } value }`})
+	got, _ := json.Marshal(result.Data)
+	if want := `{"batch":{"value":"middleware"},"value":""}`; string(got) != want {
 		t.Errorf("got %s, %v, want %s", got, result.Errors, want)
 	}
 }

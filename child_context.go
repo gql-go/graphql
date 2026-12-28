@@ -7,10 +7,12 @@ import (
 )
 
 // SetChildContext makes ctx the context of the resolvers below the field of p,
-// in place of p.Context, from which it is usually derived. Call it before the
-// resolver, or the function it returned, returns; the last call counts. It has
-// no effect on sibling fields, with a nil ctx, in a Subscribe function or on a
-// ResolveParams built outside execution, and is safe for concurrent use.
+// in place of p.Context, from which it is usually derived. The ResolveType and
+// IsTypeOf functions that tell the type of the field's value get it too. Call it
+// before the resolver, or the function it returned, returns; the last call
+// counts. It has no effect on sibling fields, with a nil ctx, in a Subscribe
+// function or on a ResolveParams built outside execution, and is safe for
+// concurrent use.
 //
 // A Loader fetches with the context of the first Load of a batch, which may hold
 // the keys of several parents. What a fetch depends on, such as a tenant, must
@@ -63,11 +65,12 @@ func (eCtx *executionContext) takeChildContext(path *ResponsePath) context.Conte
 }
 
 // enterChildContext makes the context that takeChildContext returns that of the
-// execution, and returns the function that puts back the one before, nil when
-// there is none.
-func (eCtx *executionContext) enterChildContext(path *ResponsePath) (leave func()) {
+// execution, and returns the function that puts back the one before. It is nil
+// when there is none, or when a value of returnType has no fields below it: what
+// completes the value, such as Serialize, belongs to the field itself.
+func (eCtx *executionContext) enterChildContext(returnType Type, path *ResponsePath) (leave func()) {
 	ctx := eCtx.takeChildContext(path)
-	if ctx == nil {
+	if ctx == nil || IsLeafType(returnType) {
 		return nil
 	}
 	before := eCtx.Context
