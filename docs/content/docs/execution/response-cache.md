@@ -241,20 +241,27 @@ string is no longer empty, and such callers would share it. Quote a value that i
 a string, as in `fmt.Sprintf("%q/%q", locale, user.ID)`, so that no two pairs give
 the same scope.
 
+The value comes from the client: it may choose among the answers that the caller
+can see, and never whose data is returned.
+
 A request that asks for something about its own execution, such as a trace that
 resolvers [add to the response]({{< relref "extensions#adding-to-the-response-from-a-resolver" >}}),
 must not be a hit, since no resolver runs on one. Leave the cache out of that
 call:
 
 ```go
-params := graphql.Params{Schema: schema, RequestString: request.Query, RequestExtensions: request.Extensions}
+params := graphql.Params{
+	Schema:            schema,
+	RequestString:     request.Query,
+	OperationName:     request.OperationName,
+	VariableValues:    request.Variables,
+	RequestExtensions: request.Extensions,
+	Context:           ctx, // with what the scopes read
+}
 if trace, _ := request.Extensions["trace"].(bool); !trace {
 	params.ResponseCache = cache
 }
 ```
-
-The value comes from the client: it may choose among the answers that the caller
-can see, and never whose data is returned.
 
 ## What is never cached
 
