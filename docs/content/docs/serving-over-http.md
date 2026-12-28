@@ -191,7 +191,7 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 |--------|--------|
 | `Pretty` | Indents the JSON response. |
 | `GraphiQL` | Serves GraphiQL to browsers, which send `Accept: text/html`; its scripts load from a CDN. |
-| `GraphiQLConfig` | Its `Endpoint` is the URL that GraphiQL sends operations to, for a page served at another path than the API. Empty, or with a nil `GraphiQLConfig`, the default, it is the URL of the page (`v0.5.0`). With `Current`, it serves GraphiQL 6; see [GraphiQL in the handler](#graphiql-in-the-handler) (`v0.6.0`). |
+| `GraphiQLConfig` | Its `Endpoint` is the URL that GraphiQL sends operations to, for a page served at another path than the API. Empty, or with a nil `GraphiQLConfig`, the default, it is the URL of the page (`v0.5.0`). Its `Version` and `Template` choose the page; see [GraphiQL in the handler](#graphiql-in-the-handler) (`v0.6.0`). |
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. The handler has already read the body, so `r.Body` is empty unless `RestoreRequestBody` is set; the fields of a form body are in `r.FormValue`. |
 | `RestoreRequestBody` | Leaves `r.Body` readable from the start after the handler has read a JSON or `application/graphql` body, for `RootObjectFn` and the code around the handler. It is restored once: a reader that consumes it, such as `RootObjectFn`, leaves it empty for the next unless it restores it in turn. A form body is still consumed (`v0.5.0`). |
@@ -221,27 +221,27 @@ handler: run mutations only from a `POST` with an `application/json` or
 
 ### GraphiQL in the handler
 
-`GraphiQL` serves GraphiQL 0.11, which cannot send request headers. Since
-`v0.6.0` of the handler, `GraphiQLConfig.Current` serves GraphiQL 6, which has an
-editor for them, for example to send an `Authorization` header:
+Since `v0.6.0` of the handler, `GraphiQL` serves GraphiQL 6.1.1, which has an
+editor for request headers, for example to send an `Authorization` header. Set
+`GraphiQLConfig.Version` to choose the version:
 
-```go
-h := handler.New(&handler.Config{
-	Schema:         &schema,
-	GraphiQL:       true,
-	GraphiQLConfig: &handler.GraphiQLConfig{Current: true},
-})
-```
+| `Version` | Page |
+|-----------|------|
+| empty, the default | The newest one below. It may change in a later release of the handler. |
+| `"6.1.1"` | GraphiQL 6.1.1, with scripts from `esm.sh`. |
+| `"0.11.11"` | GraphiQL 0.11.11, the only one before `v0.6.0`, with scripts from `cdn.jsdelivr.net`. It cannot send request headers. |
 
-The page keeps a query and its variables in its URL, so that it can be shared,
-but not a mutation nor the headers. Keep secrets out of the query and the
-variables, since the URL also stays in the browser history and in server logs.
-The result it shows when it loads is computed without the headers of the editor;
-run the query again to send them.
+`handler.New` panics on any other version. To serve one that is not in the table,
+use [a page of your own](#a-graphiql-page-of-your-own).
 
-Its scripts come from `esm.sh` instead of `cdn.jsdelivr.net`, in pinned
-versions. If your server sends a content security policy, it has to allow, for
-this page:
+The page of 6.1.1 keeps a query and its variables in its URL, so that it can be
+shared, but not a mutation nor the headers. Keep secrets out of the query and
+the variables, since the URL also stays in the browser history and in server
+logs. The result it shows when it loads is computed without the headers of the
+editor; run the query again to send them.
+
+Its scripts come from `esm.sh`, in pinned versions. If your server sends a content
+security policy, it has to allow, for this page:
 
 ```
 script-src 'unsafe-inline' https://esm.sh;
@@ -256,7 +256,40 @@ With an `Endpoint` on another origin, add that origin to `connect-src`. The
 API also needs a CORS policy that allows the origin of the page, with
 credentials, and the `Content-Type` header and those sent from the editor.
 
-A later release of the handler may serve a newer GraphiQL with `Current`.
+#### A GraphiQL page of your own
+
+To serve another version of GraphiQL, load the scripts from your own host or use
+a nonce in the policy, set `GraphiQLConfig.Template` to an
+[`html/template`](https://pkg.go.dev/html/template). It is used whatever `Version`
+says, and is executed with a
+[`GraphiQLPage`](https://pkg.go.dev/github.com/gql-go/handler#GraphiQLPage):
+
+```go
+page := template.Must(template.ParseFiles("graphiql.html"))
+h := handler.New(&handler.Config{
+	Schema:         &schema,
+	GraphiQL:       true,
+	GraphiQLConfig: &handler.GraphiQLConfig{Template: page},
+})
+```
+
+In a script of the template, the fields are written as JavaScript strings, already
+quoted and escaped:
+
+```html
+<script type="module">
+  const endpoint = {{ .Endpoint }} || window.location.pathname;
+  const initialQuery = {{ .Query }};
+  const initialVariables = {{ .Variables }};
+  const initialResult = {{ .Result }};
+</script>
+```
+
+`OperationName` is the operation the request selected, and `Request` is the
+request for the page, from which a function of the template can read a nonce. The
+pages of the handler are templates of the same kind, in its
+[`graphiql`](https://github.com/gql-go/handler/tree/master/graphiql) directory:
+copy one to start from.
 
 ### Response cache in the handler
 
