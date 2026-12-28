@@ -463,7 +463,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 // extensions.
 func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	if len(part.extensions) == 0 {
-		return b.invokePart(part, nil, nil)
+		return b.invokePart(part, nil)
 	}
 	info := BatchInfo{Size: part.to - part.from}
 	var ctx context.Context
@@ -473,49 +473,43 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 		info.Kind, info.Name = BatchField, fmt.Sprintf("%v.%v", b.parent, b.key.field.Name)
 		ctx = part.calls[part.from].Context
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	returned, finish := handleExtensionsBatchDidStart(part.extensions, ctx, info)
+	hooks := startBatchHooks(part.extensions, ctx, info)
 	// Deferred for a resolver that ends its goroutine; a panic is in results.
 	defer func() {
-		if errs := finish(results); len(errs) != 0 {
+		if hooks.finish(results); len(hooks.errs) != 0 {
 			if part.hooks == nil {
 				part.hooks = &hookErrors{}
 			}
-			part.hooks.errs = errs
+			part.hooks.errs = hooks.errs
 		}
 		if part.waiter != nil {
 			part.waiter.collectHookErrors(part.hooks, nil)
 		}
 	}()
-	return b.invokePart(part, ctx, returned)
+	return b.invokePart(part, hooks)
 }
 
-// invokePart is resolvePart without the hooks. given is the context that they
-// received and returned the one that they left, both nil without hooks.
-func (b *batch) invokePart(part *batchPart, given, returned context.Context) []resolved {
+// invokePart is resolvePart without calling the hooks, which are nil without
+// extensions, but for what they add to the contexts.
+func (b *batch) invokePart(part *batchPart, hooks *batchHooks) []resolved {
 	var report panicReport
 	if part.report != nil {
 		report = *part.report
 	}
 	from, to := part.from, part.to
 	if b.load != nil {
-		if returned == nil {
-			returned = b.load.context()
+		ctx := b.load.context()
+		if hooks != nil {
+			ctx = hooks.contextOf(ctx)
 		}
-		return b.load.fetch(returned, from, to, report)
+		return b.load.fetch(ctx, from, to, report)
 	}
 	// Capped, so that a batch resolver that appends to its calls cannot
 	// write over those of the next part.
 	calls := part.calls[from:to:to]
-	if returned != nil {
+	if hooks != nil {
 		for i := range calls {
-			own := calls[i].Context
-			if own == nil {
-				own = context.Background()
-			}
-			calls[i].Context = &observedContext{Context: own, given: given, returned: returned}
+			calls[i].Context = hooks.contextOf(calls[i].Context)
 		}
 	}
 	if len(b.exec.batchExtensions) > 0 {

@@ -135,9 +135,9 @@ wait. An extension that also implements
 (`v0.21.0`) is called around each of these calls:
 
 ```go
-func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
 	start := time.Now()
-	return ctx, func(failed int, err error) {
+	return nil, func(failed int, err error) {
 		log.Printf("%s: %d keys, %d failed, %s", batch.Name, batch.Size, failed, time.Since(start))
 	}
 }
@@ -149,15 +149,20 @@ func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (cont
 - `MaxBatch` splits a batch in several calls, each with its hook.
 - The finish function receives how many calls or keys failed and the error of the
   first of them. After a panic, all of them failed.
-- A batch has no context of its own: the hook receives that of the first call, or
-  of the first `Load`. The fetch function receives the context it returns, so a
-  span started there is the parent of the database's.
-- The calls of a batch resolver receive the values that the hook added to the
-  context or replaced, such as that span, and otherwise keep their own context:
-  they may have several parents, each with its
-  [context for the fields below]({{< relref "../resolvers/context" >}}). A deadline
-  that the hook sets does not reach them, nor does a value that replaces one of
-  the same type when Go cannot compare the two with `==`, such as a map.
+- The hook receives the context of the first call, or of the first `Load`. The
+  function that it returns adds what the hook made, such as a span, to a context.
+  It is called with the context of a fetch and with that of each call of a batch
+  resolver, since these may have several parents, each with its
+  [context for the fields below]({{< relref "../resolvers/context" >}}). Derive the
+  result from the context the function receives, not from the one of the hook:
+
+  ```go
+  return func(ctx context.Context) context.Context {
+  	return context.WithValue(ctx, spanKey{}, span)
+  }, finish
+  ```
+
+  Return nil when there is nothing to add.
 - Concurrent batches call the hook, and its finish function, concurrently. Guard
   what they share.
 
@@ -249,7 +254,7 @@ have no location or path.
 |------------------|--------|
 | `Init`, `ParseDidStart`, `ValidationDidStart`, `OperationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. |
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
-| `BatchDidStart` | The batch runs as usual, with the error added; that extension's finish function is not called for it. As for `BatchFinishFunc`, the error is left out when the failure of another field discarded every result of the batch, unless `WaitForResolvers` is set. |
+| `BatchDidStart`, `BatchContextFunc` | The batch runs as usual, with the error added; after a panic in `BatchDidStart`, that extension's finish function is not called for it. As for `BatchFinishFunc`, the error is left out when the failure of another field discarded every result of the batch, unless `WaitForResolvers` is set. |
 | `BatchFinishFunc`, `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
 
 When `Params.Context` or `ExecuteParams.Context` is not set, the hooks receive

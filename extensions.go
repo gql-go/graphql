@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
@@ -124,6 +123,10 @@ type BatchInfo struct {
 // the error is a gqlerrors.FormattedError of the kind gqlerrors.KindPanic.
 type BatchFinishFunc func(failed int, err error)
 
+// BatchContextFunc returns a context derived from the one it receives, with what
+// a BatchDidStart made for the batch, such as a span.
+type BatchContextFunc func(context.Context) context.Context
+
 // BatchExtension is implemented by an Extension that observes the calls that
 // resolve many fields at once: those of a Field.BatchResolve and the fetches
 // of a Loader, one for each part when MaxBatch splits a batch.
@@ -132,14 +135,13 @@ type BatchExtension interface {
 
 	// BatchDidStart is called right before such a call, on its goroutine: for
 	// concurrent batches, it runs concurrently. The context is that of the first
-	// call, or of the first Load, of the batch. The fetch function receives the
-	// one that it returns. The calls of a batch resolver may have several parents,
-	// so each keeps its own, deadline included, with the values that the hook
-	// added or replaced. A nil context is ignored. A panic in the hook, or in the
-	// function it returns, adds an error to the result, unless the failure of
-	// another field discarded all that the call resolved and WaitForResolvers is
-	// not set.
-	BatchDidStart(context.Context, BatchInfo) (context.Context, BatchFinishFunc)
+	// call, or of the first Load, of the batch. The calls of a batch resolver may
+	// have several parents, so the function that it returns is called with the
+	// context of each, and with that of a fetch; a nil function, or a nil context
+	// from it, changes nothing. A panic in the hook, or in a function that it
+	// returns, adds an error to the result, unless the failure of another field
+	// discarded all that the call resolved and WaitForResolvers is not set.
+	BatchDidStart(context.Context, BatchInfo) (BatchContextFunc, BatchFinishFunc)
 }
 
 // handleExtensionsInits handles all the init functions for all the extensions in the schema
@@ -405,40 +407,78 @@ func hookFailure(r interface{}) (failure error) {
 	return formatKind(err, kind)
 }
 
-// handleExtensionsBatchDidStart notifies the extensions of eCtx about the start
-// of a batch. It returns the context that they left and the function to call with
-// the results, which returns the errors of the hooks.
-func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, info BatchInfo) (_ context.Context, finish func([]resolved) []gqlerrors.FormattedError) {
-	type startedBatch struct {
-		ext    Extension
-		finish BatchFinishFunc
+// batchHooks are the hooks of the extensions for one part of a batch, and the
+// errors of those that panicked.
+type batchHooks struct {
+	started []startedBatch
+	size    int
+	errs    []gqlerrors.FormattedError
+}
+
+type startedBatch struct {
+	ext     Extension
+	context BatchContextFunc
+	finish  BatchFinishFunc
+}
+
+// startBatchHooks notifies exts about the start of a part. Each hook receives ctx
+// with what those before it add.
+func startBatchHooks(exts []BatchExtension, ctx context.Context, info BatchInfo) *batchHooks {
+	h := &batchHooks{started: make([]startedBatch, 0, len(exts)), size: info.Size}
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	var errs []gqlerrors.FormattedError
-	recovered := func(ext Extension, hook string) {
-		if r := recover(); r != nil {
-			errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
-		}
-	}
-	fs := make([]startedBatch, 0, len(exts))
 	for _, ext := range exts {
 		func() {
-			defer recovered(ext, "BatchDidStart")
-			returned, finish := ext.BatchDidStart(ctx, info)
-			if returned != nil {
-				ctx = returned
-			}
-			fs = append(fs, startedBatch{ext: ext, finish: finish})
+			defer h.recovered(ext, "BatchDidStart")
+			contextFn, finish := ext.BatchDidStart(ctx, info)
+			h.started = append(h.started, startedBatch{ext: ext, context: contextFn, finish: finish})
+			ctx = h.started[len(h.started)-1].extend(h, ctx)
 		}()
 	}
-	return ctx, func(results []resolved) []gqlerrors.FormattedError {
-		failed, err := batchFailures(results, info.Size)
-		for _, started := range fs {
-			func() {
-				defer recovered(started.ext, "BatchFinishFunc")
-				started.finish(failed, err)
-			}()
-		}
-		return errs
+	return h
+}
+
+func (h *batchHooks) recovered(ext Extension, hook string) {
+	if r := recover(); r != nil {
+		h.errs = append(h.errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
+	}
+}
+
+// extend returns ctx with what the extension adds. A function that panics is not
+// called again, so that it adds one error whatever the number of calls.
+func (s *startedBatch) extend(h *batchHooks, ctx context.Context) (extended context.Context) {
+	contextFn := s.context
+	if contextFn == nil {
+		return ctx
+	}
+	extended, s.context = ctx, nil
+	defer h.recovered(s.ext, "BatchContextFunc")
+	if returned := contextFn(ctx); returned != nil {
+		extended = returned
+	}
+	s.context = contextFn
+	return extended
+}
+
+// contextOf returns ctx, that of a call or a fetch, with what the extensions add.
+func (h *batchHooks) contextOf(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i := range h.started {
+		ctx = h.started[i].extend(h, ctx)
+	}
+	return ctx
+}
+
+func (h *batchHooks) finish(results []resolved) {
+	failed, err := batchFailures(results, h.size)
+	for _, started := range h.started {
+		func() {
+			defer h.recovered(started.ext, "BatchFinishFunc")
+			started.finish(failed, err)
+		}()
 	}
 }
 
@@ -462,38 +502,6 @@ func batchFailures(results []resolved, size int) (failed int, first error) {
 		}
 	}
 	return failed, first
-}
-
-// observedContext is the context of a call of a batch resolver: its own, with the
-// values that the batch hooks changed between given, the context they received,
-// and returned.
-type observedContext struct {
-	context.Context
-	given, returned context.Context
-}
-
-func (c *observedContext) Value(key interface{}) interface{} {
-	value := c.returned.Value(key)
-	if value == nil || sameContextValue(value, c.given.Value(key)) {
-		return c.Context.Value(key)
-	}
-	// The key with which the context package finds the context that cancels one
-	// is an *int: the end of the call's context is its own.
-	if _, ok := key.(*int); ok {
-		if _, ok := value.(context.Context); ok {
-			return c.Context.Value(key)
-		}
-	}
-	return value
-}
-
-// sameContextValue reports whether a and b are equal. Two of one type that == cannot
-// compare are taken for equal, so that a call never gets the value of another.
-func sameContextValue(a, b interface{}) bool {
-	if reflect.TypeOf(a) != reflect.TypeOf(b) {
-		return false
-	}
-	return !reflect.ValueOf(a).Comparable() || !reflect.ValueOf(b).Comparable() || a == b
 }
 
 func addExtensionResults(p *ExecuteParams, result *Result) {

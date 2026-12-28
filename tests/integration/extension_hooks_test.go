@@ -334,8 +334,8 @@ type (
 	fieldSpan struct{}
 )
 
-// batchExtension records the batches it sees and, with span set, returns a
-// context of its own for each. The field hooks set a context for each field.
+// batchExtension records the batches it sees and, with span set, adds their
+// name to the contexts. The field hooks set a context for each field.
 type batchExtension struct {
 	quietExtension
 	log  *eventLog
@@ -347,7 +347,7 @@ func (e batchExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.
 	return context.WithValue(ctx, fieldSpan{}, strings.Trim(fmt.Sprint(info.Path.AsArray()), "[]")), func(interface{}, error) {}
 }
 
-func (e batchExtension) BatchDidStart(ctx context.Context, info graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+func (e batchExtension) BatchDidStart(ctx context.Context, info graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
 	if e.fail == "start" {
 		panic("no batch")
 	}
@@ -357,10 +357,11 @@ func (e batchExtension) BatchDidStart(ctx context.Context, info graphql.BatchInf
 	kind := map[graphql.BatchKind]string{graphql.BatchField: "field", graphql.BatchLoader: "loader"}[info.Kind]
 	name := fmt.Sprintf("%s: %s %q of %d", e.name, kind, info.Name, info.Size)
 	e.log.add("%s from %v", name, ctx.Value(fieldSpan{}))
+	var span graphql.BatchContextFunc
 	if e.span {
-		ctx = context.WithValue(ctx, batchSpan{}, info.Name)
+		span = func(ctx context.Context) context.Context { return context.WithValue(ctx, batchSpan{}, info.Name) }
 	}
-	return ctx, func(failed int, err error) {
+	return span, func(failed int, err error) {
 		if e.fail == "finish" {
 			panic("no finish")
 		}
@@ -569,68 +570,44 @@ func TestBatchExtension_Failures(t *testing.T) {
 	}
 }
 
-// uncomparableContext is a context that == panics on.
-type uncomparableContext struct {
-	context.Context
-	_ []int
-}
-
-type wrappingBatch struct{ quietExtension }
-
-// restoringBatch gives batches the context they had before a wrappingBatch.
-type restoringBatch struct{ quietExtension }
-
-func (restoringBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
-	wrapped := ctx.(uncomparableContext).Context
-	return wrapped.Value(wrappedKey{}).(context.Context), func(int, error) {}
-}
-
-type wrappedKey struct{}
-
-func (wrappingBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
-	ctx = context.WithValue(ctx, wrappedKey{}, ctx)
-	return uncomparableContext{Context: context.WithValue(ctx, batchSpan{}, "wrapped")}, func(int, error) {}
-}
-
-func TestBatchExtension_UncomparableContext(t *testing.T) {
-	f := newBatchFixture(t, 0, false, wrappingBatch{quietExtension{"first"}}, wrappingBatch{quietExtension{"second"}})
-	if result := f.do("batched"); result.HasErrors() {
-		t.Error(result.Errors)
-	}
-	f.contexts.expect(t, "<nil> in wrapped", "<nil> in wrapped", "<nil> in wrapped")
-}
-
-// keepingBatch gives each field an uncomparable context of its own, and batches
-// the one they had.
-type keepingBatch struct {
+// nestingBatch adds its name to the spans that a context has, or fails to.
+type nestingBatch struct {
 	quietExtension
-	returnNil bool
+	log  *eventLog
+	fail string
 }
 
-func (keepingBatch) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
-	path := strings.Trim(fmt.Sprint(info.Path.AsArray()), "[]")
-	return uncomparableContext{Context: context.WithValue(ctx, fieldSpan{}, path)}, func(interface{}, error) {}
-}
-
-func (e keepingBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
-	if e.returnNil {
-		return nil, func(int, error) {}
-	}
-	return ctx, func(int, error) {}
-}
-
-// A call never gets the context of another when the hook asks for none.
-func TestBatchExtension_KeepsUncomparableContexts(t *testing.T) {
-	for _, returnNil := range []bool{false, true} {
-		f := newBatchFixture(t, 0, false, keepingBatch{quietExtension{"keeps"}, returnNil})
-		if result := f.do("batched"); result.HasErrors() {
-			t.Error(result.Errors)
+func (e nestingBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
+	e.log.add("%s in %v", e.name, ctx.Value(batchSpan{}))
+	return func(ctx context.Context) context.Context {
+		switch e.fail {
+		case "panic":
+			panic("no context")
+		case "nil":
+			return nil
 		}
-		f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
+		return context.WithValue(ctx, batchSpan{}, fmt.Sprintf("%v/%s", ctx.Value(batchSpan{}), e.name))
+	}, func(int, error) {}
+}
+
+// Each extension adds to the contexts after those before it, and one that fails
+// to leaves them as they are, with one error for the batch.
+func TestBatchExtension_ContextFuncs(t *testing.T) {
+	log := &eventLog{}
+	spans := batchExtension{quietExtension: quietExtension{"spans"}, log: &eventLog{}}
+	nesting := func(name, fail string) graphql.Extension { return nestingBatch{quietExtension{name}, log, fail} }
+	f := newBatchFixture(t, 0, false, spans, nesting("a", ""), nesting("panics", "panic"), nesting("nil", "nil"), nesting("b", ""))
+	for field, contexts := range map[string][]string{
+		"batched": {"items 0 batched in <nil>/a/b", "items 1 batched in <nil>/a/b", "items 2 batched in <nil>/a/b"},
+		"loaded":  {"items 0 loaded in <nil>/a/b"},
+	} {
+		result := f.do(field)
+		if len(result.Errors) != 1 || result.Errors[0].Message != "panics.BatchContextFunc: no context" {
+			t.Errorf("%s: errors %v, want one of the function that panics", field, result.Errors)
+		}
+		f.contexts.expect(t, contexts...)
+		log.expect(t, "a in <nil>", "panics in <nil>/a", "nil in <nil>/a", "b in <nil>/a")
 	}
-	f := newBatchFixture(t, 0, false, keepingBatch{quietExtension{"keeps"}, false}, wrappingBatch{quietExtension{"wraps"}})
-	f.do("batched")
-	f.contexts.expect(t, "items 0 batched in wrapped", "items 1 batched in wrapped", "items 2 batched in wrapped")
 }
 
 // releasingExtension closes release when a field is finished as discarded.
@@ -853,21 +830,10 @@ func TestBatchExtension_LateCall(t *testing.T) {
 	}
 }
 
-// Each call keeps its context when a later extension restores the one that an
-// earlier extension replaced.
-func TestBatchExtension_RestoredContext(t *testing.T) {
-	f := newBatchFixture(t, 0, false, batchExtension{quietExtension: quietExtension{"spans"}, log: &eventLog{}},
-		wrappingBatch{quietExtension{"wraps"}}, restoringBatch{quietExtension{"restores"}})
-	if result := f.do("batched"); result.HasErrors() {
-		t.Error(result.Errors)
-	}
-	f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
-}
-
 // loaderFailures is an extension whose hook fails for loaders only.
 type loaderFailures struct{ quietExtension }
 
-func (loaderFailures) BatchDidStart(_ context.Context, info graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+func (loaderFailures) BatchDidStart(_ context.Context, info graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
 	if info.Kind == graphql.BatchLoader {
 		panic("no loader")
 	}
@@ -917,19 +883,21 @@ func TestBatchExtension_ThunkInABatchResolver(t *testing.T) {
 	}
 }
 
+type belowKey struct{}
+
 // Each call of a batch resolver sets the context of the fields below its own,
 // also when an extension observes the batch.
 func TestBatchExtension_ChildContext(t *testing.T) {
 	below := graphql.NewObject(graphql.ObjectConfig{Name: "Below", Fields: graphql.Fields{
 		"set": &graphql.Field{Type: graphql.Int, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-			return p.Context.Value(wrappedKey{}), nil
+			return p.Context.Value(belowKey{}), nil
 		}},
 	}})
 	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
 		"below": &graphql.Field{Type: below, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
 			results := make([]graphql.BatchResult, len(calls))
 			for i, call := range calls {
-				graphql.SetChildContext(call, context.WithValue(call.Context, wrappedKey{}, call.Source))
+				graphql.SetChildContext(call, context.WithValue(call.Context, belowKey{}, call.Source))
 				results[i].Value = i
 			}
 			return results
@@ -946,50 +914,6 @@ func TestBatchExtension_ChildContext(t *testing.T) {
 	set := func(i int) interface{} { return map[string]interface{}{"below": map[string]interface{}{"set": i}} }
 	if want := map[string]interface{}{"items": []interface{}{set(1), set(2)}}; result.HasErrors() || !reflect.DeepEqual(result.Data, want) {
 		t.Errorf("result = %v, %v, want %v", result.Data, result.Errors, want)
-	}
-}
-
-// endedBatch gives batches a context that has ended, and a value that == cannot
-// compare.
-type endedBatch struct{ quietExtension }
-
-func (endedBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
-	ctx, cancel := context.WithCancel(context.WithValue(ctx, batchSpan{}, "ended"))
-	cancel()
-	return context.WithValue(ctx, fieldSpan{}, []string{"of the batch"}), func(int, error) {}
-}
-
-// The end of a context that the hook made does not reach the calls, nor does a
-// value of it that cannot be told from theirs.
-func TestBatchExtension_KeepsTheEndOfTheContext(t *testing.T) {
-	value := []string{"of the call"}
-	schema := mustSchema(t, graphql.SchemaConfig{
-		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
-			"batched": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
-				ctx := calls[0].Context
-				if span := ctx.Value(batchSpan{}); span != "ended" {
-					t.Errorf("span = %v, want that of the hook", span)
-				}
-				if got := ctx.Value(fieldSpan{}); !reflect.DeepEqual(got, value) {
-					t.Errorf("value = %v, want %v", got, value)
-				}
-				if ctx.Err() != nil || context.Cause(ctx) != nil {
-					t.Errorf("err = %v, cause %v, want none", ctx.Err(), context.Cause(ctx))
-				}
-				derived, cancel := context.WithCancel(ctx)
-				if derived.Err() != nil {
-					t.Error("a context derived from that of the call has ended")
-				}
-				cancel()
-				return make([]graphql.BatchResult, len(calls))
-			}},
-		}}),
-		Extensions: []graphql.Extension{endedBatch{quietExtension{"ends"}}},
-	})
-	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), fieldSpan{}, value))
-	defer cancel()
-	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ batched }`, Context: ctx}); result.HasErrors() {
-		t.Error(result.Errors)
 	}
 }
 
