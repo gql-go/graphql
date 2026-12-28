@@ -66,7 +66,7 @@ When a request stops early, the later hooks are not called: after a syntax
 error, `ParseFinishFunc` is the last one, and after validation errors,
 `ValidationFinishFunc`.
 
-Return a finish function from every hook, even one that does nothing: a nil
+Return a finish function from each of these hooks, even one that does nothing: a nil
 function panics when it is called, with the effects described in
 [Hook failures](#hook-failures).
 
@@ -162,7 +162,7 @@ func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (grap
   }, finish
   ```
 
-  Return nil when there is nothing to add.
+  Return nil when there is nothing to add. The finish function may be nil too.
 - Concurrent batches call the hook, and its finish function, concurrently. Guard
   what they share.
 

@@ -87,6 +87,7 @@ type batchPart struct {
 	waiter *executionContext
 	// extensions are the batch extensions of the execution that called the part.
 	extensions []BatchExtension
+	owner      *hookOwner
 }
 
 // hookErrors are the errors of the hooks of a part, and those of the parts that
@@ -96,7 +97,15 @@ type hookErrors struct {
 	errs      []gqlerrors.FormattedError
 	nested    []*hookErrors
 	collected atomic.Bool
+	// owner is that of the execution that called the part, the only one whose
+	// result gets the errors.
+	owner *hookOwner
 }
+
+// hookOwner tells an execution apart for a part that field middleware keeps, which
+// must not keep the execution itself. It has a size, since pointers to variables
+// without one may be equal.
+type hookOwner struct{ _ byte }
 
 // close lets the waiters of the part read its results. A batch call that
 // field middleware keeps must not keep the calls, nor the context of the
@@ -150,7 +159,7 @@ type batching struct {
 // it ends before the execution, unless the execution waits for it. path is that
 // of the field whose resolver received the part, nil for the execution.
 func (eCtx *executionContext) collectHookErrors(hooks *hookErrors, path *ResponsePath) {
-	if hooks == nil {
+	if hooks == nil || hooks.owner != eCtx.hookOwner {
 		return
 	}
 	batching := &eCtx.batching
@@ -434,6 +443,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 			waiter:  collector,
 
 			extensions: waiter.batchExtensions,
+			owner:      waiter.hookOwner,
 		})
 	}
 	batching.mu.Unlock()
@@ -478,7 +488,7 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	defer func() {
 		if hooks.finish(results); len(hooks.errs) != 0 {
 			if part.hooks == nil {
-				part.hooks = &hookErrors{}
+				part.hooks = &hookErrors{owner: part.owner}
 			}
 			part.hooks.errs = hooks.errs
 		}
@@ -522,7 +532,7 @@ func (b *batch) invokePart(part *batchPart, hooks *batchHooks) []resolved {
 		b.exec.holdHookErrors(all)
 		defer func() {
 			if nested := b.exec.releaseHookErrors(all); len(nested) != 0 {
-				part.hooks = &hookErrors{nested: nested}
+				part.hooks = &hookErrors{nested: nested, owner: part.owner}
 			}
 		}()
 	}

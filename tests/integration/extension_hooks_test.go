@@ -943,6 +943,103 @@ func TestBatchExtension_ChildContext(t *testing.T) {
 	}
 }
 
+// oncePerBatch adds a span to each context but the second, for which it panics,
+// and has no finish function.
+type oncePerBatch struct{ quietExtension }
+
+func (oncePerBatch) BatchDidStart(context.Context, graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
+	calls := 0
+	return func(ctx context.Context) context.Context {
+		if calls++; calls == 2 {
+			panic("not this one")
+		}
+		return context.WithValue(ctx, batchSpan{}, calls)
+	}, nil
+}
+
+// A function that panics for one call leaves that one its context, here none, and
+// is called for the others.
+func TestBatchExtension_ContextFuncPanicsForOneCall(t *testing.T) {
+	var spans []interface{}
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"batched": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			for _, call := range calls {
+				spans = append(spans, call.Context.Value(batchSpan{}))
+			}
+			return make([]graphql.BatchResult, len(calls))
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"items": &graphql.Field{Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []int{1, 2, 3}, nil }},
+		}}),
+		Extensions: []graphql.Extension{oncePerBatch{quietExtension{"ext"}}},
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				p.Context = nil
+				return next(p)
+			}, nil
+		}},
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { batched } }`})
+	if len(result.Errors) != 1 || result.Errors[0].Message != "ext.BatchContextFunc: not this one" {
+		t.Errorf("errors = %v, want that of the function alone", result.Errors)
+	}
+	if want := []interface{}{1, nil, 3}; !reflect.DeepEqual(spans, want) {
+		t.Errorf("spans = %v, want %v", spans, want)
+	}
+}
+
+// The errors of a batch are those of the request that called it, not of a later
+// one that receives a result kept by field middleware.
+func TestBatchExtension_KeptResultInALaterRequest(t *testing.T) {
+	var kept interface{}
+	config := graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"required": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+				return nil, errors.New("required failed")
+			}},
+			"kept": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				return make([]graphql.BatchResult, len(calls))
+			}},
+		}}),
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			if field.Name != "kept" {
+				return next, nil
+			}
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				if kept == nil {
+					var err error
+					if kept, err = next(p); err != nil {
+						return nil, err
+					}
+				}
+				return kept, nil
+			}, nil
+		}},
+	}
+	without := mustSchema(t, config)
+	with := mustSchema(t, config)
+	with.AddExtensions(batchExtension{quietExtension: quietExtension{"ext"}, fail: "start"})
+	for i, tt := range []struct {
+		schema graphql.Schema
+		want   int
+	}{{with, 1}, {without, 0}, {with, 0}} {
+		result := graphql.Do(graphql.Params{Schema: tt.schema, RequestString: `{ kept }`})
+		if len(result.Errors) != tt.want {
+			t.Errorf("request %d: errors %v, want %d", i, result.Errors, tt.want)
+		}
+	}
+	// The first request discards the result, so its errors are in none.
+	kept = nil
+	graphql.Do(graphql.Params{Schema: with, RequestString: `{ kept required }`})
+	for _, schema := range []graphql.Schema{without, with} {
+		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ kept }`}); result.HasErrors() {
+			t.Errorf("errors of a discarded batch: %v", result.Errors)
+		}
+	}
+}
+
 type currencyKey struct{}
 
 // The calls of a batch have several parents, and an extension that adds a value

@@ -138,9 +138,10 @@ type BatchExtension interface {
 	// call, or of the first Load, of the batch. The calls of a batch resolver may
 	// have several parents, so the function that it returns is called with the
 	// context of each, or with that of a fetch, once. A nil function, or a nil
-	// context from it, changes nothing. A panic in the hook, or in a function that
-	// it returns, adds an error to the result, unless the failure of another field
-	// discarded all that the call resolved and WaitForResolvers is not set.
+	// context from it, changes nothing, and the BatchFinishFunc may be nil too. A
+	// panic in the hook, or in a function that it returns, adds an error to the
+	// result, unless the failure of another field discarded all that the call
+	// resolved and WaitForResolvers is not set.
 	BatchDidStart(context.Context, BatchInfo) (BatchContextFunc, BatchFinishFunc)
 }
 
@@ -422,6 +423,9 @@ type startedBatch struct {
 	ext     Extension
 	context BatchContextFunc
 	finish  BatchFinishFunc
+	// failed tells that context panicked, which adds one error whatever the
+	// number of calls.
+	failed bool
 }
 
 // startBatchHooks notifies exts about the start of a part. Each hook receives ctx
@@ -445,23 +449,31 @@ func startBatchHooks(exts []BatchExtension, ctx context.Context, info BatchInfo)
 
 func (h *batchHooks) recovered(ext Extension, hook string) {
 	if r := recover(); r != nil {
-		h.errs = append(h.errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
+		h.fail(ext, hook, r)
 	}
 }
 
-// extend returns ctx with what the extension adds. A function that panics is not
-// called again, so that it adds one error whatever the number of calls.
+func (h *batchHooks) fail(ext Extension, hook string, r interface{}) {
+	h.errs = append(h.errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
+}
+
+// extend returns ctx with what the extension adds, or ctx when that panics.
 func (s *startedBatch) extend(h *batchHooks, ctx context.Context) (extended context.Context) {
-	contextFn := s.context
-	if contextFn == nil {
+	if s.context == nil {
 		return ctx
 	}
-	extended, s.context = ctx, nil
-	defer h.recovered(s.ext, "BatchContextFunc")
-	if returned := contextFn(ctx); returned != nil {
-		extended = returned
+	defer func() {
+		if r := recover(); r != nil {
+			extended = ctx
+			if !s.failed {
+				s.failed = true
+				h.fail(s.ext, "BatchContextFunc", r)
+			}
+		}
+	}()
+	if extended = s.context(ctx); extended == nil {
+		return ctx
 	}
-	s.context = contextFn
 	return extended
 }
 
@@ -480,6 +492,9 @@ func (h *batchHooks) contextOf(ctx context.Context) context.Context {
 func (h *batchHooks) finish(results []resolved) {
 	failed, err := batchFailures(results, h.size)
 	for _, started := range h.started {
+		if started.finish == nil {
+			continue
+		}
 		func() {
 			defer h.recovered(started.ext, "BatchFinishFunc")
 			started.finish(failed, err)

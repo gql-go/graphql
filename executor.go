@@ -128,6 +128,7 @@ type executionContext struct {
 	// batch hooks run in this execution.
 	fieldExtensions []Extension
 	batchExtensions []BatchExtension
+	hookOwner       *hookOwner
 
 	// waits is ExecuteParams.WaitForResolvers.
 	waits bool

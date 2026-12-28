@@ -1142,6 +1142,9 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		batchExtensions: p.batchExtensions,
 		waits:           p.WaitForResolvers,
 	}
+	if len(eCtx.batchExtensions) > 0 {
+		eCtx.hookOwner = &hookOwner{}
+	}
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
 	defer func() {
 		// After the hooks below, which may end the context of a discarded
