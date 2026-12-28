@@ -93,5 +93,7 @@ func (e *responseExtensions) take() map[string]interface{} {
 			extensions[key] = entry.list
 		}
 	}
+	// A resolver that is still running must not keep them.
+	e.entries = nil
 	return extensions
 }

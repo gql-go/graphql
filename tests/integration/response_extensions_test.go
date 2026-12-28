@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/gql-go/graphql"
 )
@@ -221,6 +223,28 @@ func TestResponseExtensions_OutsideAnExecution(t *testing.T) {
 	}
 }
 
+// ResolveParams that code keeps do not keep what was reported.
+func TestResponseExtensions_KeptParams(t *testing.T) {
+	var kept graphql.ResolveParams
+	var value weak.Pointer[[64]byte]
+	schema := reportingSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+		kept = p
+		big := new([64]byte)
+		value = weak.Make(big)
+		graphql.SetResponseExtension(p, "big", big)
+	})
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one }`}); result.Extensions["big"] == nil {
+		t.Fatalf("extensions %v", result.Extensions)
+	}
+	for i := 0; i < 10 && value.Value() != nil; i++ {
+		runtime.GC()
+	}
+	if value.Value() != nil {
+		t.Error("the params keep the value after the result is gone")
+	}
+	runtime.KeepAlive(kept)
+}
+
 // A resolver whose result was discarded writes to the response only when the
 // call waits for it.
 func TestResponseExtensions_DiscardedResolver(t *testing.T) {
@@ -338,8 +362,12 @@ func TestResponseExtensions_SingleFlight(t *testing.T) {
 		close(release)
 		wg.Wait()
 		seen := map[interface{}]bool{}
-		for _, result := range results {
-			seen[result.Extensions["call"]] = true
+		for i, result := range results {
+			call, ok := result.Extensions["call"].(int32)
+			if !ok {
+				t.Errorf("request %d has the extensions %v, want its call", i, result.Extensions)
+			}
+			seen[call] = true
 		}
 		if calls.Load() != n || len(seen) != n {
 			t.Errorf("the resolver ran %d times, for the results of %d calls, want %d", calls.Load(), len(seen), n)
