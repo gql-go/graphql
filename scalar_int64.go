@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +57,19 @@ func serializeInteger[T int64 | uint64](name string, value interface{}, parse fu
 	if n, ok := value.(T); ok {
 		return n
 	}
-	n, err := convertInteger(value, parse)
+	unwrapped := value
+	// A defined number, string or boolean type stands for itself, whatever its
+	// Value method returns, so that all its values are read in the same way.
+	if _, isValuer := value.(driver.Valuer); isValuer && !isPrimitive(value) {
+		inner, null, ok := unwrapLeaf(Int, value)
+		if null {
+			return nil
+		}
+		if ok {
+			unwrapped = inner
+		}
+	}
+	n, err := convertInteger(unwrapped, parse)
 	if err != nil {
 		panic(scalarError{fmt.Errorf("%s cannot represent value: %s", name, describeScalarValue(value))})
 	}
