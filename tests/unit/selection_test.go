@@ -428,6 +428,7 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 		return doc
 	}
 	literal := interface{}("secret")
+	var wrap func(err error) error
 	broken := graphql.NewScalar(graphql.ScalarConfig{
 		Name:         "Broken",
 		Serialize:    func(v interface{}) interface{} { return v },
@@ -442,14 +443,9 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 			_, err := p.Selections()[0].Args()
 			return nil, fmt.Errorf("loading: %w", err)
 		}},
-		"located": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+		"wrapped": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 			_, err := p.Selections()[0].Args()
-			return nil, gqlerrors.NewError("loading: "+err.Error(), nil, "", nil, nil, err)
-		}},
-		"formatted": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-			_, err := p.Selections()[0].Args()
-			formatted := gqlerrors.FormatError(fmt.Errorf("loading: %w", err))
-			return nil, &formatted
+			return nil, wrap(err)
 		}},
 		"later": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 			return func() (interface{}, error) {
@@ -468,7 +464,7 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 	}
 	for _, value := range []interface{}{"secret", errors.New("secret")} {
 		literal = value
-		for _, query := range []string{`{ child { f(b: 1) } }`, `{ later { f(b: 1) } }`, `{ located { f(b: 1) } }`, `{ formatted { f(b: 1) } }`, `subscription { child { f(b: 1) } }`} {
+		for _, query := range []string{`{ child { f(b: 1) } }`, `{ later { f(b: 1) } }`, `subscription { child { f(b: 1) } }`} {
 			params := graphql.ExecuteParams{Schema: schema, AST: document(query), Context: context.Background()}
 			var result *graphql.Result
 			if strings.HasPrefix(query, "subscription") {
@@ -486,6 +482,32 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 			if strings.Contains(masked.Message, "secret") {
 				t.Errorf("%s: masked: %q", query, masked.Message)
 			}
+		}
+	}
+
+	located := func(err error) *gqlerrors.Error { return gqlerrors.NewError("loading", nil, "", nil, nil, err) }
+	formatted := func(err error) *gqlerrors.FormattedError {
+		f := gqlerrors.FormatError(err)
+		return &f
+	}
+	for name, c := range map[string]struct {
+		wrap func(err error) error
+		want gqlerrors.Kind
+	}{
+		"located":           {func(err error) error { return located(err) }, gqlerrors.KindPanic},
+		"located value":     {func(err error) error { return *located(err) }, gqlerrors.KindPanic},
+		"located twice":     {func(err error) error { return located(located(err)) }, gqlerrors.KindPanic},
+		"formatted":         {func(err error) error { return formatted(err) }, gqlerrors.KindPanic},
+		"formatted value":   {func(err error) error { return *formatted(err) }, gqlerrors.KindPanic},
+		"wrapped":           {func(err error) error { return fmt.Errorf("loading: %w", *located(err)) }, gqlerrors.KindPanic},
+		"joined":            {func(err error) error { return errors.Join(errors.New("other"), err) }, gqlerrors.KindPanic},
+		"joined, no panic":  {func(error) error { return errors.Join(errors.New("other")) }, gqlerrors.KindResolver},
+		"located, no panic": {func(error) error { return located(errors.New("other")) }, gqlerrors.KindResolver},
+	} {
+		wrap = c.wrap
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document(`{ wrapped { f(b: 1) } }`)})
+		if len(result.Errors) != 1 || result.Errors[0].Kind() != c.want {
+			t.Errorf("%s: errors %v, want one of kind %v", name, result.Errors, c.want)
 		}
 	}
 

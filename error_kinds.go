@@ -1,7 +1,7 @@
 package graphql
 
 import (
-	"errors"
+	"slices"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/internal/errkind"
@@ -68,23 +68,32 @@ func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 // resolverErrorKind returns the kind of an error that a resolver returned, which
 // is a panic when it is that of Selection.Args.
 func resolverErrorKind(err error) gqlerrors.Kind {
-	switch wrapped := err.(type) {
-	case gqlerrors.FormattedError:
-		err = wrapped.Cause()
-	case *gqlerrors.FormattedError:
-		if wrapped != nil {
-			err = wrapped.Cause()
-		}
-	case *gqlerrors.Error:
-		if wrapped != nil {
-			err = wrapped.OriginalError
-		}
-	}
-	var panicked *argumentsPanic
-	if errors.As(err, &panicked) {
+	if holdsArgumentsPanic(err) {
 		return gqlerrors.KindPanic
 	}
 	return gqlerrors.KindResolver
+}
+
+// holdsArgumentsPanic is errors.As for an argumentsPanic that also follows the
+// errors of gqlerrors, which do not unwrap.
+func holdsArgumentsPanic(err error) bool {
+	switch e := err.(type) {
+	case *argumentsPanic:
+		return true
+	case *gqlerrors.Error:
+		return e != nil && holdsArgumentsPanic(e.OriginalError)
+	case gqlerrors.Error:
+		return holdsArgumentsPanic(e.OriginalError)
+	case *gqlerrors.FormattedError:
+		return e != nil && holdsArgumentsPanic(e.OriginalError())
+	case gqlerrors.FormattedError:
+		return holdsArgumentsPanic(e.OriginalError())
+	case interface{ Unwrap() error }:
+		return holdsArgumentsPanic(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), holdsArgumentsPanic)
+	}
+	return false
 }
 
 // formatKind is gqlerrors.FormatError with a kind.

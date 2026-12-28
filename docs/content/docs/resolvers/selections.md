@@ -93,15 +93,15 @@ columns of all of them.
 Code that walks every level, instead of the ones it needs, may meet a query whose
 fragments expand to far more fields than it writes. Below interfaces and unions,
 the resolvers of a request may look ahead at 100,000 selections; past them
-`Selections` panics with an error, which fails the field. Read the selections
-before starting a goroutine of your own, or recover in it.
+`Selections` panics with an error, which fails the field. Read every level
+you need before starting a goroutine of your own, or recover in it.
 
 ## Interfaces and unions
 
 What is selected below an interface or a union depends on the type of each
 value. Without arguments, `Selections` returns the fields selected for any type,
-so a resolver that does not tell the types apart loads too much and never too
-little. Each field has the definition of the type it is selected on: the
+so a resolver that does not tell the types apart may load too much, but misses
+no field. Each field has the definition of the type it is selected on: the
 interface, or the object type of a fragment.
 
 With the names of object types, it returns only the fields that apply to them,
