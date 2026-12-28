@@ -800,7 +800,7 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 var unrepresentableValue ast.Value = &ast.NullValue{}
 
 // astFromValueSeen returns unrepresentableValue when check is set and the
-// literal built for an enum, a specified scalar, Int64 or Uint64 is not valid
+// literal built for an enum or a scalar with hasCheckedLiterals is not valid
 // for that type.
 func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
 	node := astFromValueUnchecked(value, ttype, compoundScalars, check, seen)
@@ -827,7 +827,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool
 			}
 			return node
 		}
-		if isSpecifiedScalarName(leaf.Name()) || leaf == Int64 || leaf == Uint64 {
+		if hasCheckedLiterals(leaf) {
 			if valid, _ := isValidLiteralValue(leaf, node); !valid {
 				return unrepresentableValue
 			}
@@ -840,6 +840,12 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool
 		}
 	}
 	return node
+}
+
+// hasCheckedLiterals reports whether a default value of t is printed only as a
+// literal that t accepts. What another scalar accepts is up to the application.
+func hasCheckedLiterals(t *Scalar) bool {
+	return isSpecifiedScalarName(t.Name()) || t == Int64 || t == Uint64
 }
 
 func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
@@ -1066,7 +1072,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 	}
 
 	if compoundScalars {
-		if scalar, isScalar := ttype.(*Scalar); isScalar && !isSpecifiedScalarName(scalar.Name()) {
+		if scalar, isScalar := ttype.(*Scalar); isScalar && !hasCheckedLiterals(scalar) {
 			if node := schemaASTCompoundScalar(valueVal, nil); node != nil {
 				return node
 			}
