@@ -229,10 +229,11 @@ editor for request headers, for example to send an `Authorization` header. Set
 |-----------|------|
 | empty, the default | The newest one below. It may change in a later release of the handler. |
 | `"6.1.1"` | GraphiQL 6.1.1, with scripts from `esm.sh`. |
-| `"0.11.11"` | GraphiQL 0.11.11, the only one before `v0.6.0`, with scripts from `cdn.jsdelivr.net`. It cannot send request headers. |
+| `"0.11.11"` | Legacy: GraphiQL 0.11.11, the only one before `v0.6.0`, with scripts from `cdn.jsdelivr.net`. It cannot send request headers. Use it only when the page of 6.1.1 cannot run, such as behind a policy that you cannot change or in an old browser. |
 
-With `GraphiQL` on, `handler.New` panics on any other version. To serve one that is not in the table,
-use [a page of your own](#a-graphiql-page-of-your-own).
+With `GraphiQL` on and no `Template`, `handler.New` panics on any other version.
+To serve one that is not in the table, use
+[a page of your own](#a-graphiql-page-of-your-own).
 
 The page of 6.1.1 keeps a query and its variables in its URL, so that it can be
 shared, but not a mutation nor the headers. Keep secrets out of the query and
@@ -262,7 +263,9 @@ To serve another version of GraphiQL, load the scripts from your own host or use
 a nonce in the policy, set `GraphiQLConfig.Template` to an
 [`html/template`](https://pkg.go.dev/html/template). It is used whatever `Version`
 says, and is executed with a
-[`GraphiQLPage`](https://pkg.go.dev/github.com/gql-go/handler#GraphiQLPage):
+[`GraphiQLPage`](https://pkg.go.dev/github.com/gql-go/handler#GraphiQLPage). When it
+fails, the response is a `500` without the error, so test the template with
+`Execute`:
 
 ```go
 page := template.Must(template.ParseFiles("graphiql.html"))

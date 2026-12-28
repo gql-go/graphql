@@ -23,7 +23,7 @@ page are answered as before.
 
 **How to adjust:** if a content security policy or a firewall restricts the
 page, allow what [GraphiQL in the handler]({{< relref "../serving-over-http#graphiql-in-the-handler" >}})
-lists. To keep the old page, set its version:
+lists. To keep the old page, which is now legacy, set its version:
 
 ```go
 h := handler.New(&handler.Config{
