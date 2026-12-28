@@ -593,6 +593,10 @@ func TestBatchExtension_KeepsUncomparableContexts(t *testing.T) {
 		}
 		f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
 	}
+	// A new context of the type the calls have cannot be told from theirs.
+	f := newBatchFixture(t, 0, false, keepingBatch{quietExtension{"keeps"}, false}, wrappingBatch{quietExtension{"wraps"}})
+	f.do("batched")
+	f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
 }
 
 // releasingExtension closes release when a field is finished as discarded.
