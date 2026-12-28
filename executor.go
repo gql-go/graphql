@@ -153,6 +153,9 @@ type executionContext struct {
 	decodedArgs  decodedArguments
 	selectedArgs selectedArguments
 
+	// root is the plan of the root fields, where look-aheads are counted.
+	root *selectionPlan
+
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.
 	writtenValues sync.Map

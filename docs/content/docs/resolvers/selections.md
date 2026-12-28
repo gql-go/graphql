@@ -65,9 +65,13 @@ for those of the field being resolved:
 ```go
 for _, s := range p.Lookup("reviews") {
 	args, err := graphql.SelectionArgsAs[ReviewArgs](s)
-	// load the reviews with args.First under s.ResponseKey()
+	// load the reviews with args.First
 }
 ```
+
+Do not key what you load by `ResponseKey` alone: two selections that `Lookup`
+finds in different places, or on different types, may have the same key and other
+arguments.
 
 ## Deeper levels
 
@@ -81,6 +85,11 @@ withTotal := len(p.Lookup("totalCount")) > 0
 
 It returns a list, since a field may be selected under several aliases. Read the
 columns of all of them.
+
+Code that walks every level, instead of the ones it needs, may meet a query whose
+fragments expand to far more fields than it writes. Below interfaces and unions,
+the resolvers of an operation may look ahead at 100,000 selections; past them
+`Selections` panics with an error, which fails the field.
 
 ## Interfaces and unions
 

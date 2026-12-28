@@ -2,12 +2,14 @@ package unit_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
@@ -370,15 +372,102 @@ func TestResolveParams_SelectionsLimit(t *testing.T) {
 	}
 	for _, types := range [][]string{nil, {"Book"}} {
 		onTypes = types
-		for n, want := range map[int]int{100: 0, 320: 1} {
+		for n, want := range map[int]int{100: 0, 330: 1} {
 			doc, err := parser.Parse(parser.ParseParams{Source: document(n)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
-			if len(result.Errors) != want || want == 1 && !strings.Contains(result.Errors[0].Message, "more than 100000") {
+			if len(result.Errors) != want || want == 1 && !strings.Contains(result.Errors[0].Message, "more than 100000 selections") {
 				t.Errorf("%d by %d on %v: errors %v, want %d", n, n, types, result.Errors, want)
 			}
 		}
+	}
+}
+
+// Repeated and skipped selections count too, and what is planned counts once
+// however often a resolver looks at it.
+func TestResolveParams_SelectionsLimitCountsWhatIsExamined(t *testing.T) {
+	rows := 0
+	schema := selectionSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+		for range rows {
+			for _, s := range p.Selections() {
+				s.Selections()
+			}
+		}
+	})
+	for _, c := range []struct{ rows, related, ids, want int }{
+		{rows: 2, related: 60, ids: 1000, want: 0},
+		{rows: 2000, related: 10, ids: 10, want: 0},
+		{rows: 1, related: 110, ids: 1000, want: 1},
+	} {
+		rows = c.rows
+		query := "{ node { ... on Book { "
+		for i := range c.related {
+			query += fmt.Sprintf("r%d: related { ...F } ", i)
+		}
+		query += "} } } fragment F on Node { " + strings.Repeat("id id @skip(if: true) ", c.ids/2) + "}"
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc}); len(result.Errors) != c.want {
+			t.Errorf("%+v: errors %v", c, result.Errors)
+		}
+	}
+}
+
+// A resolver that returns the error of Args for a panic fails with a panic, whose
+// text MaskErrors hides, and one that recovers from Selections gets an error.
+func TestSelection_PanicsForTheResolver(t *testing.T) {
+	document := func(query string) *ast.Document {
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	literal := interface{}("secret")
+	broken := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Broken",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} { panic(literal) },
+	})
+	child := graphql.NewObject(graphql.ObjectConfig{Name: "Child", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"b": {Type: broken}}},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"child": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			_, err := p.Selections()[0].Args()
+			return nil, fmt.Errorf("loading: %w", err)
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []interface{}{"secret", errors.New("secret")} {
+		literal = value
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document(`{ child { f(b: 1) } }`)})
+		if len(result.Errors) != 1 || result.Errors[0].Kind() != gqlerrors.KindPanic || result.Errors[0].Message != "loading: secret" {
+			t.Fatalf("errors: %v", result.Errors)
+		}
+		if cause, ok := value.(error); ok && !errors.Is(result.Errors[0].Cause(), cause) {
+			t.Errorf("the cause is %v, want what the scalar panicked with", result.Errors[0].Cause())
+		}
+		masked := graphql.MaskErrors(graphql.MaskErrorsConfig{PanicsOnly: true})(context.Background(), result.Errors[0])
+		if strings.Contains(masked.Message, "secret") {
+			t.Errorf("masked: %q", masked.Message)
+		}
+	}
+
+	var recovered interface{}
+	deep := selectionSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+		defer func() { recovered = recover() }()
+		p.Selections()
+	})
+	graphql.Execute(graphql.ExecuteParams{Schema: deep, AST: document("{ node { " + strings.Repeat("id ", 100_001) + "} }")})
+	if err, ok := recovered.(error); !ok || !strings.Contains(err.Error(), "more than 100000 selections") {
+		t.Errorf("recovered %v, want an error", recovered)
 	}
 }

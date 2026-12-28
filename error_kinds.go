@@ -1,6 +1,8 @@
 package graphql
 
 import (
+	"errors"
+
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/internal/errkind"
 )
@@ -53,8 +55,14 @@ func callLibraryScalar(function func(interface{}) interface{}, value interface{}
 func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 	switch r := r.(type) {
 	case raised:
+		if r.kind == gqlerrors.KindResolver {
+			var panicked *argumentsPanic
+			if err, ok := r.value.(error); ok && errors.As(err, &panicked) {
+				return r.value, gqlerrors.KindPanic
+			}
+		}
 		return r.value, r.kind
-	case errPlanTooDeep:
+	case errPlanTooDeep, errTooManySelections:
 		return r, gqlerrors.KindOperation
 	}
 	return r, gqlerrors.KindPanic

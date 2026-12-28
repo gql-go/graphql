@@ -2,15 +2,12 @@ package graphql
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"sync"
-	"sync/atomic"
 
-	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 )
 
@@ -32,24 +29,22 @@ type selectionScope struct {
 	variables map[string]interface{}
 	// panics is where a panic of a scalar in Args is reported.
 	panics panicReport
-	// returned counts the selections below interfaces and unions; see count.
-	returned atomic.Int64
+	// root is where the selections that a look-ahead plans are counted.
+	root *selectionPlan
 }
 
-// maxSelections is how many selections below interfaces and unions the calls
-// that start at one call of ResolveParams.Selections or Lookup may return. Each
-// is planned when it is reached, and a fragment again in each place that spreads
-// it, so a walk of every level could otherwise plan far more than the document
-// holds.
-const maxSelections = 100_000
+// maxExaminedSelections is how many selections the look-aheads of an operation
+// may examine below fields that execution has not planned. A fragment is planned
+// again in each place that spreads it, so a walk of every level could otherwise
+// plan far more than the document holds.
+const maxExaminedSelections = 100_000
 
-func (scope *selectionScope) count(n int) {
-	if scope.returned.Add(int64(n)) > maxSelections {
-		panic(raised{
-			value: fmt.Errorf("graphql: more than %d fields are selected below interfaces and unions", maxSelections),
-			kind:  gqlerrors.KindExecution,
-		})
-	}
+// errTooManySelections is the panic value of a look-ahead that goes past
+// maxExaminedSelections.
+type errTooManySelections struct{}
+
+func (errTooManySelections) Error() string {
+	return fmt.Sprintf("Resolvers looked ahead at more than %d selections.", maxExaminedSelections)
 }
 
 // selectedField is a planned field and the type it is selected on.
@@ -67,9 +62,10 @@ type selectedField struct {
 // onTypes, it returns only those that apply to the object types with these
 // names, type by type and defined by them, for a field of any type.
 //
-// On a ResolveParams built outside execution it answers from Info. It panics,
-// which fails the field being resolved, past the nesting that execution accepts
-// and past 100,000 fields below interfaces and unions in one walk.
+// On a ResolveParams built outside execution it answers from Info. It panics
+// with an error, for the resolver to fail with, past the nesting that execution
+// accepts and when the look-aheads of an operation examine more than 100,000
+// selections that execution has not planned.
 func (p ResolveParams) Selections(onTypes ...string) []Selection {
 	scope, field := p.selectionScope()
 	return scope.below(field, onTypes)
@@ -152,7 +148,8 @@ func (scope *selectionScope) coerce(args *argPlan, spec bool) (values map[string
 	defer func() {
 		if r := recover(); r != nil {
 			scope.panics.of(r)
-			values, err = nil, fmt.Errorf("%v", r)
+			cause, _ := r.(error)
+			values, err = nil, &argumentsPanic{message: fmt.Sprint(r), cause: cause}
 		}
 	}()
 	if !spec {
@@ -165,6 +162,17 @@ func (scope *selectionScope) coerce(args *argPlan, spec bool) (values map[string
 	values, _, err = specArgumentValues(args.fieldDefArgs, args.argASTs, variables)
 	return values, err
 }
+
+// argumentsPanic is the error of Selection.Args for a panic of a scalar, which
+// stays one, for MaskErrors, when a resolver returns the error.
+type argumentsPanic struct {
+	message string
+	cause   error // what the scalar panicked with, if an error
+}
+
+func (e *argumentsPanic) Error() string { return e.message }
+
+func (e *argumentsPanic) Unwrap() error { return e.cause }
 
 // selectedArguments holds the arguments that Selection.Args coerced for a
 // request and its calls share. The executor has its own, without a lock; see
@@ -237,15 +245,12 @@ func (p ResolveParams) selectionScope() (*selectionScope, *fieldPlan) {
 		}
 	}
 	if scope.exec != nil && p.exec.plan != nil && sameMap(p.Info.Fragments, p.exec.Fragments) && p.field.plans(p.Info) {
-		scope.plan = p.exec.plan
+		scope.plan, scope.root = p.exec.plan, p.exec.root
 		return scope, p.field
 	}
 	schema := p.Info.Schema
-	scope.plan = &Plan{schema: &schema, fragments: p.Info.Fragments}
-	field := &fieldPlan{fieldASTs: p.Info.FieldASTs, returnType: p.Info.ReturnType}
-	defer raiseTooDeep()
-	scope.plan.planMergedFieldChildren(field, scope.variables, 2)
-	return scope, field
+	scope.plan, scope.root = &Plan{schema: &schema, fragments: p.Info.Fragments}, &selectionPlan{}
+	return scope, &fieldPlan{fieldASTs: p.Info.FieldASTs, returnType: p.Info.ReturnType, subDepth: 2}
 }
 
 // sameMap reports whether a and b are one map, and not only equal.
@@ -259,13 +264,6 @@ func (fp *fieldPlan) plans(info ResolveInfo) bool {
 		&info.FieldASTs[0] == &fp.fieldASTs[0] && info.ReturnType == fp.returnType
 }
 
-// raiseTooDeep, deferred, makes the depth error of planning a field error.
-func raiseTooDeep() {
-	if r := recover(); r != nil {
-		panic(raised{value: errors.New(planTooDeep(r).Error()), kind: gqlerrors.KindExecution})
-	}
-}
-
 // below returns the selections below a field.
 func (scope *selectionScope) below(field *fieldPlan, onTypes []string) []Selection {
 	switch t := unwrapNamedType(field.returnType).(type) {
@@ -273,130 +271,143 @@ func (scope *selectionScope) below(field *fieldPlan, onTypes []string) []Selecti
 		if len(onTypes) > 0 && !slices.Contains(onTypes, t.Name()) {
 			return nil
 		}
-		return scope.appendPlanned(nil, field.sub)
+		if field.sub == nil {
+			return scope.appendAhead(nil, field, t)
+		}
+		var selections []Selection
+		for _, fp := range field.sub.fields {
+			if fp.fieldDef != nil && fp.fieldDef != TypeNameMetaFieldDef {
+				selections = append(selections, Selection{scope: scope, field: fp, parent: t})
+			}
+		}
+		return selections
 	case *Interface, *Union:
 		if len(onTypes) == 0 {
-			var selections []Selection
-			merged := scope.plan.mergedFields(field, scope.variables)
-			scope.count(len(merged))
-			for _, f := range merged {
-				selections = append(selections, Selection{scope: scope, field: f.field, parent: f.parent})
-			}
-			return selections
+			return scope.appendAhead(nil, field, nil)
 		}
 		var selections []Selection
 		for i, name := range onTypes {
 			object, ok := scope.plan.schema.Type(name).(*Object)
-			if !ok || slices.Contains(onTypes[:i], name) || !scope.plan.schema.IsPossibleType(t.(Abstract), object) {
-				continue
+			if ok && !slices.Contains(onTypes[:i], name) && scope.plan.schema.IsPossibleType(t.(Abstract), object) {
+				selections = scope.appendAhead(selections, field, object)
 			}
-			selections = scope.appendPlanned(selections, scope.plan.abstractAlternative(field, object, scope.variables))
 		}
-		scope.count(len(selections))
 		return selections
 	}
 	return nil
 }
 
-func (scope *selectionScope) appendPlanned(selections []Selection, sp *selectionPlan) []Selection {
-	if sp == nil {
-		return selections
-	}
-	for _, fp := range sp.fields {
-		if fp.fieldDef != nil && fp.fieldDef != TypeNameMetaFieldDef {
-			selections = append(selections, Selection{scope: scope, field: fp, parent: sp.parentType})
-		}
+func (scope *selectionScope) appendAhead(selections []Selection, field *fieldPlan, object *Object) []Selection {
+	for _, f := range scope.plan.fieldsAhead(scope.root, field, object, scope.variables) {
+		selections = append(selections, Selection{scope: scope, field: f.field, parent: f.parent})
 	}
 	return selections
 }
 
-// mergedFields returns the fields selected below fp, which returns an interface
-// or a union, for any of its types. It is planned on first use from the
-// document alone: the plans of each possible type, merged, would multiply at
-// each level of nested interfaces.
-func (p *Plan) mergedFields(fp *fieldPlan, vars map[string]interface{}) []selectedField {
+// fieldsAhead returns the fields selected below fp for values of type object,
+// or of any type when it is nil. They are planned on first use, one level at a
+// time, since the plans of the possible types of each level multiply. root counts
+// the selections examined.
+func (p *Plan) fieldsAhead(root *selectionPlan, fp *fieldPlan, object *Object, vars map[string]interface{}) []selectedField {
 	p.abstractMu.Lock()
 	defer p.abstractMu.Unlock()
-	if fp.merged != nil {
-		return *fp.merged
+	if fields, ok := fp.ahead[object]; ok {
+		return fields
 	}
-	defer raiseTooDeep()
-	m := selectionMerger{
-		plan:    p,
-		exec:    &executionContext{VariableValues: vars},
-		visited: map[string]bool{},
-		keyed:   map[mergedKey]*fieldPlan{},
+	scope := Type(unwrapNamedType(fp.returnType))
+	if object != nil {
+		scope = object
+	}
+	c := selectionCollector{
+		plan:     p,
+		object:   object,
+		exec:     &executionContext{VariableValues: vars},
+		depth:    fp.subDepth,
+		examined: &root.examined,
+		visited:  map[string]bool{},
+		keyed:    map[selectionKey]*fieldPlan{},
 	}
 	for _, field := range fp.fieldASTs {
 		if field != nil && field.SelectionSet != nil {
 			checkPlanDepth(fp.subDepth, field)
-			m.collect(unwrapNamedType(fp.returnType), field.SelectionSet, fp.subDepth)
+			c.collect(scope, field.SelectionSet, fp.subDepth)
 		}
 	}
-	for _, f := range m.fields {
-		p.planMergedFieldChildren(f.field, vars, fp.subDepth+1)
+	if fp.ahead == nil {
+		fp.ahead = map[*Object][]selectedField{}
 	}
-	fp.merged = &m.fields
-	return m.fields
+	fp.ahead[object] = c.fields
+	return c.fields
 }
 
-// selectionMerger collects the fields of selection sets whatever the runtime
-// type, as Plan.collectInto does for one type.
-type selectionMerger struct {
-	plan    *Plan
-	exec    *executionContext // holds the variables of the directives
-	visited map[string]bool
-	keyed   map[mergedKey]*fieldPlan
-	fields  []selectedField
+// selectionCollector collects the fields of selection sets as Plan.collectInto
+// does, for values of one type or of any.
+type selectionCollector struct {
+	plan     *Plan
+	object   *Object           // nil for any type
+	exec     *executionContext // holds the variables of the directives
+	depth    int               // of the level collected
+	examined *int
+	visited  map[string]bool
+	keyed    map[selectionKey]*fieldPlan
+	fields   []selectedField
 }
 
-// mergedKey tells which selections are one. Validation guarantees that they
+// selectionKey tells which selections are one. Validation guarantees that they
 // have the same arguments.
-type mergedKey struct {
+type selectionKey struct {
 	responseKey string
 	definition  *FieldDefinition
 }
 
-// collect adds the fields of a selection set on scope.
-func (m *selectionMerger) collect(scope Type, selectionSet *ast.SelectionSet, nesting int) {
+// collect adds the fields of a selection set on scope, which is nested nesting
+// levels deep.
+func (c *selectionCollector) collect(scope Type, selectionSet *ast.SelectionSet, nesting int) {
 	for _, selection := range selectionSet.Selections {
+		if *c.examined++; *c.examined > maxExaminedSelections {
+			panic(errTooManySelections{})
+		}
 		switch sel := selection.(type) {
 		case *ast.Field:
-			if shouldIncludeNode(m.exec, sel.Directives) {
-				m.add(scope, sel)
+			if shouldIncludeNode(c.exec, sel.Directives) {
+				c.add(scope, sel)
 			}
 		case *ast.InlineFragment:
-			if shouldIncludeNode(m.exec, sel.Directives) {
-				m.fragment(scope, sel, sel.TypeCondition, sel.SelectionSet, nesting+1)
+			if shouldIncludeNode(c.exec, sel.Directives) {
+				c.fragment(scope, sel, sel.TypeCondition, sel.SelectionSet, nesting+1)
 			}
 		case *ast.FragmentSpread:
-			if sel.Name == nil || m.visited[sel.Name.Value] || !shouldIncludeNode(m.exec, sel.Directives) {
+			if sel.Name == nil || c.visited[sel.Name.Value] || !shouldIncludeNode(c.exec, sel.Directives) {
 				continue
 			}
-			m.visited[sel.Name.Value] = true
-			if def, ok := m.plan.fragments[sel.Name.Value].(*ast.FragmentDefinition); ok {
-				m.fragment(scope, sel, def.TypeCondition, def.SelectionSet, nesting+1)
+			c.visited[sel.Name.Value] = true
+			if def, ok := c.plan.fragments[sel.Name.Value].(*ast.FragmentDefinition); ok {
+				c.fragment(scope, sel, def.TypeCondition, def.SelectionSet, nesting+1)
 			}
 		}
 	}
 }
 
-func (m *selectionMerger) fragment(scope Type, node ast.Node, on *ast.Named, selectionSet *ast.SelectionSet, nesting int) {
+func (c *selectionCollector) fragment(scope Type, node ast.Node, on *ast.Named, selectionSet *ast.SelectionSet, nesting int) {
 	if selectionSet == nil {
 		return
 	}
-	if on != nil {
-		condition, err := typeFromAST(*m.plan.schema, on)
+	if c.object != nil {
+		if !planFragmentMatches(*c.plan.schema, on, c.object) {
+			return
+		}
+	} else if on != nil {
+		condition, err := typeFromAST(*c.plan.schema, on)
 		if err != nil || condition == nil {
 			return
 		}
 		scope = condition
 	}
 	checkPlanDepth(nesting, node)
-	m.collect(scope, selectionSet, nesting)
+	c.collect(scope, selectionSet, nesting)
 }
 
-func (m *selectionMerger) add(scope Type, field *ast.Field) {
+func (c *selectionCollector) add(scope Type, field *ast.Field) {
 	if field.Name == nil {
 		return
 	}
@@ -405,16 +416,16 @@ func (m *selectionMerger) add(scope Type, field *ast.Field) {
 	var def *FieldDefinition
 	switch t := scope.(type) {
 	case *Object:
-		parent, def = t, getFieldDef(*m.plan.schema, t, name)
+		parent, def = t, getFieldDef(*c.plan.schema, t, name)
 	case *Interface:
 		parent, def = t, t.Fields()[name]
 	}
 	if def == nil || def == TypeNameMetaFieldDef {
 		return
 	}
-	key := mergedKey{responseKey: getFieldEntryKey(field), definition: def}
-	if merged, ok := m.keyed[key]; ok {
-		merged.fieldASTs = append(merged.fieldASTs, field)
+	key := selectionKey{responseKey: getFieldEntryKey(field), definition: def}
+	if selected, ok := c.keyed[key]; ok {
+		selected.fieldASTs = append(selected.fieldASTs, field)
 		return
 	}
 	fp := &fieldPlan{
@@ -422,9 +433,10 @@ func (m *selectionMerger) add(scope Type, field *ast.Field) {
 		fieldName:   name,
 		fieldDef:    def,
 		fieldASTs:   []*ast.Field{field},
-		args:        m.plan.planArguments(def.Args, field.Arguments),
+		args:        c.plan.planArguments(def.Args, field.Arguments),
 		returnType:  def.Type,
+		subDepth:    c.depth + 1,
 	}
-	m.keyed[key] = fp
-	m.fields = append(m.fields, selectedField{field: fp, parent: parent})
+	c.keyed[key] = fp
+	c.fields = append(c.fields, selectedField{field: fp, parent: parent})
 }

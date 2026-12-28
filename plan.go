@@ -48,7 +48,7 @@ type Plan struct {
 	variantsMu    sync.RWMutex
 	variants      map[string]*selectionPlan
 
-	// abstractMu guards lazy population of fieldPlan.merged and of
+	// abstractMu guards lazy population of fieldPlan.ahead and of
 	// fieldPlan.abstractAlternatives,
 	// which happens at execute time (concurrently across fields) the
 	// first time each concrete type is encountered for an abstract field.
@@ -73,6 +73,9 @@ type Plan struct {
 type selectionPlan struct {
 	parentType *Object
 	fields     []*fieldPlan
+	// examined counts, for the root of an operation, the selections that
+	// look-aheads planned below it. Plan.abstractMu guards it.
+	examined int
 }
 
 // fieldPlan is one entry in a selectionPlan: enough to resolve, run,
@@ -102,9 +105,10 @@ type fieldPlan struct {
 	// back to runtime collectFields).
 	sub                  *selectionPlan
 	abstractAlternatives map[*Object]*selectionPlan
-	// merged holds what is selected below an abstract field for any type,
-	// planned when a resolver asks for it; see Plan.mergedFields.
-	merged *[]selectedField
+	// ahead holds what is selected below the field for values of a type, and
+	// of any type under nil, planned when a resolver looks ahead at it; see
+	// Plan.fieldsAhead.
+	ahead map[*Object][]selectedField
 	// subDepth is the depth of the field's own selection set, with which
 	// abstractAlternatives are planned.
 	subDepth int
@@ -1155,6 +1159,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		exited = false
 		return
 	}
+	eCtx.root = root
 	// A mutation completes each root field, the functions in its result
 	// included, before it resolves the next one. A query resolves every
 	// field and then calls the functions, one level after the other.
