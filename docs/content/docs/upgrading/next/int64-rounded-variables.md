@@ -5,9 +5,9 @@ error for a number of 2^53 or more in a variable of type `Int64` or `Uint64`.
 
 **What changed:** the message starts with the name of the variable and its
 value, as for any other invalid variable, and tells the field or list item in
-which the number is. The error has the location of the variable, and lists every
-such number of the variable, not only the first one. Before, it was only the
-second line, without a location
+which the number is. The error has the location of the variable, and lists such
+numbers up to the limit of 50 messages for a variable, not only the first one.
+Before, it was only the second line, without a location
 ([#620](https://github.com/gql-go/graphql/issues/620)):
 
 ```text

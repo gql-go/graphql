@@ -170,8 +170,12 @@ func coerceValue(ttype Input, value interface{}) interface{} {
 		}
 		return obj
 	case *Scalar:
-		// checkValue has already told the error.
-		if parsed, _ := parseVariable(ttype, value); !isNullish(parsed) {
+		parsed, err := parseVariable(ttype, value)
+		if err != nil {
+			// checkValue took the value, which has changed since.
+			panic(raised{value: err, kind: gqlerrors.KindVariables})
+		}
+		if !isNullish(parsed) {
 			return parsed
 		}
 	case *Enum:
