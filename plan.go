@@ -48,7 +48,8 @@ type Plan struct {
 	variantsMu    sync.RWMutex
 	variants      map[string]*selectionPlan
 
-	// abstractMu guards lazy population of fieldPlan.abstractAlternatives,
+	// abstractMu guards lazy population of fieldPlan.merged and of
+	// fieldPlan.abstractAlternatives,
 	// which happens at execute time (concurrently across fields) the
 	// first time each concrete type is encountered for an abstract field.
 	abstractMu sync.Mutex
@@ -101,6 +102,9 @@ type fieldPlan struct {
 	// back to runtime collectFields).
 	sub                  *selectionPlan
 	abstractAlternatives map[*Object]*selectionPlan
+	// merged holds what is selected below an abstract field for any type,
+	// planned when a resolver asks for it; see Plan.mergedFields.
+	merged *[]selectedField
 	// subDepth is the depth of the field's own selection set, with which
 	// abstractAlternatives are planned.
 	subDepth int
@@ -1561,6 +1565,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			Info:    info,
 			Context: eCtx.Context,
 			exec:    eCtx,
+			field:   fp,
 		}
 		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef, resolveFn)
 		var resolveFnError error
@@ -1593,6 +1598,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			Info:    info,
 			Context: eCtx.Context,
 			exec:    eCtx,
+			field:   fp,
 		}, fp, path, extInfo, resolveFieldFinishFn), true
 	}
 
@@ -1603,6 +1609,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		Info:    info,
 		Context: eCtx.Context,
 		exec:    eCtx,
+		field:   fp,
 	})
 	// A resolver that loaded through a Loader returns its place in the
 	// batch of its level, which the field waits for as a batch field does.
