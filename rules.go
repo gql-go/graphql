@@ -484,6 +484,7 @@ var knownArgumentNamesVisits = ruleVisits{
 					fieldArgDef    *Argument
 					fieldDef       = context.FieldDef()
 					directive      = context.Directive()
+					argName        = argumentName(node)
 					argNames       []string
 					parentTypeName string
 				)
@@ -494,7 +495,7 @@ var knownArgumentNamesVisits = ruleVisits{
 						return action, nil
 					}
 					for _, arg := range fieldDef.Args {
-						if arg.Name() == node.Name.Value {
+						if arg.Name() == argName {
 							fieldArgDef = arg
 							break
 						}
@@ -509,9 +510,9 @@ var knownArgumentNamesVisits = ruleVisits{
 							context,
 							"KnownArgumentNamesRule",
 							unknownArgMessage(
-								node.Name.Value,
+								argName,
 								fieldDef.Name,
-								parentTypeName, suggestionList(node.Name.Value, argNames),
+								parentTypeName, suggestionList(argName, argNames),
 							),
 							[]ast.Node{node},
 						)
@@ -521,7 +522,7 @@ var knownArgumentNamesVisits = ruleVisits{
 						return action, nil
 					}
 					for _, arg := range directive.Args {
-						if arg.Name() == node.Name.Value {
+						if arg.Name() == argName {
 							fieldArgDef = arg
 							break
 						}
@@ -532,9 +533,9 @@ var knownArgumentNamesVisits = ruleVisits{
 							context,
 							"KnownArgumentNamesRule",
 							unknownDirectiveArgMessage(
-								node.Name.Value,
+								argName,
 								directive.Name,
-								suggestionList(node.Name.Value, argNames),
+								suggestionList(argName, argNames),
 							),
 							[]ast.Node{node},
 						)
@@ -837,6 +838,21 @@ var loneAnonymousOperationVisits = ruleVisits{
 	},
 }
 
+// maxCycleSpreads is the largest number of spreads that the errors of
+// NoFragmentCyclesRule list in a document, which may close the same long path
+// many times. Past it, an error leaves out the path of its cycle.
+const maxCycleSpreads = 10000
+
+// shortName returns name as the errors that repeat it many times show it: past
+// 100 bytes, only its start.
+func shortName(name string) string {
+	const limit = 100
+	if len(name) <= limit {
+		return name
+	}
+	return name[:limit] + "..."
+}
+
 func CycleErrorMessage(fragName string, spreadNames []string) string {
 	via := ""
 	if len(spreadNames) > 0 {
@@ -935,12 +951,16 @@ func (rule *ruleState) detectCycles(fragment *ast.FragmentDefinition) {
 			rule.spreadPath = rule.spreadPath[:len(rule.spreadPath)-1]
 		} else {
 			cyclePath := rule.spreadPath[cycleIndex:]
+			if rule.cycleSpreads+len(cyclePath) > maxCycleSpreads {
+				cyclePath = nil
+			}
+			rule.cycleSpreads += len(cyclePath)
 
 			spreadNames := []string{}
 			for _, s := range cyclePath {
 				name := ""
 				if s.Name != nil {
-					name = s.Name.Value
+					name = shortName(s.Name.Value)
 				}
 				spreadNames = append(spreadNames, name)
 			}
@@ -985,7 +1005,10 @@ var noUndefinedVariablesVisits = ruleVisits{
 		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
 			context := rule.context
 			if operation, ok := p.Node.(*ast.OperationDefinition); ok && operation != nil {
-				usages := context.RecursiveVariableUsages(operation)
+				usages, ok := context.variableUsagesOf("NoUndefinedVariablesRule", operation)
+				if !ok {
+					return visitor.ActionNoChange, nil
+				}
 
 				for _, usage := range usages {
 					if usage == nil {
@@ -1006,7 +1029,7 @@ var noUndefinedVariablesVisits = ruleVisits{
 						reportRuleError(
 							context,
 							"NoUndefinedVariablesRule",
-							UndefinedVarMessage(varName, opName),
+							UndefinedVarMessage(shortName(varName), shortName(opName)),
 							[]ast.Node{usage.Node, operation},
 						)
 					}
@@ -1058,16 +1081,7 @@ var noUnusedFragmentsVisits = ruleVisits{
 		Leave: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
 			context := rule.context
 			fragmentNameUsed := map[string]bool{}
-			for _, operation := range rule.operationDefinitions {
-				fragments := context.RecursivelyReferencedFragments(operation)
-				for _, fragment := range fragments {
-					fragName := ""
-					if fragment.Name != nil {
-						fragName = fragment.Name.Value
-					}
-					fragmentNameUsed[fragName] = true
-				}
-			}
+			context.markUsedFragments(rule.operationDefinitions, fragmentNameUsed)
 
 			for _, def := range rule.fragmentDefinitions {
 				defName := ""
@@ -1115,7 +1129,10 @@ var noUnusedVariablesVisits = ruleVisits{
 			context := rule.context
 			if operation, ok := p.Node.(*ast.OperationDefinition); ok && operation != nil {
 				variableNameUsed := map[string]bool{}
-				usages := context.RecursiveVariableUsages(operation)
+				usages, ok := context.variableUsagesOf("NoUnusedVariablesRule", operation)
+				if !ok {
+					return visitor.ActionNoChange, nil
+				}
 
 				for _, usage := range usages {
 					varName := ""
@@ -1139,7 +1156,7 @@ var noUnusedVariablesVisits = ruleVisits{
 						reportRuleError(
 							context,
 							"NoUnusedVariablesRule",
-							UnusedVariableMessage(variableName, opName),
+							UnusedVariableMessage(variableName, shortName(opName)),
 							[]ast.Node{variableDef},
 						)
 					}
@@ -1165,7 +1182,17 @@ func getFragmentType(context *ValidationContext, name string) Type {
 	if frag == nil {
 		return nil
 	}
+	if context.untypedFragments[frag] {
+		return nil
+	}
 	ttype, _ := typeFromAST(*context.Schema(), frag.TypeCondition)
+	if ttype == nil {
+		// Each lookup of an unknown type reads its whole name.
+		if context.untypedFragments == nil {
+			context.untypedFragments = map[*ast.FragmentDefinition]bool{}
+		}
+		context.untypedFragments[frag] = true
+	}
 	return ttype
 }
 
@@ -1681,6 +1708,36 @@ func isVariableUsageAllowed(schema *Schema, varType Type, usage *VariableUsage) 
 	return isTypeSubTypeOf(schema, varType, usage.Type)
 }
 
+// definedVariable is a variable of the operation that
+// VariablesInAllowedPositionRule checks. Its type is resolved, and printed for
+// the errors, once for all the uses.
+type definedVariable struct {
+	definition    *ast.VariableDefinition
+	resolved      bool
+	ttype         Type
+	effectiveType Type
+	typeName      string
+}
+
+// resolve sets the type of the variable, which stays nil when it is unknown.
+func (v *definedVariable) resolve(schema *Schema) {
+	if v.resolved {
+		return
+	}
+	v.resolved = true
+	if ttype, err := typeFromAST(*schema, v.definition.Type); err == nil && ttype != nil {
+		v.ttype, v.effectiveType = ttype, effectiveType(ttype, v.definition)
+	}
+}
+
+// name returns the type of the variable as the errors show it.
+func (v *definedVariable) name() string {
+	if v.typeName == "" {
+		v.typeName = shortName(v.ttype.String())
+	}
+	return v.typeName
+}
+
 // VariablesInAllowedPositionRule Variables passed to field arguments conform to type
 func VariablesInAllowedPositionRule(context *ValidationContext) *ValidationRuleInstance {
 	return variablesInAllowedPositionVisits.instance(context)
@@ -1696,24 +1753,25 @@ var variablesInAllowedPositionVisits = ruleVisits{
 			context := rule.context
 			if operation, ok := p.Node.(*ast.OperationDefinition); ok {
 
-				usages := context.RecursiveVariableUsages(operation)
+				usages, ok := context.variableUsagesOf("VariablesInAllowedPositionRule", operation)
+				if !ok {
+					return visitor.ActionNoChange, nil
+				}
 				for _, usage := range usages {
 					varName := ""
 					if usage != nil && usage.Node != nil && usage.Node.Name != nil {
 						varName = usage.Node.Name.Value
 					}
-					varDef, _ := rule.variableDefinitionsByName[varName]
-					if varDef != nil && usage.Type != nil {
-						varType, err := typeFromAST(*context.Schema(), varDef.Type)
-						if err != nil {
-							varType = nil
-						}
-						if varType != nil && !isVariableUsageAllowed(context.Schema(), effectiveType(varType, varDef), usage) {
+					variable := rule.variableDefinitionsByName[varName]
+					if variable != nil && usage.Type != nil {
+						variable.resolve(context.Schema())
+						varDef, varType := variable.definition, variable.ttype
+						if varType != nil && !isVariableUsageAllowed(context.Schema(), variable.effectiveType, usage) {
 							reportRuleError(
 								context,
 								"VariablesInAllowedPositionRule",
 								fmt.Sprintf(`Variable "$%v" of type "%v" used in position `+
-									`expecting type "%v".`, varName, varType, usage.Type),
+									`expecting type "%v".`, varName, variable.name(), usage.Type),
 								[]ast.Node{varDef, usage.Node},
 							)
 						}
@@ -1726,7 +1784,7 @@ var variablesInAllowedPositionVisits = ruleVisits{
 									context,
 									"VariablesInAllowedPositionRule",
 									fmt.Sprintf(`Variable "$%v" is of type "%v" but must be non-nullable `+
-										`to be used for OneOf Input Object "%v".`, varName, varType, parent),
+										`to be used for OneOf Input Object "%v".`, varName, variable.name(), parent),
 									[]ast.Node{varDef, usage.Node},
 								)
 							}
@@ -1746,7 +1804,7 @@ var variablesInAllowedPositionVisits = ruleVisits{
 					defName = varDefAST.Variable.Name.Value
 				}
 				if defName != "" {
-					setName(&rule.variableDefinitionsByName, defName, varDefAST)
+					setName(&rule.variableDefinitionsByName, defName, &definedVariable{definition: varDefAST})
 				}
 			}
 			return visitor.ActionNoChange, nil
@@ -1829,10 +1887,14 @@ func (m *inputMessages) checkLiteral(ttype Input, valueAST ast.Value) {
 		// Ensure every provided field is defined.
 		fieldASTMap := map[string]*ast.ObjectField{}
 		for _, fieldAST := range valueAST.Fields {
-			fieldASTMap[fieldAST.Name.Value] = fieldAST
-			field, ok := fields[fieldAST.Name.Value]
+			name := ""
+			if fieldAST.Name != nil {
+				name = fieldAST.Name.Value
+			}
+			fieldASTMap[name] = fieldAST
+			field, ok := fields[name]
 			if !ok || field == nil {
-				m.enter(fieldAST.Name.Value)
+				m.enter(name)
 				m.add("Unknown field.")
 				m.leave()
 			}

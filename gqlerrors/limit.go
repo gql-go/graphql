@@ -8,7 +8,8 @@ import (
 
 // ErrLimit is the error that every document limit error matches with
 // errors.Is: parser.ErrMaxTokens, parser.ErrMaxDepth,
-// graphql.ErrMaxMergedFields, graphql.ErrMaxErrors, graphql.ErrMaxOperationDepth
+// graphql.ErrMaxMergedFields, graphql.ErrMaxFragmentVisits,
+// graphql.ErrMaxErrors, graphql.ErrMaxOperationDepth
 // and graphql.ErrMaxAliases all wrap it, so one check tells a document
 // rejected for its size or cost from a malformed or invalid one.
 var ErrLimit = errors.New("graphql: document limit exceeded")

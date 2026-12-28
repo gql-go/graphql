@@ -21,6 +21,7 @@ type ruleState struct {
 	visitedFragments map[string]bool
 	spreadPath       []*ast.FragmentSpread
 	spreadIndexes    map[string]int
+	cycleSpreads     int
 
 	// NoUndefinedVariablesRule, for the current operation.
 	definedVariables map[string]bool
@@ -50,7 +51,7 @@ type ruleState struct {
 	variableNames map[string]*ast.Name
 
 	// VariablesInAllowedPositionRule, for the current operation.
-	variableDefinitionsByName map[string]*ast.VariableDefinition
+	variableDefinitionsByName map[string]*definedVariable
 
 	// OverlappingFieldsCanBeMergedRule.
 	overlappingFields overlappingFields

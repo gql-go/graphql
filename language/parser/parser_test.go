@@ -928,3 +928,47 @@ func definitionBlock(t *testing.T, node ast.Node) reflect.Value {
 	t.Fatalf("unexpected definition %T", node)
 	return reflect.Value{}
 }
+
+// Lists of each kind, with others inside them and after them, keep their
+// items and the order of the items.
+func TestParse_NestedLists(t *testing.T) {
+	for name, text := range map[string]string{
+		"executable": `query Q($a: [Int] = [1, [2, 3], 4], $b: Int) {
+  first(a: [[1, 2], [], [3, [4, 5]]], b: {c: [6, {d: [7, 8]}], e: 9}, f: 10) @x(y: [11, 12], z: 13) {
+    a
+    b(c: [14, 15]) {
+      d
+      e
+    }
+    ... on T {
+      f
+      g
+    }
+    h
+  }
+  second
+}
+`,
+		"type system": `type T implements A & B @x(y: [1, 2]) {
+  a(b: Int, c: [[Int]] = [[1, 2], [3]]): Int
+  d(e: Int): Int
+  f: Int
+}
+
+enum E {
+  G
+  H
+}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			document, err := Parse(ParseParams{Source: text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := printer.Print(document); got != text {
+				t.Errorf("got:\n%v\nwant:\n%s", got, text)
+			}
+		})
+	}
+}

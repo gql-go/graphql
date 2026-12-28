@@ -10,7 +10,8 @@ import (
 // ValidationOptions bound the work validation does on a document, so that a
 // document written to be costly cannot keep a server busy. The zero value
 // has the default limits. The error of each limit matches its sentinel,
-// ErrMaxMergedFields or ErrMaxErrors, and gqlerrors.ErrLimit with errors.Is.
+// ErrMaxMergedFields, ErrMaxFragmentVisits or ErrMaxErrors, and
+// gqlerrors.ErrLimit with errors.Is.
 type ValidationOptions struct {
 	// MaxMergedFields is the largest number of fields and fragment spreads
 	// that the check that fields of the same response name can be merged,
@@ -22,6 +23,17 @@ type ValidationOptions struct {
 	// document that needs more is invalid, with an error that errors.Is
 	// matches with ErrMaxMergedFields.
 	MaxMergedFields int
+
+	// MaxFragmentVisits is the largest amount of work that the rules on
+	// variables may do again on the same fragments for the operations of a
+	// document: for each operation, the fragments it reaches that lead to a
+	// variable, with the fragments they spread and the variables they use, and
+	// one more for each 100 bytes of the names of these variables. A document
+	// of one operation is not limited. Zero means
+	// DefaultMaxFragmentVisits and a negative value means no limit. A document
+	// that needs more is invalid, with an error that errors.Is matches with
+	// ErrMaxFragmentVisits.
+	MaxFragmentVisits int
 
 	// MaxErrors is the largest number of errors validation reports. Past it,
 	// validation stops and reports one more error, "Too many validation
@@ -43,6 +55,11 @@ const tooManyErrors = "Too many validation errors, error limit reached. Validati
 // overlapping fields check examines more fields than
 // ValidationOptions.MaxMergedFields.
 var ErrMaxMergedFields = fmt.Errorf("%w: more merged fields than ValidationOptions.MaxMergedFields", gqlerrors.ErrLimit)
+
+// ErrMaxFragmentVisits is the sentinel that errors.Is matches, as well as
+// gqlerrors.ErrLimit, on the validation error for a document whose operations
+// visit fragments more than ValidationOptions.MaxFragmentVisits.
+var ErrMaxFragmentVisits = fmt.Errorf("%w: more fragment visits than ValidationOptions.MaxFragmentVisits", gqlerrors.ErrLimit)
 
 // ErrMaxErrors is the cause of the last validation error of a document with
 // more errors than ValidationOptions.MaxErrors, the one that says validation
@@ -70,12 +87,16 @@ func (tooManyErrorsError) Unwrap() error { return ErrMaxErrors }
 // beyond what real documents use.
 const DefaultMaxMergedFields = 1000000
 
+// DefaultMaxFragmentVisits is the limit of ValidationOptions.MaxFragmentVisits
+// when it is zero. It is far beyond what real documents use.
+const DefaultMaxFragmentVisits = 1000000
+
 // NoValidationLimits returns options that remove every limit of
 // ValidationOptions, for documents from trusted sources only. The rule on
 // overlapping fields still stops comparing pairs of fields after a fixed
 // number of comparisons.
 func NoValidationLimits() ValidationOptions {
-	return ValidationOptions{MaxMergedFields: -1, MaxErrors: -1}
+	return ValidationOptions{MaxMergedFields: -1, MaxFragmentVisits: -1, MaxErrors: -1}
 }
 
 // maxErrors returns the limit options set, or -1 for none.
@@ -100,6 +121,17 @@ func (options ValidationOptions) maxMergedFields() int {
 	return options.MaxMergedFields
 }
 
+// maxFragmentVisits returns the limit options set, or -1 for none.
+func (options ValidationOptions) maxFragmentVisits() int {
+	switch {
+	case options.MaxFragmentVisits == 0:
+		return DefaultMaxFragmentVisits
+	case options.MaxFragmentVisits < 0:
+		return -1
+	}
+	return options.MaxFragmentVisits
+}
+
 // ValidateDocumentWithOptions is ValidateDocument with the limits of
 // options; ValidateDocument uses the zero ValidationOptions.
 func ValidateDocumentWithOptions(schema *Schema, astDoc *ast.Document, rules []ValidationRuleFn, options ValidationOptions) ValidationResult {
@@ -108,6 +140,10 @@ func ValidateDocumentWithOptions(schema *Schema, astDoc *ast.Document, rules []V
 
 func comparedFieldsMessage() string {
 	return "Document has too many fields of the same response name to compare; it is too costly to validate."
+}
+
+func fragmentVisitsMessage(limit int) string {
+	return fmt.Sprintf("Validating the operations of the document visits its fragments more than %d times; it is too costly to validate.", limit)
 }
 
 func mergedFieldsMessage(limit int) string {

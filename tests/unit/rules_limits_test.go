@@ -422,7 +422,7 @@ func TestMaxIntrospectionDepthRule_FragmentWithoutSelections(t *testing.T) {
 
 func TestLimitRules_Sentinels(t *testing.T) {
 	document := testutil.TestParse(t, `{ a: human { b: name } }`)
-	sentinels := []error{graphql.ErrMaxOperationDepth, graphql.ErrMaxAliases, graphql.ErrMaxMergedFields, graphql.ErrMaxErrors}
+	sentinels := []error{graphql.ErrMaxOperationDepth, graphql.ErrMaxAliases, graphql.ErrMaxMergedFields, graphql.ErrMaxFragmentVisits, graphql.ErrMaxErrors}
 	for sentinel, rule := range map[error]graphql.ValidationRuleFn{
 		graphql.ErrMaxOperationDepth: graphql.MaxDepthRule(1),
 		graphql.ErrMaxAliases:        graphql.MaxAliasesRule(1),

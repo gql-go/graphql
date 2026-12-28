@@ -297,3 +297,90 @@ func TestUniqueInputFieldNamesRule_NestedInDefaultValues(t *testing.T) {
 		t.Errorf("default in SDL: err = %v, want %q", err, want)
 	}
 }
+
+// The errors that repeat the name of the operation for each variable shorten
+// it past 100 bytes, and so do those of cycles with the names in their path.
+func TestValidationErrorsShortenRepeatedNames(t *testing.T) {
+	short, long := strings.Repeat("N", 100), strings.Repeat("N", 101)
+	shown := short + "..."
+	for _, test := range []struct {
+		rule          graphql.ValidationRuleFn
+		document, err string
+	}{
+		{graphql.NoUndefinedVariablesRule, "query " + short + " { dog @include(if: $a) { name } }", `Variable "$a" is not defined by operation "` + short + `".`},
+		{graphql.NoUndefinedVariablesRule, "query " + long + " { dog @include(if: $a) { name } }", `Variable "$a" is not defined by operation "` + shown + `".`},
+		{graphql.NoUnusedVariablesRule, "query " + short + "($a: Int) { dog { name } }", `Variable "$a" is never used in operation "` + short + `".`},
+		{graphql.NoUnusedVariablesRule, "query " + long + "($a: Int) { dog { name } }", `Variable "$a" is never used in operation "` + shown + `".`},
+		{graphql.NoFragmentCyclesRule, "fragment A on Dog { ..." + short + " } fragment " + short + " on Dog { ...A }", `Cannot spread fragment "A" within itself via ` + short + `.`},
+		{graphql.NoFragmentCyclesRule, "fragment A on Dog { ..." + long + " } fragment " + long + " on Dog { ...A }", `Cannot spread fragment "A" within itself via ` + shown + `.`},
+		{graphql.NoUndefinedVariablesRule, "{ dog @include(if: $" + long + ") { name } }", `Variable "$` + shown + `" is not defined.`},
+		{graphql.OverlappingFieldsCanBeMergedRule, "{ dog { x: name x: " + long + " } }", `Fields "x" conflict because name and ` + shown + ` are different fields. Use different aliases on the fields to fetch both if this was intentional.`},
+		{graphql.OverlappingFieldsCanBeMergedRule, "{ dog { " + long + ": name " + long + ": nickname } }", `Fields "` + shown + `" conflict because name and nickname are different fields. Use different aliases on the fields to fetch both if this was intentional.`},
+		{graphql.OverlappingFieldsCanBeMergedRule, "{ dog { " + long + ": name } dog { " + long + ": nickname } }", `Fields "dog" conflict because subfields "` + shown + `" conflict because name and nickname are different fields. Use different aliases on the fields to fetch both if this was intentional.`},
+		{graphql.VariablesInAllowedPositionRule, "query ($a: " + strings.Repeat("[", 60) + "Int" + strings.Repeat("]", 60) + ") { dog @include(if: $a) { name } }", `Variable "$a" of type "` + strings.Repeat("[", 60) + "Int" + strings.Repeat("]", 37) + `..." used in position expecting type "Boolean!".`},
+	} {
+		r := graphql.ValidateDocument(testutil.TestSchema, testutil.TestParse(t, test.document), []graphql.ValidationRuleFn{test.rule})
+		if len(r.Errors) != 1 || r.Errors[0].Message != test.err {
+			t.Errorf("got %v, want %s", r.Errors, test.err)
+		}
+	}
+}
+
+// The errors of a document list up to 10,000 spreads of its cycles. Past them,
+// an error has only the spread that closes its cycle.
+func TestNoFragmentCyclesRule_LimitsTheSpreadsListed(t *testing.T) {
+	const fragments = 3000
+	var b strings.Builder
+	for i := range fragments {
+		fmt.Fprintf(&b, "fragment F%d on Dog { ...F%d } ", i, i+1)
+	}
+	fmt.Fprintf(&b, "fragment F%d on Dog { ...F0 ...F0 ...F0 ...F0 ...F%d }", fragments, fragments-1)
+	r := graphql.ValidateDocument(testutil.TestSchema, testutil.TestParse(t, b.String()), []graphql.ValidationRuleFn{graphql.NoFragmentCyclesRule})
+	if len(r.Errors) != 5 {
+		t.Fatalf("got %d errors, want 5", len(r.Errors))
+	}
+	for i, spreads := range []int{fragments, fragments, fragments, 0, 1} {
+		err := r.Errors[i]
+		if len(err.Locations) != spreads+1 || strings.Count(err.Message, ",") != max(spreads-1, 0) || strings.Contains(err.Message, " via ") != (spreads > 0) {
+			t.Errorf("error %d has %d locations, want %d: %.80s", i, len(err.Locations), spreads+1, err.Message)
+		}
+	}
+}
+
+func TestSingleFieldSubscriptionsRule_ShortensTheName(t *testing.T) {
+	schema := mergedFieldsSchema(t)
+	document := testutil.TestParse(t, "subscription "+strings.Repeat("N", 101)+" { __typename }")
+	r := graphql.ValidateDocument(&schema, document, []graphql.ValidationRuleFn{graphql.SingleFieldSubscriptionsRule})
+	want := `Subscription "` + strings.Repeat("N", 100) + `..." must not select an introspection top level field.`
+	if len(r.Errors) != 1 || r.Errors[0].Message != want {
+		t.Errorf("got %v, want %s", r.Errors, want)
+	}
+}
+
+// An argument or an input field without a name is an unknown one.
+func TestValidateDocument_ArgumentWithoutAName(t *testing.T) {
+	for _, c := range []struct {
+		query string
+		edit  func(field *ast.Field)
+		want  string
+	}{
+		{`{ dog { name } human(id: 1, id: 2) { name } }`, func(field *ast.Field) { field.Arguments[1].Name = nil },
+			`Unknown argument "" on field "human" of type "QueryRoot".`},
+		{`{ dog { name } human(id: 1) @include(if: true, if: true) { name } }`, func(field *ast.Field) { field.Directives[0].Arguments[1].Name = nil },
+			`Unknown argument "" on directive "@include".`},
+		{`{ dog { name } complicatedArgs { complexArgField(complexArg: {requiredField: true, intField: 1}) } }`, func(field *ast.Field) {
+			inner := field.SelectionSet.Selections[0].(*ast.Field)
+			inner.Arguments[0].Value.(*ast.ObjectValue).Fields[1].Name = nil
+		}, "Argument \"complexArg\" has invalid value {requiredField: true, : 1}.\nIn field \"\": Unknown field."},
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: c.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.edit(doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[1].(*ast.Field))
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, nil)
+		if len(result.Errors) != 1 || result.Errors[0].Message != c.want {
+			t.Errorf("%s: errors = %v, want %q", c.query, result.Errors, c.want)
+		}
+	}
+}

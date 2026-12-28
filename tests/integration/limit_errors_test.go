@@ -12,7 +12,7 @@ import (
 	"github.com/gql-go/graphql/language/parser"
 )
 
-var limitSentinels = []error{parser.ErrMaxTokens, parser.ErrMaxDepth, graphql.ErrMaxMergedFields, graphql.ErrMaxErrors}
+var limitSentinels = []error{parser.ErrMaxTokens, parser.ErrMaxDepth, graphql.ErrMaxMergedFields, graphql.ErrMaxFragmentVisits, graphql.ErrMaxErrors}
 
 // limitCase is a request that goes past one limit, the sentinel it must match
 // and the message of its error.
@@ -29,6 +29,11 @@ var limitCases = []limitCase{
 	{"MaxTokens", "{ dog { name } }", parser.ParseOptions{MaxTokens: 3}, graphql.ValidationOptions{}, parser.ErrMaxTokens, "Document contains more than 3 tokens. Parsing aborted."},
 	{"MaxDepth", "{ dog { name } }", parser.ParseOptions{MaxDepth: 1}, graphql.ValidationOptions{}, parser.ErrMaxDepth, "Document contains more than 1 levels of nesting. Parsing aborted."},
 	{"MaxMergedFields", aliasesOfOneFragment(20), parser.ParseOptions{}, limited, graphql.ErrMaxMergedFields, "Validating the document examines more than 100 fields; it is too costly to validate."},
+	{
+		"MaxFragmentVisits", "query A($a: Boolean!) { ...F } query B($a: Boolean!) { ...F } fragment F on Query { dog { name @include(if: $a) } }",
+		parser.ParseOptions{}, graphql.ValidationOptions{MaxFragmentVisits: 3}, graphql.ErrMaxFragmentVisits,
+		"Validating the operations of the document visits its fragments more than 3 times; it is too costly to validate.",
+	},
 	{"MaxErrors", unknownFields(3), parser.ParseOptions{}, graphql.ValidationOptions{MaxErrors: 2}, graphql.ErrMaxErrors, tooManyErrors},
 }
 

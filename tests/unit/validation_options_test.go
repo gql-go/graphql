@@ -1,12 +1,19 @@
 package unit_test
 
 import (
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
+	"github.com/gql-go/graphql/testutil"
 )
 
 func mergedFieldsSchema(t *testing.T) graphql.Schema {
@@ -191,5 +198,218 @@ func TestMaxErrors(t *testing.T) {
 	}
 	if r := graphql.Do(graphql.Params{Schema: schema, RequestString: query}); len(r.Errors) != graphql.DefaultMaxErrors+1 {
 		t.Errorf("Do: %d errors", len(r.Errors))
+	}
+}
+
+// operationsSharingFragments returns a document of operations that all reach
+// the same fragments, each with a use of a variable.
+func operationsSharingFragments(operations, fragments int) string {
+	var b strings.Builder
+	for i := range operations {
+		fmt.Fprintf(&b, "query Q%d($a: Boolean!) { ...F0 }\n", i)
+	}
+	for i := range fragments {
+		next := ""
+		if i+1 < fragments {
+			next = fmt.Sprintf(" ...F%d", i+1)
+		}
+		fmt.Fprintf(&b, "fragment F%d on Query { dog { name @include(if: $a) }%s }\n", i, next)
+	}
+	return b.String()
+}
+
+func TestMaxFragmentVisits(t *testing.T) {
+	schema := mergedFieldsSchema(t)
+	// Each of the 10 operations visits 10 fragments with a use of a variable
+	// each and, but for the last, a spread: 29 for each operation.
+	query := operationsSharingFragments(10, 10)
+	for _, options := range []graphql.ValidationOptions{{}, {MaxFragmentVisits: 290}, {MaxFragmentVisits: -1}, graphql.NoValidationLimits()} {
+		if r := validateWith(t, &schema, query, options); !r.IsValid {
+			t.Errorf("%+v: %v", options, r.Errors)
+		}
+	}
+	// Past the limit there is one error, at the operation that went past it,
+	// and none about its variables.
+	r := validateWith(t, &schema, query, graphql.ValidationOptions{MaxFragmentVisits: 289})
+	const message = "Validating the operations of the document visits its fragments more than 289 times; it is too costly to validate."
+	if len(r.Errors) != 1 || r.Errors[0].Message != message || !errors.Is(r.Errors[0], graphql.ErrMaxFragmentVisits) || !errors.Is(r.Errors[0], gqlerrors.ErrLimit) {
+		t.Fatalf("got %v", r.Errors)
+	}
+	if loc := r.Errors[0].Locations; len(loc) != 1 || loc[0].Line != 10 {
+		t.Errorf("the error is at %v, want line 10", loc)
+	}
+	// A document of one operation visits each fragment once.
+	if r := validateWith(t, &schema, operationsSharingFragments(1, 100), graphql.ValidationOptions{MaxFragmentVisits: 1}); !r.IsValid {
+		t.Errorf("one operation: %v", r.Errors)
+	}
+	// Neither does a document whose fragments use no variable.
+	if r := validateWith(t, &schema, "query A { ...F } query B { ...F } fragment F on Query { ...G } fragment G on Query { dog { name } }", graphql.ValidationOptions{MaxFragmentVisits: 1}); !r.IsValid {
+		t.Errorf("no variables: %v", r.Errors)
+	}
+}
+
+// The methods that list the fragments and the variables of an operation count
+// for the rules of the application too, and make the document invalid past the
+// limit.
+func TestMaxFragmentVisits_ApplicationRules(t *testing.T) {
+	schema := mergedFieldsSchema(t)
+	doc, err := parser.Parse(parser.ParseParams{Source: operationsSharingFragments(3, 4)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range map[string]func(*graphql.ValidationContext, *ast.OperationDefinition) int{
+		"fragments": func(ctx *graphql.ValidationContext, op *ast.OperationDefinition) int {
+			return len(ctx.RecursivelyReferencedFragments(op))
+		},
+		"variables": func(ctx *graphql.ValidationContext, op *ast.OperationDefinition) int {
+			return len(ctx.RecursiveVariableUsages(op))
+		},
+	} {
+		var got []int
+		rule := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+			return &graphql.ValidationRuleInstance{Name: "Lists", VisitorOpts: &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.OperationDefinition: {Leave: func(p visitor.VisitFuncParams) (string, interface{}) {
+					got = append(got, list(ctx, p.Node.(*ast.OperationDefinition)))
+					return visitor.ActionNoChange, nil
+				}},
+			}}}
+		}
+		r := graphql.ValidateDocumentWithOptions(&schema, doc, []graphql.ValidationRuleFn{rule}, graphql.ValidationOptions{})
+		if !r.IsValid || !reflect.DeepEqual(got, []int{4, 4, 4}) {
+			t.Errorf("%s: got %v, %v", name, got, r.Errors)
+		}
+		got = nil
+		r = graphql.ValidateDocumentWithOptions(&schema, doc, []graphql.ValidationRuleFn{rule}, graphql.ValidationOptions{MaxFragmentVisits: 15})
+		if len(r.Errors) != 1 || r.Errors[0].Rule() != "Lists" || !errors.Is(r.Errors[0], graphql.ErrMaxFragmentVisits) || len(got) != 3 || got[0] != 4 {
+			t.Errorf("%s past the limit: got %v, %v", name, got, r.Errors)
+		}
+	}
+}
+
+// Only the fragments that lead to a variable are visited again, and the uses
+// keep their order, through cycles, repeated spreads and missing fragments.
+func TestRecursiveVariableUsages_OrderWithSeveralOperations(t *testing.T) {
+	const fragments = `
+		fragment A on Query { ...None ...B dog { name @include(if: $a) } ...C ...B ...Missing }
+		fragment B on Query { ...None ...D dog { name @include(if: $b) } ...A }
+		fragment C on Query { ...D dog { name @include(if: $c) } }
+		fragment D on Query { dog { name @include(if: $d) } ...None }
+		fragment None on Query { dog { name } ...Other }
+		fragment Other on Query { dog { name } }`
+	schema := mergedFieldsSchema(t)
+	uses := func(source string) []string {
+		doc, err := parser.Parse(parser.ParseParams{Source: source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		ctx := graphql.NewValidationContext(&schema, doc, graphql.NewTypeInfo(&graphql.TypeInfoConfig{Schema: &schema}))
+		for _, use := range ctx.RecursiveVariableUsages(doc.Definitions[0].(*ast.OperationDefinition)) {
+			names = append(names, use.Node.Name.Value)
+		}
+		return names
+	}
+	operation := "query Q { dog { name @include(if: $q) } ...None ...A ...C }"
+	alone, several := uses(operation+fragments), uses(operation+" query R { ...B }"+fragments)
+	if len(alone) != 5 || !reflect.DeepEqual(alone, several) {
+		t.Errorf("with one operation %v, with several %v", alone, several)
+	}
+}
+
+// A document built by hand may have nil definitions and selections, which the
+// methods on fragments and variables skip, and FragmentSpreads returns.
+func TestRecursiveVariableUsages_NilNodes(t *testing.T) {
+	document := testutil.TestParse(t, "query A { ...G dog { name @include(if: $a) } } query B { ...G } fragment F on QueryRoot { ...G } fragment G on QueryRoot @include(if: $g) { dog { name } }")
+	fragment := document.Definitions[2].(*ast.FragmentDefinition)
+	fragment.SelectionSet.Selections = append(fragment.SelectionSet.Selections, (*ast.FragmentSpread)(nil), (*ast.Field)(nil), (*ast.InlineFragment)(nil))
+	document.Definitions[3].(*ast.FragmentDefinition).SelectionSet = nil
+	document.Definitions = append(document.Definitions, (*ast.FragmentDefinition)(nil), (*ast.OperationDefinition)(nil))
+	ctx := graphql.NewValidationContext(testutil.TestSchema, document, graphql.NewTypeInfo(&graphql.TypeInfoConfig{Schema: testutil.TestSchema}))
+	operation := document.Definitions[0].(*ast.OperationDefinition)
+	// A rule of the application may have cleared a use.
+	ctx.VariableUsages(document.Definitions[3].(*ast.FragmentDefinition))[0].Node = nil
+	if uses := ctx.RecursiveVariableUsages(operation); len(uses) != 2 {
+		t.Errorf("got %d uses, want that of the operation and that of G", len(uses))
+	}
+	if fragments := ctx.RecursivelyReferencedFragments(operation); len(fragments) != 1 {
+		t.Errorf("got %d fragments, want 1", len(fragments))
+	}
+	if spreads := ctx.FragmentSpreads(fragment.SelectionSet); len(spreads) != 2 || spreads[1] != nil {
+		t.Errorf("got the spreads %v, want one and a nil one", spreads)
+	}
+}
+
+// A nil operation, which validation skips, does not make a document one of
+// several operations.
+func TestMaxFragmentVisits_NilOperation(t *testing.T) {
+	schema := mergedFieldsSchema(t)
+	document := testutil.TestParse(t, operationsSharingFragments(1, 10))
+	document.Definitions = append(document.Definitions, (*ast.OperationDefinition)(nil))
+	rules := []graphql.ValidationRuleFn{graphql.NoUndefinedVariablesRule}
+	if r := graphql.ValidateDocumentWithOptions(&schema, document, rules, graphql.ValidationOptions{MaxFragmentVisits: 1}); !r.IsValid {
+		t.Error(r.Errors)
+	}
+}
+
+// A fragment that shares the selection set of an operation, in a document
+// built by hand, counts as any other.
+func TestMaxFragmentVisits_SharedSelectionSet(t *testing.T) {
+	document := testutil.TestParse(t, "query A { ...F } query B { ...F } fragment F on QueryRoot { ...F }")
+	set := document.Definitions[2].(*ast.FragmentDefinition).SelectionSet
+	document.Definitions[0].(*ast.OperationDefinition).SelectionSet = set
+	rule := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		ctx.RecursivelyReferencedFragments(document.Definitions[0].(*ast.OperationDefinition))
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
+	}
+	r := graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, []graphql.ValidationRuleFn{rule}, graphql.ValidationOptions{MaxFragmentVisits: 1})
+	if len(r.Errors) != 1 || !errors.Is(r.Errors[0], graphql.ErrMaxFragmentVisits) {
+		t.Errorf("got %v", r.Errors)
+	}
+}
+
+// The names of the variables and fragments that an operation visits again
+// count one for each 100 bytes in a fragment.
+func TestMaxFragmentVisits_CountsLongNames(t *testing.T) {
+	schema := mergedFieldsSchema(t)
+	for length, visits := range map[int]int{99: 4, 100: 6} {
+		query := "query A { ...F } query B { ...F } fragment F on Query { dog { name @include(if: $" + strings.Repeat("a", length) + ") } }"
+		document := testutil.TestParse(t, query)
+		rule := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+			for _, definition := range document.Definitions[:2] {
+				ctx.RecursiveVariableUsages(definition.(*ast.OperationDefinition))
+			}
+			return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
+		}
+		for _, limit := range []int{visits - 1, visits} {
+			r := graphql.ValidateDocumentWithOptions(&schema, document, []graphql.ValidationRuleFn{rule}, graphql.ValidationOptions{MaxFragmentVisits: limit})
+			if r.IsValid != (limit == visits) {
+				t.Errorf("a name of %d bytes with the limit %d: %v", length, limit, r.Errors)
+			}
+		}
+	}
+}
+
+// The names of the fragments that an operation spreads again count toward the
+// limit too: 999 for F, with its spread, and one for the fragment it spreads.
+func TestRecursivelyReferencedFragments_CountsLongNames(t *testing.T) {
+	name := strings.Repeat("G", 99700)
+	for _, operations := range []int{1000, 1001} {
+		var b strings.Builder
+		for i := range operations {
+			fmt.Fprintf(&b, "query Q%d { ...F } ", i)
+		}
+		b.WriteString("fragment F on QueryRoot { ..." + name + " } fragment " + name + " on QueryRoot { dog { name } }")
+		rule := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+			return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+				kinds.OperationDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
+					ctx.RecursivelyReferencedFragments(p.Node.(*ast.OperationDefinition))
+					return visitor.ActionSkip, nil
+				}},
+			}}}
+		}
+		r := graphql.ValidateDocument(testutil.TestSchema, testutil.TestParse(t, b.String()), []graphql.ValidationRuleFn{rule})
+		if r.IsValid != (operations == 1000) {
+			t.Errorf("%d operations: %v", operations, r.Errors)
+		}
 	}
 }
