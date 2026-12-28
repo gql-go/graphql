@@ -800,7 +800,8 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 var unrepresentableValue ast.Value = &ast.NullValue{}
 
 // astFromValueSeen returns unrepresentableValue when check is set and the
-// literal built for an enum or a specified scalar is not valid for that type.
+// literal built for an enum or a specified scalar is not valid for that type,
+// or the type is a scalar of the library that cannot serialize the value.
 func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
 	node := astFromValueUnchecked(value, ttype, compoundScalars, check, seen)
 	if !check || node == nil || node == unrepresentableValue {
@@ -1035,6 +1036,10 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 		serialized := serializeDefault(ttype, serializeInput)
 		if serialized == nil && valueVal.IsValid() && len(pushed) > 0 && serializeInput == value {
 			serialized = serializeDefault(ttype, valueVal.Interface())
+		}
+		if serialized == nil && check && (ttype == Int64 || ttype == Uint64) {
+			// Before fmt, which never ends on a map that contains itself.
+			return unrepresentableValue
 		}
 		if serialized != nil {
 			if _, isEnum := ttype.(*Enum); isEnum {
