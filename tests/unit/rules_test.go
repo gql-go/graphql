@@ -3,6 +3,7 @@ package unit_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -275,5 +276,24 @@ func TestNoUndefinedVariablesRule_UsagesDroppedByAnotherRule(t *testing.T) {
 	result := graphql.ValidateDocument(testutil.TestSchema, doc, append([]graphql.ValidationRuleFn{drop}, graphql.SpecifiedRules...))
 	if len(result.Errors) != 1 || result.Errors[0].Message != graphql.UndefinedVarMessage("c", "") {
 		t.Errorf("errors = %v, want the one of $c", result.Errors)
+	}
+}
+
+// UniqueInputFieldNamesRule checks nested objects in the default value of a
+// variable and in SDL too.
+func TestUniqueInputFieldNamesRule_NestedInDefaultValues(t *testing.T) {
+	const want = `There can be only one input field named "a".`
+	const types = "input B { a: Int } input A { b: B } "
+	schema, err := graphql.BuildSchema(types+"type Query { f(v: A): Int }", graphql.BuildSchemaOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "query($v: A = {b: {a: 1, a: 2}}) { f(v: $v) }"})
+	if len(result.Errors) != 1 || result.Errors[0].Message != want {
+		t.Errorf("default of a variable: errors = %v, want %q", result.Errors, want)
+	}
+	_, err = graphql.BuildSchema(types+"type Query { f(v: A = {b: {a: 1, a: 2}}): Int }", graphql.BuildSchemaOptions{})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("default in SDL: err = %v, want %q", err, want)
 	}
 }

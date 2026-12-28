@@ -94,6 +94,65 @@
           "locations": [{"line": 3, "column": 22}, {"line": 3, "column": 48}]
         }
       ]
+    },
+    {
+      "name": "TestValidate_UniqueInputFieldNames_NestedDuplicateInputObjectFields",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg: { deep: { f1: true, f1: true } })",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one input field named \"f1\".",
+          "locations": [{"line": 3, "column": 30}, {"line": 3, "column": 40}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueInputFieldNames_DuplicateInputObjectFieldsInANestedList",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg: { list: [{ f1: true }, { f1: true, f1: true }] })",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one input field named \"f1\".",
+          "locations": [{"line": 3, "column": 45}, {"line": 3, "column": 55}]
+        }
+      ]
+    },
+    {
+      "name": "TestValidate_UniqueInputFieldNames_DuplicateInputObjectFieldsAtTwoLevels",
+      "schema": "",
+      "query": [
+        "",
+        "      {",
+        "        field(arg: { deep: { f1: true, f1: true }, deep: { f2: { f1: true }, f1: true, f2: true } })",
+        "      }",
+        "    "
+      ],
+      "errors": [
+        {
+          "message": "There can be only one input field named \"f1\".",
+          "locations": [{"line": 3, "column": 30}, {"line": 3, "column": 40}]
+        },
+        {
+          "message": "There can be only one input field named \"deep\".",
+          "locations": [{"line": 3, "column": 22}, {"line": 3, "column": 52}]
+        },
+        {
+          "message": "There can be only one input field named \"f2\".",
+          "locations": [{"line": 3, "column": 60}, {"line": 3, "column": 88}]
+        }
+      ]
     }
   ]
 }
