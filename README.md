@@ -387,7 +387,6 @@ Divergences from the specification:
 - Fewer allocations in the parser. ([#122](https://github.com/gql-go/graphql/issues/122))
 - `PlanCache` fingerprints computed without allocating. ([#123](https://github.com/gql-go/graphql/issues/123))
 - Fewer allocations in the executor. In the next release. ([#522](https://github.com/gql-go/graphql/issues/522))
-- A lower fixed cost for executing a small operation. ([#526](https://github.com/gql-go/graphql/issues/526))
 - Cheaper validation of small documents. In the next release. ([#527](https://github.com/gql-go/graphql/issues/527))
 - Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
 - Fields derived by `ObjectOf` kept off the concurrent resolvers. In the next
