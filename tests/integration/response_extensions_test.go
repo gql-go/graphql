@@ -307,30 +307,72 @@ func TestResponseExtensions_ResponseCache(t *testing.T) {
 func TestResponseExtensions_SingleFlight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
+		release := make(chan struct{})
 		schema := reportingSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
-			calls.Add(1)
-			time.Sleep(time.Second)
-			graphql.SetResponseExtension(p, "key", 1)
+			n := calls.Add(1)
+			<-release
+			graphql.SetResponseExtension(p, "call", n)
 		})
 		cache, err := graphql.NewResponseCache(graphql.ResponseCacheConfig{Store: &memoryStore{values: map[string][]byte{}}, SingleFlight: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		const n = 5
+		results := make([]*graphql.Result, n)
 		var wg sync.WaitGroup
-		for range n {
+		do := func(i int) {
 			wg.Go(func() {
-				result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one }`, ResponseCache: cache, Context: context.Background()})
-				if got := resultJSON(t, result); got != `{"data":{"one":1},"extensions":{"key":1}}` {
-					t.Errorf("got %s", got)
-				}
+				results[i] = graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one }`, ResponseCache: cache, Context: context.Background()})
 			})
 		}
+		do(0)
+		synctest.Wait()
+		for i := 1; i < n; i++ {
+			do(i)
+		}
+		synctest.Wait()
+		// The others wait for the first, or they would be in the resolver.
+		if calls.Load() != 1 {
+			t.Errorf("the resolver ran %d times before the first request ended, want 1", calls.Load())
+		}
+		close(release)
 		wg.Wait()
-		if calls.Load() != n {
-			t.Errorf("the resolver ran %d times, want %d", calls.Load(), n)
+		seen := map[interface{}]bool{}
+		for _, result := range results {
+			seen[result.Extensions["call"]] = true
+		}
+		if calls.Load() != n || len(seen) != n {
+			t.Errorf("the resolver ran %d times, for the results of %d calls, want %d", calls.Load(), len(seen), n)
 		}
 	})
+}
+
+// A request that asks resolvers to report is no hit without the cache, and
+// leaves what is stored alone.
+func TestRequestExtensions_WithoutTheResponseCache(t *testing.T) {
+	schema := reportingSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+		if p.Info.RequestExtensions["trace"] == true {
+			graphql.SetResponseExtension(p, "trace", "one")
+		}
+	})
+	cache, err := graphql.NewResponseCache(graphql.ResponseCacheConfig{Store: &memoryStore{values: map[string][]byte{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := graphql.Params{Schema: schema, RequestString: `{ one }`, ResponseCache: cache}
+	graphql.Do(cached)
+	traced := cached
+	traced.RequestExtensions = map[string]interface{}{"trace": true}
+	if result := graphql.Do(traced); !result.FromCache() || result.Extensions != nil {
+		t.Errorf("with the cache: from the cache %v, extensions %v, want a hit without any", result.FromCache(), result.Extensions)
+	}
+	traced.ResponseCache = nil
+	if result := graphql.Do(traced); result.FromCache() || result.Extensions["trace"] != "one" {
+		t.Errorf("without the cache: from the cache %v, extensions %v, want the trace", result.FromCache(), result.Extensions)
+	}
+	if result := graphql.Do(cached); !result.FromCache() {
+		t.Error("the stored result is gone")
+	}
 }
 
 // The extensions of a request are in the key of neither cache.
