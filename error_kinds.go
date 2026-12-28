@@ -55,17 +55,27 @@ func callLibraryScalar(function func(interface{}) interface{}, value interface{}
 func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 	switch r := r.(type) {
 	case raised:
-		if r.kind == gqlerrors.KindResolver {
-			var panicked *argumentsPanic
-			if err, ok := r.value.(error); ok && errors.As(err, &panicked) {
-				return r.value, gqlerrors.KindPanic
-			}
+		if err, ok := r.value.(error); ok && r.kind == gqlerrors.KindResolver {
+			return err, resolverErrorKind(err)
 		}
 		return r.value, r.kind
 	case errPlanTooDeep, errTooManySelections:
 		return r, gqlerrors.KindOperation
 	}
 	return r, gqlerrors.KindPanic
+}
+
+// resolverErrorKind returns the kind of an error that a resolver returned, which
+// is a panic when it is that of Selection.Args.
+func resolverErrorKind(err error) gqlerrors.Kind {
+	if formatted, ok := err.(gqlerrors.FormattedError); ok {
+		err = formatted.Cause()
+	}
+	var panicked *argumentsPanic
+	if errors.As(err, &panicked) {
+		return gqlerrors.KindPanic
+	}
+	return gqlerrors.KindResolver
 }
 
 // formatKind is gqlerrors.FormatError with a kind.

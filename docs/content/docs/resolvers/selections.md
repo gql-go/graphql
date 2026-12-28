@@ -88,7 +88,7 @@ columns of all of them.
 
 Code that walks every level, instead of the ones it needs, may meet a query whose
 fragments expand to far more fields than it writes. Below interfaces and unions,
-the resolvers of an operation may look ahead at 100,000 selections; past them
+the resolvers of a request may look ahead at 100,000 selections; past them
 `Selections` panics with an error, which fails the field.
 
 ## Interfaces and unions

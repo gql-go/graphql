@@ -150,11 +150,8 @@ type executionContext struct {
 	variableDefaultsOnce  sync.Once
 	variableDefaultsValue map[string]ast.Value
 
-	decodedArgs  decodedArguments
-	selectedArgs selectedArguments
-
-	// root is the plan of the root fields, where look-aheads are counted.
-	root *selectionPlan
+	decodedArgs decodedArguments
+	lookAheads  lookAheads
 
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.

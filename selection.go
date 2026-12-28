@@ -29,14 +29,38 @@ type selectionScope struct {
 	variables map[string]interface{}
 	// panics is where a panic of a scalar in Args is reported.
 	panics panicReport
-	// root is where the selections that a look-ahead plans are counted.
-	root *selectionPlan
+	look   *lookAheads
 }
 
-// maxExaminedSelections is how many selections the look-aheads of an operation
-// may examine below fields that execution has not planned. A fragment is planned
-// again in each place that spreads it, so a walk of every level could otherwise
-// plan far more than the document holds.
+// lookAheads is what the look-aheads of a request share. mu guards it.
+type lookAheads struct {
+	mu sync.Mutex
+	// levels holds the selections looked at below fields that execution has
+	// not planned, and examined counts them.
+	levels   map[aheadKey][]selectedField
+	examined int
+	// args holds the arguments that Selection.Args coerced. The executor has
+	// its own, without a lock; see sharedArguments.
+	args map[fieldArguments]*selectedArgument
+}
+
+// aheadKey is a field and the type of its values, nil for any.
+type aheadKey struct {
+	field  *fieldPlan
+	object *Object
+}
+
+// aheadLevel is what is selected below a field for values of a type, or of any,
+// and how many selections were examined to tell.
+type aheadLevel struct {
+	fields   []selectedField
+	examined int
+}
+
+// maxExaminedSelections is how many selections the look-aheads of a request may
+// examine below fields that execution has not planned, and how many a plan
+// keeps. A fragment is planned again in each place that spreads it, so a walk of
+// every level could otherwise plan far more than the document holds.
 const maxExaminedSelections = 100_000
 
 // errTooManySelections is the panic value of a look-ahead that goes past
@@ -64,7 +88,7 @@ type selectedField struct {
 //
 // On a ResolveParams built outside execution it answers from Info. It panics
 // with an error, for the resolver to fail with, past the nesting that execution
-// accepts and when the look-aheads of an operation examine more than 100,000
+// accepts and when the look-aheads of a request examine more than 100,000
 // selections that execution has not planned.
 func (p ResolveParams) Selections(onTypes ...string) []Selection {
 	scope, field := p.selectionScope()
@@ -139,7 +163,7 @@ func (s Selection) Args() (map[string]interface{}, error) {
 	if exec == nil || args.small && len(args.compound) == 0 || len(args.fieldDefArgs) == 0 || len(args.argASTs) == 0 {
 		return s.scope.coerce(args, spec)
 	}
-	shared := exec.selectedArgs.entry(argumentsKey(args.fieldDefArgs, args.argASTs))
+	shared := exec.lookAheads.arguments(argumentsKey(args.fieldDefArgs, args.argASTs))
 	shared.once.Do(func() { shared.values, shared.err = s.scope.coerce(args, spec) })
 	return maps.Clone(shared.values), shared.err
 }
@@ -174,30 +198,22 @@ func (e *argumentsPanic) Error() string { return e.message }
 
 func (e *argumentsPanic) Unwrap() error { return e.cause }
 
-// selectedArguments holds the arguments that Selection.Args coerced for a
-// request and its calls share. The executor has its own, without a lock; see
-// sharedArguments.
-type selectedArguments struct {
-	mu     sync.Mutex
-	values map[fieldArguments]*selectedArgument
-}
-
 type selectedArgument struct {
 	once   sync.Once
 	values map[string]interface{}
 	err    error
 }
 
-func (a *selectedArguments) entry(key fieldArguments) *selectedArgument {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	entry, ok := a.values[key]
+func (l *lookAheads) arguments(key fieldArguments) *selectedArgument {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.args[key]
 	if !ok {
 		entry = &selectedArgument{}
-		if a.values == nil {
-			a.values = map[fieldArguments]*selectedArgument{}
+		if l.args == nil {
+			l.args = map[fieldArguments]*selectedArgument{}
 		}
-		a.values[key] = entry
+		l.args[key] = entry
 	}
 	return entry
 }
@@ -245,11 +261,11 @@ func (p ResolveParams) selectionScope() (*selectionScope, *fieldPlan) {
 		}
 	}
 	if scope.exec != nil && p.exec.plan != nil && sameMap(p.Info.Fragments, p.exec.Fragments) && p.field.plans(p.Info) {
-		scope.plan, scope.root = p.exec.plan, p.exec.root
+		scope.plan, scope.look = p.exec.plan, &p.exec.lookAheads
 		return scope, p.field
 	}
 	schema := p.Info.Schema
-	scope.plan, scope.root = &Plan{schema: &schema, fragments: p.Info.Fragments}, &selectionPlan{}
+	scope.plan, scope.look = &Plan{schema: &schema, fragments: p.Info.Fragments}, &lookAheads{}
 	return scope, &fieldPlan{fieldASTs: p.Info.FieldASTs, returnType: p.Info.ReturnType, subDepth: 2}
 }
 
@@ -298,22 +314,43 @@ func (scope *selectionScope) below(field *fieldPlan, onTypes []string) []Selecti
 }
 
 func (scope *selectionScope) appendAhead(selections []Selection, field *fieldPlan, object *Object) []Selection {
-	for _, f := range scope.plan.fieldsAhead(scope.root, field, object, scope.variables) {
+	for _, f := range scope.look.fields(scope.plan, aheadKey{field, object}, scope.variables) {
 		selections = append(selections, Selection{scope: scope, field: f.field, parent: f.parent})
 	}
 	return selections
 }
 
-// fieldsAhead returns the fields selected below fp for values of type object,
-// or of any type when it is nil. They are planned on first use, one level at a
-// time, since the plans of the possible types of each level multiply. root counts
-// the selections examined.
-func (p *Plan) fieldsAhead(root *selectionPlan, fp *fieldPlan, object *Object, vars map[string]interface{}) []selectedField {
-	p.abstractMu.Lock()
-	defer p.abstractMu.Unlock()
-	if fields, ok := fp.ahead[object]; ok {
+// fields returns the fields selected below key. A level counts once for the
+// request, also when an earlier one planned it, so that whether a request passes
+// the limit does not depend on the others.
+func (l *lookAheads) fields(p *Plan, key aheadKey, vars map[string]interface{}) []selectedField {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if fields, ok := l.levels[key]; ok {
 		return fields
 	}
+	fields := p.fieldsAhead(key.field, key.object, vars, &l.examined)
+	if l.levels == nil {
+		l.levels = map[aheadKey][]selectedField{}
+	}
+	l.levels[key] = fields
+	return fields
+}
+
+// fieldsAhead returns the fields selected below fp for values of type object,
+// or of any type when it is nil, and adds the selections it takes to tell to
+// examined. They are planned on first use, one level at a time, since the plans
+// of the possible types of each level multiply.
+func (p *Plan) fieldsAhead(fp *fieldPlan, object *Object, vars map[string]interface{}, examined *int) []selectedField {
+	p.abstractMu.Lock()
+	defer p.abstractMu.Unlock()
+	if level, ok := fp.ahead[object]; ok {
+		if *examined += level.examined; *examined > maxExaminedSelections {
+			panic(errTooManySelections{})
+		}
+		return level.fields
+	}
+	before := *examined
 	scope := Type(unwrapNamedType(fp.returnType))
 	if object != nil {
 		scope = object
@@ -323,7 +360,7 @@ func (p *Plan) fieldsAhead(root *selectionPlan, fp *fieldPlan, object *Object, v
 		object:   object,
 		exec:     &executionContext{VariableValues: vars},
 		depth:    fp.subDepth,
-		examined: &root.examined,
+		examined: examined,
 		visited:  map[string]bool{},
 		keyed:    map[selectionKey]*fieldPlan{},
 	}
@@ -333,11 +370,15 @@ func (p *Plan) fieldsAhead(root *selectionPlan, fp *fieldPlan, object *Object, v
 			c.collect(scope, field.SelectionSet, fp.subDepth)
 		}
 	}
-	if fp.ahead == nil {
-		fp.ahead = map[*Object][]selectedField{}
+	level := aheadLevel{fields: c.fields, examined: *examined - before}
+	if p.examined+level.examined <= maxExaminedSelections {
+		p.examined += level.examined
+		if fp.ahead == nil {
+			fp.ahead = map[*Object]aheadLevel{}
+		}
+		fp.ahead[object] = level
 	}
-	fp.ahead[object] = c.fields
-	return c.fields
+	return level.fields
 }
 
 // selectionCollector collects the fields of selection sets as Plan.collectInto

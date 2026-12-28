@@ -442,22 +442,41 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 			_, err := p.Selections()[0].Args()
 			return nil, fmt.Errorf("loading: %w", err)
 		}},
+		"later": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return func() (interface{}, error) {
+				_, err := p.Selections()[0].Args()
+				return nil, fmt.Errorf("loading: %w", err)
+			}, nil
+		}},
+	}}), Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+		"child": {Type: child, Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
+			_, err := p.Selections()[0].Args()
+			return nil, fmt.Errorf("loading: %w", err)
+		}},
 	}})})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []interface{}{"secret", errors.New("secret")} {
 		literal = value
-		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document(`{ child { f(b: 1) } }`)})
-		if len(result.Errors) != 1 || result.Errors[0].Kind() != gqlerrors.KindPanic || result.Errors[0].Message != "loading: secret" {
-			t.Fatalf("errors: %v", result.Errors)
-		}
-		if cause, ok := value.(error); ok && !errors.Is(result.Errors[0].Cause(), cause) {
-			t.Errorf("the cause is %v, want what the scalar panicked with", result.Errors[0].Cause())
-		}
-		masked := graphql.MaskErrors(graphql.MaskErrorsConfig{PanicsOnly: true})(context.Background(), result.Errors[0])
-		if strings.Contains(masked.Message, "secret") {
-			t.Errorf("masked: %q", masked.Message)
+		for _, query := range []string{`{ child { f(b: 1) } }`, `{ later { f(b: 1) } }`, `subscription { child { f(b: 1) } }`} {
+			params := graphql.ExecuteParams{Schema: schema, AST: document(query), Context: context.Background()}
+			var result *graphql.Result
+			if strings.HasPrefix(query, "subscription") {
+				result = <-graphql.ExecuteSubscription(params)
+			} else {
+				result = graphql.Execute(params)
+			}
+			if len(result.Errors) != 1 || result.Errors[0].Kind() != gqlerrors.KindPanic || result.Errors[0].Message != "loading: secret" {
+				t.Fatalf("%s: errors: %v", query, result.Errors)
+			}
+			if cause, ok := value.(error); ok && !errors.Is(result.Errors[0].Cause(), cause) {
+				t.Errorf("%s: the cause is %v, want what the scalar panicked with", query, result.Errors[0].Cause())
+			}
+			masked := graphql.MaskErrors(graphql.MaskErrorsConfig{PanicsOnly: true})(context.Background(), result.Errors[0])
+			if strings.Contains(masked.Message, "secret") {
+				t.Errorf("%s: masked: %q", query, masked.Message)
+			}
 		}
 	}
 
@@ -469,5 +488,47 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 	graphql.Execute(graphql.ExecuteParams{Schema: deep, AST: document("{ node { " + strings.Repeat("id ", 100_001) + "} }")})
 	if err, ok := recovered.(error); !ok || !strings.Contains(err.Error(), "more than 100000 selections") {
 		t.Errorf("recovered %v, want an error", recovered)
+	}
+}
+
+// The limit is of each request: one passes it or not whatever the others that
+// share its plan looked at, and in whichever order.
+func TestResolveParams_SelectionsLimitOfEachRequest(t *testing.T) {
+	var onTypes []string
+	schema := selectionSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+		for range 3 {
+			for _, s := range p.Selections(onTypes...) {
+				s.Selections()
+			}
+		}
+	})
+	var query strings.Builder
+	query.WriteString("{ node { ")
+	for _, name := range []string{"Book", "Photo"} {
+		fmt.Fprintf(&query, "... on %s { ", name)
+		for i := range 60 {
+			fmt.Fprintf(&query, "%s%d: related { ...F } ", name, i)
+		}
+		query.WriteString("} ")
+	}
+	query.WriteString("} } fragment F on Node { " + strings.Repeat("id ", 1000) + "}")
+	doc, err := parser.Parse(parser.ParseParams{Source: query.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := graphql.PlanQuery(&schema, doc, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		onTypes []string
+		want    int
+	}{
+		{[]string{"Book"}, 0}, {[]string{"Photo"}, 0}, {[]string{"Book", "Photo"}, 1}, {[]string{"Photo", "Book"}, 1}, {[]string{"Photo"}, 0}, {[]string{"Book"}, 0}, {nil, 1},
+	} {
+		onTypes = c.onTypes
+		if result := graphql.ExecutePlan(plan, graphql.ExecuteParams{}); len(result.Errors) != c.want {
+			t.Errorf("request %d on %v: errors %v, want %d", i, c.onTypes, result.Errors, c.want)
+		}
 	}
 }

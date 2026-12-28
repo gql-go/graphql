@@ -53,6 +53,9 @@ type Plan struct {
 	// which happens at execute time (concurrently across fields) the
 	// first time each concrete type is encountered for an abstract field.
 	abstractMu sync.Mutex
+	// examined counts the selections of the levels kept in fieldPlan.ahead.
+	// abstractMu guards it.
+	examined int
 
 	// argPlansMu guards argPlans, the plans of arguments that a field planned
 	// more than once shares; see planArguments.
@@ -73,9 +76,6 @@ type Plan struct {
 type selectionPlan struct {
 	parentType *Object
 	fields     []*fieldPlan
-	// examined counts, for the root of an operation, the selections that
-	// look-aheads planned below it. Plan.abstractMu guards it.
-	examined int
 }
 
 // fieldPlan is one entry in a selectionPlan: enough to resolve, run,
@@ -108,7 +108,7 @@ type fieldPlan struct {
 	// ahead holds what is selected below the field for values of a type, and
 	// of any type under nil, planned when a resolver looks ahead at it; see
 	// Plan.fieldsAhead.
-	ahead map[*Object][]selectedField
+	ahead map[*Object]aheadLevel
 	// subDepth is the depth of the field's own selection set, with which
 	// abstractAlternatives are planned.
 	subDepth int
@@ -1159,7 +1159,6 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		exited = false
 		return
 	}
-	eCtx.root = root
 	// A mutation completes each root field, the functions in its result
 	// included, before it resolves the next one. A query resolves every
 	// field and then calls the functions, one level after the other.
