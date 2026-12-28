@@ -500,7 +500,7 @@ func (b *batch) invokePart(part *batchPart, hooks *batchHooks) []resolved {
 	if b.load != nil {
 		ctx := b.load.context()
 		if hooks != nil {
-			ctx = hooks.contextOf(ctx)
+			ctx = hooks.first
 		}
 		return b.load.fetch(ctx, from, to, report)
 	}
@@ -508,8 +508,9 @@ func (b *batch) invokePart(part *batchPart, hooks *batchHooks) []resolved {
 	// write over those of the next part.
 	calls := part.calls[from:to:to]
 	if hooks != nil {
-		for i := range calls {
-			calls[i].Context = hooks.contextOf(calls[i].Context)
+		calls[0].Context = hooks.first
+		for i := range calls[1:] {
+			calls[i+1].Context = hooks.contextOf(calls[i+1].Context)
 		}
 	}
 	if len(b.exec.batchExtensions) > 0 {

@@ -610,6 +610,32 @@ func TestBatchExtension_ContextFuncs(t *testing.T) {
 	}
 }
 
+// numberingBatch adds a new number to each context.
+type numberingBatch struct {
+	quietExtension
+	last *int
+}
+
+func (e numberingBatch) BatchDidStart(context.Context, graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
+	return func(ctx context.Context) context.Context {
+		*e.last++
+		return context.WithValue(ctx, batchSpan{}, *e.last)
+	}, func(int, error) {}
+}
+
+// The function is called once for each call, and once for a fetch, and the hook
+// of the next extension receives the context of the first.
+func TestBatchExtension_ContextFuncCalledOnce(t *testing.T) {
+	log, last := &eventLog{}, 0
+	f := newBatchFixture(t, 0, false, numberingBatch{quietExtension{"numbers"}, &last}, nestingBatch{quietExtension{"next"}, log, "nil"})
+	f.do("batched")
+	log.expect(t, "next in 1")
+	f.contexts.expect(t, "<nil> in 1", "<nil> in 2", "<nil> in 3")
+	f.do("loaded")
+	log.expect(t, "next in 4")
+	f.contexts.expect(t, "<nil> in 4")
+}
+
 // releasingExtension closes release when a field is finished as discarded.
 type releasingExtension struct {
 	batchExtension

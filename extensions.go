@@ -137,9 +137,9 @@ type BatchExtension interface {
 	// concurrent batches, it runs concurrently. The context is that of the first
 	// call, or of the first Load, of the batch. The calls of a batch resolver may
 	// have several parents, so the function that it returns is called with the
-	// context of each, and with that of a fetch; a nil function, or a nil context
-	// from it, changes nothing. A panic in the hook, or in a function that it
-	// returns, adds an error to the result, unless the failure of another field
+	// context of each, or with that of a fetch, once. A nil function, or a nil
+	// context from it, changes nothing. A panic in the hook, or in a function that
+	// it returns, adds an error to the result, unless the failure of another field
 	// discarded all that the call resolved and WaitForResolvers is not set.
 	BatchDidStart(context.Context, BatchInfo) (BatchContextFunc, BatchFinishFunc)
 }
@@ -413,6 +413,9 @@ type batchHooks struct {
 	started []startedBatch
 	size    int
 	errs    []gqlerrors.FormattedError
+	// first is the context of the first call, or of the fetch, with what the
+	// extensions add.
+	first context.Context
 }
 
 type startedBatch struct {
@@ -436,6 +439,7 @@ func startBatchHooks(exts []BatchExtension, ctx context.Context, info BatchInfo)
 			ctx = h.started[len(h.started)-1].extend(h, ctx)
 		}()
 	}
+	h.first = ctx
 	return h
 }
 
@@ -461,7 +465,8 @@ func (s *startedBatch) extend(h *batchHooks, ctx context.Context) (extended cont
 	return extended
 }
 
-// contextOf returns ctx, that of a call or a fetch, with what the extensions add.
+// contextOf returns ctx, that of a call after the first, with what the extensions
+// add.
 func (h *batchHooks) contextOf(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
