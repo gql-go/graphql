@@ -95,7 +95,7 @@ type batchPart struct {
 // field middleware keeps must not keep the calls, nor the context of the
 // request that ran them.
 func (part *batchPart) close() {
-	part.calls, part.report, part.waiter = nil, nil, nil
+	part.calls, part.report, part.waiter, part.extensions = nil, nil, nil, nil
 	close(part.ready)
 }
 
