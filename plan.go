@@ -1142,11 +1142,14 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		batchExtensions: p.batchExtensions,
 	}
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
-	if p.WaitForResolvers {
+	defer func() {
 		// After the hooks below, which may end the context of a discarded
 		// field that its resolver waits for.
-		defer eCtx.concurrency.running.Wait()
-	}
+		if p.WaitForResolvers {
+			eCtx.concurrency.running.Wait()
+		}
+		out.Errors = append(out.Errors, eCtx.takeHookErrors()...)
+	}()
 	// Before out is sent, so that the errors of the hooks are in it, and those
 	// collected before a failure that ends the execution.
 	defer func() {
@@ -1156,7 +1159,6 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		}
 		eCtx.finishDiscarded()
 		out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
-		out.Errors = append(out.Errors, eCtx.batching.takeHookErrors()...)
 	}()
 
 	root, err := plan.rootFor(variableValues)

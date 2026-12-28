@@ -152,7 +152,8 @@ func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (cont
 - A batch has no context of its own: the hook receives that of the first call, or
   of the first `Load`. The context it returns reaches the fetch function, or every
   call of the batch resolver, so a span started there is the parent of the
-  database's. Return the context you received to leave each call with its own.
+  database's. Return nil, or the context you received, to leave each call with its
+  own.
 - Concurrent batches call the hook, and its finish function, concurrently. Guard
   what they share.
 

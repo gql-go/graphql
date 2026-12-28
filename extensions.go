@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -132,8 +133,8 @@ type BatchExtension interface {
 	// BatchDidStart is called right before such a call, on its goroutine: for
 	// concurrent batches, it runs concurrently. The context is that of the first
 	// call, or of the first Load, of the batch. The fetch function, or every call
-	// of the batch resolver, receives the context that it returns; when that is
-	// the one it got, or nil, each call of a batch resolver keeps its own. A panic
+	// of the batch resolver, receives the context that it returns; with nil, or
+	// the one it got, each call of a batch resolver keeps its own. A panic
 	// in it, or in the function it returns, adds an error to the result.
 	BatchDidStart(context.Context, BatchInfo) (context.Context, BatchFinishFunc)
 }
@@ -376,7 +377,14 @@ func (eCtx *executionContext) finishField(finish resolveFieldFinishFuncHandler, 
 
 // hookFailure returns the error that a finish hook receives when the code it
 // observes panicked with r, or, for a nil r, ended its goroutine.
-func hookFailure(r interface{}) error {
+func hookFailure(r interface{}) (failure error) {
+	// The Error method of what it panicked with may panic too, and a batch has
+	// no caller that recovers it.
+	defer func() {
+		if recover() != nil {
+			failure = formatKind(errors.New("graphql: the resolver panicked with an error that panics"), gqlerrors.KindPanic)
+		}
+	}()
 	if r == nil {
 		return errResolverExited
 	}
@@ -396,9 +404,9 @@ func hookFailure(r interface{}) error {
 }
 
 // handleExtensionsBatchDidStart notifies the extensions of eCtx about the start
-// of a batch. It returns the context for the batch, nil when they left ctx as it
-// was, and the function to call with the results.
-func handleExtensionsBatchDidStart(eCtx *executionContext, ctx context.Context, info BatchInfo) (context.Context, func([]resolved)) {
+// of a batch. It returns the context for the batch, whether they replaced ctx, and
+// the function to call with the results.
+func handleExtensionsBatchDidStart(eCtx *executionContext, ctx context.Context, info BatchInfo) (_ context.Context, replaced bool, _ func([]resolved)) {
 	type startedBatch struct {
 		ext    Extension
 		finish BatchFinishFunc
@@ -410,21 +418,18 @@ func handleExtensionsBatchDidStart(eCtx *executionContext, ctx context.Context, 
 		}
 	}
 	fs := make([]startedBatch, 0, len(eCtx.batchExtensions))
-	given := ctx
 	for _, ext := range eCtx.batchExtensions {
 		func() {
 			defer recovered(ext, "BatchDidStart")
 			returned, finish := ext.BatchDidStart(ctx, info)
 			if returned != nil {
+				replaced = replaced || !sameContext(ctx, returned)
 				ctx = returned
 			}
 			fs = append(fs, startedBatch{ext: ext, finish: finish})
 		}()
 	}
-	if sameContext(ctx, given) {
-		ctx = nil
-	}
-	return ctx, func(results []resolved) {
+	return ctx, replaced, func(results []resolved) {
 		failed, err := batchFailures(results, info.Size)
 		for _, started := range fs {
 			func() {
@@ -457,10 +462,14 @@ func batchFailures(results []resolved, size int) (failed int, first error) {
 	return failed, first
 }
 
-// sameContext reports whether a and b are the same context. One of a type that
-// cannot be compared is taken for another.
+// sameContext reports whether a and b are the same context. Two of one type that
+// cannot be compared are taken for the same, so that a call never gets the
+// context of another by mistake.
 func sameContext(a, b context.Context) bool {
-	return reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b
+	if reflect.TypeOf(a) != reflect.TypeOf(b) {
+		return false
+	}
+	return !reflect.ValueOf(a).Comparable() || !reflect.ValueOf(b).Comparable() || a == b
 }
 
 func addExtensionResults(p *ExecuteParams, result *Result) {

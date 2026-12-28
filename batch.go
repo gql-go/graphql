@@ -130,10 +130,11 @@ func (batching *batching) addHookError(err gqlerrors.FormattedError) {
 
 // takeHookErrors returns the errors of the batch hooks so far, by message, since
 // concurrent batches add them in any order.
-func (batching *batching) takeHookErrors() []gqlerrors.FormattedError {
-	if !batching.used.Load() {
+func (eCtx *executionContext) takeHookErrors() []gqlerrors.FormattedError {
+	if len(eCtx.batchExtensions) == 0 {
 		return nil
 	}
+	batching := &eCtx.batching
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
 	errs := batching.hookErrors
@@ -369,7 +370,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 // extensions.
 func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	if len(b.exec.batchExtensions) == 0 {
-		return b.invokePart(part, nil)
+		return b.invokePart(part, nil, false)
 	}
 	info := BatchInfo{Size: part.to - part.from}
 	var ctx context.Context
@@ -382,15 +383,15 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, finish := handleExtensionsBatchDidStart(b.exec, ctx, info)
+	ctx, replaced, finish := handleExtensionsBatchDidStart(b.exec, ctx, info)
 	// Deferred for a resolver that ends its goroutine; a panic is in results.
 	defer func() { finish(results) }()
-	return b.invokePart(part, ctx)
+	return b.invokePart(part, ctx, replaced)
 }
 
-// invokePart is resolvePart without the hooks. Unless it is nil, ctx is the
-// context for the part.
-func (b *batch) invokePart(part *batchPart, ctx context.Context) []resolved {
+// invokePart is resolvePart without the hooks. ctx is the context for a fetch,
+// nil for that of its first Load, and with replaced set, for each call.
+func (b *batch) invokePart(part *batchPart, ctx context.Context, replaced bool) []resolved {
 	var report panicReport
 	if part.report != nil {
 		report = *part.report
@@ -405,7 +406,7 @@ func (b *batch) invokePart(part *batchPart, ctx context.Context) []resolved {
 	// Capped, so that a batch resolver that appends to its calls cannot
 	// write over those of the next part.
 	calls := part.calls[from:to:to]
-	if ctx != nil {
+	if replaced {
 		for i := range calls {
 			calls[i].Context = ctx
 		}

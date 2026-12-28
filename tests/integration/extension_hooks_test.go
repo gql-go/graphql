@@ -349,6 +349,11 @@ func (e batchExtension) BatchDidStart(ctx context.Context, info graphql.BatchInf
 	}
 }
 
+// panickingError is an error whose text panics.
+type panickingError struct{}
+
+func (panickingError) Error() string { panic("no text") }
+
 // batchFixture is a schema with a list of three items, whose fields are resolved
 // in batches; contexts are the spans that each call or fetch received.
 type batchFixture struct {
@@ -389,8 +394,9 @@ func newBatchFixture(t *testing.T, maxBatch int, concurrent bool, extensions ...
 			}
 			return results
 		}),
-		"panics": batch(func([]graphql.ResolveParams) []graphql.BatchResult { panic("batch panicked") }),
-		"short":  batch(func([]graphql.ResolveParams) []graphql.BatchResult { return nil }),
+		"panics":      batch(func([]graphql.ResolveParams) []graphql.BatchResult { panic("batch panicked") }),
+		"short":       batch(func([]graphql.ResolveParams) []graphql.BatchResult { return nil }),
+		"panicsTwice": batch(func([]graphql.ResolveParams) []graphql.BatchResult { panic(panickingError{}) }),
 		"exits": batch(func([]graphql.ResolveParams) []graphql.BatchResult {
 			runtime.Goexit()
 			return nil
@@ -446,6 +452,10 @@ func TestBatchExtension(t *testing.T) {
 				{"panics", []string{
 					`ext: field "Item.panics" of 3 from items 0 panics`,
 					`ext: field "Item.panics" of 3: 3 failed, batch panicked, panic true`,
+				}, nil},
+				{"panicsTwice", []string{
+					`ext: field "Item.panicsTwice" of 3 from items 0 panicsTwice`,
+					`ext: field "Item.panicsTwice" of 3: 3 failed, graphql: the resolver panicked with an error that panics, panic true`,
 				}, nil},
 				{"short", []string{
 					`ext: field "Item.short" of 3 from items 0 short`,
@@ -553,6 +563,106 @@ func TestBatchExtension_UncomparableContext(t *testing.T) {
 		t.Error(result.Errors)
 	}
 	f.contexts.expect(t, "<nil> in wrapped", "<nil> in wrapped", "<nil> in wrapped")
+}
+
+// keepingBatch gives each field an uncomparable context of its own, and batches
+// the one they had.
+type keepingBatch struct {
+	quietExtension
+	returnNil bool
+}
+
+func (keepingBatch) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	path := strings.Trim(fmt.Sprint(info.Path.AsArray()), "[]")
+	return uncomparableContext{Context: context.WithValue(ctx, fieldSpan{}, path)}, func(interface{}, error) {}
+}
+
+func (e keepingBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+	if e.returnNil {
+		return nil, func(int, error) {}
+	}
+	return ctx, func(int, error) {}
+}
+
+// A call never gets the context of another when the hook asks for none.
+func TestBatchExtension_KeepsUncomparableContexts(t *testing.T) {
+	for _, returnNil := range []bool{false, true} {
+		f := newBatchFixture(t, 0, false, keepingBatch{quietExtension{"keeps"}, returnNil})
+		if result := f.do("batched"); result.HasErrors() {
+			t.Error(result.Errors)
+		}
+		f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
+	}
+}
+
+// releasingExtension closes release when a field is finished as discarded.
+type releasingExtension struct {
+	batchExtension
+	release chan struct{}
+}
+
+func (e releasingExtension) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	return ctx, func(_ interface{}, err error) {
+		if errors.Is(err, graphql.ErrFieldDiscarded) {
+			close(e.release)
+		}
+	}
+}
+
+// With WaitForResolvers, the errors of the hooks of a batch whose result was
+// discarded are in the result.
+func TestBatchExtension_WaitsForDiscardedBatch(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	ext := batchExtension{quietExtension: quietExtension{"ext"}, log: &eventLog{}, fail: "finish"}
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
+		"required": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			<-started
+			return nil, errors.New("required failed")
+		}},
+		"slow": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			close(started)
+			<-release
+			return make([]graphql.BatchResult, len(calls))
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"inner": &graphql.Field{Type: inner, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+		}}),
+		Extensions:  []graphql.Extension{releasingExtension{ext, release}},
+		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ inner { required slow } }`, WaitForResolvers: true})
+	var messages []string
+	for _, err := range result.Errors {
+		messages = append(messages, err.Message)
+	}
+	if want := []string{"required failed", "ext.BatchFinishFunc: no finish"}; !slices.Equal(messages, want) {
+		t.Errorf("errors = %q, want %q", messages, want)
+	}
+}
+
+// A call that field middleware makes late is a batch of its own, whose hooks
+// report their errors too.
+func TestBatchExtension_LateCall(t *testing.T) {
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"late": &graphql.Field{Type: graphql.Int, BatchResolve: func([]graphql.ResolveParams) []graphql.BatchResult {
+				return []graphql.BatchResult{{Value: 1}}
+			}},
+		}}),
+		Extensions: []graphql.Extension{batchExtension{quietExtension: quietExtension{"ext"}, fail: "start"}},
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) { return next(p) }, nil
+			}, nil
+		}},
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ late }`})
+	if want := map[string]interface{}{"late": 1}; !reflect.DeepEqual(result.Data, want) ||
+		len(result.Errors) != 1 || result.Errors[0].Message != "ext.BatchDidStart: no batch" {
+		t.Errorf("result = %v, %v, want %v and the panic of the hook", result.Data, result.Errors, want)
+	}
 }
 
 // endingExtension ends the context of the request in the hook of a field.
