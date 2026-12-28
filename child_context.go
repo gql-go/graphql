@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"sync/atomic"
 )
@@ -67,8 +68,12 @@ func (eCtx *executionContext) takeChildContext(path *ResponsePath) context.Conte
 // enterChildContext makes the context that takeChildContext returns that of the
 // execution, and returns the function that puts back the one before. It is nil
 // when there is none, or when a value of returnType has no fields below it: what
-// completes the value, such as Serialize, belongs to the field itself.
-func (eCtx *executionContext) enterChildContext(returnType Type, path *ResponsePath) (leave func()) {
+// completes the value, such as Serialize, belongs to the field itself. So does a
+// function that value is, for which the context stays set until it returned.
+func (eCtx *executionContext) enterChildContext(returnType Type, path *ResponsePath, value interface{}) (leave func()) {
+	if !eCtx.childContexts.used.Load() || reflect.ValueOf(value).Kind() == reflect.Func {
+		return nil
+	}
 	ctx := eCtx.takeChildContext(path)
 	if ctx == nil || IsLeafType(returnType) {
 		return nil

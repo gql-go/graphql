@@ -384,3 +384,73 @@ func TestSetChildContext_MiddlewareOfABatchField(t *testing.T) {
 		t.Errorf("got %s, %v, want %s", got, result.Errors, want)
 	}
 }
+
+// A function that a resolver returned belongs to the field: a panic in it is
+// reported with the context of the field, whoever set one for the fields below.
+func TestSetChildContext_PanicInFunction(t *testing.T) {
+	child := graphql.NewObject(graphql.ObjectConfig{Name: "Child", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	var reported []string
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"before": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				setChildValue(p, "child")
+				return func() (interface{}, error) { panic("before") }, nil
+			}},
+			"within": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) {
+					setChildValue(p, "child")
+					panic("within")
+				}, nil
+			}},
+		}}),
+		PanicHandler: func(ctx context.Context, _ graphql.PanicInfo) { reported = append(reported, childValue(ctx)) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), childKey{}, "request")
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ before { id } within { id } }`, Context: ctx})
+	if want := []string{"request", "request"}; !reflect.DeepEqual(reported, want) {
+		t.Errorf("reported with the values %v, want %v", reported, want)
+	}
+}
+
+// The functions that tell the type of the value get the context set.
+func TestSetChildContext_TypeFunctions(t *testing.T) {
+	var told []string
+	var dog *graphql.Object
+	pet := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:   "Pet",
+		Fields: graphql.Fields{"id": {Type: graphql.ID}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object {
+			told = append(told, "ResolveType "+childValue(p.Context))
+			return dog
+		},
+	})
+	dog = graphql.NewObject(graphql.ObjectConfig{
+		Name: "Dog", Interfaces: []*graphql.Interface{pet}, Fields: graphql.Fields{"id": {Type: graphql.ID}},
+		IsTypeOf: func(p graphql.IsTypeOfParams) bool {
+			told = append(told, "IsTypeOf "+childValue(p.Context))
+			return true
+		},
+	})
+	resolve := func(p graphql.ResolveParams) (interface{}, error) {
+		setChildValue(p, p.Args["v"].(string))
+		return struct{}{}, nil
+	}
+	args := graphql.FieldConfigArgument{"v": {Type: graphql.String}}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"pet": {Type: pet, Args: args, Resolve: resolve},
+			"dog": {Type: dog, Args: args, Resolve: resolve},
+		}}),
+		Types: []graphql.Type{dog},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a: pet(v: "A") { id } b: pet(v: "B") { id } c: dog(v: "C") { id } d: dog(v: "D") { id } }`})
+	if want := []string{"ResolveType A", "ResolveType B", "IsTypeOf C", "IsTypeOf D"}; !reflect.DeepEqual(told, want) || len(result.Errors) != 0 {
+		t.Errorf("got %v, %v, want %v", told, result.Errors, want)
+	}
+}

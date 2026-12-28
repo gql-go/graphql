@@ -1371,7 +1371,7 @@ func ExampleSetChildContext() {
 		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
 			"product": &graphql.Field{
 				Type: product,
-				Args: graphql.FieldConfigArgument{"currency": &graphql.ArgumentConfig{Type: graphql.String}},
+				Args: graphql.FieldConfigArgument{"currency": &graphql.ArgumentConfig{Type: graphql.NewNonNull(graphql.String)}},
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 					graphql.SetChildContext(p, context.WithValue(p.Context, exampleCurrencyKey{}, p.Args["currency"]))
 					return struct{}{}, nil

@@ -1596,7 +1596,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		if resolveFnError != nil {
 			panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
 		}
-		leave := eCtx.enterChildContext(returnType, path)
+		leave := eCtx.enterChildContext(returnType, path, result)
 		completed := completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result)
 		if leave != nil {
 			leave()
@@ -1653,7 +1653,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		return result, true
 	}
 	// Not deferred, since more defers make each field slower.
-	leave := eCtx.enterChildContext(returnType, path)
+	leave := eCtx.enterChildContext(returnType, path, result)
 	completed := completePlannedValueCatchingError(eCtx, returnType, fp, info, path, result)
 	if leave != nil {
 		leave()
@@ -1872,7 +1872,7 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 		}
 		result = fnResult
 	}
-	if leave := eCtx.enterChildContext(returnType, path); leave != nil {
+	if leave := eCtx.enterChildContext(returnType, path, result); leave != nil {
 		defer leave()
 	}
 	if rt, ok := returnType.(*NonNull); ok {

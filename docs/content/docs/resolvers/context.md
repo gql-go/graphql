@@ -105,11 +105,10 @@ parent, so the parent passes the ones that matter:
 	Type: productType,
 	Args: graphql.FieldConfigArgument{
 		"id":       {Type: graphql.NewNonNull(graphql.ID)},
-		"currency": {Type: graphql.String},
+		"currency": {Type: graphql.NewNonNull(graphql.String)},
 	},
 	Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-		currency, _ := p.Args["currency"].(string)
-		graphql.SetChildContext(p, WithCurrency(p.Context, currency))
+		graphql.SetChildContext(p, WithCurrency(p.Context, p.Args["currency"].(string)))
 		return loadProduct(p.Context, p.Args["id"])
 	},
 },
