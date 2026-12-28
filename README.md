@@ -420,7 +420,8 @@ Divergences from the specification:
 - Apollo Federation v2 subgraph support. ([#41](https://github.com/gql-go/graphql/issues/41))
 - OpenTelemetry instrumentation. ([#42](https://github.com/gql-go/graphql/issues/42))
 - `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
-- A current GraphiQL with a request header editor, in `gql-go/handler`. ([handler#13](https://github.com/gql-go/handler/issues/13))
+- A current GraphiQL with a request header editor, in `gql-go/handler`. In
+  the next release. ([handler#13](https://github.com/gql-go/handler/issues/13))
 - File uploads with multipart requests, in `gql-go/handler`. ([handler#15](https://github.com/gql-go/handler/issues/15))
 - The raw body of form-urlencoded requests available to `RootObjectFn`, in
   `gql-go/handler`. ([handler#31](https://github.com/gql-go/handler/issues/31))
