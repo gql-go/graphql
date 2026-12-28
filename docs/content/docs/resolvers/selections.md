@@ -50,7 +50,7 @@ Nothing is computed for a resolver that does not call it. In a
 | `Name()`        | The name of the field in the schema. |
 | `ResponseKey()` | Its alias, or its name without one. |
 | `Definition()`  | The `*FieldDefinition`, with its type and [`Metadata`]({{< relref "../schema/metadata" >}}). |
-| `Args()`        | Its arguments, with variables and defaults applied, or an error when a value cannot be coerced. |
+| `Args()`        | Its arguments, with variables and defaults applied, or an error when `CoercionSpec` rejects a value, such as a null for a non-null type, or a scalar panics. |
 | `Selections()`  | The fields selected below it. |
 | `Lookup(path)`  | The selections at the end of a path below it. |
 

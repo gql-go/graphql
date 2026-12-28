@@ -294,7 +294,9 @@ It receives the panics of your code during the execution of a request: those of
 resolvers, batch resolvers and `Subscribe` functions, of the functions that
 resolvers return, of the fetch function of a loader, of field middleware, of
 `ResolveType` and `IsTypeOf`, and of a scalar's `Serialize` and `ParseValue`. They
-are the errors of [`KindPanic`](#kinds-of-error). It does not receive the errors
+are the errors of [`KindPanic`](#kinds-of-error), but for a scalar that panics in
+[`Selection.Args`]({{< relref "../resolvers/selections" >}}), which gives the
+resolver an error without the text of the panic. It does not receive the errors
 that resolvers return, the panics in the hooks of
 [extensions]({{< relref "extensions" >}}), or a `ParseLiteral` that panics in
 validation, which is how a scalar rejects a literal.

@@ -2,14 +2,12 @@ package unit_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
-	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
 )
@@ -285,7 +283,7 @@ func TestSelection_ArgsCoercion(t *testing.T) {
 			t.Errorf("%s: got %v, %v, want %v", name, args, err, c.want)
 		}
 		panics = nil
-		if args, err := p.Lookup("broken")[0].Args(); err == nil || err.Error() != "broken literal" || args != nil {
+		if args, err := p.Lookup("broken")[0].Args(); err == nil || !strings.Contains(err.Error(), `arguments of field "broken"`) || args != nil {
 			t.Errorf("%s: got %v, %v, want the panic as an error", name, args, err)
 		}
 		if len(panics) != 1 || panics[0].Value != "broken literal" || !reflect.DeepEqual(panics[0].Path, []interface{}{"book"}) {
@@ -417,8 +415,8 @@ func TestResolveParams_SelectionsLimitCountsWhatIsExamined(t *testing.T) {
 	}
 }
 
-// A resolver that returns the error of Args for a panic fails with a panic, whose
-// text MaskErrors hides, and one that recovers from Selections gets an error.
+// The error of Args for a panic leaves out its text, which a resolver that returns
+// it would show to clients, and what Selections panics with is an error.
 func TestSelection_PanicsForTheResolver(t *testing.T) {
 	document := func(query string) *ast.Document {
 		doc, err := parser.Parse(parser.ParseParams{Source: query})
@@ -428,7 +426,6 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 		return doc
 	}
 	literal := interface{}("secret")
-	var wrap func(err error) error
 	broken := graphql.NewScalar(graphql.ScalarConfig{
 		Name:         "Broken",
 		Serialize:    func(v interface{}) interface{} { return v },
@@ -443,72 +440,18 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 			_, err := p.Selections()[0].Args()
 			return nil, fmt.Errorf("loading: %w", err)
 		}},
-		"wrapped": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-			_, err := p.Selections()[0].Args()
-			return nil, wrap(err)
-		}},
-		"later": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-			return func() (interface{}, error) {
-				_, err := p.Selections()[0].Args()
-				return nil, fmt.Errorf("loading: %w", err)
-			}, nil
-		}},
-	}}), Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
-		"child": {Type: child, Subscribe: func(p graphql.ResolveParams) (interface{}, error) {
-			_, err := p.Selections()[0].Args()
-			return nil, fmt.Errorf("loading: %w", err)
-		}},
 	}})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []interface{}{"secret", errors.New("secret")} {
+	for _, value := range []interface{}{"secret", secretError{}} {
 		literal = value
-		for _, query := range []string{`{ child { f(b: 1) } }`, `{ later { f(b: 1) } }`, `subscription { child { f(b: 1) } }`} {
-			params := graphql.ExecuteParams{Schema: schema, AST: document(query), Context: context.Background()}
-			var result *graphql.Result
-			if strings.HasPrefix(query, "subscription") {
-				result = <-graphql.ExecuteSubscription(params)
-			} else {
-				result = graphql.Execute(params)
-			}
-			if len(result.Errors) != 1 || result.Errors[0].Kind() != gqlerrors.KindPanic || result.Errors[0].Message != "loading: secret" {
-				t.Fatalf("%s: errors: %v", query, result.Errors)
-			}
-			if cause, ok := value.(error); ok && !errors.Is(result.Errors[0].Cause(), cause) {
-				t.Errorf("%s: the cause is %v, want what the scalar panicked with", query, result.Errors[0].Cause())
-			}
-			masked := graphql.MaskErrors(graphql.MaskErrorsConfig{PanicsOnly: true})(context.Background(), result.Errors[0])
-			if strings.Contains(masked.Message, "secret") {
-				t.Errorf("%s: masked: %q", query, masked.Message)
-			}
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document(`{ child { f(b: 1) } }`)})
+		if len(result.Errors) != 1 || result.Errors[0].Message != `loading: graphql: coercing the arguments of field "f" panicked` {
+			t.Fatalf("errors: %v", result.Errors)
 		}
-	}
-
-	located := func(err error) *gqlerrors.Error { return gqlerrors.NewError("loading", nil, "", nil, nil, err) }
-	formatted := func(err error) *gqlerrors.FormattedError {
-		f := gqlerrors.FormatError(err)
-		return &f
-	}
-	for name, c := range map[string]struct {
-		wrap func(err error) error
-		want gqlerrors.Kind
-	}{
-		"located":           {func(err error) error { return located(err) }, gqlerrors.KindPanic},
-		"located value":     {func(err error) error { return *located(err) }, gqlerrors.KindPanic},
-		"located twice":     {func(err error) error { return located(located(err)) }, gqlerrors.KindPanic},
-		"formatted":         {func(err error) error { return formatted(err) }, gqlerrors.KindPanic},
-		"formatted value":   {func(err error) error { return *formatted(err) }, gqlerrors.KindPanic},
-		"wrapped":           {func(err error) error { return fmt.Errorf("loading: %w", *located(err)) }, gqlerrors.KindPanic},
-		"joined":            {func(err error) error { return errors.Join(errors.New("other"), err) }, gqlerrors.KindPanic},
-		"with an As method": {func(err error) error { return errorAs{err} }, gqlerrors.KindPanic},
-		"joined, no panic":  {func(error) error { return errors.Join(errors.New("other")) }, gqlerrors.KindResolver},
-		"located, no panic": {func(error) error { return located(errors.New("other")) }, gqlerrors.KindResolver},
-	} {
-		wrap = c.wrap
-		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document(`{ wrapped { f(b: 1) } }`)})
-		if len(result.Errors) != 1 || result.Errors[0].Kind() != c.want {
-			t.Errorf("%s: errors %v, want one of kind %v", name, result.Errors, c.want)
+		if result.Errors[0].Extensions != nil {
+			t.Errorf("extensions: %v", result.Errors[0].Extensions)
 		}
 	}
 
@@ -523,12 +466,13 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 	}
 }
 
-// errorAs gives access to its cause only through errors.As.
-type errorAs struct{ cause error }
+type secretError struct{}
 
-func (e errorAs) Error() string { return "loading" }
+func (secretError) Error() string { return "secret" }
 
-func (e errorAs) As(target interface{}) bool { return errors.As(e.cause, target) }
+func (secretError) Extensions() map[string]interface{} {
+	return map[string]interface{}{"query": "secret"}
+}
 
 // The limit is of each request: one passes it or not whatever the others that
 // share its plan looked at, and in whichever order.
@@ -568,6 +512,50 @@ func TestResolveParams_SelectionsLimitOfEachRequest(t *testing.T) {
 		onTypes = c.onTypes
 		if result := graphql.ExecutePlan(plan, graphql.ExecuteParams{}); len(result.Errors) != c.want {
 			t.Errorf("request %d on %v: errors %v, want %d", i, c.onTypes, result.Errors, c.want)
+		}
+	}
+}
+
+// The arguments are what the resolver of the field gets, also for a value of
+// another type in a document that was not validated, and what CoercionSpec
+// rejects is an error.
+func TestSelection_ArgsAreThoseOfTheResolver(t *testing.T) {
+	var selected, received map[string]interface{}
+	var selectedErr error
+	child := graphql.NewObject(graphql.ObjectConfig{Name: "Child", Fields: graphql.Fields{"f": {
+		Type: graphql.String,
+		Args: graphql.FieldConfigArgument{"first": {Type: graphql.Int, DefaultValue: 10}, "id": {Type: graphql.NewNonNull(graphql.ID)}},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			received = p.Args
+			return nil, nil
+		},
+	}}})
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"child": {
+		Type: child,
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			selected, selectedErr = p.Selections()[0].Args()
+			return struct{}{}, nil
+		},
+	}}})
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Coercion: graphql.CoercionConfig{Mode: mode}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range []string{`id: "1"`, `id: "1", first: "many"`, `id: "1", first: null`, `id: null`} {
+			doc, err := parser.Parse(parser.ParseParams{Source: "{ child { f(" + args + ") } }"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			received = nil
+			result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+			rejected := mode == graphql.CoercionSpec && args == `id: null`
+			if (selectedErr != nil) != rejected || (len(result.Errors) != 0) != rejected {
+				t.Errorf("mode %v, %s: Args returned %v, the field %v", mode, args, selectedErr, result.Errors)
+			}
+			if !reflect.DeepEqual(selected, received) {
+				t.Errorf("mode %v, %s: selected %v, the resolver got %v", mode, args, selected, received)
+			}
 		}
 	}
 }

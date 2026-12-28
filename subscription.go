@@ -230,7 +230,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		// Subscribe function carry the field's locations and path, like a
 		// field error.
 		if err != nil {
-			send(failedWith(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray()), resolverErrorKind(err)))
+			send(failedWith(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray()), gqlerrors.KindResolver))
 
 			return
 		}

@@ -86,11 +86,14 @@ type selectedField struct {
 // onTypes, it returns only those that apply to the object types with these
 // names, type by type and defined by them, for a field of any type.
 //
-// On a ResolveParams built outside execution it answers from Info. It panics
-// with an error, for the resolver to fail with, past the nesting that execution
-// accepts and when the look-aheads of a request examine more than 100,000
-// selections that execution has not planned; a goroutine that the resolver
-// starts must recover it.
+// In a Subscribe function, and on a ResolveParams built outside execution or
+// whose Info was given other FieldASTs, ReturnType, Fragments or VariableValues,
+// it answers from Info, and each call has a limit of its own.
+//
+// It panics with an error, for the resolver to fail with, past the nesting that
+// execution accepts and when the look-aheads of a request examine more than
+// 100,000 selections that execution has not planned; a goroutine that the
+// resolver starts must recover it.
 func (p ResolveParams) Selections(onTypes ...string) []Selection {
 	scope, field := p.selectionScope()
 	return scope.below(field, onTypes)
@@ -145,11 +148,12 @@ func lookupSelections(selections func(onTypes ...string) []Selection, path []str
 }
 
 // Args returns the arguments of the field, with variables and the default values
-// of its Definition applied under the coercion mode of the schema, before any
-// field middleware. It returns an error when a value cannot be coerced or a
-// scalar panics, which a PanicHandler is told about. The map is the caller's
-// own, but the lists and objects in it may be shared, also with other requests:
-// copy them before changing them.
+// of its Definition applied as for its resolver, before any field middleware. It
+// returns an error when CoercionSpec rejects a value, such as a null for a
+// non-null type, or when a scalar panics: a PanicHandler gets the panic, and the
+// error tells only that there was one. The map is the caller's own, but the lists
+// and objects in it may be shared, also with other requests: copy them before
+// changing them.
 func (s Selection) Args() (map[string]interface{}, error) {
 	args := &s.field.args
 	config := s.scope.plan.schema.coercionConfig()
@@ -162,19 +166,21 @@ func (s Selection) Args() (map[string]interface{}, error) {
 	}
 	exec := s.scope.exec
 	if exec == nil || args.small && len(args.compound) == 0 || len(args.fieldDefArgs) == 0 || len(args.argASTs) == 0 {
-		return s.scope.coerce(args, spec)
+		return s.scope.coerce(s.field, spec)
 	}
 	shared := exec.lookAheads.arguments(argumentsKey(args.fieldDefArgs, args.argASTs))
-	shared.once.Do(func() { shared.values, shared.err = s.scope.coerce(args, spec) })
+	shared.once.Do(func() { shared.values, shared.err = s.scope.coerce(s.field, spec) })
 	return maps.Clone(shared.values), shared.err
 }
 
-func (scope *selectionScope) coerce(args *argPlan, spec bool) (values map[string]interface{}, err error) {
+func (scope *selectionScope) coerce(field *fieldPlan, spec bool) (values map[string]interface{}, err error) {
+	args := &field.args
 	defer func() {
 		if r := recover(); r != nil {
 			scope.panics.of(r)
-			cause, _ := r.(error)
-			values, err = nil, &argumentsPanic{message: fmt.Sprint(r), cause: cause}
+			// Without the text of the panic, which may not be meant for the
+			// clients that a resolver returns the error to.
+			values, err = nil, fmt.Errorf("graphql: coercing the arguments of field %q panicked", field.fieldName)
 		}
 	}()
 	if !spec {
@@ -187,17 +193,6 @@ func (scope *selectionScope) coerce(args *argPlan, spec bool) (values map[string
 	values, _, err = specArgumentValues(args.fieldDefArgs, args.argASTs, variables)
 	return values, err
 }
-
-// argumentsPanic is the error of Selection.Args for a panic of a scalar, which
-// stays one, for MaskErrors, when a resolver returns the error.
-type argumentsPanic struct {
-	message string
-	cause   error // what the scalar panicked with, if an error
-}
-
-func (e *argumentsPanic) Error() string { return e.message }
-
-func (e *argumentsPanic) Unwrap() error { return e.cause }
 
 type selectedArgument struct {
 	once   sync.Once
