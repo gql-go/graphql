@@ -89,7 +89,8 @@ type selectedField struct {
 // On a ResolveParams built outside execution it answers from Info. It panics
 // with an error, for the resolver to fail with, past the nesting that execution
 // accepts and when the look-aheads of a request examine more than 100,000
-// selections that execution has not planned.
+// selections that execution has not planned; a goroutine that the resolver
+// starts must recover it.
 func (p ResolveParams) Selections(onTypes ...string) []Selection {
 	scope, field := p.selectionScope()
 	return scope.below(field, onTypes)
@@ -143,12 +144,12 @@ func lookupSelections(selections func(onTypes ...string) []Selection, path []str
 	return found
 }
 
-// Args returns the arguments of the field as its resolver receives them, with
-// variables and default values applied under the coercion mode of the schema.
-// It returns an error when a value cannot be coerced or a scalar panics, which
-// a PanicHandler is told about. The map is the caller's own, but the lists and
-// objects in it may be shared by the calls of a request: copy them before
-// changing them.
+// Args returns the arguments of the field, with variables and the default values
+// of its Definition applied under the coercion mode of the schema, before any
+// field middleware. It returns an error when a value cannot be coerced or a
+// scalar panics, which a PanicHandler is told about. The map is the caller's
+// own, but the lists and objects in it may be shared, also with other requests:
+// copy them before changing them.
 func (s Selection) Args() (map[string]interface{}, error) {
 	args := &s.field.args
 	config := s.scope.plan.schema.coercionConfig()

@@ -68,8 +68,17 @@ func failureOf(r interface{}) (interface{}, gqlerrors.Kind) {
 // resolverErrorKind returns the kind of an error that a resolver returned, which
 // is a panic when it is that of Selection.Args.
 func resolverErrorKind(err error) gqlerrors.Kind {
-	if formatted, ok := err.(gqlerrors.FormattedError); ok {
-		err = formatted.Cause()
+	switch wrapped := err.(type) {
+	case gqlerrors.FormattedError:
+		err = wrapped.Cause()
+	case *gqlerrors.FormattedError:
+		if wrapped != nil {
+			err = wrapped.Cause()
+		}
+	case *gqlerrors.Error:
+		if wrapped != nil {
+			err = wrapped.OriginalError
+		}
 	}
 	var panicked *argumentsPanic
 	if errors.As(err, &panicked) {

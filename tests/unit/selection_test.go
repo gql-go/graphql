@@ -442,6 +442,15 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 			_, err := p.Selections()[0].Args()
 			return nil, fmt.Errorf("loading: %w", err)
 		}},
+		"located": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			_, err := p.Selections()[0].Args()
+			return nil, gqlerrors.NewError("loading: "+err.Error(), nil, "", nil, nil, err)
+		}},
+		"formatted": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			_, err := p.Selections()[0].Args()
+			formatted := gqlerrors.FormatError(fmt.Errorf("loading: %w", err))
+			return nil, &formatted
+		}},
 		"later": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
 			return func() (interface{}, error) {
 				_, err := p.Selections()[0].Args()
@@ -459,7 +468,7 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 	}
 	for _, value := range []interface{}{"secret", errors.New("secret")} {
 		literal = value
-		for _, query := range []string{`{ child { f(b: 1) } }`, `{ later { f(b: 1) } }`, `subscription { child { f(b: 1) } }`} {
+		for _, query := range []string{`{ child { f(b: 1) } }`, `{ later { f(b: 1) } }`, `{ located { f(b: 1) } }`, `{ formatted { f(b: 1) } }`, `subscription { child { f(b: 1) } }`} {
 			params := graphql.ExecuteParams{Schema: schema, AST: document(query), Context: context.Background()}
 			var result *graphql.Result
 			if strings.HasPrefix(query, "subscription") {

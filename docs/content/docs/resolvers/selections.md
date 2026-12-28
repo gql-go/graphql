@@ -69,6 +69,10 @@ for _, s := range p.Lookup("reviews") {
 }
 ```
 
+The arguments are those before any
+[field middleware]({{< relref "field-middleware" >}}). When middleware changes
+them, such as to cap `first`, a resolver that loads ahead applies the same rule.
+
 Do not key what you load by `ResponseKey` alone: two selections that `Lookup`
 finds in different places, or on different types, may have the same key and other
 arguments.
@@ -89,7 +93,8 @@ columns of all of them.
 Code that walks every level, instead of the ones it needs, may meet a query whose
 fragments expand to far more fields than it writes. Below interfaces and unions,
 the resolvers of a request may look ahead at 100,000 selections; past them
-`Selections` panics with an error, which fails the field.
+`Selections` panics with an error, which fails the field. Read the selections
+before starting a goroutine of your own, or recover in it.
 
 ## Interfaces and unions
 
@@ -108,8 +113,9 @@ videoColumns := columnsOf(p.Selections("Video"))
 ```
 
 `Lookup` always follows the fields selected for any type. To look below one type,
-start from `Selections` with its name. When the `Metadata` is on the fields of
-the object types and not on those of the interface, pass the names of the types.
+start from `Selections` with its name. Pass the names of the types also when the
+fields of the object types have `Metadata`, default values or arguments that
+those of the interface do not.
 
 ## When the parent did not load it
 
