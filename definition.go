@@ -915,8 +915,9 @@ type ResolveParams struct {
 	// field is the plan of the field, which Selections reads.
 	field *fieldPlan
 
-	// path is the Info.Path that the executor gave the field, which extensions
-	// and field middleware may replace.
+	// path tells the field apart in batching.unaccepted. It is the Info.Path that
+	// the executor gave the field, which extensions and field middleware may
+	// replace, or a key of its own in the calls of a batch resolver.
 	path *ResponsePath
 
 	// batch is set for a call of a field with a BatchResolve: where the

@@ -986,6 +986,56 @@ func TestExtension_FinishAfterPanic(t *testing.T) {
 	}
 }
 
+// The finish function receives a limit that the resolver went past with its kind.
+func TestExtension_FinishAfterLimit(t *testing.T) {
+	query := `{ node { ...F0 } }`
+	for i := range parser.DefaultMaxDepth + 1 {
+		query += fmt.Sprintf(" fragment F%d on Node { ...F%d }", i, i+1)
+	}
+	query += fmt.Sprintf(" fragment F%d on Node { id }", parser.DefaultMaxDepth+1)
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The selections below an interface are not planned before its field runs.
+	node := graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}}})
+	book := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book", Interfaces: []*graphql.Interface{node},
+		Fields:   graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		IsTypeOf: func(graphql.IsTypeOfParams) bool { return true },
+	})
+	var kinds []gqlerrors.Kind
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"node": &graphql.Field{Type: node, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				p.Selections()
+				return nil, nil
+			}},
+		}}),
+		Types: []graphql.Type{book},
+		Extensions: []graphql.Extension{finishExtension{quietExtension{"kinds"}, func(err error) {
+			var formatted gqlerrors.FormattedError
+			if errors.As(err, &formatted) {
+				kinds = append(kinds, formatted.Kind())
+			}
+		}}},
+	})
+	graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+	if want := []gqlerrors.Kind{gqlerrors.KindOperation}; !slices.Equal(kinds, want) {
+		t.Errorf("kinds %v, want %v", kinds, want)
+	}
+}
+
+// finishExtension calls finish with the error of each field.
+type finishExtension struct {
+	quietExtension
+	finish func(error)
+}
+
+func (e finishExtension) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	return ctx, func(_ interface{}, err error) { e.finish(err) }
+}
+
 // A field whose context ends in its start hook is finished with the error of
 // the context.
 func TestExtension_FinishAfterContextEnds(t *testing.T) {

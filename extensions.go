@@ -134,8 +134,9 @@ type BatchExtension interface {
 	// concurrent batches, it runs concurrently. The context is that of the first
 	// call, or of the first Load, of the batch. The fetch function, or every call
 	// of the batch resolver, receives the context that it returns; with nil, or
-	// the one it got, each call of a batch resolver keeps its own, and so it does
-	// with one of the same type when == cannot compare that type. A panic
+	// the one it got, each call of a batch resolver keeps its own. So it does when
+	// the hooks of all extensions leave one that == cannot compare, of the type
+	// that the first call has. A panic
 	// in it, or in the function it returns, adds an error to the result, unless
 	// the failure of another field discarded all that the call resolved and
 	// WaitForResolvers is not set.
@@ -399,7 +400,7 @@ func hookFailure(r interface{}) (failure error) {
 		err = fmt.Errorf("%v", value)
 	}
 	// The error of the context, which the executor raises formatted.
-	if formatted, ok := err.(gqlerrors.FormattedError); ok && kind == gqlerrors.KindContext {
+	if formatted, ok := err.(gqlerrors.FormattedError); ok && kind == gqlerrors.KindContext && formatted.OriginalError() != nil {
 		return formatted.OriginalError()
 	}
 	return formatKind(err, kind)

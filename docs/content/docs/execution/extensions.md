@@ -153,7 +153,8 @@ func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (cont
   of the first `Load`. The context it returns reaches the fetch function, or every
   call of the batch resolver, so a span started there is the parent of the
   database's. Return nil, or the context you received, to leave each call with its
-  own.
+  own. Return a context that Go can compare with `==`, as those of the `context`
+  package are; another may be taken for the one of the calls.
 - Concurrent batches call the hook, and its finish function, concurrently. Guard
   what they share.
 

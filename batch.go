@@ -134,7 +134,8 @@ type batching struct {
 	// parts whose results the execution received.
 	hookErrors []gqlerrors.FormattedError
 	// unaccepted holds, for each field whose result the execution waits for, the
-	// parts with such errors that its resolver received, with Thunk.
+	// parts with such errors that its resolver received, with Thunk. A batch
+	// resolver has one key for all of its calls, which is not the path of a field.
 	unaccepted map[*ResponsePath][]*batchPart
 	// ended is set once the result has the errors it gets.
 	ended bool
