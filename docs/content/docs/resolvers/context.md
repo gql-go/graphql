@@ -188,11 +188,13 @@ return result, tx.Commit()
   `Do` returns an error.
 
 **When to set it.** In a server, whose request context can always end, set it
-when your resolvers are quick, or watch `p.Context` and give their own work a
-deadline: requests are served faster, and no resolver of a request runs after
-its response. Leave it out when a resolver may block for long, whether it does
-not watch the context or waits for something after another field failed: `Do`
-could not return before it. The time of `graphql.Do` with a context that can end and a
+when your resolvers, and the functions they return, are quick, or watch
+`p.Context` and give their own work a deadline: small requests are served
+faster, and no resolver of a request runs after its response. The price is paid
+when a request is cancelled or reaches its deadline, and when the failure of a
+field discards work that is still running: `Do` returns only once that work has
+finished, its clean-up included. Leave it out when that may take long. The time
+of `graphql.Do` with a context that can end and a
 [plan cache]({{< relref "../execution/query-plans#plan-cache" >}}), one request
 at a time on `linux/amd64`:
 
