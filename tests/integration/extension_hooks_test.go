@@ -572,7 +572,18 @@ type uncomparableContext struct {
 
 type wrappingBatch struct{ quietExtension }
 
+// restoringBatch gives batches the context they had before a wrappingBatch.
+type restoringBatch struct{ quietExtension }
+
+func (restoringBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+	wrapped := ctx.(uncomparableContext).Context
+	return wrapped.Value(wrappedKey{}).(context.Context), func(int, error) {}
+}
+
+type wrappedKey struct{}
+
 func (wrappingBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+	ctx = context.WithValue(ctx, wrappedKey{}, ctx)
 	return uncomparableContext{Context: context.WithValue(ctx, batchSpan{}, "wrapped")}, func(int, error) {}
 }
 
@@ -835,6 +846,70 @@ func TestBatchExtension_LateCall(t *testing.T) {
 	if want := map[string]interface{}{"late": 1}; !reflect.DeepEqual(result.Data, want) ||
 		len(result.Errors) != 1 || result.Errors[0].Message != "ext.BatchDidStart: no batch" {
 		t.Errorf("result = %v, %v, want %v and the panic of the hook", result.Data, result.Errors, want)
+	}
+}
+
+// Each call keeps its context when a later extension restores the one that an
+// earlier extension replaced.
+func TestBatchExtension_RestoredContext(t *testing.T) {
+	f := newBatchFixture(t, 0, false, batchExtension{quietExtension: quietExtension{"spans"}, log: &eventLog{}},
+		wrappingBatch{quietExtension{"wraps"}}, restoringBatch{quietExtension{"restores"}})
+	if result := f.do("batched"); result.HasErrors() {
+		t.Error(result.Errors)
+	}
+	f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
+}
+
+// loaderFailures is an extension whose hook fails for loaders only.
+type loaderFailures struct{ quietExtension }
+
+func (loaderFailures) BatchDidStart(_ context.Context, info graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+	if info.Kind == graphql.BatchLoader {
+		panic("no loader")
+	}
+	return nil, func(int, error) {}
+}
+
+// The errors of the hooks of a fetch that a batch resolver waits for are in the
+// result when that of any of its calls is.
+func TestBatchExtension_ThunkInABatchResolver(t *testing.T) {
+	loader := graphql.NewLoader(func(_ context.Context, keys []int) []graphql.LoaderResult[int] {
+		return make([]graphql.LoaderResult[int], len(keys))
+	})
+	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
+		"required": &graphql.Field{Type: graphql.NewNonNull(graphql.Int), Resolve: func(graphql.ResolveParams) (interface{}, error) {
+			return nil, errors.New("required failed")
+		}},
+		"waits": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			value, err := loader.Thunk(calls[0], 1)()
+			results := make([]graphql.BatchResult, len(calls))
+			for i := range results {
+				results[i] = graphql.BatchResult{Value: value, Err: err}
+			}
+			return results
+		}},
+	}})
+	for _, concurrent := range []bool{false, true} {
+		schema := mustSchema(t, graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"inner": &graphql.Field{Type: inner, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+			}}),
+			Extensions:  []graphql.Extension{loaderFailures{quietExtension{"ext"}}},
+			Concurrency: graphql.ConcurrencyConfig{Resolvers: concurrent},
+		})
+		for query, want := range map[string][]string{
+			`{ a: inner { required waits } b: inner { waits } }`: {"required failed", "ext.BatchDidStart: no loader"},
+			`{ b: inner { waits } }`:                             {"ext.BatchDidStart: no loader"},
+		} {
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+			var messages []string
+			for _, err := range result.Errors {
+				messages = append(messages, err.Message)
+			}
+			if !slices.Equal(messages, want) {
+				t.Errorf("concurrent %v, %s: errors %q, want %q", concurrent, query, messages, want)
+			}
+		}
 	}
 }
 

@@ -86,7 +86,10 @@ type batchPart struct {
 	// resolver and so takes them at once.
 	hookErrors []gqlerrors.FormattedError
 	collected  atomic.Bool
-	waiter     *executionContext
+	// nested are the parts with such errors that the batch resolver received,
+	// with Thunk.
+	nested []*batchPart
+	waiter *executionContext
 	// extensions are the batch extensions of the execution that called the part.
 	extensions []BatchExtension
 }
@@ -133,6 +136,8 @@ type batching struct {
 	// unaccepted holds, for each field whose result the execution waits for, the
 	// parts with such errors that its resolver received, with Thunk.
 	unaccepted map[*ResponsePath][]*batchPart
+	// ended is set once the result has the errors it gets.
+	ended bool
 }
 
 // collectHookErrors takes the errors of the hooks of part, which is ready, once.
@@ -140,12 +145,15 @@ type batching struct {
 // it ends before the execution, unless the execution waits for it. path is that
 // of the field whose resolver received the part, nil for the execution.
 func (eCtx *executionContext) collectHookErrors(part *batchPart, path *ResponsePath) {
-	if len(part.hookErrors) == 0 {
+	if len(part.hookErrors) == 0 && len(part.nested) == 0 {
 		return
 	}
 	batching := &eCtx.batching
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
+	if batching.ended {
+		return
+	}
 	if parts, ok := batching.unaccepted[path]; ok {
 		batching.unaccepted[path] = append(parts, part)
 		return
@@ -154,8 +162,12 @@ func (eCtx *executionContext) collectHookErrors(part *batchPart, path *ResponseP
 }
 
 func (batching *batching) takeHookErrorsOf(part *batchPart) {
-	if part.collected.CompareAndSwap(false, true) {
-		batching.hookErrors = append(batching.hookErrors, part.hookErrors...)
+	if !part.collected.CompareAndSwap(false, true) {
+		return
+	}
+	batching.hookErrors = append(batching.hookErrors, part.hookErrors...)
+	for _, nested := range part.nested {
+		batching.takeHookErrorsOf(nested)
 	}
 }
 
@@ -168,6 +180,9 @@ func (eCtx *executionContext) holdHookErrors(path *ResponsePath) {
 	batching := &eCtx.batching
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
+	if batching.ended {
+		return
+	}
 	if batching.unaccepted == nil {
 		batching.unaccepted = map[*ResponsePath][]*batchPart{}
 	}
@@ -187,6 +202,16 @@ func (eCtx *executionContext) acceptHookErrors(path *ResponsePath) {
 	delete(batching.unaccepted, path)
 }
 
+// releaseHookErrors returns the parts held for path.
+func (eCtx *executionContext) releaseHookErrors(path *ResponsePath) []*batchPart {
+	batching := &eCtx.batching
+	batching.mu.Lock()
+	defer batching.mu.Unlock()
+	parts := batching.unaccepted[path]
+	delete(batching.unaccepted, path)
+	return parts
+}
+
 // takeHookErrors returns the errors that collectHookErrors took, by message,
 // since concurrent resolvers may receive parts in any order.
 func (eCtx *executionContext) takeHookErrors() []gqlerrors.FormattedError {
@@ -194,7 +219,7 @@ func (eCtx *executionContext) takeHookErrors() []gqlerrors.FormattedError {
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
 	errs := batching.hookErrors
-	batching.hookErrors = nil
+	batching.hookErrors, batching.unaccepted, batching.ended = nil, nil, true
 	slices.SortStableFunc(errs, func(a, b gqlerrors.FormattedError) int { return strings.Compare(a.Message, b.Message) })
 	return errs
 }
@@ -478,6 +503,15 @@ func (b *batch) invokePart(part *batchPart, ctx context.Context, replaced bool) 
 		for i := range calls {
 			calls[i].Context = ctx
 		}
+	}
+	if len(b.exec.batchExtensions) > 0 {
+		// What the resolver receives with any of the calls belongs to all.
+		all := &ResponsePath{}
+		for i := range calls {
+			calls[i].path = all
+		}
+		b.exec.holdHookErrors(all)
+		defer func() { part.nested = b.exec.releaseHookErrors(all) }()
 	}
 	return callBatchResolver(b.key.field, b.parent, calls, report)
 }

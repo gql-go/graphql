@@ -398,20 +398,17 @@ func hookFailure(r interface{}) (failure error) {
 	if !ok {
 		err = fmt.Errorf("%v", value)
 	}
-	if kind == gqlerrors.KindPanic {
-		return formatKind(err, kind)
-	}
 	// The error of the context, which the executor raises formatted.
-	if formatted, ok := err.(gqlerrors.FormattedError); ok && formatted.OriginalError() != nil {
+	if formatted, ok := err.(gqlerrors.FormattedError); ok && kind == gqlerrors.KindContext {
 		return formatted.OriginalError()
 	}
-	return err
+	return formatKind(err, kind)
 }
 
 // handleExtensionsBatchDidStart notifies the extensions of eCtx about the start
 // of a batch. It returns the context for the batch, whether they replaced ctx, and
 // the function to call with the results, which returns the errors of the hooks.
-func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, info BatchInfo) (_ context.Context, replaced bool, _ func([]resolved) []gqlerrors.FormattedError) {
+func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, info BatchInfo) (_ context.Context, replaced bool, finish func([]resolved) []gqlerrors.FormattedError) {
 	type startedBatch struct {
 		ext    Extension
 		finish BatchFinishFunc
@@ -422,19 +419,19 @@ func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, i
 			errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
 		}
 	}
+	given := ctx
 	fs := make([]startedBatch, 0, len(exts))
 	for _, ext := range exts {
 		func() {
 			defer recovered(ext, "BatchDidStart")
 			returned, finish := ext.BatchDidStart(ctx, info)
 			if returned != nil {
-				replaced = replaced || !sameContext(ctx, returned)
 				ctx = returned
 			}
 			fs = append(fs, startedBatch{ext: ext, finish: finish})
 		}()
 	}
-	return ctx, replaced, func(results []resolved) []gqlerrors.FormattedError {
+	return ctx, !sameContext(given, ctx), func(results []resolved) []gqlerrors.FormattedError {
 		failed, err := batchFailures(results, info.Size)
 		for _, started := range fs {
 			func() {
