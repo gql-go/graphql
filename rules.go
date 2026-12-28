@@ -484,6 +484,7 @@ var knownArgumentNamesVisits = ruleVisits{
 					fieldArgDef    *Argument
 					fieldDef       = context.FieldDef()
 					directive      = context.Directive()
+					argName        = argumentName(node)
 					argNames       []string
 					parentTypeName string
 				)
@@ -494,7 +495,7 @@ var knownArgumentNamesVisits = ruleVisits{
 						return action, nil
 					}
 					for _, arg := range fieldDef.Args {
-						if arg.Name() == node.Name.Value {
+						if arg.Name() == argName {
 							fieldArgDef = arg
 							break
 						}
@@ -509,9 +510,9 @@ var knownArgumentNamesVisits = ruleVisits{
 							context,
 							"KnownArgumentNamesRule",
 							unknownArgMessage(
-								node.Name.Value,
+								argName,
 								fieldDef.Name,
-								parentTypeName, suggestionList(node.Name.Value, argNames),
+								parentTypeName, suggestionList(argName, argNames),
 							),
 							[]ast.Node{node},
 						)
@@ -521,7 +522,7 @@ var knownArgumentNamesVisits = ruleVisits{
 						return action, nil
 					}
 					for _, arg := range directive.Args {
-						if arg.Name() == node.Name.Value {
+						if arg.Name() == argName {
 							fieldArgDef = arg
 							break
 						}
@@ -532,9 +533,9 @@ var knownArgumentNamesVisits = ruleVisits{
 							context,
 							"KnownArgumentNamesRule",
 							unknownDirectiveArgMessage(
-								node.Name.Value,
+								argName,
 								directive.Name,
-								suggestionList(node.Name.Value, argNames),
+								suggestionList(argName, argNames),
 							),
 							[]ast.Node{node},
 						)
@@ -1829,10 +1830,14 @@ func (m *inputMessages) checkLiteral(ttype Input, valueAST ast.Value) {
 		// Ensure every provided field is defined.
 		fieldASTMap := map[string]*ast.ObjectField{}
 		for _, fieldAST := range valueAST.Fields {
-			fieldASTMap[fieldAST.Name.Value] = fieldAST
-			field, ok := fields[fieldAST.Name.Value]
+			name := ""
+			if fieldAST.Name != nil {
+				name = fieldAST.Name.Value
+			}
+			fieldASTMap[name] = fieldAST
+			field, ok := fields[name]
 			if !ok || field == nil {
-				m.enter(fieldAST.Name.Value)
+				m.enter(name)
 				m.add("Unknown field.")
 				m.leave()
 			}

@@ -297,3 +297,31 @@ func TestUniqueInputFieldNamesRule_NestedInDefaultValues(t *testing.T) {
 		t.Errorf("default in SDL: err = %v, want %q", err, want)
 	}
 }
+
+// An argument or an input field without a name is an unknown one.
+func TestValidateDocument_ArgumentWithoutAName(t *testing.T) {
+	for _, c := range []struct {
+		query string
+		edit  func(field *ast.Field)
+		want  string
+	}{
+		{`{ dog { name } human(id: 1, id: 2) { name } }`, func(field *ast.Field) { field.Arguments[1].Name = nil },
+			`Unknown argument "" on field "human" of type "QueryRoot".`},
+		{`{ dog { name } human(id: 1) @include(if: true, if: true) { name } }`, func(field *ast.Field) { field.Directives[0].Arguments[1].Name = nil },
+			`Unknown argument "" on directive "@include".`},
+		{`{ dog { name } complicatedArgs { complexArgField(complexArg: {requiredField: true, intField: 1}) } }`, func(field *ast.Field) {
+			inner := field.SelectionSet.Selections[0].(*ast.Field)
+			inner.Arguments[0].Value.(*ast.ObjectValue).Fields[1].Name = nil
+		}, "Argument \"complexArg\" has invalid value {requiredField: true, : 1}.\nIn field \"\": Unknown field."},
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: c.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.edit(doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[1].(*ast.Field))
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, nil)
+		if len(result.Errors) != 1 || result.Errors[0].Message != c.want {
+			t.Errorf("%s: errors = %v, want %q", c.query, result.Errors, c.want)
+		}
+	}
+}
