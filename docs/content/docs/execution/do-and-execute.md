@@ -160,6 +160,7 @@ persisted document or a flag that asks for a trace. Pass it as
 result := graphql.Do(graphql.Params{
 	Schema:            schema,
 	RequestString:     request.Query,
+	OperationName:     request.OperationName,
 	VariableValues:    request.Variables,
 	RequestExtensions: request.Extensions,
 })

@@ -125,3 +125,29 @@ func TestRequestExtensions_EveryPath(t *testing.T) {
 		}
 	}
 }
+
+// A plan that the cache keeps runs with the extensions of each request, and not
+// with those of the one that planned it.
+func TestRequestExtensions_PlanCacheHit(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"trace": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			return p.Info.RequestExtensions["trace"], nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for _, c := range []struct {
+		extensions map[string]interface{}
+		want       interface{}
+	}{{map[string]interface{}{"trace": "first"}, "first"}, {map[string]interface{}{"trace": "second"}, "second"}, {nil, nil}} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ trace }`, PlanCache: cache, RequestExtensions: c.extensions})
+		if want := map[string]interface{}{"trace": c.want}; !reflect.DeepEqual(result.Data, want) || len(result.Errors) != 0 {
+			t.Errorf("%v: got %v, %v, want %v", c.extensions, result.Data, result.Errors, want)
+		}
+	}
+	if hits, _ := cache.HitsMisses(); hits != 2 {
+		t.Errorf("%d hits, want 2", hits)
+	}
+}
