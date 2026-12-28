@@ -3,6 +3,7 @@ package unit_test
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -296,4 +297,105 @@ func TestUniqueInputFieldNamesRule_NestedInDefaultValues(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("default in SDL: err = %v, want %q", err, want)
 	}
+}
+
+// A document built or edited in Go may leave out a name, which the parser
+// never does: whichever it is, validation does not panic.
+func TestValidateDocument_WithoutAName(t *testing.T) {
+	const query = `
+		query Q($a: Int = 1, $c: ComplexInput = {requiredField: true}, $if: Boolean = true) @onQuery {
+			dog { alias: name @include(if: $if) ...F isHousetrained(atOtherHomes: true) }
+			complicatedArgs { intArgField(intArg: $a) complexArgField(complexArg: {requiredField: true, intField: $a}) }
+			other: complicatedArgs { other: complexArgField(complexArg: $c) }
+			human(id: "1") { ... on Human @skip(if: false) { name } }
+			__type(name: "Dog") { fields { type { fields { name } } } }
+		}
+		fragment F on Dog { name name ...G }
+		fragment G on Dog { doesKnowCommand(dogCommand: SIT) }
+		subscription S { a: dog { name } }`
+	rules := append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
+		graphql.MaxDepthRule(20), graphql.MaxAliasesRule(20), graphql.NoSchemaIntrospectionRule)
+	custom := append([]graphql.ValidationRuleFn{func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
+	}}, rules...)
+	parse := func() (doc *ast.Document, names []reflect.Value) {
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc, namesOf(reflect.ValueOf(doc), nil)
+	}
+	_, all := parse()
+	if len(all) < 50 {
+		t.Fatalf("found %d names, want all those of the document", len(all))
+	}
+	for i := range all {
+		for path, set := range map[string][]graphql.ValidationRuleFn{"library rules": rules, "with a rule of the application": custom} {
+			doc, names := parse()
+			name := names[i].Interface().(*ast.Name)
+			names[i].SetZero()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("%s: without the name %q at %d: panic: %v", path, name.Value, name.Loc.Start, r)
+					}
+				}()
+				graphql.ValidateDocument(testutil.TestSchema, doc, set)
+			}()
+		}
+	}
+}
+
+// An argument or an input field without a name is an unknown one.
+func TestValidateDocument_ArgumentWithoutAName(t *testing.T) {
+	for _, c := range []struct {
+		query string
+		edit  func(field *ast.Field)
+		want  string
+	}{
+		{`{ dog { name } human(id: 1, id: 2) { name } }`, func(field *ast.Field) { field.Arguments[1].Name = nil },
+			`Unknown argument "" on field "human" of type "QueryRoot".`},
+		{`{ dog { name } human(id: 1) @include(if: true, if: true) { name } }`, func(field *ast.Field) { field.Directives[0].Arguments[1].Name = nil },
+			`Unknown argument "" on directive "@include".`},
+		{`{ dog { name } complicatedArgs { complexArgField(complexArg: {requiredField: true, intField: 1}) } }`, func(field *ast.Field) {
+			inner := field.SelectionSet.Selections[0].(*ast.Field)
+			inner.Arguments[0].Value.(*ast.ObjectValue).Fields[1].Name = nil
+		}, "Argument \"complexArg\" has invalid value {requiredField: true, : 1}.\nIn field \"\": Unknown field."},
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: c.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.edit(doc.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[1].(*ast.Field))
+		result := graphql.ValidateDocument(testutil.TestSchema, doc, nil)
+		if len(result.Errors) != 1 || result.Errors[0].Message != c.want {
+			t.Errorf("%s: errors = %v, want %q", c.query, result.Errors, c.want)
+		}
+	}
+}
+
+// namesOf appends the fields of type *ast.Name that v holds to names.
+func namesOf(v reflect.Value, names []reflect.Value) []reflect.Value {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return names
+		}
+		if _, isName := v.Interface().(*ast.Name); isName && v.Kind() == reflect.Pointer {
+			return append(names, v)
+		}
+		if _, isLocation := v.Interface().(*ast.Location); isLocation {
+			return names
+		}
+		return namesOf(v.Elem(), names)
+	case reflect.Slice:
+		for i := range v.Len() {
+			names = namesOf(v.Index(i), names)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			names = namesOf(v.Field(i), names)
+		}
+	}
+	return names
 }
