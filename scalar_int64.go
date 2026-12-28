@@ -57,17 +57,19 @@ func serializeInteger[T int64 | uint64](name string, value interface{}, parse fu
 	if n, ok := value.(T); ok {
 		return n
 	}
-	n, err := convertInteger(value, parse)
-	if _, isValuer := value.(driver.Valuer); err != nil && isValuer {
-		// A defined integer type with a Value method is its integer, above.
-		unwrapped, null, ok := unwrapLeaf(Int, value)
+	unwrapped := value
+	// A defined number, string or boolean type stands for itself, whatever its
+	// Value method returns, so that all its values are read in the same way.
+	if _, isValuer := value.(driver.Valuer); isValuer && !isPrimitive(value) {
+		inner, null, ok := unwrapLeaf(Int, value)
 		if null {
 			return nil
 		}
 		if ok {
-			n, err = convertInteger(unwrapped, parse)
+			unwrapped = inner
 		}
 	}
+	n, err := convertInteger(unwrapped, parse)
 	if err != nil {
 		panic(scalarError{fmt.Errorf("%s cannot represent value: %s", name, describeScalarValue(value))})
 	}

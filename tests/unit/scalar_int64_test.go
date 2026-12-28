@@ -165,6 +165,11 @@ type int64ValuerID int64
 
 func (id int64ValuerID) Value() (driver.Value, error) { return fmt.Sprintf("id-%d", int64(id)), nil }
 
+// int64ValuerAmount is an amount that a database stores in cents.
+type int64ValuerAmount float64
+
+func (a int64ValuerAmount) Value() (driver.Value, error) { return int64(a * 100), nil }
+
 func TestInt64_Serialize(t *testing.T) {
 	type userID int64
 	five := int32(5)
@@ -202,6 +207,7 @@ func TestInt64_Serialize(t *testing.T) {
 		{"sql.NullString", graphql.Uint64, sql.NullString{String: "18446744073709551615", Valid: true}, "18446744073709551615"},
 		{"bytes of a driver.Valuer", graphql.Int64, int64Valuer{value: []byte("7")}, "7"},
 		{"defined type with a Value method", graphql.Int64, int64ValuerID(7), "7"},
+		{"defined float with a Value method", graphql.Int64, int64ValuerAmount(3), "3"},
 	} {
 		if got, want := resolve(c.scalar, c.value), `{"data":{"v":`+c.want+`}}`; got != want {
 			t.Errorf("%s: got %s, want %s", c.name, got, want)
@@ -227,6 +233,7 @@ func TestInt64_Serialize(t *testing.T) {
 		{"text in a sql.NullString", graphql.Int64, sql.NullString{String: "abc", Valid: true}, `Int64 cannot represent value: {\"String\":\"abc\",\"Valid\":true}`},
 		{"negative sql.NullInt64", graphql.Uint64, sql.NullInt64{Int64: -1, Valid: true}, `Uint64 cannot represent value: {\"Int64\":-1,\"Valid\":true}`},
 		{"time in a sql.NullTime", graphql.Int64, sql.NullTime{Valid: true}, `Int64 cannot represent value: {\"Time\":\"0001-01-01T00:00:00Z\",\"Valid\":true}`},
+		{"fraction of a defined float with a Value method", graphql.Int64, int64ValuerAmount(3.5), "Int64 cannot represent value: 3.5"},
 		{"error of a driver.Valuer", graphql.Int64, int64Valuer{err: errors.New("closed")}, "Int64 cannot represent value: {}"},
 	} {
 		if got := resolve(c.scalar, c.value); !strings.HasPrefix(got, `{"data":{"v":null},"errors":[{"message":"`+c.want+`"`) {
@@ -302,6 +309,20 @@ func TestInt64_WrapperFieldsOfAStruct(t *testing.T) {
 	got := typedDo(t, schema, nil, `{ rows { id parent size } }`)
 	want := `{"data":{"rows":[{"id":1152921504606846976,"parent":1152921504606846976,"size":null},null]},"errors":[{"message":"Cannot return null for non-nullable field Row.id."`
 	if !strings.HasPrefix(got, want) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// A default value that is a driver.Valuer is printed as its integer.
+func TestInt64_WrapperAsDefaultValue(t *testing.T) {
+	schema := typedSchema(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{
+		"v": {Type: graphql.Int64, DefaultValue: sql.NullInt64{Int64: 7, Valid: true}},
+	}}})
+	if sdl := graphql.PrintSchema(schema); !strings.Contains(sdl, "f(v: Int64 = 7): Int") {
+		t.Errorf("SDL without the default 7:\n%s", sdl)
+	}
+	got := typedDo(t, schema, nil, `{ __type(name: "Query") { fields { args { defaultValue } } } }`)
+	if want := `{"data":{"__type":{"fields":[{"args":[{"defaultValue":"7"}]}]}}}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
