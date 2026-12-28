@@ -77,6 +77,10 @@ func resolverErrorKind(err error) gqlerrors.Kind {
 // holdsArgumentsPanic is errors.As for an argumentsPanic that also follows the
 // errors of gqlerrors, which do not unwrap.
 func holdsArgumentsPanic(err error) bool {
+	var panicked *argumentsPanic
+	if e, ok := err.(interface{ As(interface{}) bool }); ok && e.As(&panicked) {
+		return true
+	}
 	switch e := err.(type) {
 	case *argumentsPanic:
 		return true

@@ -501,6 +501,7 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 		"formatted value":   {func(err error) error { return *formatted(err) }, gqlerrors.KindPanic},
 		"wrapped":           {func(err error) error { return fmt.Errorf("loading: %w", *located(err)) }, gqlerrors.KindPanic},
 		"joined":            {func(err error) error { return errors.Join(errors.New("other"), err) }, gqlerrors.KindPanic},
+		"with an As method": {func(err error) error { return errorAs{err} }, gqlerrors.KindPanic},
 		"joined, no panic":  {func(error) error { return errors.Join(errors.New("other")) }, gqlerrors.KindResolver},
 		"located, no panic": {func(error) error { return located(errors.New("other")) }, gqlerrors.KindResolver},
 	} {
@@ -521,6 +522,13 @@ func TestSelection_PanicsForTheResolver(t *testing.T) {
 		t.Errorf("recovered %v, want an error", recovered)
 	}
 }
+
+// errorAs gives access to its cause only through errors.As.
+type errorAs struct{ cause error }
+
+func (e errorAs) Error() string { return "loading" }
+
+func (e errorAs) As(target interface{}) bool { return errors.As(e.cause, target) }
 
 // The limit is of each request: one passes it or not whatever the others that
 // share its plan looked at, and in whichever order.
