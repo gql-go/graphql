@@ -2,7 +2,6 @@ package unit_test
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -158,7 +157,9 @@ func TestInt64_VariableChangedWhileItIsChecked(t *testing.T) {
 		Schema: schema, RequestString: `query($in: In) { f(in: $in) }`,
 		VariableValues: map[string]interface{}{"in": map[string]interface{}{"a": &number, "z": 1}},
 	})
-	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, "send it as a string") || result.Errors[0].Kind() != gqlerrors.KindVariables {
-		t.Errorf("result = %v, %v; want the error of the number", result.Data, result.Errors)
+	// The check itself would name the variable and its location.
+	const want = "Int64 cannot represent 9007199254740992 exactly as a number; send it as a string"
+	if len(result.Errors) != 1 || result.Errors[0].Message != want || len(result.Errors[0].Locations) != 0 || result.Errors[0].Kind() != gqlerrors.KindVariables {
+		t.Errorf("result = %v, %v; want only the error %q, without a location", result.Data, result.Errors, want)
 	}
 }
