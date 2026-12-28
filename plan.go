@@ -1838,6 +1838,14 @@ func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info R
 
 func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType Type, fp *fieldPlan, info ResolveInfo, path *ResponsePath, result interface{}) (completed interface{}) {
 	noted := eCtx.noted
+	// After the failure below is handled, with the context that the function
+	// that failed had.
+	var leave func()
+	defer func() {
+		if leave != nil {
+			leave()
+		}
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			eCtx.forgetNotedSince(noted)
@@ -1872,9 +1880,7 @@ func completePlannedThunkValueCatchingError(eCtx *executionContext, returnType T
 		}
 		result = fnResult
 	}
-	if leave := eCtx.enterChildContext(returnType, path, result); leave != nil {
-		defer leave()
-	}
+	leave = eCtx.enterChildContext(returnType, path, result)
 	if rt, ok := returnType.(*NonNull); ok {
 		return completePlannedValue(eCtx, rt, fp, info, path, result)
 	}

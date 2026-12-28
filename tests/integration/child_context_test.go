@@ -454,3 +454,56 @@ func TestSetChildContext_TypeFunctions(t *testing.T) {
 		t.Errorf("got %v, %v, want %v", told, result.Errors, want)
 	}
 }
+
+// A panic in a function that tells the type of the value is reported with the
+// context that it got, and the fields after keep theirs.
+func TestSetChildContext_PanicInTypeFunction(t *testing.T) {
+	child := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Child", Fields: graphql.Fields{"id": {Type: graphql.ID}},
+		IsTypeOf: func(graphql.IsTypeOfParams) bool { panic("is type of") },
+	})
+	value := func() (interface{}, error) { return 1, nil }
+	var reported []string
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"direct": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				setChildValue(p, "direct")
+				return 1, nil
+			}},
+			"function": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				setChildValue(p, "function")
+				return value, nil
+			}},
+			"within": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				return func() (interface{}, error) {
+					setChildValue(p, "within")
+					return 1, nil
+				}, nil
+			}},
+			"after": {Type: graphql.NewObject(graphql.ObjectConfig{Name: "After", Fields: graphql.Fields{
+				"value": {Type: graphql.String, Resolve: func(p graphql.ResolveParams) (interface{}, error) { return childValue(p.Context), nil }},
+			}}), Resolve: func(graphql.ResolveParams) (interface{}, error) { return value, nil }},
+		}}),
+		PanicHandler: func(ctx context.Context, _ graphql.PanicInfo) { reported = append(reported, childValue(ctx)) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		query string
+		want  []string
+	}{
+		{`{ within { id } after { value } }`, []string{"within"}},
+		{`{ direct { id } function { id } within { id } after { value } }`, []string{"direct", "function", "within"}},
+	} {
+		reported = nil
+		ctx := context.WithValue(context.Background(), childKey{}, "request")
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: c.query, Context: ctx})
+		if !reflect.DeepEqual(reported, c.want) {
+			t.Errorf("%s: reported with the values %v, want %v", c.query, reported, c.want)
+		}
+		if after := result.Data.(map[string]interface{})["after"]; !reflect.DeepEqual(after, map[string]interface{}{"value": "request"}) {
+			t.Errorf("%s: the field after got %v, want the context of the request", c.query, after)
+		}
+	}
+}
