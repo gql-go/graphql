@@ -2,9 +2,11 @@ package graphql
 
 import (
 	"reflect"
+	"slices"
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/internal/errkind"
+	"github.com/gql-go/graphql/internal/errlimit"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
@@ -209,6 +211,20 @@ type ValidationContext struct {
 	options                        ValidationOptions
 	aborted                        bool
 
+	// operations is the number of operations of the document, once counted,
+	// fragmentVisits the work counted by visitFragments, tooManyVisits whether
+	// it went past the limit, and toVariables the result of
+	// fragmentsToVariables.
+	operations        int
+	operationsCounted bool
+	fragmentVisits    int
+	tooManyVisits     bool
+	toVariables       map[*ast.FragmentDefinition]variableFragment
+
+	// untypedFragments has the fragments whose type condition is not a type of
+	// the schema.
+	untypedFragments map[*ast.FragmentDefinition]bool
+
 	// rule is the name of the application's rule being visited, if it has one.
 	rule string
 
@@ -270,7 +286,7 @@ func (ctx *ValidationContext) Fragment(name string) *ast.FragmentDefinition {
 		defs := ctx.Document().Definitions
 		fragments := map[string]*ast.FragmentDefinition{}
 		for _, def := range defs {
-			if def, ok := def.(*ast.FragmentDefinition); ok {
+			if def, ok := def.(*ast.FragmentDefinition); ok && def != nil {
 				defName := ""
 				if def.Name != nil {
 					defName = def.Name.Value
@@ -298,17 +314,17 @@ func (ctx *ValidationContext) FragmentSpreads(node *ast.SelectionSet) []*ast.Fra
 		var set *ast.SelectionSet
 		// pop
 		set, setsToVisit = setsToVisit[len(setsToVisit)-1], setsToVisit[:len(setsToVisit)-1]
-		if set.Selections != nil {
+		if set != nil && set.Selections != nil {
 			for _, selection := range set.Selections {
 				switch selection := selection.(type) {
 				case *ast.FragmentSpread:
 					spreads = append(spreads, selection)
 				case *ast.Field:
-					if selection.SelectionSet != nil {
+					if selection != nil && selection.SelectionSet != nil {
 						setsToVisit = append(setsToVisit, selection.SelectionSet)
 					}
 				case *ast.InlineFragment:
-					if selection.SelectionSet != nil {
+					if selection != nil && selection.SelectionSet != nil {
 						setsToVisit = append(setsToVisit, selection.SelectionSet)
 					}
 				}
@@ -319,43 +335,206 @@ func (ctx *ValidationContext) FragmentSpreads(node *ast.SelectionSet) []*ast.Fra
 	return spreads
 }
 
+// RecursivelyReferencedFragments returns the fragments that operation spreads,
+// directly or through other fragments. In a document of several operations it
+// counts toward ValidationOptions.MaxFragmentVisits: past the limit it reports
+// an error, which makes the document invalid, and returns the fragments found
+// until then.
 func (ctx *ValidationContext) RecursivelyReferencedFragments(operation *ast.OperationDefinition) []*ast.FragmentDefinition {
 	if fragments, ok := ctx.recursivelyReferencedFragments[operation]; ok && fragments != nil {
 		return fragments
 	}
 
 	fragments := []*ast.FragmentDefinition{}
-	collectedNames := map[string]bool{}
-	nodesToVisit := []*ast.SelectionSet{operation.SelectionSet}
-
-	for {
-		if len(nodesToVisit) == 0 {
+	collected := map[string]bool{}
+	pending := []*ast.SelectionSet{operation.SelectionSet}
+	for first := true; len(pending) > 0; first = false {
+		set := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		spreads := ctx.FragmentSpreads(set)
+		if !first && (ctx.tooManyVisits || !ctx.visitFragments(ctx.rule, operation, spreadsWork(spreads))) {
+			// Kept too, so that a rule that asks again does not walk again.
 			break
 		}
-
-		var node *ast.SelectionSet
-
-		node, nodesToVisit = nodesToVisit[len(nodesToVisit)-1], nodesToVisit[:len(nodesToVisit)-1]
-		spreads := ctx.FragmentSpreads(node)
 		for _, spread := range spreads {
-			fragName := ""
+			if spread == nil {
+				continue
+			}
+			name := ""
 			if spread.Name != nil {
-				fragName = spread.Name.Value
+				name = spread.Name.Value
 			}
-			if res, ok := collectedNames[fragName]; !ok || !res {
-				collectedNames[fragName] = true
-				fragment := ctx.Fragment(fragName)
-				if fragment != nil {
-					fragments = append(fragments, fragment)
-					nodesToVisit = append(nodesToVisit, fragment.SelectionSet)
-				}
+			if collected[name] {
+				continue
 			}
-
+			collected[name] = true
+			if fragment := ctx.Fragment(name); fragment != nil {
+				fragments = append(fragments, fragment)
+				pending = append(pending, fragment.SelectionSet)
+			}
 		}
 	}
 
 	ctx.recursivelyReferencedFragments[operation] = fragments
 	return fragments
+}
+
+// spreadsWork is what visiting a fragment with spreads counts toward the limit
+// of visits: the fragment and its spreads, with their names, which are looked
+// up.
+func spreadsWork(spreads []*ast.FragmentSpread) int {
+	letters := 0
+	for _, spread := range spreads {
+		if spread != nil && spread.Name != nil {
+			letters += len(spread.Name.Value)
+		}
+	}
+	return 1 + len(spreads) + letters/100
+}
+
+// uncollectedFragments returns the fragments that set spreads and collected,
+// to which it adds them, does not have.
+func (ctx *ValidationContext) uncollectedFragments(set *ast.SelectionSet, collected map[string]bool) []*ast.FragmentDefinition {
+	var fragments []*ast.FragmentDefinition
+	for _, spread := range ctx.FragmentSpreads(set) {
+		if spread == nil {
+			continue
+		}
+		name := ""
+		if spread.Name != nil {
+			name = spread.Name.Value
+		}
+		if collected[name] {
+			continue
+		}
+		collected[name] = true
+		if fragment := ctx.Fragment(name); fragment != nil {
+			fragments = append(fragments, fragment)
+		}
+	}
+	return fragments
+}
+
+// markUsedFragments adds to names, which is empty, the fragments that any of
+// operations reaches. It visits each fragment once.
+func (ctx *ValidationContext) markUsedFragments(operations []*ast.OperationDefinition, names map[string]bool) {
+	if len(operations) == 1 {
+		// The list is kept for the rules on variables, which need it too.
+		for _, fragment := range ctx.RecursivelyReferencedFragments(operations[0]) {
+			name := ""
+			if fragment.Name != nil {
+				name = fragment.Name.Value
+			}
+			names[name] = true
+		}
+		return
+	}
+	pending := make([]*ast.SelectionSet, 0, len(operations))
+	for _, operation := range operations {
+		pending = append(pending, operation.SelectionSet)
+	}
+	for len(pending) > 0 {
+		set := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, fragment := range ctx.uncollectedFragments(set, names) {
+			pending = append(pending, fragment.SelectionSet)
+		}
+	}
+}
+
+// severalOperations reports whether the document has more than one operation,
+// each of which may visit the same fragments again.
+func (ctx *ValidationContext) severalOperations() bool {
+	if !ctx.operationsCounted && ctx.astDoc != nil {
+		ctx.operationsCounted = true
+		for _, definition := range ctx.astDoc.Definitions {
+			if operation, ok := definition.(*ast.OperationDefinition); ok && operation != nil {
+				ctx.operations++
+			}
+		}
+	}
+	return ctx.operations > 1
+}
+
+// visitFragments counts work that operation does again on fragments that other
+// operations may reach too. It returns false past the limit, which it reports
+// once, for rule.
+func (ctx *ValidationContext) visitFragments(rule string, operation *ast.OperationDefinition, work int) bool {
+	limit := ctx.options.maxFragmentVisits()
+	if limit < 0 || !ctx.severalOperations() {
+		return true
+	}
+	if ctx.tooManyVisits {
+		return false
+	}
+	ctx.fragmentVisits += work
+	if ctx.fragmentVisits <= limit {
+		return true
+	}
+	ctx.tooManyVisits = true
+	err := newValidationError(fragmentVisitsMessage(limit), []ast.Node{operation})
+	errlimit.Tag(err, ErrMaxFragmentVisits)
+	ctx.report(rule, err)
+	return false
+}
+
+// variableFragment is a fragment that uses a variable or leads to one that does.
+type variableFragment struct {
+	// spreads are the fragments of that kind that it spreads, each once and in
+	// order.
+	spreads []*ast.FragmentDefinition
+	// work is what a visit counts toward the limit: the fragment, its spreads
+	// and its uses of variables, with their names, which the rules look up.
+	work int
+}
+
+// fragmentsToVariables returns the fragments that use a variable or lead to
+// one that does.
+func (ctx *ValidationContext) fragmentsToVariables() map[*ast.FragmentDefinition]variableFragment {
+	if ctx.toVariables != nil {
+		return ctx.toVariables
+	}
+	// The index of the fragments is made by the first lookup.
+	ctx.Fragment("")
+	spreads := make(map[*ast.FragmentDefinition][]*ast.FragmentDefinition, len(ctx.fragments))
+	spreadBy := make(map[*ast.FragmentDefinition][]*ast.FragmentDefinition, len(ctx.fragments))
+	leads := map[*ast.FragmentDefinition]bool{}
+	var pending []*ast.FragmentDefinition
+	for _, fragment := range ctx.fragments {
+		if fragment == nil {
+			continue
+		}
+		spreads[fragment] = ctx.uncollectedFragments(fragment.SelectionSet, map[string]bool{})
+		for _, spread := range spreads[fragment] {
+			spreadBy[spread] = append(spreadBy[spread], fragment)
+		}
+		if len(ctx.VariableUsages(fragment)) > 0 {
+			leads[fragment] = true
+			pending = append(pending, fragment)
+		}
+	}
+	for len(pending) > 0 {
+		fragment := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, parent := range spreadBy[fragment] {
+			if !leads[parent] {
+				leads[parent] = true
+				pending = append(pending, parent)
+			}
+		}
+	}
+	ctx.toVariables = make(map[*ast.FragmentDefinition]variableFragment, len(leads))
+	for fragment := range leads {
+		children := slices.DeleteFunc(spreads[fragment], func(spread *ast.FragmentDefinition) bool { return !leads[spread] })
+		uses, letters := ctx.VariableUsages(fragment), 0
+		for _, use := range uses {
+			if use != nil && use.Node != nil && use.Node.Name != nil {
+				letters += len(use.Node.Name.Value)
+			}
+		}
+		ctx.toVariables[fragment] = variableFragment{children, 1 + len(children) + len(uses) + letters/100}
+	}
+	return ctx.toVariables
 }
 func (ctx *ValidationContext) VariableUsages(node HasSelectionSet) []*VariableUsage {
 	if usages, ok := ctx.variableUsages[node]; ok && usages != nil {
@@ -671,20 +850,61 @@ func (c *variableUsageCollector) selectionSet(set *ast.SelectionSet) {
 	}
 	c.typeInfo.Leave(set)
 }
+
+// RecursiveVariableUsages returns the variables that operation uses, those of
+// the fragments it reaches included. In a document of several operations it
+// counts toward ValidationOptions.MaxFragmentVisits: past the limit it reports
+// an error, which makes the document invalid, and returns only what operation
+// itself uses.
 func (ctx *ValidationContext) RecursiveVariableUsages(operation *ast.OperationDefinition) []*VariableUsage {
-	if usages, ok := ctx.recursiveVariableUsages[operation]; ok && usages != nil {
-		return usages
+	usages, ok := ctx.variableUsagesOf(ctx.rule, operation)
+	if !ok {
+		return ctx.VariableUsages(operation)
 	}
-	usages := ctx.VariableUsages(operation)
-
-	fragments := ctx.RecursivelyReferencedFragments(operation)
-	for _, fragment := range fragments {
-		fragmentUsages := ctx.VariableUsages(fragment)
-		usages = append(usages, fragmentUsages...)
-	}
-
-	ctx.recursiveVariableUsages[operation] = usages
 	return usages
+}
+
+// variableUsagesOf is RecursiveVariableUsages for rule. ok is false past
+// ValidationOptions.MaxFragmentVisits.
+func (ctx *ValidationContext) variableUsagesOf(rule string, operation *ast.OperationDefinition) (usages []*VariableUsage, ok bool) {
+	if usages, ok := ctx.recursiveVariableUsages[operation]; ok && usages != nil {
+		return usages, true
+	}
+	if ctx.tooManyVisits {
+		return nil, false
+	}
+	usages = ctx.VariableUsages(operation)
+	if !ctx.severalOperations() {
+		for _, fragment := range ctx.RecursivelyReferencedFragments(operation) {
+			usages = append(usages, ctx.VariableUsages(fragment)...)
+		}
+		ctx.recursiveVariableUsages[operation] = usages
+		return usages, true
+	}
+
+	// Fragments that lead to no variable are left out, which does not change
+	// the order of the others.
+	toVariables := ctx.fragmentsToVariables()
+	collected := map[*ast.FragmentDefinition]bool{}
+	pending := [][]*ast.FragmentDefinition{ctx.uncollectedFragments(operation.SelectionSet, map[string]bool{})}
+	for len(pending) > 0 {
+		fragments := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, fragment := range fragments {
+			visit, leads := toVariables[fragment]
+			if !leads || collected[fragment] {
+				continue
+			}
+			collected[fragment] = true
+			if !ctx.visitFragments(rule, operation, visit.work) {
+				return nil, false
+			}
+			usages = append(usages, ctx.VariableUsages(fragment)...)
+			pending = append(pending, visit.spreads)
+		}
+	}
+	ctx.recursiveVariableUsages[operation] = usages
+	return usages, true
 }
 func (ctx *ValidationContext) Type() Output {
 	return ctx.typeInfo.Type()

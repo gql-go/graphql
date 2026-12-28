@@ -667,7 +667,7 @@ func splitByParents(group []*fieldDefPair) (concrete [][]*fieldDefPair, abstract
 // or has other arguments.
 func (c *overlapCheck) sameField(first, f *fieldDefPair) overlapResult {
 	if fieldName(f) != fieldName(first) {
-		return c.conflict(first, f, fmt.Sprintf(`%v and %v are different fields`, fieldName(first), fieldName(f)))
+		return c.conflict(first, f, fmt.Sprintf(`%v and %v are different fields`, shortName(fieldName(first)), shortName(fieldName(f))))
 	}
 	if !sameArguments(c.context, first.Field.Arguments, f.Field.Arguments) {
 		return c.conflict(first, f, `they have differing arguments`)

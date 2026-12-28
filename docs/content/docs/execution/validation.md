@@ -203,6 +203,13 @@ func describeUses(ctx *graphql.ValidationContext, op *ast.OperationDefinition) {
 }
 ```
 
+In a document of several operations, `RecursivelyReferencedFragments` and
+`RecursiveVariableUsages` count toward the
+[limit on visits to fragments](#validation-limits), the first with the names of
+the fragments instead of those of variables. Past it they report the
+error themselves, which makes the document invalid, and return an incomplete
+list.
+
 This prints `0`, `Titles` and `show Boolean!` on separate lines.
 `VariableUsages` counts uses within the given definition, excluding the
 variable declaration. `RecursiveVariableUsages` includes uses in reachable
@@ -332,21 +339,36 @@ when none was found, the document is rejected with
 `Document has too many fields of the same response name to compare; it is too
 costly to validate.` This bound is fixed.
 
+The rules on variables check each operation of a document against the variables
+of every fragment it reaches, so their work grows when many operations reach
+the same fragments. Fragments that lead to no variable are visited once for
+the document. The others are counted for each operation, with the fragments they
+spread, the variables they use and one more for each 100 characters of the names
+of these variables, and the document is rejected past
+`graphql.DefaultMaxFragmentVisits`, 1,000,000 (`v0.20.1` and `v0.9.7`). A
+document of one operation is not limited:
+
+```text
+Validating the operations of the document visits its fragments more than 1000000 times; it is too costly to validate.
+```
+
 Validation also stops after `graphql.DefaultMaxErrors`, 100, errors
 (`v0.17.0`), as `graphql-js` does, so that a small document cannot produce a
 response of megabytes; the last error then reads `Too many validation errors,
 error limit reached. Validation aborted.`
 
 Real documents stay far below these limits. `ValidationOptions` (`v0.17.0`)
-sets the merged fields with `MaxMergedFields` and the errors with
-`MaxErrors`, in `graphql.Params` for `Do` and `Subscribe`, in
+sets the merged fields with `MaxMergedFields`, the visits to fragments with
+`MaxFragmentVisits` (`v0.21.0`; the limit is fixed before it) and the errors
+with `MaxErrors`, in `graphql.Params` for `Do` and `Subscribe`, in
 `graphql.PlanCacheOptions` for `PlanCache.Get`, and in
 `graphql.ValidateDocumentWithOptions`; zero keeps the default, a negative
-value removes the limit, and `graphql.NoValidationLimits()` removes both, for
+value removes the limit, and `graphql.NoValidationLimits()` removes them all, for
 documents from trusted sources only. `errors.Is` tells these errors apart
 (`v0.18.0`): the merged fields error matches `graphql.ErrMaxMergedFields`,
+the one of the fragments `graphql.ErrMaxFragmentVisits` (`v0.21.0`),
 the last error past `MaxErrors` matches `graphql.ErrMaxErrors`, the errors
-before it keep their own identity, and both sentinels match
+before it keep their own identity, and all these sentinels match
 `gqlerrors.ErrLimit`, as the [parser limits]({{< relref "do-and-execute#parser-limits" >}}) do:
 
 ```go

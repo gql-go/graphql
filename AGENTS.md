@@ -462,8 +462,9 @@ fix; a suspicion with no such scenario is reported as unverified.
    fragment again from each place that spreads it, is a finding unless what
    grows is itself capped by a limit that applies by default: nesting depth
    by `ParseOptions.MaxDepth`, the selections the overlapping fields check
-   examines by `ValidationOptions.MaxMergedFields`, the number of validation
-   errors by `ValidationOptions.MaxErrors`. Its fix comes with a cost test,
+   examines by `ValidationOptions.MaxMergedFields`, the fragments the
+   operations visit again by `ValidationOptions.MaxFragmentVisits`, the number
+   of validation errors by `ValidationOptions.MaxErrors`. Its fix comes with a cost test,
    `testutil.ExpectLinearCost`, of the shape that triggers it. Such work
    found in released code is a vulnerability: report it privately, as the
    security policy requires, not in a pull request or an issue.

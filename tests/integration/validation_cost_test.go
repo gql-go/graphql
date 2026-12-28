@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"github.com/gql-go/graphql"
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/kinds"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/visitor"
 	"github.com/gql-go/graphql/testutil"
 )
 
@@ -176,6 +179,20 @@ func TestValidationCostIsLinear_Subscriptions(t *testing.T) {
 			return repeatParts(n, func(i int) string { return fmt.Sprintf("subscription S%d { ...F }", i) }) +
 				"fragment F on Subscription { " + repeatParts(n, func(int) string { return "a" }) + "}"
 		}},
+		{"spreading fragments with the same long alias", true, func(n int) string {
+			alias := strings.Repeat("a", 800*n)
+			return repeatParts(n/2, func(i int) string {
+				return fmt.Sprintf("subscription A%d { ...F ...H } subscription B%d { ...G ...H } ", i, i)
+			}) + repeatParts(3, func(i int) string {
+				return "fragment " + string("FGH"[i]) + " on Subscription { " + alias + ": a } "
+			})
+		}},
+		{"a chain of fragments to two long aliases", false, func(n int) string {
+			alias := strings.Repeat("a", 800*n)
+			return "subscription S { ...F0 } " +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on Subscription { ...F%d } ", i, i+1) }) +
+				fmt.Sprintf("fragment F%d on Subscription { %sa: a %sb: a }", n, alias, alias)
+		}},
 		// The first operation leaves G summarized as empty inside the cycle,
 		// and every other one spreads G.
 		{"sharing a fragment cycle", false, func(n int) string {
@@ -248,4 +265,176 @@ func TestValidateSDLLinearCost(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestValidationCostIsLinear_SharedFragments validates operations that all
+// reach the same fragments, which the rules on fragments and variables visit
+// once for the document when they lead to no variable, and up to
+// ValidationOptions.MaxFragmentVisits when they do.
+func TestValidationCostIsLinear_SharedFragments(t *testing.T) {
+	rules := []graphql.ValidationRuleFn{
+		graphql.NoUnusedFragmentsRule, graphql.NoUndefinedVariablesRule,
+		graphql.NoUnusedVariablesRule, graphql.VariablesInAllowedPositionRule,
+	}
+	operations := func(n int, body string) string {
+		return repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d%s ", i, body) })
+	}
+	for _, test := range []struct {
+		name     string
+		document func(n int) string
+	}{
+		{"in a chain", func(n int) string {
+			return operations(n, "{ ...F0 }") +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on QueryRoot { ...F%d }", i, i+1) }) +
+				fmt.Sprintf("fragment F%d on QueryRoot { dog { name } }", n)
+		}},
+		{"side by side", func(n int) string {
+			return operations(n, "{ ...F }") +
+				"fragment F on QueryRoot { " + repeatParts(n, func(i int) string { return fmt.Sprintf("...F%d", i) }) + "}" +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on QueryRoot { dog { name } }", i) })
+		}},
+		{"each entering at another", func(n int) string {
+			return repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { ...F%d }", i, i) }) +
+				repeatParts(n, func(i int) string { return fmt.Sprintf("fragment F%d on QueryRoot { ...F%d }", i, i+1) }) +
+				fmt.Sprintf("fragment F%d on QueryRoot { dog { name } }", n)
+		}},
+		{"spread many times before a variable", func(n int) string {
+			return operations(n, "($a: Boolean!) { ...F }") +
+				"fragment F on QueryRoot { " + repeatParts(n, func(int) string { return "...G" }) + "}" +
+				"fragment G on QueryRoot { dog { name @include(if: $a) } }"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 1000, func(n int) func() {
+				document, err := parser.Parse(parser.ParseParams{Source: test.document(n)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return func() {
+					if r := graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, rules, graphql.NoValidationLimits()); !r.IsValid {
+						t.Fatalf("size %d: %v", n, r.Errors)
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestValidationCostIsLinear_FragmentsAskedAgain has a rule of the application
+// that lists the fragments and the variables of the operation at each of its
+// fields, past ValidationOptions.MaxFragmentVisits.
+func TestValidationCostIsLinear_FragmentsAskedAgain(t *testing.T) {
+	rule := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		var operation *ast.OperationDefinition
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.OperationDefinition: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				operation = p.Node.(*ast.OperationDefinition)
+				return visitor.ActionNoChange, nil
+			}},
+			kinds.Field: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				ctx.RecursivelyReferencedFragments(operation)
+				ctx.RecursiveVariableUsages(operation)
+				return visitor.ActionNoChange, nil
+			}},
+		}}}
+	}
+	testutil.ExpectLinearCost(t, 1000, func(n int) func() {
+		document, err := parser.Parse(parser.ParseParams{Source: "query A { dog { name } ...F } query B { " +
+			repeatParts(n, func(i int) string { return fmt.Sprintf("a%d: __typename ...F ", i) }) +
+			"} fragment F on QueryRoot { ...G } fragment G on QueryRoot { dog { name @include(if: $a) } }"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			r := graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, []graphql.ValidationRuleFn{rule}, graphql.ValidationOptions{MaxFragmentVisits: 2})
+			if len(r.Errors) != 1 {
+				t.Fatalf("size %d: %v", n, r.Errors)
+			}
+		}
+	})
+}
+
+// TestValidationCostIsLinear_RepeatedNames validates documents whose errors
+// repeat a long name or type, or the path of a long cycle.
+func TestValidationCostIsLinear_RepeatedNames(t *testing.T) {
+	rules := []graphql.ValidationRuleFn{
+		graphql.NoUndefinedVariablesRule, graphql.NoUnusedVariablesRule, graphql.NoFragmentCyclesRule,
+		graphql.OverlappingFieldsCanBeMergedRule, graphql.VariablesInAllowedPositionRule, graphql.PossibleFragmentSpreadsRule,
+	}
+	for _, test := range []struct {
+		name     string
+		document func(n int) string
+	}{
+		{"undefined variables of an operation with a long name", func(n int) string {
+			return "query " + strings.Repeat("N", 20*n) + "{ dog {" + strings.Repeat(" name @include(if: $a)", n) + " } }"
+		}},
+		{"unused variables of an operation with a long name", func(n int) string {
+			return "query " + strings.Repeat("N", 20*n) + "(" + repeatParts(n, func(i int) string { return fmt.Sprintf("$a%d: Int ", i) }) + ") { dog { name } }"
+		}},
+		{"spreads that close a long cycle", func(n int) string {
+			return "{ dog { ...F0 } }" + repeatParts(n, func(i int) string { return fmt.Sprintf(" fragment F%d on Dog { ...F%d }", i, i+1) }) +
+				fmt.Sprintf(" fragment F%d on Dog {", n) + strings.Repeat(" ...F0", n) + " }"
+		}},
+		{"cycles from each fragment to the first", func(n int) string {
+			return "{ dog { ...F0 } }" + repeatParts(n, func(i int) string { return fmt.Sprintf(" fragment F%d on Dog { ...F0 ...F%d }", i, i+1) }) +
+				fmt.Sprintf(" fragment F%d on Dog { name }", n)
+		}},
+		{"fields that conflict with one of a long name", func(n int) string {
+			return "{ dog { x: " + strings.Repeat("N", 20*n) + strings.Repeat(" x: name", n) + " } }"
+		}},
+		{"the same in one error", func(n int) string {
+			return "{ dog { x: " + strings.Repeat("N", 20*n) + " } dog {" + strings.Repeat(" x: name", n) + " } }"
+		}},
+		{"operations that spread a conflict of a long name", func(n int) string {
+			return "fragment F on QueryRoot { x: " + strings.Repeat("N", 20*n) + " x: dog { name } }" +
+				repeatParts(n, func(i int) string { return fmt.Sprintf(" query Q%d { ...F }", i) })
+		}},
+		{"operations that reach a variable with a long name", func(n int) string {
+			return "fragment F on QueryRoot { dog { name @include(if: $" + strings.Repeat("N", 20*n) + ") } }" +
+				repeatParts(n, func(i int) string { return fmt.Sprintf(" query Q%d { ...F }", i) })
+		}},
+		{"uses of a variable of a nested list type", func(n int) string {
+			return "query ($a: " + strings.Repeat("[", n/16) + "String" + strings.Repeat("]", n/16) + ") { complicatedArgs { stringListArgField(stringListArg: [" + strings.Repeat("$a ", n) + "]) } }"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testutil.ExpectLinearCost(t, 4000, func(n int) func() {
+				document, err := parser.Parse(parser.ParseParams{Source: test.document(n)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return func() {
+					if r := graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, rules, graphql.NoValidationLimits()); r.IsValid {
+						t.Fatalf("size %d: no errors", n)
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestValidationCostIsLinear_FragmentsPastTheLimit has a rule of the
+// application that lists the fragments of each operation, which all reach one
+// with many spreads, past the limit of visits to fragments.
+func TestValidationCostIsLinear_FragmentsPastTheLimit(t *testing.T) {
+	rule := func(ctx *graphql.ValidationContext) *graphql.ValidationRuleInstance {
+		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.OperationDefinition: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				ctx.RecursivelyReferencedFragments(p.Node.(*ast.OperationDefinition))
+				return visitor.ActionSkip, nil
+			}},
+		}}}
+	}
+	testutil.ExpectLinearCost(t, 8000, func(n int) func() {
+		document, err := parser.Parse(parser.ParseParams{Source: repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { ...F } ", i) }) +
+			"fragment F on QueryRoot { " + strings.Repeat("...G ", n) + "} fragment G on QueryRoot { dog { name } }"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if r := graphql.ValidateDocumentWithOptions(testutil.TestSchema, document, []graphql.ValidationRuleFn{rule}, graphql.ValidationOptions{}); len(r.Errors) != 1 {
+				t.Fatalf("size %d: %v", n, r.Errors)
+			}
+		}
+	})
 }

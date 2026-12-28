@@ -46,7 +46,7 @@ var singleFieldSubscriptionsVisits = ruleVisits{
 			}
 			subject := "Anonymous Subscription"
 			if operation.Name != nil {
-				subject = fmt.Sprintf(`Subscription "%s"`, operation.Name.Value)
+				subject = fmt.Sprintf(`Subscription "%s"`, shortName(operation.Name.Value))
 			}
 			if !summary.forbidden && len(summary.names) == 0 {
 				reportRuleError(context, "SingleFieldSubscriptionsRule", subject+" must select one top level field.", []ast.Node{operation.SelectionSet})
@@ -101,14 +101,14 @@ func isIntrospectionField(field *ast.Field) bool {
 // a valid set from one with an error. A summary is partial when it took in
 // a fragment whose own summary was not complete yet, in a fragment cycle.
 type rootFieldSummary struct {
-	names     []string
+	names     []rootFieldName
 	fields    []*ast.Field
 	forbidden bool
 	partial   bool
 	complete  bool
 }
 
-func (s *rootFieldSummary) addField(name string, field *ast.Field) {
+func (s *rootFieldSummary) addField(name rootFieldName, field *ast.Field) {
 	if len(s.names) == 2 {
 		return
 	}
@@ -129,11 +129,38 @@ func (s *rootFieldSummary) merge(other *rootFieldSummary) {
 	}
 }
 
+// rootFieldName is a response name, or the number of a long one in its document,
+// so that comparing two of them does not depend on their length.
+type rootFieldName struct {
+	short string
+	long  int
+}
+
 // rootFieldSummaries summarizes the fragments of a document once each.
 type rootFieldSummaries struct {
 	context          *ValidationContext
 	subscriptionType *Object
 	fragments        map[string]*rootFieldSummary
+
+	// longNames numbers the long response names from one.
+	longNames map[string]int
+}
+
+// responseName returns the response name of field.
+func (s *rootFieldSummaries) responseName(field *ast.Field) rootFieldName {
+	name := getFieldEntryKey(field)
+	if len(name) <= 100 {
+		return rootFieldName{short: name}
+	}
+	number, ok := s.longNames[name]
+	if !ok {
+		if s.longNames == nil {
+			s.longNames = map[string]int{}
+		}
+		number = len(s.longNames) + 1
+		s.longNames[name] = number
+	}
+	return rootFieldName{long: number}
 }
 
 // summaryFrame is a fragment, or an operation's selection set, whose summary
@@ -169,7 +196,7 @@ func (s *rootFieldSummaries) add(summary *rootFieldSummary, set *ast.SelectionSe
 		case *ast.Directive:
 			frame.summary.forbidden = true
 		case *ast.Field:
-			frame.summary.addField(getFieldEntryKey(item), item)
+			frame.summary.addField(s.responseName(item), item)
 		case *ast.FragmentSpread:
 			name := item.Name.Value
 			if known, found := s.fragments[name]; found {
