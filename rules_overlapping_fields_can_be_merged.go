@@ -13,7 +13,7 @@ import (
 func fieldsConflictMessage(responseName string, reason conflictReason) string {
 	return fmt.Sprintf(`Fields "%v" conflict because %v. `+
 		`Use different aliases on the fields to fetch both if this was intentional.`,
-		responseName,
+		shortName(responseName),
 		fieldsConflictReasonMessage(reason),
 	)
 }
@@ -29,7 +29,7 @@ func fieldsConflictReasonMessage(message interface{}) string {
 		for _, r := range reason {
 			messages = append(messages, fmt.Sprintf(
 				`subfields "%v" conflict because %v`,
-				r.Name,
+				shortName(r.Name),
 				fieldsConflictReasonMessage(r.Message),
 			))
 		}
@@ -629,7 +629,7 @@ func (rule *overlappingFieldsCanBeMergedRule) findConflict(parentFieldsAreMutual
 			return &conflict{
 				Reason: conflictReason{
 					Name:    responseName,
-					Message: fmt.Sprintf(`%v and %v are different fields`, name1, name2),
+					Message: fmt.Sprintf(`%v and %v are different fields`, shortName(name1), shortName(name2)),
 				},
 				FieldsLeft:  []ast.Node{ast1},
 				FieldsRight: []ast.Node{ast2},
