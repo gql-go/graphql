@@ -165,22 +165,35 @@ func (s Selection) Args() (map[string]interface{}, error) {
 		return maps.Clone(args.static), nil
 	}
 	exec := s.scope.exec
-	if exec == nil || args.small && len(args.compound) == 0 || len(args.fieldDefArgs) == 0 || len(args.argASTs) == 0 {
-		return s.scope.coerce(s.field, spec)
+	// Another plan may have another coercion mode.
+	if exec == nil || exec.plan != s.scope.plan || args.small && len(args.compound) == 0 || len(args.fieldDefArgs) == 0 || len(args.argASTs) == 0 {
+		return s.scope.coerce(s.field, spec, func(map[string]interface{}, error) {})
 	}
-	shared := exec.lookAheads.arguments(argumentsKey(args.fieldDefArgs, args.argASTs))
-	shared.once.Do(func() { shared.values, shared.err = s.scope.coerce(s.field, spec) })
+	shared, first := exec.lookAheads.arguments(argumentsKey(args.fieldDefArgs, args.argASTs))
+	if first {
+		_, _ = s.scope.coerce(s.field, spec, func(values map[string]interface{}, err error) {
+			shared.values, shared.err = values, err
+			close(shared.ready)
+		})
+	}
+	<-shared.ready
 	return maps.Clone(shared.values), shared.err
 }
 
-func (scope *selectionScope) coerce(field *fieldPlan, spec bool) (values map[string]interface{}, err error) {
+// coerce coerces the arguments of field. It calls done with the result before the
+// panic handler, which may ask for the same arguments.
+func (scope *selectionScope) coerce(field *fieldPlan, spec bool, done func(map[string]interface{}, error)) (values map[string]interface{}, err error) {
 	args := &field.args
 	defer func() {
-		if r := recover(); r != nil {
-			scope.panics.of(r)
+		r := recover()
+		if r != nil {
 			// Without the text of the panic, which may not be meant for the
 			// clients that a resolver returns the error to.
 			values, err = nil, fmt.Errorf("graphql: coercing the arguments of field %q panicked", field.fieldName)
+		}
+		done(values, err)
+		if r != nil {
+			scope.panics.of(r)
 		}
 	}()
 	if !spec {
@@ -194,24 +207,27 @@ func (scope *selectionScope) coerce(field *fieldPlan, spec bool) (values map[str
 	return values, err
 }
 
+// selectedArgument is the result of a coercion, there once ready is closed.
 type selectedArgument struct {
-	once   sync.Once
+	ready  chan struct{}
 	values map[string]interface{}
 	err    error
 }
 
-func (l *lookAheads) arguments(key fieldArguments) *selectedArgument {
+// arguments returns the entry of key, and whether the caller is the first, which
+// fills it.
+func (l *lookAheads) arguments(key fieldArguments) (entry *selectedArgument, first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entry, ok := l.args[key]
 	if !ok {
-		entry = &selectedArgument{}
+		entry = &selectedArgument{ready: make(chan struct{})}
 		if l.args == nil {
 			l.args = map[fieldArguments]*selectedArgument{}
 		}
 		l.args[key] = entry
 	}
-	return entry
+	return entry, !ok
 }
 
 // SelectionArgsAs decodes the arguments of s into a T, which must be a struct,
@@ -298,9 +314,11 @@ func (scope *selectionScope) below(field *fieldPlan, onTypes []string) []Selecti
 			return scope.appendAhead(nil, field, nil)
 		}
 		var selections []Selection
-		for i, name := range onTypes {
+		var seen []*Object
+		for _, name := range onTypes {
 			object, ok := scope.plan.schema.Type(name).(*Object)
-			if ok && !slices.Contains(onTypes[:i], name) && scope.plan.schema.IsPossibleType(t.(Abstract), object) {
+			if ok && !slices.Contains(seen, object) && scope.plan.schema.IsPossibleType(t.(Abstract), object) {
+				seen = append(seen, object)
 				selections = scope.appendAhead(selections, field, object)
 			}
 		}

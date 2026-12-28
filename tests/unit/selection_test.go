@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
@@ -557,5 +558,47 @@ func TestSelection_ArgsAreThoseOfTheResolver(t *testing.T) {
 				t.Errorf("mode %v, %s: selected %v, the resolver got %v", mode, args, selected, received)
 			}
 		}
+	}
+}
+
+// A handler that asks for the arguments whose coercion panicked gets the error,
+// and neither waits for itself nor is told again.
+func TestSelection_PanicHandlerReadsTheArguments(t *testing.T) {
+	broken := graphql.NewScalar(graphql.ScalarConfig{
+		Name:         "Broken",
+		Serialize:    func(v interface{}) interface{} { return v },
+		ParseValue:   func(v interface{}) interface{} { return v },
+		ParseLiteral: func(ast.Value) interface{} { panic("broken") },
+	})
+	child := graphql.NewObject(graphql.ObjectConfig{Name: "Child", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"b": {Type: graphql.NewList(broken)}}},
+	}})
+	var selection graphql.Selection
+	var told []error
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"child": {Type: child, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+				selection = p.Selections()[0]
+				_, err := selection.Args()
+				return nil, err
+			}},
+		}}),
+		PanicHandler: func(context.Context, graphql.PanicInfo) {
+			_, err := selection.Args()
+			told = append(told, err)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ child { f(b: [1]) } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, Context: ctx})
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `field "f" panicked`) || len(told) != 1 || told[0] == nil {
+		t.Errorf("errors %v; the handler got %v, want the error once", result.Errors, told)
 	}
 }

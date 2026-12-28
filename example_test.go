@@ -1310,7 +1310,7 @@ func ExampleResolveParams_Selections() {
 		return graphql.NewMetadata(map[string]interface{}{"columns": names})
 	}
 	authorType := graphql.NewObject(graphql.ObjectConfig{Name: "Author", Fields: graphql.Fields{
-		"id":        &graphql.Field{Type: graphql.ID, Metadata: columns("id")},
+		"id":        &graphql.Field{Type: graphql.ID},
 		"biography": &graphql.Field{Type: graphql.String, Metadata: columns("biography")},
 		"fullName": &graphql.Field{
 			Type:     graphql.String,
@@ -1326,7 +1326,7 @@ func ExampleResolveParams_Selections() {
 			"authors": &graphql.Field{
 				Type: graphql.NewList(authorType),
 				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-					var selected []string
+					selected := []string{"id"}
 					for _, s := range p.Selections() {
 						read, _ := graphql.MetadataValue[[]string](s.Definition().Metadata, "columns")
 						selected = append(selected, read...)
@@ -1350,6 +1350,6 @@ func ExampleResolveParams_Selections() {
 	out, _ := json.Marshal(result.Data)
 	fmt.Println(string(out))
 	// Output:
-	// SELECT first_name, last_name FROM authors
+	// SELECT id, first_name, last_name FROM authors
 	// {"authors":[{"name":"Jane Austen"}]}
 }

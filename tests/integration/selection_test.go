@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -188,6 +189,68 @@ func TestSelections_ParamsBuiltByHand(t *testing.T) {
 	if got := (graphql.ResolveParams{}).Selections(); got != nil {
 		t.Errorf("the zero ResolveParams has selections: %v", got)
 	}
+}
+
+// Arguments coerced for the execution are not those of a schema with another
+// coercion mode that code puts in Info.
+func TestSelections_InfoOfAnotherCoercionMode(t *testing.T) {
+	var inExecution graphql.ResolveParams
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Filter", Fields: graphql.InputObjectConfigFieldMap{"tag": {Type: graphql.String}}})
+	child := graphql.NewObject(graphql.ObjectConfig{Name: "Child", Fields: graphql.Fields{"f": {
+		Type: graphql.String,
+		Args: graphql.FieldConfigArgument{"first": {Type: graphql.Int, DefaultValue: 10}, "filter": {Type: filter}},
+	}}})
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"child": {
+		Type: child,
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			inExecution = p
+			return nil, nil
+		},
+	}}})
+	var schemas []graphql.Schema
+	for _, mode := range []graphql.CoercionMode{graphql.CoercionLegacy, graphql.CoercionSpec} {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, Coercion: graphql.CoercionConfig{Mode: mode}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemas = append(schemas, schema)
+	}
+	graphql.Do(graphql.Params{Schema: schemas[0], RequestString: `{ child { f(first: null, filter: {tag: "a"}) } }`})
+	first := func(p graphql.ResolveParams) interface{} {
+		args, err := p.Selections()[0].Args()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return args["first"]
+	}
+	if got := first(inExecution); got != 10 {
+		t.Errorf("in the execution: %v, want the default", got)
+	}
+	inExecution.Info.Schema = schemas[1]
+	inExecution.Info.FieldASTs = append([]*ast.Field(nil), inExecution.Info.FieldASTs...)
+	if got := first(inExecution); got != nil {
+		t.Errorf("with the other schema: %v, want null", got)
+	}
+}
+
+// Names of types that code takes from a client may repeat.
+func TestSelectionsCost_TypeNames(t *testing.T) {
+	var params graphql.ResolveParams
+	schema := shelfSchema(t, graphql.SchemaConfig{}, func(books *graphql.Field) {
+		books.Resolve = func(p graphql.ResolveParams) (interface{}, error) {
+			params = p
+			return nil, nil
+		}
+	})
+	graphql.Do(graphql.Params{Schema: schema, RequestString: `{ shelves(n: 1) { item { title } } }`})
+	testutil.ExpectLinearCost(t, 20_000, func(n int) func() {
+		names := append(slices.Repeat([]string{"Missing"}, n), slices.Repeat([]string{"Book"}, n)...)
+		return func() {
+			if got := params.Selections(names...); len(got) != 1 {
+				t.Fatalf("%d selections, want 1", len(got))
+			}
+		}
+	})
 }
 
 // A resolver that looks ahead in each item of a list costs what it selects, and
