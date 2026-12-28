@@ -313,10 +313,12 @@ func TestValidateDocument_WithoutAName(t *testing.T) {
 		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
 	}}, rules...)
 	for _, c := range []struct {
+		title  string
+		names  int
 		schema *graphql.Schema
 		query  string
 	}{
-		{testutil.TestSchema, `
+		{"query", 58, testutil.TestSchema, `
 			query Q($a: Int = 1, $c: ComplexInput = {requiredField: true}, $if: Boolean = true) @onQuery {
 				dog { alias: name @include(if: $if) ...F isHousetrained(atOtherHomes: true) }
 				complicatedArgs { intArgField(intArg: $a) complexArgField(complexArg: {requiredField: true, intField: $a}) }
@@ -325,8 +327,9 @@ func TestValidateDocument_WithoutAName(t *testing.T) {
 				__type(name: "Dog") { fields { type { fields { name } } } }
 			}
 			fragment F on Dog { name name ...G }
-			fragment G on Dog { doesKnowCommand(dogCommand: SIT) }`},
-		{&events, `
+			fragment G on Dog { doesKnowCommand(dogCommand: SIT) }
+			subscription S { a: dog { name } }`},
+		{"subscription", 22, &events, `
 			subscription S($n: Int) { a(n: $n) ...F ... on Subscription { c: b @include(if: true) } }
 			fragment F on Subscription { a(n: $n) ...G }
 			fragment G on Subscription { d: b }`},
@@ -338,18 +341,19 @@ func TestValidateDocument_WithoutAName(t *testing.T) {
 			}
 			return doc
 		}
-		withoutEachName(t, "library rules", parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, rules) })
-		withoutEachName(t, "with a rule of the application", parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, custom) })
+		withoutEachName(t, c.title+", specified rules", c.names, parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, nil) })
+		withoutEachName(t, c.title+", rules with limits", c.names, parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, rules) })
+		withoutEachName(t, c.title+", a rule of the application", c.names, parse, func(doc *ast.Document) { graphql.ValidateDocument(c.schema, doc, custom) })
 	}
 }
 
 // withoutEachName calls validate with the document of parse without one of its
-// names, for each of them, and fails for a panic.
-func withoutEachName(t *testing.T, title string, parse func() *ast.Document, validate func(*ast.Document)) {
+// names, for each of the want names in it, and fails for a panic.
+func withoutEachName(t *testing.T, title string, want int, parse func() *ast.Document, validate func(*ast.Document)) {
 	t.Helper()
 	total := len(namesOf(reflect.ValueOf(parse()), nil))
-	if total == 0 {
-		t.Fatalf("%s: no names in the document", title)
+	if total != want {
+		t.Fatalf("%s: found %d names in the document, want %d", title, total, want)
 	}
 	for i := range total {
 		doc := parse()
