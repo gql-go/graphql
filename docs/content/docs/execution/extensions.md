@@ -244,6 +244,46 @@ span or deadline, with each field's span the child of its parent field's
 siblings included; see
 [Upgrading]({{< relref "../upgrading/v0.15#the-context-returned-by-resolvefielddidstart-applies-to-its-field" >}})).
 
+## Adding to the response from a resolver
+
+A resolver, a batch resolver or field middleware that only has something to
+report needs no extension. `graphql.SetResponseExtension` and
+`graphql.AppendResponseExtension` (`v0.21.0`) write to the `extensions` of the
+response:
+
+```go
+Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+	prices, stale, err := loadPrices(p.Context)
+	if stale {
+		graphql.AppendResponseExtension(p, "warnings", "prices may be out of date")
+	}
+	return prices, err
+},
+```
+
+```json
+{"data":{"prices":[10,20]},"extensions":{"warnings":["prices may be out of date"]}}
+```
+
+- `SetResponseExtension` sets a value and `AppendResponseExtension` adds to a
+  list, for what several fields report. On one key, a value that was set takes the
+  place of the list, whichever came first.
+- Both are safe in [concurrent resolvers]({{< relref "../resolvers/concurrent-resolvers" >}}),
+  where the order of a list, and which of two values set is the last, may vary.
+- The values must encode as JSON, or the whole response does not. Do not change a
+  map or a slice after passing it: the response holds it, and not a copy.
+- They return `false`, and do nothing, for a key that is the name of an extension
+  of the schema, in a `Subscribe` function, and in a resolver that is still running
+  when the execution, or the context of the request, has ended. The fetch function of a
+  [loader]({{< relref "../resolvers/loaders" >}}) has no `ResolveParams`: the
+  resolver that loads can call them.
+- When the context of the request ends first, the response has none of them.
+
+A result with such entries is not kept in a
+[response cache]({{< relref "response-cache" >}}), since they tell about one
+execution. For something every request reports, such as a metric, write an
+extension, whose `GetResult` runs on a hit too.
+
 ## Hook failures
 
 A panic in a hook is recovered and reported as an error named after the

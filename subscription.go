@@ -64,6 +64,8 @@ func Subscribe(p Params) chan *Result {
 		MaxConcurrency: p.MaxConcurrency,
 
 		WaitForResolvers: p.WaitForResolvers,
+
+		RequestExtensions: p.RequestExtensions,
 	})
 }
 
@@ -95,6 +97,8 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			PanicHandler:     p.PanicHandler,
 			MaxConcurrency:   p.MaxConcurrency,
 			WaitForResolvers: p.WaitForResolvers,
+
+			RequestExtensions: p.RequestExtensions,
 			// An event must not end the goroutine that serves the next.
 			ownGoroutine: true,
 		})
@@ -217,6 +221,8 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			RootValue:      exeContext.Root,
 			Operation:      exeContext.Operation,
 			VariableValues: exeContext.VariableValues,
+
+			RequestExtensions: p.RequestExtensions,
 		}
 
 		fieldResult, err := resolveFn(ResolveParams{

@@ -27,7 +27,9 @@
     {"name": "Variable of a rounded integer", "required": false, "issues": [620]},
     {"name": "Invalid 64-bit integer defaults", "required": false, "issues": [621]},
     {"name": "Arguments without a name", "required": false, "issues": [622]},
-    {"name": "Parser allocations", "required": false, "issues": [122]}
+    {"name": "Parser allocations", "required": false, "issues": [122]},
+    {"name": "Order of the finish functions of extensions", "required": false, "issues": [639]},
+    {"name": "Finish functions after a failed start", "required": false, "issues": [640]}
   ],
   "dependencies": {"73": [532], "534": [532]},
   "stabilization": []
