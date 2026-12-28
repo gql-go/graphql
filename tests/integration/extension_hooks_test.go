@@ -661,6 +661,41 @@ func testDiscardedBatch(t *testing.T, wait bool, want ...string) {
 	}
 }
 
+// The errors of a batch that a later request calls, with parameters that field
+// middleware kept from an earlier one, are in the result of the later one.
+func TestBatchExtension_KeptParamsInALaterRequest(t *testing.T) {
+	kept := map[interface{}]graphql.ResolveParams{}
+	item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{
+		"kept": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			return make([]graphql.BatchResult, len(calls))
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"items": &graphql.Field{Type: graphql.NewList(item), Resolve: func(graphql.ResolveParams) (interface{}, error) { return []int{1, 2}, nil }},
+		}}),
+		Extensions: []graphql.Extension{batchExtension{quietExtension: quietExtension{"ext"}, fail: "start"}},
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, field *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			if field.Name != "kept" {
+				return next, nil
+			}
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				if _, ok := kept[p.Source]; !ok {
+					kept[p.Source] = p
+				}
+				return next(kept[p.Source])
+			}, nil
+		}},
+	})
+	// The first request has one batch, and each later one a batch for each call.
+	for i, want := range []int{1, 2, 2} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ items { kept } }`, WaitForResolvers: true})
+		if len(result.Errors) != want {
+			t.Errorf("request %d: errors %v, want %d", i, result.Errors, want)
+		}
+	}
+}
+
 // A call that field middleware makes late is a batch of its own, whose hooks
 // report their errors too.
 func TestBatchExtension_LateCall(t *testing.T) {

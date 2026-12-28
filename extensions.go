@@ -138,7 +138,8 @@ type BatchExtension interface {
 	// with one of the same type when == cannot compare that type. A panic
 	// in it, or in the function it returns, adds an error to the result, unless
 	// the failure of another field discarded all that the call resolved and
-	// WaitForResolvers is not set.
+	// WaitForResolvers is not set; after such a failure, that of a fetch which a
+	// concurrent resolver waited for itself, with Thunk, may be left out or not.
 	BatchDidStart(context.Context, BatchInfo) (context.Context, BatchFinishFunc)
 }
 

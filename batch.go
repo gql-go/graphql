@@ -82,15 +82,18 @@ type batchPart struct {
 	report *panicReport
 	// hookErrors are the errors of the batch hooks of extensions, set before
 	// ready is closed, and collected tells that an execution took them.
+	// waiter is the execution that called the part, when it waits for every
+	// resolver and so takes them at once.
 	hookErrors []gqlerrors.FormattedError
 	collected  atomic.Bool
+	waiter     *executionContext
 }
 
 // close lets the waiters of the part read its results. A batch call that
 // field middleware keeps must not keep the calls, nor the context of the
 // request that ran them.
 func (part *batchPart) close() {
-	part.calls, part.report = nil, nil
+	part.calls, part.report, part.waiter = nil, nil, nil
 	close(part.ready)
 }
 
@@ -332,6 +335,10 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 	if limit > 0 && limit < b.size {
 		b.size = limit
 	}
+	var collector *executionContext
+	if waiter.waits {
+		collector = waiter
+	}
 	for from := 0; from < n; from += b.size {
 		var report *panicReport
 		if waiter.panicHandler != nil {
@@ -353,6 +360,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 			to:      min(from+b.size, n),
 			taken:   make(chan struct{}),
 			report:  report,
+			waiter:  collector,
 		})
 	}
 	batching.mu.Unlock()
@@ -399,8 +407,8 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	// Deferred for a resolver that ends its goroutine; a panic is in results.
 	defer func() {
 		part.hookErrors = finish(results)
-		if b.exec.waits {
-			b.exec.collectHookErrors(part)
+		if part.waiter != nil {
+			part.waiter.collectHookErrors(part)
 		}
 	}()
 	return b.invokePart(part, ctx, replaced)
