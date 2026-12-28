@@ -374,10 +374,10 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 		}
 	}()
 	r, err := eCtx.receive(result, call)
-	eCtx.acceptHookErrors(path)
 	// A concurrent resolver, or a batch resolver, may resolve to what
 	// Loader.Load returned: the field's value is the value loaded.
 	if err == nil {
+		eCtx.acceptHookErrors(path)
 		var chain loadChain
 		r, err = eCtx.follow(r, &chain, call, false, nil)
 	}

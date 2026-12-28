@@ -174,28 +174,40 @@ func TestOperationExtension_Paths(t *testing.T) {
 	})
 }
 
+// plainExtension records its field hooks, and does not implement
+// OperationExtension.
+type plainExtension struct {
+	quietExtension
+	log *eventLog
+}
+
+func (e plainExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	e.log.add("%s: %s", e.name, info.FieldName)
+	return ctx, func(interface{}, error) {}
+}
+
 // Each extension chooses for itself, in each request, whether its field hooks
 // run; one without the interface always gets them.
 func TestOperationExtension_SkipFields(t *testing.T) {
 	log := &eventLog{}
 	first := operationExtension{quietExtension: quietExtension{"first"}, log: log, skip: "A"}
 	second := operationExtension{quietExtension: quietExtension{"second"}, log: log, skip: "B"}
-	schema := operationSchema(t, first, second)
+	schema := operationSchema(t, first, plainExtension{quietExtension{"plain"}, log}, second)
 	fields := func(name string) []string {
 		graphql.Do(graphql.Params{Schema: schema, RequestString: `query ` + name + ` { a }`})
 		return slices.DeleteFunc(log.take(), func(event string) bool { return !strings.HasSuffix(event, ": a") })
 	}
 	for name, want := range map[string][]string{
-		"A": {"second: a"},
-		"B": {"first: a"},
-		"C": {"first: a", "second: a"},
+		"A": {"plain: a", "second: a"},
+		"B": {"first: a", "plain: a"},
+		"C": {"first: a", "plain: a", "second: a"},
 	} {
 		if got := fields(name); !slices.Equal(got, want) {
 			t.Errorf("field hooks of %s: %q, want %q", name, got, want)
 		}
 	}
 	schema.AddExtensions(operationExtension{quietExtension: quietExtension{"third"}, log: log, skip: "A"})
-	if got, want := fields("A"), []string{"second: a"}; !slices.Equal(got, want) {
+	if got, want := fields("A"), []string{"plain: a", "second: a"}; !slices.Equal(got, want) {
 		t.Errorf("field hooks: %q, want %q", got, want)
 	}
 }
@@ -686,6 +698,14 @@ func TestBatchExtension_ThunkInAConcurrentResolver(t *testing.T) {
 		}}),
 		Extensions:  []graphql.Extension{batchExtension{quietExtension: quietExtension{"ext"}, fail: "start"}},
 		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
+		// A path that is not the one of the executor.
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				path := *p.Info.Path
+				p.Info.Path = &path
+				return next(p)
+			}, nil
+		}},
 	})
 	closed, late := make(chan struct{}), make(chan struct{})
 	close(closed)
@@ -750,6 +770,49 @@ func TestBatchExtension_KeptParamsInALaterRequest(t *testing.T) {
 			t.Errorf("request %d: errors %v, want %d", i, result.Errors, want)
 		}
 	}
+}
+
+// A batch gets the hooks of the request that calls it, also when field middleware
+// kept its calls from one with other extensions. Without a context of its own, a
+// call gives the hook an empty one.
+func TestBatchExtension_KeptParamsOfOtherExtensions(t *testing.T) {
+	log := &eventLog{}
+	var kept *graphql.ResolveParams
+	config := graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"kept": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				return make([]graphql.BatchResult, len(calls))
+			}},
+		}}),
+		FieldMiddleware: []graphql.FieldMiddleware{func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) {
+				if kept == nil {
+					p.Context = nil
+					kept = &p
+				}
+				return next(*kept)
+			}, nil
+		}},
+	}
+	without := mustSchema(t, config)
+	with := mustSchema(t, config)
+	with.AddExtensions(batchExtension{quietExtension: quietExtension{"ext"}, log: log})
+	do := func(schema graphql.Schema) {
+		t.Helper()
+		if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ kept }`}); result.HasErrors() {
+			t.Error(result.Errors)
+		}
+	}
+	hooks := []string{`ext: field "Query.kept" of 1 from <nil>`, `ext: field "Query.kept" of 1: 0 failed, <nil>`}
+	do(without)
+	log.expect(t)
+	do(with)
+	log.expect(t, hooks...)
+	kept = nil
+	do(with)
+	log.expect(t, hooks...)
+	do(without)
+	log.expect(t)
 }
 
 // A call that field middleware makes late is a batch of its own, whose hooks

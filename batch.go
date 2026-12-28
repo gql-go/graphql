@@ -87,6 +87,8 @@ type batchPart struct {
 	hookErrors []gqlerrors.FormattedError
 	collected  atomic.Bool
 	waiter     *executionContext
+	// extensions are the batch extensions of the execution that called the part.
+	extensions []BatchExtension
 }
 
 // close lets the waiters of the part read its results. A batch call that
@@ -400,6 +402,8 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 			taken:   make(chan struct{}),
 			report:  report,
 			waiter:  collector,
+
+			extensions: waiter.batchExtensions,
 		})
 	}
 	batching.mu.Unlock()
@@ -428,7 +432,7 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 // fetch function of its loader for its keys, between the batch hooks of the
 // extensions.
 func (b *batch) resolvePart(part *batchPart) (results []resolved) {
-	if len(b.exec.batchExtensions) == 0 {
+	if len(part.extensions) == 0 {
 		return b.invokePart(part, nil, false)
 	}
 	info := BatchInfo{Size: part.to - part.from}
@@ -442,7 +446,7 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, replaced, finish := handleExtensionsBatchDidStart(b.exec.batchExtensions, ctx, info)
+	ctx, replaced, finish := handleExtensionsBatchDidStart(part.extensions, ctx, info)
 	// Deferred for a resolver that ends its goroutine; a panic is in results.
 	defer func() {
 		part.hookErrors = finish(results)

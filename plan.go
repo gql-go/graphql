@@ -1592,6 +1592,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			Context: eCtx.Context,
 			exec:    eCtx,
 			field:   fp,
+			path:    path,
 		}
 		concurrent := !serial && eCtx.runsConcurrently(parentType, fp.fieldDef, resolveFn)
 		var resolveFnError error
@@ -1627,6 +1628,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			Context: eCtx.Context,
 			exec:    eCtx,
 			field:   fp,
+			path:    path,
 		}, fp, path, extInfo, finish), true
 	}
 
@@ -1638,6 +1640,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		Context: eCtx.Context,
 		exec:    eCtx,
 		field:   fp,
+		path:    path,
 	})
 	// A resolver that loaded through a Loader returns its place in the
 	// batch of its level, which the field waits for as a batch field does.
