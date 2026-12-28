@@ -227,9 +227,7 @@ func (h *concurrentHook) call(eCtx *executionContext, value interface{}, err err
 		return
 	}
 	h.called = true
-	if extErrs := h.finish(value, err); len(extErrs) != 0 {
-		eCtx.Errors = append(eCtx.Errors, extErrs...)
-	}
+	eCtx.finishField(h.finish, value, err)
 }
 
 // ErrFieldDiscarded is the error that the ResolveFieldFinishFunc of an
@@ -377,10 +375,8 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 		panic(raised{value: gqlerrors.FormatError(err), kind: waitErrorKind(err)})
 	}
 	if r.panicked {
-		// As for a resolver that is not concurrent, a panic leaves the
-		// field without a call of its finish hook.
 		if hook != nil {
-			hook.called = true
+			hook.call(eCtx, nil, hookFailure(r.panic))
 		}
 		panic(r.panic)
 	}

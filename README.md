@@ -337,8 +337,10 @@ any other item leaves the list.
   SDL. ([#543](https://github.com/gql-go/graphql/issues/543))
 - The data resolved so far returned when an execution reaches its
   deadline. ([#545](https://github.com/gql-go/graphql/issues/545))
-- The hooks and helpers that tracing needs: batch and type resolution
-  hooks, an operation signature, values kept out of logs. ([#546](https://github.com/gql-go/graphql/issues/546))
+- The hooks that tracing needs first: the operation, batch calls and the end
+  of a field that panics. In the next release. ([#615](https://github.com/gql-go/graphql/issues/615))
+- More hooks and helpers for tracing: type resolution, an operation
+  signature, values kept out of logs. ([#546](https://github.com/gql-go/graphql/issues/546))
 - The document and schema utilities that tools need, such as separating
   operations and extending a schema. ([#548](https://github.com/gql-go/graphql/issues/548))
 - Hooks that change fields and types while a schema is built. ([#550](https://github.com/gql-go/graphql/issues/550))

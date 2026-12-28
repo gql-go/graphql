@@ -998,7 +998,7 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 	}
 	ctx := p.Context
 
-	extErrs, executionFinishFn := handleExtensionsExecutionDidStart(&p)
+	extErrs, executionFinishFn := handleExtensionsExecutionDidStart(&p, plan.operation)
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
@@ -1137,6 +1137,9 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		rawVariables:   p.Args,
 		callerContext:  ctx,
 		panicHandler:   handler,
+
+		fieldExtensions: p.fieldExtensions,
+		batchExtensions: p.batchExtensions,
 	}
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
 	if p.WaitForResolvers {
@@ -1153,6 +1156,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 		}
 		eCtx.finishDiscarded()
 		out.Errors = append(out.Errors, eCtx.Errors[reported:]...)
+		out.Errors = append(out.Errors, eCtx.batching.takeHookErrors()...)
 	}()
 
 	root, err := plan.rootFor(variableValues)
@@ -1487,10 +1491,23 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// The context of the field, which is no longer that of eCtx once the
 	// field has failed.
 	fieldCtx := eCtx.Context
+	// The finish hooks of the field until they are called, or left to the
+	// function that waits for its result.
+	var resolveFieldFinishFn resolveFieldFinishFuncHandler
 	defer func() {
-		if r := recover(); r != nil {
+		r := recover()
+		if r == nil && resolveFieldFinishFn == nil {
+			return
+		}
+		if r != nil {
 			eCtx.forgetNotedSince(noted)
 			r = eCtx.reportPanic(fieldCtx, r, path)
+		}
+		// For a nil r, the resolver ended its goroutine.
+		if resolveFieldFinishFn != nil {
+			eCtx.finishField(resolveFieldFinishFn, nil, hookFailure(r))
+		}
+		if r != nil {
 			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
@@ -1534,15 +1551,15 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		VariableValues: eCtx.VariableValues,
 	}
 
-	// Extensions allocate a per-field map + closure even when none are
+	// Extensions allocate a per-field slice + closure even when none are
 	// registered. Skip entirely on the common no-extensions schema —
 	// saves ~22% of allocs per resolved field on hot paths.
-	var resolveFieldFinishFn resolveFieldFinishFuncHandler
+	//
 	// The hooks take the info by pointer and may change it; they get a copy,
 	// so that info stays off the heap when there are none, and their changes
 	// are read back before the resolver and the completion use it.
 	var extInfo *ResolveInfo
-	if len(eCtx.Schema.extensions) > 0 {
+	if len(eCtx.fieldExtensions) > 0 {
 		// The context ResolveFieldDidStart returns applies to this field:
 		// restored after the sub-fields are completed, so that they see it
 		// and the next field starts from the parent's.
@@ -1551,7 +1568,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		extInfo = new(ResolveInfo)
 		*extInfo = info
 		var extErrs []gqlerrors.FormattedError
-		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.Schema.extensions, eCtx, extInfo)
+		extErrs, resolveFieldFinishFn = handleExtensionsResolveFieldDidStart(eCtx.fieldExtensions, eCtx, extInfo)
 		info = *extInfo
 		fieldCtx = eCtx.Context
 		if len(extErrs) != 0 {
@@ -1578,17 +1595,17 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 		result, resolveFnError = callBatchField(fp.fieldDef, resolveFn, params, pathDepth(path), concurrent)
 		if call, ok := result.(*batchCall); ok {
 			if resolveFnError == nil {
-				return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+				finish := resolveFieldFinishFn
+				resolveFieldFinishFn = nil
+				return eCtx.resolveBatched(call, fp, info, path, extInfo, finish), true
 			}
 			// With an error, the place in a batch is not a value.
 			result = nil
 		}
-		if resolveFieldFinishFn != nil {
-			extErrs := resolveFieldFinishFn(result, resolveFnError)
+		if finish := resolveFieldFinishFn; finish != nil {
+			resolveFieldFinishFn = nil
+			eCtx.finishField(finish, result, resolveFnError)
 			info = *extInfo
-			if len(extErrs) != 0 {
-				eCtx.Errors = append(eCtx.Errors, extErrs...)
-			}
 		}
 		if resolveFnError != nil {
 			panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
@@ -1598,6 +1615,8 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 
 	// The root fields of a mutation run one after the other.
 	if !serial && eCtx.runsConcurrently(parentType, fp.fieldDef, resolveFn) {
+		finish := resolveFieldFinishFn
+		resolveFieldFinishFn = nil
 		return eCtx.resolveConcurrently(resolveFn, ResolveParams{
 			Source:  source,
 			Args:    args,
@@ -1605,7 +1624,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			Context: eCtx.Context,
 			exec:    eCtx,
 			field:   fp,
-		}, fp, path, extInfo, resolveFieldFinishFn), true
+		}, fp, path, extInfo, finish), true
 	}
 
 	var resolveFnError error
@@ -1621,18 +1640,18 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 	// batch of its level, which the field waits for as a batch field does.
 	if call, ok := result.(*batchCall); ok {
 		if resolveFnError == nil {
-			return eCtx.resolveBatched(call, fp, info, path, extInfo, resolveFieldFinishFn), true
+			finish := resolveFieldFinishFn
+			resolveFieldFinishFn = nil
+			return eCtx.resolveBatched(call, fp, info, path, extInfo, finish), true
 		}
 		// With an error, the place in a batch is not a value.
 		result = nil
 	}
 
-	if resolveFieldFinishFn != nil {
-		extErrs := resolveFieldFinishFn(result, resolveFnError)
+	if finish := resolveFieldFinishFn; finish != nil {
+		resolveFieldFinishFn = nil
+		eCtx.finishField(finish, result, resolveFnError)
 		info = *extInfo
-		if len(extErrs) != 0 {
-			eCtx.Errors = append(eCtx.Errors, extErrs...)
-		}
 	}
 	if resolveFnError != nil {
 		panic(raised{value: resolveFnError, kind: gqlerrors.KindResolver})
@@ -1805,7 +1824,7 @@ func plannedThunk(eCtx *executionContext, returnType Type, fp *fieldPlan, info R
 	// The thunk is completed after its field returns, so it carries the
 	// field's context, which extensions may have set, for its sub-fields.
 	var fieldCtx context.Context
-	withExtensions := len(eCtx.Schema.extensions) > 0
+	withExtensions := len(eCtx.fieldExtensions) > 0
 	if withExtensions {
 		fieldCtx = eCtx.Context
 	}

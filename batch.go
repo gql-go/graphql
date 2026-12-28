@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -56,7 +58,10 @@ type batch struct {
 type loadBatch interface {
 	count() int
 	maxBatch() int
-	fetch(from, to int, report panicReport) []resolved
+	fetch(ctx context.Context, from, to int, report panicReport) []resolved
+	// name is LoaderConfig.Name, and context that of the first Load.
+	name() string
+	context() context.Context
 	takeLoads() []panicReport
 }
 
@@ -113,6 +118,28 @@ type batching struct {
 	byDepth [][]*batch
 	// loaders holds the state of each Loader used in the execution.
 	loaders map[interface{}]interface{}
+	// hookErrors are the errors of the batch hooks of extensions.
+	hookErrors []gqlerrors.FormattedError
+}
+
+func (batching *batching) addHookError(err gqlerrors.FormattedError) {
+	batching.mu.Lock()
+	defer batching.mu.Unlock()
+	batching.hookErrors = append(batching.hookErrors, err)
+}
+
+// takeHookErrors returns the errors of the batch hooks so far, by message, since
+// concurrent batches add them in any order.
+func (batching *batching) takeHookErrors() []gqlerrors.FormattedError {
+	if !batching.used.Load() {
+		return nil
+	}
+	batching.mu.Lock()
+	defer batching.mu.Unlock()
+	errs := batching.hookErrors
+	batching.hookErrors = nil
+	slices.SortStableFunc(errs, func(a, b gqlerrors.FormattedError) int { return strings.Compare(a.Message, b.Message) })
+	return errs
 }
 
 // openBatch adds b to the open batches, for the execution to call it when
@@ -338,19 +365,52 @@ func (b *batch) callFor(waiter *executionContext, concurrent bool, ctx context.C
 }
 
 // resolvePart calls the batch resolver of b for the calls of part, or the
-// fetch function of its loader for its keys.
-func (b *batch) resolvePart(part *batchPart) []resolved {
+// fetch function of its loader for its keys, between the batch hooks of the
+// extensions.
+func (b *batch) resolvePart(part *batchPart) (results []resolved) {
+	if len(b.exec.batchExtensions) == 0 {
+		return b.invokePart(part, nil)
+	}
+	info := BatchInfo{Size: part.to - part.from}
+	var ctx context.Context
+	if b.load != nil {
+		info.Kind, info.Name, ctx = BatchLoader, b.load.name(), b.load.context()
+	} else {
+		info.Kind, info.Name = BatchField, fmt.Sprintf("%v.%v", b.parent, b.key.field.Name)
+		ctx = part.calls[part.from].Context
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, finish := handleExtensionsBatchDidStart(b.exec, ctx, info)
+	// Deferred for a resolver that ends its goroutine; a panic is in results.
+	defer func() { finish(results) }()
+	return b.invokePart(part, ctx)
+}
+
+// invokePart is resolvePart without the hooks. Unless it is nil, ctx is the
+// context for the part.
+func (b *batch) invokePart(part *batchPart, ctx context.Context) []resolved {
 	var report panicReport
 	if part.report != nil {
 		report = *part.report
 	}
 	from, to := part.from, part.to
 	if b.load != nil {
-		return b.load.fetch(from, to, report)
+		if ctx == nil {
+			ctx = b.load.context()
+		}
+		return b.load.fetch(ctx, from, to, report)
 	}
 	// Capped, so that a batch resolver that appends to its calls cannot
 	// write over those of the next part.
-	return callBatchResolver(b.key.field, b.parent, part.calls[from:to:to], report)
+	calls := part.calls[from:to:to]
+	if ctx != nil {
+		for i := range calls {
+			calls[i].Context = ctx
+		}
+	}
+	return callBatchResolver(b.key.field, b.parent, calls, report)
 }
 
 // callPart calls the batch resolver of b for the calls of part, or fetches

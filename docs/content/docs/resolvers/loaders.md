@@ -173,6 +173,9 @@ more keys, it is called again for the rest:
 var people = graphql.NewLoaderWithConfig(fetchPeople, graphql.LoaderConfig{MaxBatch: 500})
 ```
 
+`Name` identifies the loader to an extension that
+[observes batches]({{< relref "../execution/extensions#batches" >}}) (`v0.21.0`).
+
 ## Concurrency
 
 The fetch function follows the

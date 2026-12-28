@@ -123,4 +123,6 @@ run for each call, as for a concurrent field: `ResolveFieldDidStart` before
 the middleware, whether or not the call then joins a batch, and the finish
 function when the result of the call is collected, with its value and its
 error. When a middleware returns a function, the finish function receives
-that function, as for any resolver that returns one.
+that function, as for any resolver that returns one. An extension can also observe
+[each call of the batch resolver]({{< relref "../execution/extensions#batches" >}})
+(`v0.21.0`).
