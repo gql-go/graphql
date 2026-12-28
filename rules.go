@@ -1532,7 +1532,7 @@ var uniqueInputFieldNamesVisits = ruleVisits{
 				}
 
 			}
-			return visitor.ActionSkip, nil
+			return visitor.ActionNoChange, nil
 		},
 	},
 }

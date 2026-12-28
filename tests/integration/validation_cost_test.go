@@ -100,6 +100,10 @@ func TestValidationCostIsLinear(t *testing.T) {
 			return "{ complicatedArgs { complexArgField(complexArg: { requiredField: true " +
 				repeatParts(n, func(int) string { return "intField: 1" }) + "}) } }"
 		}},
+		{"repeated fields of nested objects", 2000, true, true, func(n int) string {
+			return "{ complicatedArgs { complexArgField(complexArg: { requiredField: true, stringListField: [" +
+				repeatParts(n, func(int) string { return "{ a: 1, a: 1 }" }) + "] }) } }"
+		}},
 		{"operations", 1000, false, false, func(n int) string {
 			return repeatParts(n, func(i int) string { return fmt.Sprintf("query Q%d { dog { name } }", i) })
 		}},
