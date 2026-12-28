@@ -2508,6 +2508,11 @@ func TestIntrospectionAndPrintSchema_DefaultEdgeCases(t *testing.T) {
 	}
 }
 
+// stringerIDs is a list whose text is a number.
+type stringerIDs []int
+
+func (stringerIDs) String() string { return "42" }
+
 // A default that holds a value its type cannot represent, such as the zero
 // value of a string-based enum, is left out of PrintSchema and introspection
 // instead of being printed as a literal that ValidateSDL rejects.
@@ -2621,6 +2626,8 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 	cycleA.AddFieldConfig("g", &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(cycleB), DefaultValue: cycleADefault})
 	cycleA.AddFieldConfig("h", &graphql.InputObjectFieldConfig{Type: cycleA})
 	cycleB.AddFieldConfig("f", &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.NewList(cycleA)), DefaultValue: cycleBDefault})
+	cyclicMap := map[string]interface{}{}
+	cyclicMap["self"] = cyclicMap
 	numbers := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Numbers", Fields: graphql.InputObjectConfigFieldMap{
 		"id":   {Type: graphql.Int64},
 		"size": {Type: graphql.Uint64},
@@ -2672,6 +2679,8 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 		{"nonNullInt64Infinite", graphql.NewNonNull(graphql.Int64), math.Inf(1), nil},
 		{"uint64Infinite32", graphql.Uint64, float32(math.Inf(-1)), nil},
 		{"int64FromMap", graphql.Int64, map[string]interface{}{"a": 1}, nil},
+		{"int64FromCyclicMap", graphql.Int64, cyclicMap, nil},
+		{"int64FromStringer", graphql.Int64, stringerIDs{1, 2}, nil},
 		{"int64FromNullWrapper", graphql.Int64, sql.NullInt64{}, nil},
 		{"int64OutOfRange", graphql.Int64, uint64(math.MaxUint64), nil},
 		{"uint64Max", graphql.Uint64, uint64(math.MaxUint64), "18446744073709551615"},
