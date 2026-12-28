@@ -571,7 +571,7 @@ func TestSelection_PanicHandlerReadsTheArguments(t *testing.T) {
 		ParseLiteral: func(ast.Value) interface{} { panic("broken") },
 	})
 	child := graphql.NewObject(graphql.ObjectConfig{Name: "Child", Fields: graphql.Fields{
-		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"b": {Type: graphql.NewList(broken)}}},
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"b": {Type: graphql.NewList(broken)}, "one": {Type: broken}}},
 	}})
 	var selection graphql.Selection
 	var told []error
@@ -584,21 +584,92 @@ func TestSelection_PanicHandlerReadsTheArguments(t *testing.T) {
 			}},
 		}}),
 		PanicHandler: func(context.Context, graphql.PanicInfo) {
-			_, err := selection.Args()
-			told = append(told, err)
+			if len(told) > 3 {
+				return
+			}
+			told = append(told, nil)
+			_, told[len(told)-1] = selection.Args()
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := parser.Parse(parser.ParseParams{Source: `{ child { f(b: [1]) } }`})
+	for _, argument := range []string{`b: [1]`, `one: 1`} {
+		doc, err := parser.Parse(parser.ParseParams{Source: `{ child { f(` + argument + `) } }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		told = nil
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, Context: ctx})
+		cancel()
+		if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `field "f" panicked`) || len(told) != 1 || told[0] == nil {
+			t.Fatalf("%s: errors %v; the handler got %v, want the error once", argument, result.Errors, told)
+		}
+	}
+}
+
+// A scalar that looks ahead while its literal is coerced does not wait for the
+// look-ahead that led to it.
+func TestSelection_ScalarLooksAhead(t *testing.T) {
+	var other []graphql.Selection
+	looked := 0
+	looking := graphql.NewScalar(graphql.ScalarConfig{
+		Name:       "Looking",
+		Serialize:  func(v interface{}) interface{} { return v },
+		ParseValue: func(v interface{}) interface{} { return v },
+		ParseLiteral: func(v ast.Value) interface{} {
+			for _, s := range other {
+				looked += len(s.Selections())
+			}
+			return v.GetValue()
+		},
+	})
+	var node *graphql.Interface
+	node = graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		return graphql.Fields{"next": {Type: node}, "f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"l": {Type: looking}}}}
+	})})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"node": {Type: node, Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+			other = p.Lookup("next")
+			for _, s := range p.Lookup("next", "f") {
+				if _, err := s.Args(); err != nil {
+					return nil, err
+				}
+			}
+			return nil, nil
+		}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := parser.Parse(parser.ParseParams{Source: `{ node { next { f(l: 1) next { f(l: 2) } } } }`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, Context: ctx})
-	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Message, `field "f" panicked`) || len(told) != 1 || told[0] == nil {
-		t.Errorf("errors %v; the handler got %v, want the error once", result.Errors, told)
+	if len(result.Errors) != 0 || looked == 0 {
+		t.Errorf("errors %v, looked at %d selections", result.Errors, looked)
+	}
+}
+
+// An object whose selections are all skipped is planned, and costs nothing of
+// the limit.
+func TestResolveParams_SelectionsAllSkipped(t *testing.T) {
+	called := false
+	schema := selectionSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+		called = true
+		if got := p.Selections(); got != nil {
+			t.Errorf("%d selections, want nil", len(got))
+		}
+	})
+	doc, err := parser.Parse(parser.ParseParams{Source: "{ book { " + strings.Repeat("id @skip(if: true) ", 100_001) + "} }"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc}); len(result.Errors) != 0 || !called {
+		t.Errorf("called %v, errors %v", called, result.Errors)
 	}
 }

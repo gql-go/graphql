@@ -87,8 +87,8 @@ type selectedField struct {
 // names, type by type and defined by them, for a field of any type.
 //
 // In a Subscribe function, and on a ResolveParams built outside execution or
-// whose Info was given other FieldASTs, ReturnType, Fragments or VariableValues,
-// it answers from Info, and each call has a limit of its own.
+// whose Info was given another Schema, FieldASTs, ReturnType, Fragments or
+// VariableValues, it answers from Info, and each call has a limit of its own.
 //
 // It panics with an error, for the resolver to fail with, past the nesting that
 // execution accepts and when the look-aheads of a request examine more than
@@ -164,12 +164,10 @@ func (s Selection) Args() (map[string]interface{}, error) {
 		}
 		return maps.Clone(args.static), nil
 	}
-	exec := s.scope.exec
-	// Another plan may have another coercion mode.
-	if exec == nil || exec.plan != s.scope.plan || args.small && len(args.compound) == 0 || len(args.fieldDefArgs) == 0 || len(args.argASTs) == 0 {
+	if len(args.fieldDefArgs) == 0 || len(args.argASTs) == 0 {
 		return s.scope.coerce(s.field, spec, func(map[string]interface{}, error) {})
 	}
-	shared, first := exec.lookAheads.arguments(argumentsKey(args.fieldDefArgs, args.argASTs))
+	shared, first := s.scope.look.arguments(argumentsKey(args.fieldDefArgs, args.argASTs))
 	if first {
 		_, _ = s.scope.coerce(s.field, spec, func(values map[string]interface{}, err error) {
 			shared.values, shared.err = values, err
@@ -272,13 +270,18 @@ func (p ResolveParams) selectionScope() (*selectionScope, *fieldPlan) {
 			scope.exec = p.exec
 		}
 	}
-	if scope.exec != nil && p.exec.plan != nil && sameMap(p.Info.Fragments, p.exec.Fragments) && p.field.plans(p.Info) {
+	if scope.exec != nil && p.exec.plan != nil && sameSchema(p.Info.Schema, p.exec.Schema) && sameMap(p.Info.Fragments, p.exec.Fragments) && p.field.plans(p.Info) {
 		scope.plan, scope.look = p.exec.plan, &p.exec.lookAheads
 		return scope, p.field
 	}
 	schema := p.Info.Schema
 	scope.plan, scope.look = &Plan{schema: &schema, fragments: p.Info.Fragments}, &lookAheads{}
-	return scope, &fieldPlan{fieldASTs: p.Info.FieldASTs, returnType: p.Info.ReturnType, subDepth: 2}
+	return scope, &fieldPlan{fieldASTs: p.Info.FieldASTs, returnType: p.Info.ReturnType, subDepth: 2, unplanned: true}
+}
+
+// sameSchema reports whether a and b are copies of one schema.
+func sameSchema(a, b Schema) bool {
+	return a.options == b.options && sameMap(a.typeMap, b.typeMap)
 }
 
 // sameMap reports whether a and b are one map, and not only equal.
@@ -299,8 +302,11 @@ func (scope *selectionScope) below(field *fieldPlan, onTypes []string) []Selecti
 		if len(onTypes) > 0 && !slices.Contains(onTypes, t.Name()) {
 			return nil
 		}
-		if field.sub == nil {
+		if field.unplanned {
 			return scope.appendAhead(nil, field, t)
+		}
+		if field.sub == nil {
+			return nil
 		}
 		var selections []Selection
 		for _, fp := range field.sub.fields {
@@ -488,9 +494,12 @@ func (c *selectionCollector) add(scope Type, field *ast.Field) {
 		fieldName:   name,
 		fieldDef:    def,
 		fieldASTs:   []*ast.Field{field},
-		args:        c.plan.planArguments(def.Args, field.Arguments),
-		returnType:  def.Type,
-		subDepth:    c.depth + 1,
+		// Coerced by Selection.Args, and not here with the locks held, since
+		// a scalar of the application may do anything.
+		args:       argPlan{hasVariables: true, fieldDefArgs: def.Args, argASTs: field.Arguments},
+		unplanned:  true,
+		returnType: def.Type,
+		subDepth:   c.depth + 1,
 	}
 	c.keyed[key] = fp
 	c.fields = append(c.fields, selectedField{field: fp, parent: parent})

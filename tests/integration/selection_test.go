@@ -227,6 +227,9 @@ func TestSelections_InfoOfAnotherCoercionMode(t *testing.T) {
 		t.Errorf("in the execution: %v, want the default", got)
 	}
 	inExecution.Info.Schema = schemas[1]
+	if got := first(inExecution); got != nil {
+		t.Errorf("with the other schema alone: %v, want null", got)
+	}
 	inExecution.Info.FieldASTs = append([]*ast.Field(nil), inExecution.Info.FieldASTs...)
 	if got := first(inExecution); got != nil {
 		t.Errorf("with the other schema: %v, want null", got)

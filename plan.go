@@ -109,6 +109,8 @@ type fieldPlan struct {
 	// of any type under nil, planned when a resolver looks ahead at it; see
 	// Plan.fieldsAhead.
 	ahead map[*Object]aheadLevel
+	// unplanned is set on the field of a look-ahead, whose sub is not planned.
+	unplanned bool
 	// subDepth is the depth of the field's own selection set, with which
 	// abstractAlternatives are planned.
 	subDepth int
