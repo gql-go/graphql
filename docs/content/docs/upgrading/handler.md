@@ -7,6 +7,32 @@ weight: 1000
 The behaviour changes of each release of
 [`gql-go/handler`](https://github.com/gql-go/handler), by release.
 
+## Next release
+
+### GraphiQL 6.1.1 is the default page
+
+**Who is affected:** applications with `GraphiQL: true`, `handler.NewConfig()`
+included, that set neither `GraphiQLConfig.Version` nor
+`GraphiQLConfig.Template`.
+
+**What changed:** browsers get GraphiQL 6.1.1, which has an editor for request
+headers, instead of GraphiQL 0.11.11. Its scripts load from `esm.sh` instead of
+`cdn.jsdelivr.net`, as JavaScript modules, which need a current browser. The
+page keeps queries in its URL, but not mutations. Requests that do not get the
+page are answered as before.
+
+**How to adjust:** if a content security policy or a firewall restricts the
+page, allow what [GraphiQL in the handler]({{< relref "../serving-over-http#graphiql-in-the-handler" >}})
+lists. To keep the old page, which is now legacy, set its version:
+
+```go
+h := handler.New(&handler.Config{
+	Schema:         &schema,
+	GraphiQL:       true,
+	GraphiQLConfig: &handler.GraphiQLConfig{Version: "0.11.11"},
+})
+```
+
 ## v0.5.0
 
 ### A request answered with the GraphiQL page is executed once
