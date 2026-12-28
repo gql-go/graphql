@@ -132,14 +132,13 @@ type BatchExtension interface {
 
 	// BatchDidStart is called right before such a call, on its goroutine: for
 	// concurrent batches, it runs concurrently. The context is that of the first
-	// call, or of the first Load, of the batch. The fetch function, or every call
-	// of the batch resolver, receives the context that it returns; with nil, or
-	// the one it got, each call of a batch resolver keeps its own. So it does when
-	// the hooks of all extensions leave one that == cannot compare, of the type
-	// that the first call has. A panic
-	// in it, or in the function it returns, adds an error to the result, unless
-	// the failure of another field discarded all that the call resolved and
-	// WaitForResolvers is not set.
+	// call, or of the first Load, of the batch. The fetch function receives the
+	// one that it returns. The calls of a batch resolver may have several parents,
+	// so each keeps its own, deadline included, with the values that the hook
+	// added or replaced. A nil context is ignored. A panic in the hook, or in the
+	// function it returns, adds an error to the result, unless the failure of
+	// another field discarded all that the call resolved and WaitForResolvers is
+	// not set.
 	BatchDidStart(context.Context, BatchInfo) (context.Context, BatchFinishFunc)
 }
 
@@ -407,9 +406,9 @@ func hookFailure(r interface{}) (failure error) {
 }
 
 // handleExtensionsBatchDidStart notifies the extensions of eCtx about the start
-// of a batch. It returns the context for the batch, whether they replaced ctx, and
-// the function to call with the results, which returns the errors of the hooks.
-func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, info BatchInfo) (_ context.Context, replaced bool, finish func([]resolved) []gqlerrors.FormattedError) {
+// of a batch. It returns the context that they left and the function to call with
+// the results, which returns the errors of the hooks.
+func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, info BatchInfo) (_ context.Context, finish func([]resolved) []gqlerrors.FormattedError) {
 	type startedBatch struct {
 		ext    Extension
 		finish BatchFinishFunc
@@ -420,7 +419,6 @@ func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, i
 			errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
 		}
 	}
-	given := ctx
 	fs := make([]startedBatch, 0, len(exts))
 	for _, ext := range exts {
 		func() {
@@ -432,7 +430,7 @@ func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, i
 			fs = append(fs, startedBatch{ext: ext, finish: finish})
 		}()
 	}
-	return ctx, !sameContext(given, ctx), func(results []resolved) []gqlerrors.FormattedError {
+	return ctx, func(results []resolved) []gqlerrors.FormattedError {
 		failed, err := batchFailures(results, info.Size)
 		for _, started := range fs {
 			func() {
@@ -466,10 +464,32 @@ func batchFailures(results []resolved, size int) (failed int, first error) {
 	return failed, first
 }
 
-// sameContext reports whether a and b are the same context. Two of one type that
-// cannot be compared are taken for the same, so that a call never gets the
-// context of another by mistake.
-func sameContext(a, b context.Context) bool {
+// observedContext is the context of a call of a batch resolver: its own, with the
+// values that the batch hooks changed between given, the context they received,
+// and returned.
+type observedContext struct {
+	context.Context
+	given, returned context.Context
+}
+
+func (c *observedContext) Value(key interface{}) interface{} {
+	value := c.returned.Value(key)
+	if value == nil || sameContextValue(value, c.given.Value(key)) {
+		return c.Context.Value(key)
+	}
+	// The key with which the context package finds the context that cancels one
+	// is an *int: the end of the call's context is its own.
+	if _, ok := key.(*int); ok {
+		if _, ok := value.(context.Context); ok {
+			return c.Context.Value(key)
+		}
+	}
+	return value
+}
+
+// sameContextValue reports whether a and b are equal. Two of one type that == cannot
+// compare are taken for equal, so that a call never gets the value of another.
+func sameContextValue(a, b interface{}) bool {
 	if reflect.TypeOf(a) != reflect.TypeOf(b) {
 		return false
 	}

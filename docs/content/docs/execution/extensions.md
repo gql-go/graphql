@@ -150,11 +150,14 @@ func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (cont
 - The finish function receives how many calls or keys failed and the error of the
   first of them. After a panic, all of them failed.
 - A batch has no context of its own: the hook receives that of the first call, or
-  of the first `Load`. The context it returns reaches the fetch function, or every
-  call of the batch resolver, so a span started there is the parent of the
-  database's. Return nil, or the context you received, to leave each call with its
-  own. Return a context that Go can compare with `==`, as those of the `context`
-  package are; another may be taken for the one of the calls.
+  of the first `Load`. The fetch function receives the context it returns, so a
+  span started there is the parent of the database's.
+- The calls of a batch resolver receive the values that the hook added to the
+  context or replaced, such as that span, and otherwise keep their own context:
+  they may have several parents, each with its
+  [context for the fields below]({{< relref "../resolvers/context" >}}). A deadline
+  that the hook sets does not reach them, nor does a value that replaces one of
+  the same type when Go cannot compare the two with `==`, such as a map.
 - Concurrent batches call the hook, and its finish function, concurrently. Guard
   what they share.
 

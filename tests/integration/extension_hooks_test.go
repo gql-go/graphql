@@ -464,7 +464,7 @@ func TestBatchExtension(t *testing.T) {
 				{"batched", []string{
 					`ext: field "Item.batched" of 3 from items 0 batched`,
 					`ext: field "Item.batched" of 3: 0 failed, <nil>`,
-				}, []string{"items 0 batched in Item.batched", "items 0 batched in Item.batched", "items 0 batched in Item.batched"}},
+				}, []string{"items 0 batched in Item.batched", "items 1 batched in Item.batched", "items 2 batched in Item.batched"}},
 				{"loaded", []string{
 					`ext: loader "numbers" of 3 from items 0 loaded`,
 					`ext: loader "numbers" of 3: 0 failed, <nil>`,
@@ -628,10 +628,9 @@ func TestBatchExtension_KeepsUncomparableContexts(t *testing.T) {
 		}
 		f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
 	}
-	// A new context of the type the calls have cannot be told from theirs.
 	f := newBatchFixture(t, 0, false, keepingBatch{quietExtension{"keeps"}, false}, wrappingBatch{quietExtension{"wraps"}})
 	f.do("batched")
-	f.contexts.expect(t, "items 0 batched in <nil>", "items 1 batched in <nil>", "items 2 batched in <nil>")
+	f.contexts.expect(t, "items 0 batched in wrapped", "items 1 batched in wrapped", "items 2 batched in wrapped")
 }
 
 // releasingExtension closes release when a field is finished as discarded.
@@ -947,6 +946,89 @@ func TestBatchExtension_ChildContext(t *testing.T) {
 	set := func(i int) interface{} { return map[string]interface{}{"below": map[string]interface{}{"set": i}} }
 	if want := map[string]interface{}{"items": []interface{}{set(1), set(2)}}; result.HasErrors() || !reflect.DeepEqual(result.Data, want) {
 		t.Errorf("result = %v, %v, want %v", result.Data, result.Errors, want)
+	}
+}
+
+// endedBatch gives batches a context that has ended, and a value that == cannot
+// compare.
+type endedBatch struct{ quietExtension }
+
+func (endedBatch) BatchDidStart(ctx context.Context, _ graphql.BatchInfo) (context.Context, graphql.BatchFinishFunc) {
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, batchSpan{}, "ended"))
+	cancel()
+	return context.WithValue(ctx, fieldSpan{}, []string{"of the batch"}), func(int, error) {}
+}
+
+// The end of a context that the hook made does not reach the calls, nor does a
+// value of it that cannot be told from theirs.
+func TestBatchExtension_KeepsTheEndOfTheContext(t *testing.T) {
+	value := []string{"of the call"}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"batched": &graphql.Field{Type: graphql.Int, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+				ctx := calls[0].Context
+				if span := ctx.Value(batchSpan{}); span != "ended" {
+					t.Errorf("span = %v, want that of the hook", span)
+				}
+				if got := ctx.Value(fieldSpan{}); !reflect.DeepEqual(got, value) {
+					t.Errorf("value = %v, want %v", got, value)
+				}
+				if ctx.Err() != nil || context.Cause(ctx) != nil {
+					t.Errorf("err = %v, cause %v, want none", ctx.Err(), context.Cause(ctx))
+				}
+				derived, cancel := context.WithCancel(ctx)
+				if derived.Err() != nil {
+					t.Error("a context derived from that of the call has ended")
+				}
+				cancel()
+				return make([]graphql.BatchResult, len(calls))
+			}},
+		}}),
+		Extensions: []graphql.Extension{endedBatch{quietExtension{"ends"}}},
+	})
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), fieldSpan{}, value))
+	defer cancel()
+	if result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ batched }`, Context: ctx}); result.HasErrors() {
+		t.Error(result.Errors)
+	}
+}
+
+type currencyKey struct{}
+
+// The calls of a batch have several parents, and an extension that adds a value
+// to the context leaves each call what its own parent set.
+func TestBatchExtension_KeepsWhatParentsSet(t *testing.T) {
+	var spans []interface{}
+	shop := graphql.NewObject(graphql.ObjectConfig{Name: "Shop", Fields: graphql.Fields{
+		"price": &graphql.Field{Type: graphql.String, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+			results := make([]graphql.BatchResult, len(calls))
+			for i, call := range calls {
+				spans = append(spans, call.Context.Value(batchSpan{}))
+				results[i].Value = call.Context.Value(currencyKey{})
+			}
+			return results
+		}},
+	}})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"shop": &graphql.Field{
+				Type: shop,
+				Args: graphql.FieldConfigArgument{"currency": &graphql.ArgumentConfig{Type: graphql.String}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) {
+					graphql.SetChildContext(p, context.WithValue(p.Context, currencyKey{}, p.Args["currency"]))
+					return 1, nil
+				},
+			},
+		}}),
+		Extensions: []graphql.Extension{batchExtension{quietExtension: quietExtension{"ext"}, log: &eventLog{}, span: true}},
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ usd: shop(currency: "USD") { price } eur: shop(currency: "EUR") { price } }`})
+	want := map[string]interface{}{"usd": map[string]interface{}{"price": "USD"}, "eur": map[string]interface{}{"price": "EUR"}}
+	if result.HasErrors() || !reflect.DeepEqual(result.Data, want) {
+		t.Errorf("result = %v, %v, want %v", result.Data, result.Errors, want)
+	}
+	if want := []interface{}{"Shop.price", "Shop.price"}; !reflect.DeepEqual(spans, want) {
+		t.Errorf("spans %v, want %v", spans, want)
 	}
 }
 
