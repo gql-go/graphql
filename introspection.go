@@ -800,7 +800,8 @@ func astFromValueWithCompoundScalars(value interface{}, ttype Type, compoundScal
 var unrepresentableValue ast.Value = &ast.NullValue{}
 
 // astFromValueSeen returns unrepresentableValue when check is set and the
-// literal built for an enum or a specified scalar is not valid for that type.
+// literal built for an enum, a specified scalar, Int64 or Uint64 is not valid
+// for that type.
 func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool, seen map[astValueVisit]bool) ast.Value {
 	node := astFromValueUnchecked(value, ttype, compoundScalars, check, seen)
 	if !check || node == nil || node == unrepresentableValue {
@@ -826,7 +827,7 @@ func astFromValueSeen(value interface{}, ttype Type, compoundScalars, check bool
 			}
 			return node
 		}
-		if isSpecifiedScalarName(leaf.Name()) {
+		if isSpecifiedScalarName(leaf.Name()) || leaf == Int64 || leaf == Uint64 {
 			if valid, _ := isValidLiteralValue(leaf, node); !valid {
 				return unrepresentableValue
 			}
