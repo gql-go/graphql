@@ -273,6 +273,28 @@ func TestResponseExtensions_DiscardedResolver(t *testing.T) {
 	}
 }
 
+// When the context of the request ends first, the result is its error alone, also
+// when the call waits for the resolvers.
+func TestResponseExtensions_EndedContext(t *testing.T) {
+	for _, wait := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			schema := reportingSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
+				graphql.SetResponseExtension(p, "before", 1)
+				cancel()
+				time.Sleep(time.Second)
+				graphql.SetResponseExtension(p, "after", 1)
+			})
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one }`, Context: ctx, WaitForResolvers: wait})
+			time.Sleep(2 * time.Second)
+			if len(result.Errors) != 1 || !errors.Is(result.Errors[0].Cause(), context.Canceled) || result.Data != nil || result.Extensions != nil {
+				t.Errorf("waiting %v: got %+v, want the error of the context alone", wait, result)
+			}
+		})
+	}
+}
+
 // memoryStore is a ResponseStore that counts what it stores.
 type memoryStore struct {
 	mu     sync.Mutex
