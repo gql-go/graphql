@@ -24,7 +24,12 @@ func (e *seeingExtension) ResolveFieldDidStart(ctx context.Context, info *graphq
 // on each path from a request to its execution.
 func TestRequestExtensions_EveryPath(t *testing.T) {
 	seen := map[string]interface{}{}
-	see := func(who string, info graphql.ResolveInfo) { seen[who] = info.RequestExtensions["trace"] }
+	see := func(who string, info graphql.ResolveInfo) {
+		seen[who] = info.RequestExtensions["trace"]
+		if seen[who] != "on" {
+			t.Errorf("%s of %s got the extensions %v", who, info.FieldName, info.RequestExtensions)
+		}
+	}
 	var child *graphql.Object
 	named := graphql.NewInterface(graphql.InterfaceConfig{
 		Name:   "Named",

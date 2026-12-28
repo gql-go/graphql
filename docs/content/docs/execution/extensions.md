@@ -197,10 +197,11 @@ Resolve: func(p graphql.ResolveParams) (interface{}, error) {
   place of the list, whichever came first.
 - Both are safe in [concurrent resolvers]({{< relref "../resolvers/concurrent-resolvers" >}}),
   where the order of a list, and which of two values set is the last, may vary.
-- The values must encode as JSON, or the whole response does not.
+- The values must encode as JSON, or the whole response does not. Do not change a
+  map or a slice after passing it: the response holds it, and not a copy.
 - They return `false`, and do nothing, for a key that is the name of an extension
   of the schema, in a `Subscribe` function, and in a resolver that is still running
-  when the execution has ended. The fetch function of a
+  when the execution, or the context of the request, has ended. The fetch function of a
   [loader]({{< relref "../resolvers/loaders" >}}) has no `ResolveParams`: the
   resolver that loads can call them.
 - When the context of the request ends first, the response has none of them.

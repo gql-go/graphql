@@ -281,10 +281,14 @@ func TestResponseExtensions_EndedContext(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			schema := reportingSchema(t, graphql.SchemaConfig{}, func(p graphql.ResolveParams) {
-				graphql.SetResponseExtension(p, "before", 1)
+				if !graphql.SetResponseExtension(p, "before", 1) {
+					t.Errorf("waiting %v: refused before the context ended", wait)
+				}
 				cancel()
 				time.Sleep(time.Second)
-				graphql.SetResponseExtension(p, "after", 1)
+				if graphql.SetResponseExtension(p, "after", 1) || graphql.AppendResponseExtension(p, "list", 1) {
+					t.Errorf("waiting %v: written after the context ended", wait)
+				}
 			})
 			result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ one }`, Context: ctx, WaitForResolvers: wait})
 			time.Sleep(2 * time.Second)

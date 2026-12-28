@@ -3,12 +3,14 @@ package graphql
 import "sync"
 
 // SetResponseExtension sets key in the "extensions" entry of the response to
-// value, which must encode as JSON. The last call for a key wins, which with
-// concurrent resolvers may vary between runs. It is safe for concurrent use.
+// value, which must encode as JSON and not change after the call. The last call
+// for a key wins, which with concurrent resolvers may vary between runs. It is
+// safe for concurrent use.
 //
 // It does nothing and returns false for a key that is the Name of an extension
 // of the schema, outside an execution, in a Subscribe function and once the
-// execution has ended. A ResponseCache does not store a result with an entry.
+// execution or the context of the request has ended. A ResponseCache does not
+// store a result with an entry.
 func SetResponseExtension(p ResolveParams, key string, value interface{}) bool {
 	return p.writeResponseExtension(key, func(entry *responseExtension) bool {
 		*entry = responseExtension{value: value, set: true}
@@ -16,9 +18,10 @@ func SetResponseExtension(p ResolveParams, key string, value interface{}) bool {
 	})
 }
 
-// AppendResponseExtension adds value, which must encode as JSON, to the list at
-// key in the "extensions" entry of the response. With concurrent resolvers, the
-// order of the list may vary between runs. It is safe for concurrent use.
+// AppendResponseExtension adds value, which must encode as JSON and not change
+// after the call, to the list at key in the "extensions" entry of the response.
+// With concurrent resolvers, the order of the list may vary between runs. It is
+// safe for concurrent use.
 //
 // It does nothing and returns false when SetResponseExtension does, and for a
 // key that SetResponseExtension set, whose value replaces the list.
@@ -50,8 +53,9 @@ type responseExtension struct {
 }
 
 func (p ResolveParams) writeResponseExtension(key string, write func(entry *responseExtension) bool) bool {
-	// The execution of a Subscribe function, which has no plan, has no result.
-	if p.exec == nil || p.exec.plan == nil {
+	// The execution of a Subscribe function, which has no plan, has no result,
+	// and that of a request whose context ended is the error of the context.
+	if p.exec == nil || p.exec.plan == nil || p.exec.callerContext.Err() != nil {
 		return false
 	}
 	for _, ext := range p.exec.Schema.extensions {
