@@ -207,6 +207,13 @@ type failingOperation struct {
 	fail bool
 }
 
+func (e failingOperation) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	if e.fail {
+		panic("started without its operation")
+	}
+	return ctx, func(*graphql.Result) {}
+}
+
 func (e failingOperation) OperationDidStart(context.Context, graphql.OperationInfo) (context.Context, graphql.OperationHooks) {
 	if e.fail {
 		panic("no operation")
@@ -613,9 +620,17 @@ func (e releasingExtension) ResolveFieldDidStart(ctx context.Context, _ *graphql
 	}
 }
 
-// With WaitForResolvers, the errors of the hooks of a batch whose result was
-// discarded are in the result.
-func TestBatchExtension_WaitsForDiscardedBatch(t *testing.T) {
+// The errors of the hooks of a batch whose result was discarded are in the result
+// with WaitForResolvers, and never without it, whichever ends first.
+func TestBatchExtension_DiscardedBatch(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		testDiscardedBatch(t, false, "required failed")
+		testDiscardedBatch(t, true, "required failed", "ext.BatchFinishFunc: no finish")
+	}
+}
+
+func testDiscardedBatch(t *testing.T, wait bool, want ...string) {
+	t.Helper()
 	started, release := make(chan struct{}), make(chan struct{})
 	ext := batchExtension{quietExtension: quietExtension{"ext"}, log: &eventLog{}, fail: "finish"}
 	inner := graphql.NewObject(graphql.ObjectConfig{Name: "Inner", Fields: graphql.Fields{
@@ -636,12 +651,12 @@ func TestBatchExtension_WaitsForDiscardedBatch(t *testing.T) {
 		Extensions:  []graphql.Extension{releasingExtension{ext, release}},
 		Concurrency: graphql.ConcurrencyConfig{Resolvers: true},
 	})
-	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ inner { required slow } }`, WaitForResolvers: true})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ inner { required slow } }`, WaitForResolvers: wait})
 	var messages []string
 	for _, err := range result.Errors {
 		messages = append(messages, err.Message)
 	}
-	if want := []string{"required failed", "ext.BatchFinishFunc: no finish"}; !slices.Equal(messages, want) {
+	if !slices.Equal(messages, want) {
 		t.Errorf("errors = %q, want %q", messages, want)
 	}
 }

@@ -245,7 +245,7 @@ have no location or path.
 |------------------|--------|
 | `Init`, `ParseDidStart`, `ValidationDidStart`, `OperationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. |
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
-| `BatchDidStart` | The batch runs as usual, with the error added; that extension's finish function is not called for it. |
+| `BatchDidStart` | The batch runs as usual, with the error added; that extension's finish function is not called for it. As for `BatchFinishFunc`, the error is left out when the failure of another field discarded every result of the batch, unless `WaitForResolvers` is set. |
 | `BatchFinishFunc`, `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
 
 When `Params.Context` or `ExecuteParams.Context` is not set, the hooks receive

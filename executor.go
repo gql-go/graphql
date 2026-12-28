@@ -129,6 +129,9 @@ type executionContext struct {
 	fieldExtensions []Extension
 	batchExtensions []BatchExtension
 
+	// waits is ExecuteParams.WaitForResolvers.
+	waits bool
+
 	panicHandler PanicHandler
 
 	// coercedArgs holds the arguments that this request coerced and its

@@ -80,6 +80,10 @@ type batchPart struct {
 	from, to int
 	// report is where a panic of the part is reported, nil without a handler.
 	report *panicReport
+	// hookErrors are the errors of the batch hooks of extensions, set before
+	// ready is closed, and collected tells that an execution took them.
+	hookErrors []gqlerrors.FormattedError
+	collected  atomic.Bool
 }
 
 // close lets the waiters of the part read its results. A batch call that
@@ -118,18 +122,26 @@ type batching struct {
 	byDepth [][]*batch
 	// loaders holds the state of each Loader used in the execution.
 	loaders map[interface{}]interface{}
-	// hookErrors are the errors of the batch hooks of extensions.
+	// hookErrors are the errors of the batch hooks of extensions, from the
+	// parts whose results the execution received.
 	hookErrors []gqlerrors.FormattedError
 }
 
-func (batching *batching) addHookError(err gqlerrors.FormattedError) {
+// collectHookErrors takes the errors of the hooks of part, which is ready, once.
+// Those of a part whose results were all discarded are left out, whether or not
+// it ends before the execution, unless the execution waits for it.
+func (eCtx *executionContext) collectHookErrors(part *batchPart) {
+	if len(part.hookErrors) == 0 || !part.collected.CompareAndSwap(false, true) {
+		return
+	}
+	batching := &eCtx.batching
 	batching.mu.Lock()
 	defer batching.mu.Unlock()
-	batching.hookErrors = append(batching.hookErrors, err)
+	batching.hookErrors = append(batching.hookErrors, part.hookErrors...)
 }
 
-// takeHookErrors returns the errors of the batch hooks so far, by message, since
-// concurrent batches add them in any order.
+// takeHookErrors returns the errors that collectHookErrors took, by message,
+// since concurrent resolvers may receive parts in any order.
 func (eCtx *executionContext) takeHookErrors() []gqlerrors.FormattedError {
 	if len(eCtx.batchExtensions) == 0 {
 		return nil
@@ -383,9 +395,14 @@ func (b *batch) resolvePart(part *batchPart) (results []resolved) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, replaced, finish := handleExtensionsBatchDidStart(b.exec, ctx, info)
+	ctx, replaced, finish := handleExtensionsBatchDidStart(b.exec.batchExtensions, ctx, info)
 	// Deferred for a resolver that ends its goroutine; a panic is in results.
-	defer func() { finish(results) }()
+	defer func() {
+		part.hookErrors = finish(results)
+		if b.exec.waits {
+			b.exec.collectHookErrors(part)
+		}
+	}()
 	return b.invokePart(part, ctx, replaced)
 }
 

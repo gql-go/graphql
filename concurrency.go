@@ -325,8 +325,10 @@ func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (re
 		if err != nil {
 			return resolved{}, err
 		}
+		part := &call.batch.parts[call.index/call.batch.size]
 		select {
 		case <-ready:
+			eCtx.collectHookErrors(part)
 			return *r, nil
 		case <-done:
 		}
@@ -334,6 +336,7 @@ func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (re
 		// concurrent would have returned it.
 		select {
 		case <-ready:
+			eCtx.collectHookErrors(part)
 			return *r, nil
 		default:
 			return resolved{}, eCtx.callerContext.Err()

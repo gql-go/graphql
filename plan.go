@@ -1140,6 +1140,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 
 		fieldExtensions: p.fieldExtensions,
 		batchExtensions: p.batchExtensions,
+		waits:           p.WaitForResolvers,
 	}
 	eCtx.setConcurrency(execSchema.concurrencyOptions(), p.MaxConcurrency)
 	defer func() {

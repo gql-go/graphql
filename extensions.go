@@ -136,7 +136,9 @@ type BatchExtension interface {
 	// of the batch resolver, receives the context that it returns; with nil, or
 	// the one it got, each call of a batch resolver keeps its own, and so it does
 	// with one of the same type when == cannot compare that type. A panic
-	// in it, or in the function it returns, adds an error to the result.
+	// in it, or in the function it returns, adds an error to the result, unless
+	// the failure of another field discarded all that the call resolved and
+	// WaitForResolvers is not set.
 	BatchDidStart(context.Context, BatchInfo) (context.Context, BatchFinishFunc)
 }
 
@@ -263,8 +265,10 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 		skip := false
 		if ext, ok := ext.(OperationExtension); ok {
 			var extErrs []gqlerrors.FormattedError
-			skip, extErrs = operationDidStart(ext, p, operation)
-			errs = append(errs, extErrs...)
+			if skip, extErrs = operationDidStart(ext, p, operation); len(extErrs) != 0 {
+				errs = append(errs, extErrs...)
+				continue
+			}
 		}
 		switch {
 		case skip && !skipped:
@@ -406,20 +410,20 @@ func hookFailure(r interface{}) (failure error) {
 
 // handleExtensionsBatchDidStart notifies the extensions of eCtx about the start
 // of a batch. It returns the context for the batch, whether they replaced ctx, and
-// the function to call with the results.
-func handleExtensionsBatchDidStart(eCtx *executionContext, ctx context.Context, info BatchInfo) (_ context.Context, replaced bool, _ func([]resolved)) {
+// the function to call with the results, which returns the errors of the hooks.
+func handleExtensionsBatchDidStart(exts []BatchExtension, ctx context.Context, info BatchInfo) (_ context.Context, replaced bool, _ func([]resolved) []gqlerrors.FormattedError) {
 	type startedBatch struct {
 		ext    Extension
 		finish BatchFinishFunc
 	}
-	// The hooks may run on any goroutine, so their errors wait in the batching.
+	var errs []gqlerrors.FormattedError
 	recovered := func(ext Extension, hook string) {
 		if r := recover(); r != nil {
-			eCtx.batching.addHookError(gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
+			errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
 		}
 	}
-	fs := make([]startedBatch, 0, len(eCtx.batchExtensions))
-	for _, ext := range eCtx.batchExtensions {
+	fs := make([]startedBatch, 0, len(exts))
+	for _, ext := range exts {
 		func() {
 			defer recovered(ext, "BatchDidStart")
 			returned, finish := ext.BatchDidStart(ctx, info)
@@ -430,7 +434,7 @@ func handleExtensionsBatchDidStart(eCtx *executionContext, ctx context.Context, 
 			fs = append(fs, startedBatch{ext: ext, finish: finish})
 		}()
 	}
-	return ctx, replaced, func(results []resolved) {
+	return ctx, replaced, func(results []resolved) []gqlerrors.FormattedError {
 		failed, err := batchFailures(results, info.Size)
 		for _, started := range fs {
 			func() {
@@ -438,6 +442,7 @@ func handleExtensionsBatchDidStart(eCtx *executionContext, ctx context.Context, 
 				started.finish(failed, err)
 			}()
 		}
+		return errs
 	}
 }
 
