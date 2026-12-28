@@ -68,6 +68,7 @@ that an integer of the scalar may have been rounded to, is an error that asks
 for a string:
 
 ```text
+Variable "$id" got invalid value 9007199254740992.
 Int64 cannot represent 9007199254740992 exactly as a number; send it as a string
 ```
 
