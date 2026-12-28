@@ -231,7 +231,7 @@ editor for request headers, for example to send an `Authorization` header. Set
 | `"6.1.1"` | GraphiQL 6.1.1, with scripts from `esm.sh`. |
 | `"0.11.11"` | GraphiQL 0.11.11, the only one before `v0.6.0`, with scripts from `cdn.jsdelivr.net`. It cannot send request headers. |
 
-`handler.New` panics on any other version. To serve one that is not in the table,
+With `GraphiQL` on, `handler.New` panics on any other version. To serve one that is not in the table,
 use [a page of your own](#a-graphiql-page-of-your-own).
 
 The page of 6.1.1 keeps a query and its variables in its URL, so that it can be
@@ -278,7 +278,8 @@ quoted and escaped:
 
 ```html
 <script type="module">
-  const endpoint = {{ .Endpoint }} || window.location.pathname;
+  const { origin, pathname } = window.location;
+  const endpoint = {{ .Endpoint }} || origin + pathname;
   const initialQuery = {{ .Query }};
   const initialVariables = {{ .Variables }};
   const initialResult = {{ .Result }};
