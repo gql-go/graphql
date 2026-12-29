@@ -169,10 +169,10 @@ func noParseFinish(error) []gqlerrors.FormattedError                           {
 func noValidationFinish([]gqlerrors.FormattedError) []gqlerrors.FormattedError { return nil }
 func noExecutionFinish(*Result) []gqlerrors.FormattedError                     { return nil }
 
-// startedExtension is an extension that started a stage and the finish function
-// that it returned.
+// startedExtension is the finish function of an extension that started a stage.
+// The name is read at the start, since Name may panic after finish does.
 type startedExtension[F any] struct {
-	ext    Extension
+	name   string
 	finish F
 }
 
@@ -198,7 +198,7 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 			ctx, finishFn = ext.ParseDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ParseFinishFunc]{ext: ext, finish: finishFn})
+			fs = append(fs, startedExtension[ParseFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	return errs, func(err error) []gqlerrors.FormattedError {
@@ -208,7 +208,7 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ParseFinishFunc: %v", started.ext.Name(), r)))
+						errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ParseFinishFunc: %v", started.name, r)))
 					}
 				}()
 				started.finish(err)
@@ -240,7 +240,7 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 			ctx, finishFn = ext.ValidationDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ValidationFinishFunc]{ext: ext, finish: finishFn})
+			fs = append(fs, startedExtension[ValidationFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	return errs, func(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
@@ -250,7 +250,7 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ValidationFinishFunc: %v", started.ext.Name(), r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ValidationFinishFunc: %v", started.name, r)))
 					}
 				}()
 				started.finish(errs)
@@ -305,7 +305,7 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 			ctx, finishFn = ext.ExecutionDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ExecutionFinishFunc]{ext: ext, finish: finishFn})
+			fs = append(fs, startedExtension[ExecutionFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	return errs, func(result *Result) []gqlerrors.FormattedError {
@@ -315,7 +315,7 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ExecutionFinishFunc: %v", started.ext.Name(), r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ExecutionFinishFunc: %v", started.name, r)))
 					}
 				}()
 				started.finish(result)
@@ -359,7 +359,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 			ctx, finishFn := ext.ResolveFieldDidStart(p.Context, i)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ResolveFieldFinishFunc]{ext: ext, finish: finishFn})
+			fs = append(fs, startedExtension[ResolveFieldFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	return errs, func(val interface{}, err error) []gqlerrors.FormattedError {
@@ -369,7 +369,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", started.ext.Name(), r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", started.name, r)))
 					}
 				}()
 				started.finish(val, err)
