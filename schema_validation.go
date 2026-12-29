@@ -5,6 +5,12 @@ import (
 	"slices"
 )
 
+// assertSchemaType returns an error for a nil that is given as a type of the
+// schema, such as a package variable read before it is set.
+func assertSchemaType(ttype Type) error {
+	return invariantf(!isNilValue(ttype), `Schema types must be Types but got: %v.`, ttype)
+}
+
 // assertTypePositions reports the first type in a position the specification
 // does not allow among the named types of typeMap and the given directives,
 // with the message graphql-js's validateSchema gives: a field whose type is
@@ -58,7 +64,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 	}
 	for _, directive := range directives {
 		for _, arg := range directive.Args {
-			if !IsInputType(arg.Type) {
+			if isNilValue(arg.Type) || !IsInputType(arg.Type) {
 				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 			}
 			if arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) && isRequiredInput(arg.Type, arg.DefaultValue) {

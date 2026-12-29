@@ -222,10 +222,12 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		initialTypes = append(initialTypes, SchemaType)
 	}
 
-	// assume that user will never add a nil object to config
 	initialTypes = append(initialTypes, config.Types...)
 
 	for _, ttype := range initialTypes {
+		if err = assertSchemaType(ttype); err != nil {
+			return schema, err
+		}
 		if ttype.Error() != nil {
 			return schema, ttype.Error()
 		}
@@ -398,6 +400,9 @@ var ErrAppendTypeInProgress = errors.New("graphql: AppendType called while anoth
 //Edited. To check add Types at RunTime..
 //Append Runtime schema to typeMap
 func (gq *Schema) AppendType(objectType Type) error {
+	if err := assertSchemaType(objectType); err != nil {
+		return err
+	}
 	if gq.possibleTypes == nil {
 		gq.possibleTypes = &possibleTypeIndex{}
 	}
@@ -578,7 +583,7 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 // that the caller can take them out again.
 func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
-	if objectType == nil || objectType.Name() == "" {
+	if isNilValue(objectType) || objectType.Name() == "" {
 		return typeMap, nil
 	}
 

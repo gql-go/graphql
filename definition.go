@@ -824,7 +824,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			continue
 		}
 		err = invariantf(
-			field.Type != nil,
+			!isNilValue(field.Type),
 			`%v.%v field type must be Output Type but got: %v.`, ttype, fieldName, field.Type,
 		)
 		if err != nil {
@@ -871,7 +871,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				return resultFieldMap, err
 			}
 			if err = invariantf(
-				arg.Type != nil,
+				!isNilValue(arg.Type),
 				`%v.%v(%v:) argument type must be Input Type but got: %v.`, ttype, fieldName, argName, arg.Type,
 			); err != nil {
 				return resultFieldMap, err
@@ -1809,7 +1809,7 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 			continue
 		}
 		if checkErr := invariantf(
-			fieldConfig.Type != nil,
+			!isNilValue(fieldConfig.Type),
 			`%v.%v field type must be Input Type but got: %v.`, gt, fieldName, fieldConfig.Type,
 		); checkErr != nil {
 			return resultFieldMap, checkErr, false
@@ -1929,7 +1929,7 @@ type List struct {
 func NewList(ofType Type) *List {
 	gl := &List{}
 
-	gl.err = invariantf(ofType != nil, `Can only create List of a Type but got: %v.`, ofType)
+	gl.err = invariantf(!isNilValue(ofType), `Can only create List of a Type but got: %v.`, ofType)
 	if gl.err != nil {
 		return gl
 	}
@@ -1981,7 +1981,7 @@ func NewNonNull(ofType Type) *NonNull {
 	gl := &NonNull{}
 
 	_, isOfTypeNonNull := ofType.(*NonNull)
-	gl.err = invariantf(ofType != nil && !isOfTypeNonNull, `Can only create NonNull of a Nullable Type but got: %v.`, ofType)
+	gl.err = invariantf(!isNilValue(ofType) && !isOfTypeNonNull, `Can only create NonNull of a Nullable Type but got: %v.`, ofType)
 	if gl.err != nil {
 		return gl
 	}
