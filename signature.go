@@ -1,0 +1,367 @@
+package graphql
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/printer"
+)
+
+// RedactLiterals returns the text of doc without the values that a client may
+// have written in it, such as to log it: each number is printed as 0, each
+// string as "", each list as [] and each input object as {}. Enum values,
+// booleans, null and variables stay, since they tell requests of different
+// shapes apart, and so do names and aliases. Comments and descriptions are
+// left out. The text of a document that parses is a document that parses, and
+// doc is not changed. It is "" for a nil document.
+func RedactLiterals(doc *ast.Document) string {
+	if doc == nil {
+		return ""
+	}
+	w := signatureWriter{}
+	for _, definition := range doc.Definitions {
+		if w.b.Len() > 0 {
+			w.b.WriteString("\n\n")
+		}
+		switch d := definition.(type) {
+		case *ast.OperationDefinition:
+			w.operation(d)
+		case *ast.FragmentDefinition:
+			w.fragment(d)
+		default:
+			// Not executable: it has no values of a client.
+			text, _ := printer.Print(definition).(string)
+			w.b.WriteString(text)
+		}
+	}
+	return w.b.String()
+}
+
+// OperationSignature returns a text that is the same for every request of one
+// operation, to group them in metrics and logs. It has the operation that
+// operationName selects in doc, then the fragments it uses, sorted by name,
+// with literal values replaced as RedactLiterals does, without aliases, and
+// with what is selected and given sorted: fields, then fragment spreads, then
+// inline fragments, and arguments and variables, each by name. Requests that
+// differ only in values, aliases, order, layout or definitions that are not
+// used have the same signature. The errors are those of an execution for a
+// document without that operation, and doc is not changed.
+func OperationSignature(doc *ast.Document, operationName string) (string, error) {
+	if doc == nil {
+		return "", errors.New("graphql: OperationSignature: document is nil")
+	}
+	var operation *ast.OperationDefinition
+	fragments := map[string]*ast.FragmentDefinition{}
+	for _, definition := range doc.Definitions {
+		switch d := definition.(type) {
+		case *ast.OperationDefinition:
+			if operationName == "" && operation != nil {
+				return "", errors.New("Must provide operation name if query contains multiple operations.") //nolint:staticcheck // The message of an execution.
+			}
+			if operationName == "" || (d.Name != nil && d.Name.Value == operationName) {
+				operation = d
+			}
+		case *ast.FragmentDefinition:
+			if d.Name != nil {
+				fragments[d.Name.Value] = d
+			}
+		}
+	}
+	if operation == nil {
+		if operationName != "" {
+			return "", fmt.Errorf(`Unknown operation named "%v".`, operationName) //nolint:staticcheck // The message of an execution.
+		}
+		return "", errors.New("Must provide an operation.") //nolint:staticcheck // The message of an execution.
+	}
+
+	w := signatureWriter{signature: true, fragments: fragments, used: map[string]bool{}}
+	w.operation(operation)
+	// Each fragment is written apart, since which ones are used is known only
+	// once those that spread them are written, and they come sorted.
+	body := w.b.String()
+	var texts []string
+	for len(w.found) > 0 {
+		found := w.found
+		w.found = nil
+		for _, name := range found {
+			w.b.Reset()
+			w.fragment(fragments[name])
+			texts = append(texts, w.b.String())
+		}
+	}
+	// A text starts with "fragment", a space and the name, which no other shares.
+	slices.Sort(texts)
+	return body + strings.Join(texts, ""), nil
+}
+
+// signatureWriter writes the executable definitions of a document without
+// their literal values. With signature it writes no aliases and no spaces
+// that are not needed, sorts what has names and notes the fragments spread.
+type signatureWriter struct {
+	b         strings.Builder
+	signature bool
+	depth     int
+
+	fragments map[string]*ast.FragmentDefinition
+	used      map[string]bool
+	found     []string
+}
+
+func nameOf(name *ast.Name) string {
+	if name == nil {
+		return ""
+	}
+	return name.Value
+}
+
+func variableName(v *ast.Variable) string {
+	if v == nil {
+		return ""
+	}
+	return nameOf(v.Name)
+}
+
+// space writes a space where the layout has one and the grammar needs none.
+func (w *signatureWriter) space() {
+	if !w.signature {
+		w.b.WriteByte(' ')
+	}
+}
+
+func (w *signatureWriter) operation(op *ast.OperationDefinition) {
+	// The short form of a query is written in full, so that both are one.
+	if op.Operation == "" {
+		w.b.WriteString(ast.OperationTypeQuery)
+	} else {
+		w.b.WriteString(op.Operation)
+	}
+	if name := nameOf(op.Name); name != "" {
+		w.b.WriteByte(' ')
+		w.b.WriteString(name)
+	}
+	w.variables(op.VariableDefinitions)
+	w.directives(op.Directives)
+	w.space()
+	w.selectionSet(op.SelectionSet)
+}
+
+func (w *signatureWriter) fragment(f *ast.FragmentDefinition) {
+	w.b.WriteString("fragment ")
+	w.b.WriteString(nameOf(f.Name))
+	w.variables(f.VariableDefinitions)
+	if f.TypeCondition != nil {
+		w.b.WriteString(" on ")
+		w.b.WriteString(nameOf(f.TypeCondition.Name))
+	}
+	w.directives(f.Directives)
+	w.space()
+	w.selectionSet(f.SelectionSet)
+}
+
+func (w *signatureWriter) variables(definitions []*ast.VariableDefinition) {
+	if len(definitions) == 0 {
+		return
+	}
+	if w.signature {
+		definitions = slices.Clone(definitions)
+		slices.SortStableFunc(definitions, func(a, b *ast.VariableDefinition) int {
+			return cmp.Compare(variableName(a.Variable), variableName(b.Variable))
+		})
+	}
+	w.b.WriteByte('(')
+	for i, d := range definitions {
+		if i > 0 {
+			w.separator()
+		}
+		w.b.WriteByte('$')
+		w.b.WriteString(variableName(d.Variable))
+		w.b.WriteByte(':')
+		w.space()
+		w.typeOf(d.Type)
+		if d.DefaultValue != nil {
+			w.space()
+			w.b.WriteByte('=')
+			w.space()
+			w.value(d.DefaultValue)
+		}
+		if d.Directives != nil {
+			w.directives(*d.Directives)
+		}
+	}
+	w.b.WriteByte(')')
+}
+
+// separator comes between the items of a list on one line.
+func (w *signatureWriter) separator() {
+	if w.signature {
+		w.b.WriteByte(',')
+	} else {
+		w.b.WriteString(", ")
+	}
+}
+
+func (w *signatureWriter) typeOf(t ast.Type) {
+	switch t := t.(type) {
+	case *ast.Named:
+		w.b.WriteString(nameOf(t.Name))
+	case *ast.List:
+		w.b.WriteByte('[')
+		w.typeOf(t.Type)
+		w.b.WriteByte(']')
+	case *ast.NonNull:
+		w.typeOf(t.Type)
+		w.b.WriteByte('!')
+	}
+}
+
+func (w *signatureWriter) value(value ast.Value) {
+	switch v := value.(type) {
+	case *ast.Variable:
+		w.b.WriteByte('$')
+		w.b.WriteString(nameOf(v.Name))
+	case *ast.IntValue, *ast.FloatValue:
+		w.b.WriteByte('0')
+	case *ast.StringValue:
+		w.b.WriteString(`""`)
+	case *ast.ListValue:
+		w.b.WriteString("[]")
+	case *ast.ObjectValue:
+		w.b.WriteString("{}")
+	case *ast.BooleanValue:
+		if v.Value {
+			w.b.WriteString("true")
+		} else {
+			w.b.WriteString("false")
+		}
+	case *ast.EnumValue:
+		w.b.WriteString(v.Value)
+	default:
+		w.b.WriteString("null")
+	}
+}
+
+// directives keeps their order, which may matter to what executes them.
+func (w *signatureWriter) directives(directives []*ast.Directive) {
+	for _, d := range directives {
+		if d == nil {
+			continue
+		}
+		w.space()
+		w.b.WriteByte('@')
+		w.b.WriteString(nameOf(d.Name))
+		w.arguments(d.Arguments)
+	}
+}
+
+func (w *signatureWriter) arguments(arguments []*ast.Argument) {
+	if len(arguments) == 0 {
+		return
+	}
+	if w.signature {
+		arguments = slices.Clone(arguments)
+		slices.SortStableFunc(arguments, func(a, b *ast.Argument) int { return cmp.Compare(nameOf(a.Name), nameOf(b.Name)) })
+	}
+	w.b.WriteByte('(')
+	for i, a := range arguments {
+		if i > 0 {
+			w.separator()
+		}
+		w.b.WriteString(nameOf(a.Name))
+		w.b.WriteByte(':')
+		w.space()
+		w.value(a.Value)
+	}
+	w.b.WriteByte(')')
+}
+
+func (w *signatureWriter) selectionSet(set *ast.SelectionSet) {
+	if set == nil {
+		w.b.WriteString("{}")
+		return
+	}
+	selections := set.Selections
+	if w.signature {
+		selections = slices.Clone(selections)
+		slices.SortStableFunc(selections, func(a, b ast.Selection) int {
+			rankA, nameA := selectionOrder(a)
+			rankB, nameB := selectionOrder(b)
+			return cmp.Or(cmp.Compare(rankA, rankB), cmp.Compare(nameA, nameB))
+		})
+	}
+	w.b.WriteByte('{')
+	w.depth++
+	for i, selection := range selections {
+		w.line(i)
+		switch s := selection.(type) {
+		case *ast.Field:
+			if alias := nameOf(s.Alias); alias != "" && !w.signature {
+				w.b.WriteString(alias)
+				w.b.WriteString(": ")
+			}
+			w.b.WriteString(nameOf(s.Name))
+			w.arguments(s.Arguments)
+			w.directives(s.Directives)
+			if s.SelectionSet != nil {
+				w.space()
+				w.selectionSet(s.SelectionSet)
+			}
+		case *ast.FragmentSpread:
+			name := nameOf(s.Name)
+			if w.signature && !w.used[name] && w.fragments[name] != nil {
+				w.used[name] = true
+				w.found = append(w.found, name)
+			}
+			w.b.WriteString("...")
+			w.b.WriteString(name)
+			w.directives(s.Directives)
+		case *ast.InlineFragment:
+			w.b.WriteString("...")
+			if s.TypeCondition != nil {
+				w.space()
+				w.b.WriteString("on ")
+				w.b.WriteString(nameOf(s.TypeCondition.Name))
+			}
+			w.directives(s.Directives)
+			w.space()
+			w.selectionSet(s.SelectionSet)
+		}
+	}
+	w.depth--
+	w.line(-1)
+	w.b.WriteByte('}')
+}
+
+// line starts the line of the selection at index i of a set, or with -1 that
+// of the brace that closes it.
+func (w *signatureWriter) line(i int) {
+	if w.signature {
+		if i > 0 {
+			w.b.WriteByte(' ')
+		}
+		return
+	}
+	w.b.WriteByte('\n')
+	for range w.depth {
+		w.b.WriteString("  ")
+	}
+}
+
+// selectionOrder is the place of a selection in a signature: fields, then
+// fragment spreads, then inline fragments, each by name or type condition.
+func selectionOrder(selection ast.Selection) (int, string) {
+	switch s := selection.(type) {
+	case *ast.Field:
+		return 0, nameOf(s.Name)
+	case *ast.FragmentSpread:
+		return 1, nameOf(s.Name)
+	case *ast.InlineFragment:
+		if s.TypeCondition != nil {
+			return 2, nameOf(s.TypeCondition.Name)
+		}
+	}
+	return 2, ""
+}

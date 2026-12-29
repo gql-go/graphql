@@ -68,7 +68,7 @@ func (p *Params) subscriptionPlan() (document *ast.Document, planned *plannedOpe
 			switch document = r.doc; {
 			case pr.Plan != nil:
 				document = pr.Plan.document
-				planned = &plannedOperation{plan: pr.Plan, schema: schemaState{types: r.gen, fields: pr.fields}}
+				planned = &plannedOperation{plan: pr.Plan, schema: schemaState{types: r.gen, fields: pr.fields}, cached: r.hit}
 			case document == nil:
 				// The events report the error of an operation that cannot be
 				// planned. The entry was parsed with the same options, so this
@@ -109,6 +109,8 @@ type schemaState struct {
 type plannedOperation struct {
 	plan   *Plan
 	schema schemaState
+	// cached tells that the plan was in the cache already.
+	cached bool
 }
 
 func sendOneResultAndClose(res *Result) chan *Result {
@@ -159,6 +161,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 			PanicHandler:     p.PanicHandler,
 			MaxConcurrency:   p.MaxConcurrency,
 			WaitForResolvers: p.WaitForResolvers,
+			planCached:       p.planned != nil && p.planned.cached && plan == p.planned.plan,
 
 			RequestExtensions: p.RequestExtensions,
 			// An event must not end the goroutine that serves the next.

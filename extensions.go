@@ -84,6 +84,11 @@ type OperationInfo struct {
 	// Definition is the operation in the document, as ResolveInfo.Operation has
 	// it. Other requests may share it: do not change it.
 	Definition *ast.OperationDefinition
+
+	// PlanCached reports whether the plan of the operation came from a
+	// PlanCache, so that the document was not validated or planned for this
+	// execution, and its parse and validation hooks had nothing to wait for.
+	PlanCached bool
 }
 
 // OperationHooks chooses the hooks that an OperationExtension gets in one
@@ -359,7 +364,7 @@ func operationDidStart(ext OperationExtension, p *ExecuteParams, operation *ast.
 			errs = []gqlerrors.FormattedError{gqlerrors.FormatError(fmt.Errorf("%s.OperationDidStart: %v", ext.Name(), r))}
 		}
 	}()
-	info := OperationInfo{Type: operation.Operation, Definition: operation}
+	info := OperationInfo{Type: operation.Operation, Definition: operation, PlanCached: p.planCached}
 	if operation.Name != nil {
 		info.Name = operation.Name.Value
 	}
