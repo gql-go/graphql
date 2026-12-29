@@ -308,6 +308,75 @@ On entry, `ActionSkip` skips the subtree for that visitor alone and
 visitors miss that entry. When another pass needs to see the rewritten
 document, run it separately on the result.
 
+## Redacted text and signatures
+
+A document may hold what a user typed, in its strings and numbers, so its text
+does not belong in logs and traces as it is. Two functions (`v0.21.0`) print a
+parsed document without those values:
+
+```go
+doc, err := parser.Parse(parser.ParseParams{Source: `
+  query Search($first: Int = 10) {
+    b: books(title: "dune", first: $first, order: DESC, in: {year: 1965}) { id title }
+    a: version
+  }`})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(graphql.RedactLiterals(doc))
+signature, err := graphql.OperationSignature(doc, "Search")
+fmt.Println(signature, err)
+```
+
+```text
+query Search($first: Int = 0) {
+  b: books(title: "", first: $first, order: DESC, in: {}) {
+    id
+    title
+  }
+  a: version
+}
+query Search($first:Int=0){books(first:$first,in:{},order:DESC,title:""){id title} version} <nil>
+```
+
+Both replace the same literals, and what they print for a request still parses:
+
+| Literal | Printed as |
+|---------|------------|
+| Int, Float | `0` |
+| String, block string | `""` |
+| List | `[]` |
+| Input object | `{}` |
+| Enum value, Boolean, `null`, variable | unchanged |
+
+Enum values and booleans stay, since they tell different requests apart, such
+as `order: ASC` from `order: DESC`. Comments, descriptions and definitions that
+are not executable, such as those of types, are left out.
+
+- `graphql.RedactLiterals` is for people: every operation and fragment of the
+  document in its order, with aliases, selections and arguments as written.
+- `graphql.OperationSignature` is for grouping the requests of one operation,
+  such as in a metric or as the key of a report. It prints the operation that
+  the name selects, then the fragments it uses, sorted by name. It leaves out
+  the aliases, and sorts the fields, then the fragment spreads, then the inline
+  fragments of each selection set, the arguments and the variables, each by
+  name, and what has the same name by its own text. Directives keep their
+  order. Requests that differ only in the values replaced, in aliases, in the
+  order of what is sorted, in layout or in definitions that are not used have
+  the same signature. That holds for requests that are valid: arguments or
+  variables that repeat a name, which validation rejects, keep their order. The short form `{ a }` is printed as `query{a}`.
+
+Hash the signature to get a short key. That does not limit how many keys there
+are: clients choose the names of their operations and what they select, so as a
+metric label keep to the signatures of the operations you know, and count the
+others together. The signature of an operation does not
+change between versions of the library: stored data depends on it.
+
+Neither text is safe to record whatever the client is. Both keep the names of
+the operation, of its variables and of the fragments, which a client chooses,
+and the first keeps the aliases too. A client that writes a value into one of
+those names, such as an operation named after a user, has it in both texts.
+
 ## Schema coordinates
 
 A schema coordinate names an element of a schema in one string (`v0.19.0`),

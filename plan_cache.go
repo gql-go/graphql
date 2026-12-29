@@ -466,6 +466,7 @@ func doCached(p *Params, shared *Schema, c *PlanCache) *Result {
 		MaxConcurrency:   p.MaxConcurrency,
 		WaitForResolvers: p.WaitForResolvers,
 		ResponseCache:    p.ResponseCache,
+		planCached:       r.hit,
 
 		RequestExtensions: p.RequestExtensions,
 	})

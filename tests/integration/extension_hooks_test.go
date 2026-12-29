@@ -298,6 +298,47 @@ func TestRejectionExtension_Panic(t *testing.T) {
 		`failing: rejected, validated, Unknown operation named "C"., true`, `next: rejected, validated, Unknown operation named "C"., true`)
 }
 
+// cachedExtension records whether the plan of each execution was cached.
+type cachedExtension struct {
+	quietExtension
+	log *eventLog
+}
+
+func (e cachedExtension) OperationDidStart(ctx context.Context, operation graphql.OperationInfo) (context.Context, graphql.OperationHooks) {
+	e.log.add("%v", operation.PlanCached)
+	return ctx, graphql.OperationHooks{SkipFields: true}
+}
+
+// PlanCached is set for a plan that the cache had, and only then.
+func TestOperationExtension_PlanCached(t *testing.T) {
+	log := &eventLog{}
+	schema := operationSchema(t, cachedExtension{quietExtension{"cached"}, log})
+	const query = `query A { a }`
+	graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+	doc, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc})
+	log.expect(t, "false", "false")
+	for _, normalize := range []bool{false, true} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+		for range 3 {
+			graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache})
+		}
+		log.expect(t, "false", "true", "true")
+		// Another request is planned for itself.
+		graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation B { a }`, PlanCache: cache})
+		log.expect(t, "false")
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	for _, want := range []string{"false", "true"} {
+		for range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: `subscription C { a }`, PlanCache: cache}) {
+		}
+		log.expect(t, want, want)
+	}
+}
+
 // plainExtension records its field hooks, and does not implement
 // OperationExtension.
 type plainExtension struct {

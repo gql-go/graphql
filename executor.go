@@ -63,6 +63,9 @@ type ExecuteParams struct {
 	// planned, when set, is the plan ExecuteSubscription starts with.
 	planned *plannedOperation
 
+	// planCached is OperationInfo.PlanCached.
+	planCached bool
+
 	// fieldExtensions and batchExtensions are those of the executionContext,
 	// which handleExtensionsExecutionDidStart sets.
 	fieldExtensions []Extension
