@@ -6,8 +6,6 @@ import (
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
-	"github.com/gql-go/graphql/language/parser"
-	"github.com/gql-go/graphql/language/source"
 )
 
 // SubscribeParams parameters for subscribing
@@ -25,48 +23,92 @@ type SubscribeParams struct {
 // Subscribe performs a subscribe operation on the given query and schema
 // To finish a subscription you can simply close the channel from inside the `Subscribe` function
 // currently does not support extensions hooks
+//
+// With Params.PlanCache, subscriptions of the same request share its document
+// and its plan, which are validated and made for the first of them. The rules
+// in Params.ValidationRules validate the document of each one.
 func Subscribe(p Params) chan *Result {
-
-	source := source.NewSource(&source.Source{
-		Body: []byte(p.RequestString),
-		Name: "GraphQL request",
-	})
-
 	// TODO run extensions hooks
 
-	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
-	if err != nil {
-
-		// merge the errors from extensions and the original error from parser
-		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, failedWith(err, gqlerrors.KindSyntax)))
-	}
-
-	// validate document
-	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
-
-	if !validationResult.IsValid {
-		// run validation finish functions for extensions
-		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
-			Errors: validationResult.Errors,
-		}))
-
+	document, planned, args, failed := p.subscriptionPlan()
+	if failed != nil {
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, failed))
 	}
 	return ExecuteSubscription(ExecuteParams{
 		Schema:         p.Schema,
 		ErrorPresenter: p.ErrorPresenter,
 		PanicHandler:   p.PanicHandler,
 		Root:           p.rootValue(),
-		AST:            AST,
+		AST:            document,
 		OperationName:  p.OperationName,
-		Args:           p.VariableValues,
+		Args:           args,
 		Context:        p.Context,
 		MaxConcurrency: p.MaxConcurrency,
 
 		WaitForResolvers: p.WaitForResolvers,
 
 		RequestExtensions: p.RequestExtensions,
+
+		planned: planned,
 	})
+}
+
+// subscriptionPlan returns the validated document of the request and its
+// variables, with the plan when the cache has one, or the result of a request
+// that is not valid.
+func (p *Params) subscriptionPlan() (document *ast.Document, planned *plannedOperation, args map[string]interface{}, failed *Result) {
+	if c := p.PlanCache; c != nil && c.shouldCache(len(p.RequestString)) {
+		r := c.find(p, true)
+		if r.parseErr != nil {
+			return nil, nil, nil, failedWith(r.parseErr, gqlerrors.KindSyntax)
+		}
+		c.complete(&r, p, nil)
+		pr := &r.pr
+		if !pr.validationFailed() {
+			switch document = r.doc; {
+			case pr.Plan != nil:
+				document = pr.Plan.document
+				planned = &plannedOperation{plan: pr.Plan, schema: schemaState{types: r.gen, fields: pr.fields}}
+			case document == nil:
+				// The events report the error of an operation that cannot be
+				// planned. The entry was parsed with the same options, so this
+				// does not fail.
+				document, _ = parseRequest(p.RequestString, p.ParseOptions)
+			}
+			// The rules of the caller's may decide from more than the document,
+			// such as the role of the user, so the cache does not answer for them.
+			if len(p.ValidationRules) != 0 {
+				if vr := validateDocument(&p.Schema, document, p.ValidationRules, p.ValidationOptions); !vr.IsValid {
+					return nil, nil, nil, &Result{Errors: vr.Errors}
+				}
+			}
+			return document, planned, r.arguments(p), nil
+		}
+		if len(p.ValidationRules) == 0 {
+			return nil, nil, nil, &Result{Errors: copyErrors(pr.Errors)}
+		}
+		// Validated below, for the errors of the rules of the caller's as well.
+	}
+	document, err := parseRequest(p.RequestString, p.ParseOptions)
+	if err != nil {
+		return nil, nil, nil, failedWith(err, gqlerrors.KindSyntax)
+	}
+	if vr := validateDocument(&p.Schema, document, withSpecifiedRules(p.ValidationRules), p.ValidationOptions); !vr.IsValid {
+		return nil, nil, nil, &Result{Errors: vr.Errors}
+	}
+	return document, nil, p.VariableValues, nil
+}
+
+// schemaState tells whether the types of a schema changed since it was read.
+type schemaState struct {
+	types  planCacheSchemaKey
+	fields uint64
+}
+
+// plannedOperation is a plan, and the state of the schema it was made for.
+type plannedOperation struct {
+	plan   *Plan
+	schema schemaState
 }
 
 func sendOneResultAndClose(res *Result) chan *Result {
@@ -86,15 +128,14 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 
 	// The events share a plan, made for the first one and again for the first
 	// one after AppendType or AddFieldConfig changes the types of the schema.
-	type schemaState struct {
-		types  planCacheSchemaKey
-		fields uint64
-	}
 	var (
 		plan       *Plan
 		planErr    error
 		plannedFor schemaState
 	)
+	if p.planned != nil {
+		plan, plannedFor = p.planned.plan, p.planned.schema
+	}
 	// Every result goes through send, which presents its errors.
 	var mapSourceToResponse = func(payload interface{}) *Result {
 		// Read before planning, so that a change during it is not missed.

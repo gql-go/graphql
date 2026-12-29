@@ -57,7 +57,7 @@ type Params struct {
 	// which parses each request to compute its key. The extensions' parse
 	// and validation hooks still run, with the result the cache keeps. A
 	// cache may be shared by calls, schemas and ExecutePlan, and is safe for
-	// concurrent use.
+	// concurrent use. Subscribe uses it as well.
 	PlanCache *PlanCache
 
 	// ValidationRules are added to graphql.SpecifiedRules, and all of them
@@ -70,7 +70,8 @@ type Params struct {
 	// prefix included, or calls may reuse what other rules validated. A hit
 	// does not run the rules again, so with PlanCache a rule must decide from
 	// the document and the schema alone, not from state that changes between
-	// requests, such as the caller's role.
+	// requests, such as the caller's role. That is for Do: Subscribe runs the
+	// rules for each subscription.
 	ValidationRules []ValidationRuleFn
 
 	// ParseOptions are passed to the parser for RequestString, for example

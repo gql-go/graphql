@@ -19,6 +19,8 @@ normalization. This page shows both; the
 |------|--------|-----------|-------|----------|
 | `graphql.Do` | every call | every call | every call | yes |
 | `graphql.Do` with `Params.PlanCache` | first time a query is seen; every call with `Normalize` | first time | first time | yes |
+| `graphql.Subscribe` | every call | every call | once for each subscription | each event |
+| `graphql.Subscribe` with `Params.PlanCache` (`v0.21.0`) | first time a query is seen; every call with `Normalize` | first time; every call with `Params.ValidationRules` alone | first time | each event |
 | `graphql.Execute` | no, takes a parsed document | no | every call | yes |
 | `PlanCache.Get` + `graphql.ExecutePlan` | first time a query is seen; every call with `Normalize` | first time | first time | yes |
 | `graphql.ExecutePlan` with a plan you keep | no | no | no, except as below | yes |
@@ -133,6 +135,38 @@ those limits would reject. With `Normalize`, it merges the synthetic
 arguments into the variables itself. One
 cache can serve `graphql.Do` and `Get` together; schemas that share a cache
 replace each other's entries, so give each its own.
+
+## In graphql.Subscribe
+
+`graphql.Subscribe` takes `Params.PlanCache` too (`v0.21.0`), so that the
+clients that subscribe with the same request share its document and its plan,
+instead of each keeping its own while it is connected:
+
+```go
+results := graphql.Subscribe(graphql.Params{
+	Schema:         schema,
+	RequestString:  req.Query,
+	VariableValues: req.Variables,
+	Context:        ctx,
+	PlanCache:      cache,
+})
+```
+
+The data and the errors are those of `graphql.Subscribe` without a cache, and
+the cache can be the one that serves `graphql.Do`. Some details:
+
+- `Params.ValidationRules` run for each subscription, also when the cache holds
+  the request, unlike in `graphql.Do`, so they can check what changes between
+  requests.
+- The subscriptions share the nodes of the document, which rules and resolvers
+  must not change.
+- An entry made before `AddFieldConfig` changed a type is not used. A running
+  subscription plans again after such a change, or after `AppendType`, on its
+  own.
+- With `Normalize`, as in `graphql.Do`, resolvers find the literals of the
+  arguments as variables in `ResolveInfo`, and requests that differ only in
+  layout share the document of the first one, whose locations their nodes and
+  the errors of their resolvers have.
 
 ## Normalization
 
