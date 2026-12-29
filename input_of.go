@@ -135,9 +135,9 @@ func InputOf[T any](reg *TypeRegistry, config InputOfConfig) *InputObject {
 
 // ArgsOf returns the arguments derived from the struct type T, or from the
 // struct T points to, by the rules of InputOf: an argument for each field
-// that an input object type derived from T would have, with the Fields and
-// Omit of its InputOfConfig, which ArgsAs decodes back into the struct, as
-// ArgsAs[S] when T is *S. With an operation, the arguments are those of the
+// that an input object type derived from T would have, with the Fields, Omit
+// and DeprecateInputs of its InputOfConfig, which ArgsAs decodes back into the
+// struct, as ArgsAs[S] when T is *S. With an operation, the arguments are those of the
 // input of that operation, as Operation describes; more than one operation
 // is an error. The result is a new map, which the caller may change. When
 // the arguments cannot be derived, the map holds a single argument named

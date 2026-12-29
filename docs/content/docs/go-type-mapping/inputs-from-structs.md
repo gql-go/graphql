@@ -167,9 +167,10 @@ type UpdateUserArgs struct {
 
 The arguments follow the configuration of the input object type of the
 struct, given with `graphql.ConfigureType` and an `InputOfConfig`: its `Fields`
-add or replace arguments, with their default values, and `Omit` leaves
-arguments out. That configuration is given before `ArgsOf` derives the
-arguments: one that gives or omits fields afterwards is refused, and later
+add or replace arguments, with their default values, `Omit` leaves arguments
+out, and `DeprecateInputs` [deprecates them](#deprecated-fields). That
+configuration is given before `ArgsOf` derives the arguments: one with any of the
+three afterwards is refused, and later
 `ArgsOf` calls for that struct return invalid arguments. A map that an
 earlier call returned stays as it was, since it belongs to the caller. The result is a new map,
 so an argument can also be added or replaced in it directly. For `ArgsOf[*T]`, decode with `ArgsAs[T]`, since
