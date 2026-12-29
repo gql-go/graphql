@@ -908,7 +908,7 @@ type hookCounter struct {
 
 func (hookCounter) Name() string { return "counter" }
 
-func (hookCounter) HasResult() bool { return false }
+func (hookCounter) GetResult(context.Context) interface{} { return "seen" }
 
 func (c hookCounter) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
 	*c.started++
@@ -967,6 +967,9 @@ func TestExtensionNamePanics(t *testing.T) {
 			// rejection.
 			if started != finished {
 				t.Errorf("%d fields started and %d finished", started, finished)
+			}
+			if hook == "GetResult" && result.Extensions["counter"] != "seen" {
+				t.Errorf("extensions %v, want the result of the next extension", result.Extensions)
 			}
 			switch hook {
 			case "OperationRejected":
