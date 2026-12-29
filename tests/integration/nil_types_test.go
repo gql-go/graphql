@@ -8,52 +8,56 @@ import (
 )
 
 // nilTypePositions builds a schema with a type in each place that takes one,
-// and returns its error. A nil there is the error want.
+// and returns its error: want for a nil there and wantPointer, when it is not
+// the same, for a nil pointer.
 var nilTypePositions = []struct {
-	name  string
-	want  string
+	name        string
+	want        string
+	wantPointer string
+	// input tells that the place takes an input type.
+	input bool
 	build func(output graphql.Output, input graphql.Input) error
 }{
-	{"field", "Query.a field type must be Output Type but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
+	{"field", "Query.a field type must be Output Type but got: <nil>.", "", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInField(&graphql.Field{Type: output})
 	}},
-	{"list", "Can only create List of a Type but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
+	{"list", "Can only create List of a Type but got: <nil>.", "Query.a field type must be Output Type but got: [<nil>].", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInField(&graphql.Field{Type: graphql.NewList(output)})
 	}},
-	{"non-null", "Can only create NonNull of a Nullable Type but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
+	{"non-null", "Can only create NonNull of a Nullable Type but got: <nil>.", "Query.a field type must be Output Type but got: <nil>!.", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInField(&graphql.Field{Type: graphql.NewNonNull(output)})
 	}},
-	{"field of an interface", "I.f field type must be Output Type but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
+	{"field of an interface", "I.f field type must be Output Type but got: <nil>.", "", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInConfig(graphql.SchemaConfig{Types: []graphql.Type{graphql.NewInterface(graphql.InterfaceConfig{
 			Name: "I", Fields: graphql.Fields{"f": {Type: output}},
 		})}})
 	}},
-	{"argument", "Query.a(x:) argument type must be Input Type but got: <nil>.", func(_ graphql.Output, input graphql.Input) error {
+	{"argument", "Query.a(x:) argument type must be Input Type but got: <nil>.", "", true, func(_ graphql.Output, input graphql.Input) error {
 		return nilTypeInArgument(input)
 	}},
-	{"list in an argument", "The type of Query.a(x:) must be Input Type but got: .", func(_ graphql.Output, input graphql.Input) error {
+	{"list in an argument", "The type of Query.a(x:) must be Input Type but got: .", "Query.a(x:) argument type must be Input Type but got: [<nil>].", true, func(_ graphql.Output, input graphql.Input) error {
 		return nilTypeInArgument(graphql.NewList(input))
 	}},
-	{"input field", "In.f field type must be Input Type but got: <nil>.", func(_ graphql.Output, input graphql.Input) error {
+	{"input field", "In.f field type must be Input Type but got: <nil>.", "", true, func(_ graphql.Output, input graphql.Input) error {
 		return nilTypeInArgument(graphql.NewInputObject(graphql.InputObjectConfig{
 			Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: input}},
 		}))
 	}},
-	{"argument of a directive", "The type of @d(x:) must be Input Type but got: <nil>.", func(_ graphql.Output, input graphql.Input) error {
+	{"argument of a directive", "The type of @d(x:) must be Input Type but got: <nil>.", "", true, func(_ graphql.Output, input graphql.Input) error {
 		return nilTypeInConfig(graphql.SchemaConfig{Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
 			Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: graphql.FieldConfigArgument{"x": {Type: input}},
 		})}})
 	}},
-	{"list in a list", "The type of Query.a must be Output Type but got: [].", func(output graphql.Output, _ graphql.Input) error {
+	{"list in a list", "The type of Query.a must be Output Type but got: [].", "Query.a field type must be Output Type but got: [[<nil>]].", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInField(&graphql.Field{Type: graphql.NewList(graphql.NewList(output))})
 	}},
-	{"list in a list in SchemaConfig.Types", "Schema types must be Types but got: [].", func(output graphql.Output, _ graphql.Input) error {
+	{"list in a list in SchemaConfig.Types", "Schema types must be Types but got: [].", "Schema types must be Types but got: [[<nil>]].", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInConfig(graphql.SchemaConfig{Types: []graphql.Type{graphql.NewList(graphql.NewList(output))}})
 	}},
-	{"SchemaConfig.Types", "Schema types must be Types but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
+	{"SchemaConfig.Types", "Schema types must be Types but got: <nil>.", "", false, func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInConfig(graphql.SchemaConfig{Types: []graphql.Type{output}})
 	}},
-	{"AppendType", "Schema types must be Types but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
+	{"AppendType", "Schema types must be Types but got: <nil>.", "", false, func(output graphql.Output, _ graphql.Input) error {
 		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: nilTypeQuery(&graphql.Field{Type: graphql.Int})})
 		if err != nil {
 			return err
@@ -105,24 +109,32 @@ func TestNewSchema_NilPointersAsTypes(t *testing.T) {
 	}
 	for _, position := range nilTypePositions {
 		check := func(kind string, output graphql.Output, input graphql.Input) {
+			want := position.want
+			// NewNonNull rejects a NonNull, a nil one too.
+			if position.wantPointer != "" && (output != nil || input != nil) && (position.name != "non-null" || kind != "output NonNull") {
+				want = position.wantPointer
+			}
 			t.Run(position.name+"/"+kind, func(t *testing.T) {
-				if err := position.build(output, input); err == nil || err.Error() != position.want {
-					t.Errorf("err = %v, want %s", err, position.want)
+				if err := position.build(output, input); err == nil || err.Error() != want {
+					t.Errorf("err = %v, want %s", err, want)
 				}
 			})
 		}
-		// Each position takes one of the two and ignores the other.
 		for kind, output := range outputs {
-			check("output "+kind, output, nil)
+			if !position.input {
+				check("output "+kind, output, nil)
+			}
 		}
 		for kind, input := range inputs {
-			check("input "+kind, nil, input)
+			if position.input {
+				check("input "+kind, nil, input)
+			}
 		}
 	}
 }
 
-// A list or a non-null written as a literal skips the check of NewList and
-// NewNonNull, so its nil type is found when the schema is built.
+// A list or a non-null written as a literal is checked as one of NewList and
+// NewNonNull is.
 func TestNewSchema_NilPointersInWrapperLiterals(t *testing.T) {
 	var object *graphql.Object
 	var input *graphql.InputObject
@@ -145,7 +157,7 @@ func TestNewSchema_NilPointersInWrapperLiterals(t *testing.T) {
 		{"list in an input field", "In.f field type must be Input Type but got: [<nil>].", nilTypeInArgument(graphql.NewInputObject(graphql.InputObjectConfig{
 			Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: &graphql.List{OfType: input}}},
 		}))},
-		{"list in an argument of a directive", "Schema types must be Types but got: <nil>.", nilTypeInConfig(graphql.SchemaConfig{
+		{"list in an argument of a directive", "The type of @d(x:) must be Input Type but got: [<nil>].", nilTypeInConfig(graphql.SchemaConfig{
 			Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
 				Name: "d", Locations: []string{graphql.DirectiveLocationField},
 				Args: graphql.FieldConfigArgument{"x": {Type: &graphql.List{OfType: input}}},
@@ -228,16 +240,48 @@ func TestGetNamed_NilWrappers(t *testing.T) {
 // AddFieldConfig rejects at once a type whose position is known to be wrong,
 // and keeps the field that was there.
 func TestAddFieldConfig_NilInputInAnOutputPosition(t *testing.T) {
-	query := nilTypeQuery(&graphql.Field{Type: graphql.Int})
-	if err := nilTypeInConfig(graphql.SchemaConfig{Query: query}); err != nil {
-		t.Fatal(err)
+	var input *graphql.InputObject
+	for _, c := range []struct {
+		output graphql.Output
+		got    string
+	}{
+		{&graphql.List{OfType: input}, "[<nil>]"},
+		{graphql.NewList(input), "[<nil>]"},
+		{graphql.NewNonNull(input), "<nil>!"},
+	} {
+		query := nilTypeQuery(&graphql.Field{Type: graphql.Int})
+		if err := nilTypeInConfig(graphql.SchemaConfig{Query: query}); err != nil {
+			t.Fatal(err)
+		}
+		query.AddFieldConfig("a", &graphql.Field{Type: c.output})
+		want := "The type of Query.a must be Output Type but got: " + c.got + "."
+		if err := query.Error(); err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %s", err, want)
+		}
+		if field := query.Fields()["a"]; field == nil || field.Type != graphql.Int {
+			t.Errorf("field = %v, want the Int that was there", field)
+		}
 	}
-	query.AddFieldConfig("a", &graphql.Field{Type: &graphql.List{OfType: (*graphql.InputObject)(nil)}})
-	const want = "The type of Query.a must be Output Type but got: [<nil>]."
-	if err := query.Error(); err == nil || err.Error() != want {
-		t.Errorf("err = %v, want %s", err, want)
+}
+
+// A nil pointer is an error only when the schema is built, so that a type may
+// be set after the lists, non-nulls and directives that have it are created.
+func TestNewSchema_NilPointersSetBeforeTheSchema(t *testing.T) {
+	var object *graphql.Object
+	var enum *graphql.Enum
+	list, nonNull := graphql.NewList(object), graphql.NewNonNull(object)
+	directive := graphql.NewDirective(graphql.DirectiveConfig{
+		Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: graphql.FieldConfigArgument{"x": {Type: enum}},
+	})
+	if got, ok := directive.Args[0].Type.(*graphql.Enum); !ok || got != nil {
+		t.Errorf("type of the argument = %#v, want the nil *Enum it was given", directive.Args[0].Type)
 	}
-	if field := query.Fields()["a"]; field == nil || field.Type != graphql.Int {
-		t.Errorf("field = %v, want the Int that was there", field)
+	object = nilTypeQuery(&graphql.Field{Type: graphql.Int})
+	object.PrivateName = "Item"
+	list.OfType, nonNull.OfType = object, object
+	directive.Args[0].Type = graphql.Int
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"list": {Type: list}, "nonNull": {Type: nonNull}}})
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: query, Directives: []*graphql.Directive{directive}}); err != nil {
+		t.Error(err)
 	}
 }

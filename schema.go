@@ -236,6 +236,9 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	// graphql-js, so that variables of those types validate.
 	for _, dir := range schema.directives {
 		for _, arg := range dir.Args {
+			if isNilType(arg.Type) {
+				return schema, directiveArgTypeError(dir, arg)
+			}
 			if typeMap, err = typeMapReducer(&schema, typeMap, arg.Type, nil); err != nil {
 				return schema, err
 			}
@@ -577,14 +580,7 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 // that the caller can take them out again.
 func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
-	if objectType == nil {
-		return typeMap, nil
-	}
-	if isNilValue(objectType) {
-		// In a List or NonNull that NewList or NewNonNull did not make.
-		return typeMap, assertSchemaType(objectType)
-	}
-	if objectType.Name() == "" {
+	if objectType == nil || objectType.Name() == "" {
 		return typeMap, nil
 	}
 

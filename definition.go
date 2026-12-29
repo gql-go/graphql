@@ -1935,7 +1935,7 @@ type List struct {
 func NewList(ofType Type) *List {
 	gl := &List{}
 
-	gl.err = invariantf(!isNilValue(ofType), `Can only create List of a Type but got: %v.`, ofType)
+	gl.err = invariantf(ofType != nil, `Can only create List of a Type but got: %v.`, ofType)
 	if gl.err != nil {
 		return gl
 	}
@@ -1987,7 +1987,7 @@ func NewNonNull(ofType Type) *NonNull {
 	gl := &NonNull{}
 
 	_, isOfTypeNonNull := ofType.(*NonNull)
-	gl.err = invariantf(!isNilValue(ofType) && !isOfTypeNonNull, `Can only create NonNull of a Nullable Type but got: %v.`, ofType)
+	gl.err = invariantf(ofType != nil && !isOfTypeNonNull, `Can only create NonNull of a Nullable Type but got: %v.`, ofType)
 	if gl.err != nil {
 		return gl
 	}

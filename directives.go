@@ -104,15 +104,10 @@ func NewDirective(config DirectiveConfig) *Directive {
 		if dir.err = assertValidName(argName); dir.err != nil {
 			return dir
 		}
-		argType := argConfig.Type
-		if isNilValue(argType) {
-			// The schema reports an argument without a type.
-			argType = nil
-		}
 		args = append(args, &Argument{
 			PrivateName:        argName,
 			PrivateDescription: argConfig.Description,
-			Type:               argType,
+			Type:               argConfig.Type,
 			DefaultValue:       argConfig.DefaultValue,
 			hasNullDefault:     argConfig.hasNullDefault,
 			Metadata:           argConfig.Metadata,

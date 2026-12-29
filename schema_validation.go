@@ -5,8 +5,9 @@ import (
 	"slices"
 )
 
-// isNilType reports whether ttype is nil or a nil pointer, or has one inside the
-// lists and non-nulls that a literal makes, which NewList and NewNonNull do not.
+// isNilType reports whether ttype is nil or a nil pointer, or has a nil pointer
+// inside its lists and non-nulls. NewList and NewNonNull take one, since the
+// type may be set in OfType later, until the schema is built.
 func isNilType(ttype Type) bool {
 	if ttype == nil {
 		return true
@@ -90,7 +91,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 	for _, directive := range directives {
 		for _, arg := range directive.Args {
 			if !IsInputType(arg.Type) {
-				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
+				return directiveArgTypeError(directive, arg)
 			}
 			if arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) && isRequiredInput(arg.Type, arg.DefaultValue) {
 				return invariantf(false, `Required argument @%v(%v:) cannot be deprecated.`, directive.Name, arg.Name())
@@ -98,6 +99,10 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 		}
 	}
 	return nil
+}
+
+func directiveArgTypeError(directive *Directive, arg *Argument) error {
+	return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 }
 
 func assertFieldPositions(typeName string, fields FieldDefinitionMap) error {
