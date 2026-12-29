@@ -275,6 +275,10 @@ and the schema alone, not from state that changes between requests, such as
 the caller's role; check that in a resolver or a
 [field middleware]({{< relref "../resolvers/field-middleware" >}}) instead.
 
+That is for `graphql.Do`. `graphql.Subscribe` runs your rules for each
+subscription, [with a cache]({{< relref "query-plans#in-graphqlsubscribe" >}})
+too (`v0.21.0`), and does not keep what they decide.
+
 `graphql.ValidateDocument` takes the whole list instead, for a document you
 run with `graphql.Execute`. To keep the specified rules there, copy them
 before appending, so that `graphql.SpecifiedRules` itself never changes:
