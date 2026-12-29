@@ -313,7 +313,7 @@ func inputFieldPositionError(typeName, fieldName string, field *InputObjectField
 func malformedType(t Type) bool {
 	switch t.(type) {
 	case *List, *NonNull:
-		return isNilValue(t) || t.Error() != nil
+		return isNilValue(t) || t.Error() != nil || hasNilPointer(t) && GetNamed(t) == nil
 	}
 	return false
 }

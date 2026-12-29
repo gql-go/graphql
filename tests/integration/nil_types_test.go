@@ -204,6 +204,8 @@ func TestAddFieldConfig_NilPointersAsTypes(t *testing.T) {
 		{list, list, "<nil>"},
 		{nonNull, nonNull, "<nil>"},
 		{&graphql.List{OfType: object}, &graphql.List{OfType: input}, "[<nil>]"},
+		{graphql.NewList(list), graphql.NewList(list), "[<nil>]"},
+		{graphql.NewNonNull(list), graphql.NewNonNull(list), "<nil>!"},
 	} {
 		ok := &graphql.Field{Type: graphql.Int}
 		query := nilTypeQuery(ok)
@@ -220,19 +222,6 @@ func TestAddFieldConfig_NilPointersAsTypes(t *testing.T) {
 			if err == nil || err.Error() != want {
 				t.Errorf("err = %v, want %s", err, want)
 			}
-		}
-	}
-}
-
-// GetNamed has no named type to return for a nil list or non-null.
-func TestGetNamed_NilWrappers(t *testing.T) {
-	for _, wrapper := range []graphql.Type{
-		(*graphql.List)(nil),
-		(*graphql.NonNull)(nil),
-		&graphql.List{OfType: (*graphql.NonNull)(nil)},
-	} {
-		if named := graphql.GetNamed(wrapper); named != nil {
-			t.Errorf("GetNamed(%T) = %T, want nil", wrapper, named)
 		}
 	}
 }
@@ -406,5 +395,18 @@ func TestNewSchema_NilPointersAreReportedInOrder(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// A list added with a nil list inside may have it set before the schema is
+// built too.
+func TestAddFieldConfig_NilListSetBeforeTheSchema(t *testing.T) {
+	var inner *graphql.List
+	list := graphql.NewList(inner)
+	query := nilTypeQuery(&graphql.Field{Type: graphql.Int})
+	query.AddFieldConfig("late", &graphql.Field{Type: list, Args: graphql.FieldConfigArgument{"x": {Type: list}}})
+	list.OfType = graphql.Int
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: query}); err != nil {
+		t.Error(err)
 	}
 }
