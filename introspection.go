@@ -707,6 +707,14 @@ func init() {
 		},
 	})
 
+	for _, object := range []*Object{SchemaType, DirectiveType, TypeType, FieldType, InputValueType, EnumValueType} {
+		for _, field := range object.typeConfig.Fields.(Fields) {
+			if field.Resolve != nil {
+				field.reader = codePointer(field.Resolve)
+			}
+		}
+	}
+
 	SchemaType.ensureCache()
 	DirectiveType.ensureCache()
 	TypeType.ensureCache()
@@ -753,7 +761,9 @@ func init() {
 			return p.Info.ParentType.Name(), nil
 		},
 	}
-
+	for _, field := range []*FieldDefinition{SchemaMetaFieldDef, TypeMetaFieldDef, TypeNameMetaFieldDef} {
+		field.reader = codePointer(field.Resolve)
+	}
 }
 
 // Produces a GraphQL Value AST given a Golang value.
