@@ -80,7 +80,7 @@ jobs:
             /review|/ask) ;;
             *) echo "::notice::Not a PR-Agent command: $command"; echo "run=false" >>"$GITHUB_OUTPUT"; exit 0 ;;
           esac
-          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$SENDER/permission" --jq .permission) || permission=none
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$SENDER/permission" --jq .permission)
           case "$permission" in
             admin|maintain|write) echo "run=true" >>"$GITHUB_OUTPUT" ;;
             *) echo "::notice::$SENDER has $permission access; PR-Agent runs only for write access."; echo "run=false" >>"$GITHUB_OUTPUT" ;;

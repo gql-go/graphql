@@ -121,9 +121,8 @@ func (eCtx *executionContext) runsConcurrently(parent *Object, field *FieldDefin
 	case FieldConcurrencyOff:
 		return false
 	}
-	return eCtx.concurrency.resolvers && (field.Resolve != nil || field.BatchResolve != nil) && !isIntrospectionObject(parent) &&
-		field != SchemaMetaFieldDef && field != TypeMetaFieldDef && field != TypeNameMetaFieldDef &&
-		(field.reader == 0 || codePointer(resolve) != field.reader)
+	return eCtx.concurrency.resolvers && field.resolvedBy(resolve) && !isIntrospectionObject(parent) &&
+		field != SchemaMetaFieldDef && field != TypeMetaFieldDef && field != TypeNameMetaFieldDef
 }
 
 // codePointer identifies the function literal or declaration of resolve, for

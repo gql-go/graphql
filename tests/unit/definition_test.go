@@ -3580,6 +3580,73 @@ func TestObjectOfErrorSurvivesInterfacesError(t *testing.T) {
 	}
 }
 
+func TestFieldDefinition_HasResolver(t *testing.T) {
+	type person struct {
+		Name     string `json:"name"`
+		Replaced string `json:"replaced"`
+		Batched  string `json:"batched"`
+	}
+	resolve := func(graphql.ResolveParams) (interface{}, error) { return nil, nil }
+	batch := func(calls []graphql.ResolveParams) []graphql.BatchResult {
+		return make([]graphql.BatchResult, len(calls))
+	}
+	derived := graphql.ObjectOf[person](graphql.NewTypeRegistry(), graphql.ObjectOfConfig{Name: "Person"})
+	bound := graphql.NewObject(graphql.ObjectConfig{Name: "Bound", Fields: graphql.BindFields(person{})})
+	for _, object := range []*graphql.Object{derived, bound} {
+		object.Fields()["replaced"].Resolve = resolve
+		object.Fields()["batched"].BatchResolve = batch
+	}
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"resolve": {Type: graphql.String, Resolve: resolve},
+		"batch":   {Type: graphql.String, BatchResolve: batch},
+		"plain":   {Type: graphql.String},
+		"typed": graphql.TypedField(graphql.TypedFieldConfig[interface{}, struct{}, string]{
+			Type:    graphql.String,
+			Resolve: func(graphql.TypedParams[interface{}, struct{}]) (string, error) { return "", nil },
+		}),
+		"derived": {Type: derived},
+		"bound":   {Type: bound},
+	}})
+	// Middleware wraps every resolver, and changes no answer.
+	if _, err := graphql.NewSchema(graphql.SchemaConfig{Query: query, FieldMiddleware: []graphql.FieldMiddleware{
+		func(_ *graphql.Object, _ *graphql.FieldDefinition, next graphql.FieldResolveFn) (graphql.FieldResolveFn, error) {
+			return func(p graphql.ResolveParams) (interface{}, error) { return next(p) }, nil
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		object *graphql.Object
+		want   map[string]bool
+	}{
+		{query, map[string]bool{"resolve": true, "batch": true, "plain": false, "typed": true, "derived": false, "bound": false}},
+		{derived, map[string]bool{"name": false, "replaced": true, "batched": true}},
+		{bound, map[string]bool{"name": false, "replaced": true, "batched": true}},
+	} {
+		got := map[string]bool{}
+		for name, field := range test.object.Fields() {
+			got[name] = field.HasResolver()
+		}
+		if !maps.Equal(got, test.want) {
+			t.Errorf("%s: %v, want %v", test.object.Name(), got, test.want)
+		}
+	}
+	for _, object := range []*graphql.Object{
+		graphql.SchemaType, graphql.TypeType, graphql.FieldType, graphql.InputValueType, graphql.EnumValueType, graphql.DirectiveType,
+	} {
+		for name, field := range object.Fields() {
+			if field.HasResolver() {
+				t.Errorf("%s.%s has a resolver", object.Name(), name)
+			}
+		}
+	}
+	for _, field := range []*graphql.FieldDefinition{nil, graphql.SchemaMetaFieldDef, graphql.TypeMetaFieldDef, graphql.TypeNameMetaFieldDef} {
+		if field.HasResolver() {
+			t.Errorf("%v has a resolver", field)
+		}
+	}
+}
+
 // GetNamed has no named type to return for a nil list or non-null.
 func TestGetNamed_NilWrappers(t *testing.T) {
 	for _, wrapper := range []graphql.Type{

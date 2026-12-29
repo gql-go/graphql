@@ -1083,7 +1083,7 @@ type Field struct {
 	cacheTransparent bool
 
 	// reader is the code pointer of the resolver that the library derived
-	// from a struct field, or zero.
+	// from a struct field, or gave to a field of introspection, or zero.
 	reader uintptr
 }
 
@@ -1135,6 +1135,24 @@ type FieldDefinition struct {
 
 	// reader is that of the field's Field config.
 	reader uintptr
+}
+
+// HasResolver reports whether the application gave the field a Resolve or a
+// BatchResolve function. The functions that the library gives to the fields it
+// derives from structs, with ObjectOf or BindFields, and to those of
+// introspection do not count, nor does a FieldMiddleware around the field. It
+// is false for a nil field.
+func (field *FieldDefinition) HasResolver() bool {
+	return field != nil && field.resolvedBy(field.Resolve)
+}
+
+// resolvedBy reports whether resolve, the function called for the field, is
+// one of the application, as opposed to the default resolver and to one of the
+// library.
+func (field *FieldDefinition) resolvedBy(resolve FieldResolveFn) bool {
+	// A BatchResolve is the application's, and takes the place of a Resolve.
+	return field.BatchResolve != nil ||
+		field.Resolve != nil && (field.reader == 0 || codePointer(resolve) != field.reader)
 }
 
 type FieldArgument struct {

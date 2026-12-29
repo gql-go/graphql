@@ -83,7 +83,7 @@ func Execute(p ExecuteParams) (result *Result) {
 func execute(p ExecuteParams) *Result {
 	plan, err := PlanQuery(&p.Schema, p.AST, p.OperationName)
 	if err != nil {
-		return failedWith(err, gqlerrors.KindOperation)
+		return rejectOperation(p.Context, &p.Schema, failedWith(err, gqlerrors.KindOperation).Errors)
 	}
 	return executePlan(plan, p)
 }

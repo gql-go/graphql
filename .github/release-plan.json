@@ -32,7 +32,9 @@
     {"name": "Parser allocations", "required": false, "issues": [122]},
     {"name": "Order of the finish functions of extensions", "required": false, "issues": [639]},
     {"name": "Finish functions after a failed start", "required": false, "issues": [640]},
-    {"name": "Subscription plans", "required": false, "issues": [562]}
+    {"name": "Subscription plans", "required": false, "issues": [562]},
+    {"name": "Requests with no operation to run", "required": false, "issues": [652]},
+    {"name": "Fields with a resolver of their own", "required": false, "issues": [653]}
   ],
   "dependencies": {"73": [532], "534": [532]},
   "stabilization": []
