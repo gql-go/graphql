@@ -312,3 +312,28 @@ func TestNewSchema_NilPointersSetAfterTheFieldsAreRead(t *testing.T) {
 		}
 	}
 }
+
+// The Go type of an argument is checked against what is known of its type
+// while it has a nil pointer.
+func TestTypedField_NilPointerInAnArgument(t *testing.T) {
+	var enum *graphql.Enum
+	list := graphql.NewList(enum)
+	args := graphql.FieldConfigArgument{"x": {Type: list}}
+	mismatched := nilTypeQuery(graphql.TypedField(graphql.TypedFieldConfig[any, struct{ X int }, int]{Type: graphql.Int, Args: args}))
+	matching := nilTypeQuery(graphql.TypedField(graphql.TypedFieldConfig[any, struct{ X []string }, int]{Type: graphql.Int, Args: args}))
+	nonNull := nilTypeQuery(graphql.TypedField(graphql.TypedFieldConfig[any, struct{ X string }, int]{
+		Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: graphql.NewNonNull(enum)}},
+	}))
+	mismatched.Fields()
+	matching.Fields()
+	if err, want := nilTypeInConfig(graphql.SchemaConfig{Query: nonNull}), "Query.a(x:) argument type must be Input Type but got: <nil>!."; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	list.OfType = graphql.String
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: mismatched}); err == nil {
+		t.Error("an int took a list")
+	}
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: matching}); err != nil {
+		t.Error(err)
+	}
+}

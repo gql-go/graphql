@@ -166,7 +166,7 @@ func (c *typedArgCheck) checkStruct(t reflect.Type, declared map[string]Input, k
 // as the value of a custom scalar. The error is that of a struct that does
 // not match its input object.
 func (c *typedArgCheck) fits(t reflect.Type, declared Input) (bool, error) {
-	if hasNilPointer(declared) {
+	if isNilValue(declared) || isNilValue(nullableOf(declared)) {
 		// The schema reports it when it is built.
 		return true, nil
 	}
