@@ -91,9 +91,10 @@ func (Tracing) GetResult(ctx context.Context) interface{} {
 Give every extension a distinct name. The results are kept by name, so of two
 extensions with the same name, only the result of the last one is returned.
 
-Every hook, and every finish function, is called for each extension in the order
-the extensions were registered (since `v0.21.0`; before, the finish functions ran
-in no particular order, and only one of those of extensions with the same name).
+In each stage that a request reaches, the hooks run in the order the extensions
+were registered, and so do the finish functions they return, also for extensions
+with the same name (since `v0.21.0`; before, the finish functions of a stage or
+field ran in no particular order, and only the last of those with one name did).
 
 ## The operation
 
