@@ -227,6 +227,9 @@ func TestRejectionExtension_Paths(t *testing.T) {
 				for range 2 {
 					check(t, graphql.Do(params), events...)
 				}
+				if hits, misses := params.PlanCache.HitsMisses(); hits != 1 || misses != 1 {
+					t.Errorf("Normalize %v: %d hits and %d misses, want 1 of each", normalize, hits, misses)
+				}
 			}
 			doc, err := parser.Parse(parser.ParseParams{Source: test.query})
 			if err != nil {

@@ -65,8 +65,8 @@ func (Tracing) ExecutionDidStart(ctx context.Context) (context.Context, graphql.
 When a request stops early, the later hooks are not called: after a syntax
 error, `ParseFinishFunc` is the last one, and after validation errors,
 `ValidationFinishFunc`. When the document is valid but its operation cannot be
-executed, only an extension with [`OperationRejected`](#rejected-operations) is
-told.
+chosen or planned, only an extension with
+[`OperationRejected`](#rejected-operations) is told.
 
 Return a finish function from each of these hooks, even one that does nothing: a nil
 function panics when it is called, with the effects described in
@@ -136,7 +136,8 @@ not start, so neither `OperationDidStart` nor `ExecutionDidStart` runs. An
 extension that counts failed requests, or has a span for each request, also
 implements
 [`graphql.RejectionExtension`](https://pkg.go.dev/github.com/gql-go/graphql#RejectionExtension)
-(`v0.21.0`), which receives the errors instead:
+(`v0.21.0`), which receives the errors instead. Errors in the values of the variables are not
+among them: the `ExecutionFinishFunc` receives those.
 
 ```go
 func (Tracing) OperationRejected(ctx context.Context, errs []gqlerrors.FormattedError) {
