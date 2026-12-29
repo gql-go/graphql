@@ -16,8 +16,8 @@ import (
 // booleans, null and variables stay, since they tell requests of different
 // shapes apart, and so do names and aliases. Comments, descriptions and
 // definitions that are not executable, such as those of types, are left out.
-// The text of a document that parses is a document that parses, and doc is not
-// changed. It is "" for a nil document.
+// The text parses when doc does, and doc is not changed. It is "" for a nil
+// document and for one without executable definitions.
 func RedactLiterals(doc *ast.Document) string {
 	if doc == nil {
 		return ""
@@ -296,7 +296,7 @@ func (w *signatureWriter) selectionSet(set *ast.SelectionSet) {
 	w.b.WriteByte('{')
 	w.depth++
 	for _, selection := range set.Selections {
-		if selection != nil {
+		if !isNilSelection(selection) {
 			w.line(0)
 			w.selection(selection)
 		}
@@ -318,7 +318,7 @@ func (w *signatureWriter) sortedSelections(selections []ast.Selection) {
 	}
 	items := make([]sorted, 0, len(selections))
 	for _, selection := range selections {
-		if selection != nil {
+		if !isNilSelection(selection) {
 			rank, name := selectionOrder(selection)
 			items = append(items, sorted{selection: selection, rank: rank, name: name})
 		}
@@ -331,15 +331,15 @@ func (w *signatureWriter) sortedSelections(selections []ast.Selection) {
 			end++
 		}
 		if end-i > 1 {
-			// Each is written apart and put back in the writer below.
-			outer := w.b
+			// Each is written apart and put in the text below.
+			apart := signatureWriter{signature: true, fragments: w.fragments, used: w.used, found: w.found}
 			for j := i; j < end; j++ {
-				w.b = strings.Builder{}
-				w.selection(items[j].selection)
-				items[j].text = w.b.String()
+				apart.b.Reset()
+				apart.selection(items[j].selection)
+				items[j].text = apart.b.String()
 				items[j].selection = nil
 			}
-			w.b = outer
+			w.found = apart.found
 			slices.SortFunc(items[i:end], func(a, b sorted) int { return cmp.Compare(a.text, b.text) })
 		}
 		i = end
@@ -357,40 +357,38 @@ func (w *signatureWriter) sortedSelections(selections []ast.Selection) {
 }
 
 func (w *signatureWriter) selection(selection ast.Selection) {
-	{
-		switch s := selection.(type) {
-		case *ast.Field:
-			if alias := nameOf(s.Alias); alias != "" && !w.signature {
-				w.b.WriteString(alias)
-				w.b.WriteString(": ")
-			}
-			w.b.WriteString(nameOf(s.Name))
-			w.arguments(s.Arguments)
-			w.directives(s.Directives)
-			if s.SelectionSet != nil {
-				w.space()
-				w.selectionSet(s.SelectionSet)
-			}
-		case *ast.FragmentSpread:
-			name := nameOf(s.Name)
-			if w.signature && !w.used[name] && w.fragments[name] != nil {
-				w.used[name] = true
-				w.found = append(w.found, name)
-			}
-			w.b.WriteString("...")
-			w.b.WriteString(name)
-			w.directives(s.Directives)
-		case *ast.InlineFragment:
-			w.b.WriteString("...")
-			if s.TypeCondition != nil {
-				w.space()
-				w.b.WriteString("on ")
-				w.b.WriteString(nameOf(s.TypeCondition.Name))
-			}
-			w.directives(s.Directives)
+	switch s := selection.(type) {
+	case *ast.Field:
+		if alias := nameOf(s.Alias); alias != "" && !w.signature {
+			w.b.WriteString(alias)
+			w.b.WriteString(": ")
+		}
+		w.b.WriteString(nameOf(s.Name))
+		w.arguments(s.Arguments)
+		w.directives(s.Directives)
+		if s.SelectionSet != nil {
 			w.space()
 			w.selectionSet(s.SelectionSet)
 		}
+	case *ast.FragmentSpread:
+		name := nameOf(s.Name)
+		if w.signature && !w.used[name] && w.fragments[name] != nil {
+			w.used[name] = true
+			w.found = append(w.found, name)
+		}
+		w.b.WriteString("...")
+		w.b.WriteString(name)
+		w.directives(s.Directives)
+	case *ast.InlineFragment:
+		w.b.WriteString("...")
+		if s.TypeCondition != nil {
+			w.space()
+			w.b.WriteString("on ")
+			w.b.WriteString(nameOf(s.TypeCondition.Name))
+		}
+		w.directives(s.Directives)
+		w.space()
+		w.selectionSet(s.SelectionSet)
 	}
 }
 
@@ -407,6 +405,20 @@ func (w *signatureWriter) line(i int) {
 	for range w.depth {
 		w.b.WriteString("  ")
 	}
+}
+
+// isNilSelection reports whether a document built by hand left the selection
+// out, as nil or as a nil pointer.
+func isNilSelection(selection ast.Selection) bool {
+	switch s := selection.(type) {
+	case *ast.Field:
+		return s == nil
+	case *ast.FragmentSpread:
+		return s == nil
+	case *ast.InlineFragment:
+		return s == nil
+	}
+	return selection == nil
 }
 
 // selectionOrder is the place of a selection in a signature: fields, then

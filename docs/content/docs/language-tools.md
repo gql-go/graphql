@@ -339,7 +339,7 @@ query Search($first: Int = 0) {
 query Search($first:Int=0){books(first:$first,in:{},order:DESC,title:""){id title} version} <nil>
 ```
 
-Both replace the same literals, and what they print still parses:
+Both replace the same literals, and what they print for a request still parses:
 
 | Literal | Printed as |
 |---------|------------|
@@ -353,8 +353,8 @@ Enum values and booleans stay, since they tell different requests apart, such
 as `order: ASC` from `order: DESC`. Comments, descriptions and definitions that
 are not executable, such as those of types, are left out.
 
-- `graphql.RedactLiterals` is for people: every definition of the document in
-  its order, with aliases, selections and arguments as written.
+- `graphql.RedactLiterals` is for people: every operation and fragment of the
+  document in its order, with aliases, selections and arguments as written.
 - `graphql.OperationSignature` is for grouping the requests of one operation,
   such as in a metric or as the key of a report. It prints the operation that
   the name selects, then the fragments it uses, sorted by name. It leaves out

@@ -121,7 +121,7 @@ func TestRedactLiterals_NilNodes(t *testing.T) {
 	field := operation.SelectionSet.Selections[0].(*ast.Field)
 	field.Arguments = append([]*ast.Argument{nil}, field.Arguments...)
 	field.Directives = append(field.Directives, nil)
-	operation.SelectionSet.Selections = append(operation.SelectionSet.Selections, nil)
+	operation.SelectionSet.Selections = append(operation.SelectionSet.Selections, nil, (*ast.Field)(nil))
 	if got := graphql.RedactLiterals(doc); got != "query Q($a: Int) {\n  f(x: 0) @d(y: 0)\n}" {
 		t.Errorf("got %q", got)
 	}
@@ -177,16 +177,16 @@ func TestOperationSignature_Groups(t *testing.T) {
 	}
 	// Selections with one name are ordered by what they are.
 	const same = `query Q { a: user(order: ASC) { id } b: user(order: DESC) { name } ... on User { x } ... on User { a } ... @include(if: $b) { y } ...F @skip(if: $b) ...F @skip(if: $a) }`
-	want = signature(same, "Q")
-	if !strings.HasPrefix(want, "query Q{user(order:ASC){id} user(order:DESC){name} ...F@skip(if:$a) ...F@skip(if:$b) ...@include") {
-		t.Errorf("got %s", want)
+	wantSame := signature(same, "Q")
+	if !strings.HasPrefix(wantSame, "query Q{user(order:ASC){id} user(order:DESC){name} ...F@skip(if:$a) ...F@skip(if:$b) ...@include") {
+		t.Errorf("got %s", wantSame)
 	}
 	for what, text := range map[string]string{
 		"order of one field": `query Q { b: user(order: DESC) { name } a: user(order: ASC) { id } ... on User { x } ... on User { a } ... @include(if: $b) { y } ...F @skip(if: $b) ...F @skip(if: $a) }`,
 		"order of fragments": `query Q { a: user(order: ASC) { id } b: user(order: DESC) { name } ...F @skip(if: $a) ... @include(if: $b) { y } ... on User { a } ...F @skip(if: $b) ... on User { x } }`,
 	} {
-		if got := signature(text, "Q"); got != want {
-			t.Errorf("%s:\n got %s\nwant %s", what, got, want)
+		if got := signature(text, "Q"); got != wantSame {
+			t.Errorf("%s:\n got %s\nwant %s", what, got, wantSame)
 		}
 	}
 	for what, text := range map[string]string{
