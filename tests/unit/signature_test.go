@@ -7,6 +7,7 @@ import (
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/language/ast"
 	"github.com/gql-go/graphql/language/parser"
+	"github.com/gql-go/graphql/language/printer"
 )
 
 const signatureSecret = "s3cret"
@@ -47,6 +48,7 @@ func parseSignatureDocument(t testing.TB, text string) *ast.Document {
 
 func TestRedactLiterals(t *testing.T) {
 	doc := parseSignatureDocument(t, signatureDocument)
+	before := printer.Print(doc)
 	want := `query Q($id: ID! = "", $n: Int = 0, $on: Boolean = true, $list: [Int!] = [] @tag(v: "")) @live(ttl: 0) {
   b: user(id: $id, token: "", filter: {}, order: DESC, limit: 0, ratio: 0, deleted: false, none: null, text: "") {
     ...F
@@ -96,9 +98,12 @@ subscription S {
 	if again := graphql.RedactLiterals(parseSignatureDocument(t, got)); again != got {
 		t.Errorf("redacted again:\n%s", again)
 	}
-	// The document given is as it was.
-	if printed := graphql.RedactLiterals(doc); printed != got || !strings.Contains(signatureDocument, signatureSecret) {
-		t.Error("the document changed")
+	// The document given is as it was, values included.
+	if _, err := graphql.OperationSignature(doc, "Q"); err != nil {
+		t.Fatal(err)
+	}
+	if after := printer.Print(doc); after != before || !strings.Contains(after.(string), signatureSecret) {
+		t.Errorf("the document changed:\n%s", after)
 	}
 	if graphql.RedactLiterals(nil) != "" {
 		t.Error("a nil document has a text")
@@ -122,6 +127,10 @@ func TestRedactLiterals_NilNodes(t *testing.T) {
 	field.Arguments = append([]*ast.Argument{nil}, field.Arguments...)
 	field.Directives = append(field.Directives, nil)
 	operation.SelectionSet.Selections = append(operation.SelectionSet.Selections, nil, (*ast.Field)(nil))
+	if got := graphql.RedactLiterals(doc); got != "query Q($a: Int) {\n  f(x: 0) @d(y: 0)\n}" {
+		t.Errorf("got %q", got)
+	}
+	doc.Definitions = append(doc.Definitions, (*ast.FragmentDefinition)(nil), (*ast.OperationDefinition)(nil))
 	if got := graphql.RedactLiterals(doc); got != "query Q($a: Int) {\n  f(x: 0) @d(y: 0)\n}" {
 		t.Errorf("got %q", got)
 	}

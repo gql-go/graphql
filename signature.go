@@ -59,6 +59,9 @@ func OperationSignature(doc *ast.Document, operationName string) (string, error)
 	for _, definition := range doc.Definitions {
 		switch d := definition.(type) {
 		case *ast.OperationDefinition:
+			if d == nil {
+				continue
+			}
 			if operationName == "" && operation != nil {
 				return "", errors.New("Must provide operation name if query contains multiple operations.") //nolint:staticcheck // The message of an execution.
 			}
@@ -66,7 +69,7 @@ func OperationSignature(doc *ast.Document, operationName string) (string, error)
 				operation = d
 			}
 		case *ast.FragmentDefinition:
-			if d.Name != nil {
+			if d != nil && d.Name != nil {
 				fragments[d.Name.Value] = d
 			}
 		}

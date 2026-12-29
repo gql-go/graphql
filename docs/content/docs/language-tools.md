@@ -368,8 +368,10 @@ are not executable, such as those of types, are left out.
 Hash the signature to get a short key. The signature of an operation does not
 change between versions of the library: stored data depends on it.
 
-The names stay in both texts: aliases in the first, which a client chooses,
-and operation, field, argument and variable names in both.
+Neither text is safe to record whatever the client is. Both keep the names of
+the operation, of its variables and of the fragments, which a client chooses,
+and the first keeps the aliases too. A client that writes a value into one of
+those names, such as an operation named after a user, has it in both texts.
 
 ## Schema coordinates
 
