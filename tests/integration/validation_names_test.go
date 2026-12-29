@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -60,7 +61,7 @@ func TestValidateDocument_WithoutAName(t *testing.T) {
 }
 
 // The same for a type system document, alone and as the extension of a schema,
-// which is then an error.
+// where the missing name is an error.
 func TestValidateSDL_WithoutAName(t *testing.T) {
 	const definitions = `
 		"A directive." directive @tag(name: String = "a", in: In = {a: 1}) repeatable on OBJECT | ENUM_VALUE | INPUT_FIELD_DEFINITION | ARGUMENT_DEFINITION | SCALAR
@@ -105,8 +106,16 @@ func TestValidateSDL_WithoutAName(t *testing.T) {
 			}
 			return doc
 		}, func(doc *ast.Document) {
-			if result := graphql.ValidateSDL(c.schema, doc, nil); result.IsValid {
-				t.Errorf("%s: a document without a name is valid", c.title)
+			// The uses of what lost its name may give other errors too.
+			reported := 0
+			result := graphql.ValidateSDL(c.schema, doc, nil)
+			for _, err := range result.Errors {
+				if strings.HasSuffix(err.Message, " has no name.") || strings.HasSuffix(err.Message, " has a location without a name.") {
+					reported++
+				}
+			}
+			if reported != 1 {
+				t.Errorf("%s: errors = %v, want one for the missing name", c.title, result.Errors)
 			}
 		})
 	}
