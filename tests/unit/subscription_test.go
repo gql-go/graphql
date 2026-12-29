@@ -1229,3 +1229,118 @@ func TestSubscribe_ErrorCauseIsTheSubscribeError(t *testing.T) {
 		t.Errorf("Cause() = %#v, want the error Subscribe returned", result.Errors[0].Cause())
 	}
 }
+
+// startSubscription runs a subscription whose source stream is events, and
+// returns a function that sends an event to it and waits for the result.
+func startSubscription(t *testing.T, schema graphql.Schema, events chan interface{}, query string) func(event interface{}) *graphql.Result {
+	t.Helper()
+	document, err := parser.Parse(parser.ParseParams{Source: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	results := graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document, Context: ctx})
+	return func(event interface{}) *graphql.Result {
+		events <- event
+		return <-results
+	}
+}
+
+// tickSchema has a subscription field "tick" of the type Tick, with fields.
+func tickSchema(t *testing.T, fields graphql.Fields) (graphql.Schema, *graphql.Object, chan interface{}) {
+	t.Helper()
+	events := make(chan interface{})
+	tick := graphql.NewObject(graphql.ObjectConfig{Name: "Tick", Fields: fields})
+	return subscriptionSchema(t, graphql.Fields{"tick": &graphql.Field{
+		Type:      tick,
+		Subscribe: func(graphql.ResolveParams) (interface{}, error) { return events, nil },
+		Resolve:   func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
+	}}), tick, events
+}
+
+// Planning is what grows with the fields that a directive leaves out, and it
+// is done once.
+func TestExecuteSubscription_AllocationsOfAnEvent(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector allocates")
+	}
+	allocations := func(skipped int) float64 {
+		schema, _, events := tickSchema(t, graphql.Fields{"a": &graphql.Field{Type: graphql.String}})
+		var query strings.Builder
+		query.WriteString("subscription { tick { a ")
+		for i := 0; i < skipped; i++ {
+			fmt.Fprintf(&query, "s%d: a @skip(if: true) ", i)
+		}
+		query.WriteString("} }")
+		send := startSubscription(t, schema, events, query.String())
+		event := map[string]interface{}{"a": "x"}
+		return testing.AllocsPerRun(50, func() {
+			if result := send(event); result.HasErrors() {
+				t.Fatal(result.Errors)
+			}
+		})
+	}
+	few, many := allocations(0), allocations(400)
+	if many > few+5 {
+		t.Errorf("an event takes %v allocations with 400 skipped fields and %v without them", many, few)
+	}
+}
+
+func TestExecuteSubscription_AppendTypeWhileRunning(t *testing.T) {
+	value := func(value string) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return value, nil }}
+	}
+	schema, tick, events := tickSchema(t, graphql.Fields{"a": value("old")})
+	send := startSubscription(t, schema, events, "subscription { tick { a } }")
+	expect := func(when, want string) {
+		t.Helper()
+		result := send(1)
+		if got := result.Data; result.HasErrors() || !reflect.DeepEqual(got, map[string]interface{}{"tick": map[string]interface{}{"a": want}}) {
+			t.Errorf("%s: got %v, %v, want %q", when, got, result.Errors, want)
+		}
+	}
+	expect("first event", "old")
+	tick.AddFieldConfig("a", value("new"))
+	expect("after AddFieldConfig", "old")
+	if err := schema.AppendType(graphql.NewObject(graphql.ObjectConfig{Name: "Other", Fields: graphql.Fields{"b": value("b")}})); err != nil {
+		t.Fatal(err)
+	}
+	expect("after AppendType", "new")
+}
+
+// An operation that cannot be planned gives each event the error, of its own.
+func TestExecuteSubscription_PlanErrorOfEachEvent(t *testing.T) {
+	events := make(chan interface{})
+	node := graphql.NewObject(graphql.ObjectConfig{Name: "Node", Fields: graphql.Fields{"a": &graphql.Field{Type: graphql.String}}})
+	node.AddFieldConfig("node", &graphql.Field{Type: node})
+	schema := subscriptionSchema(t, graphql.Fields{"tick": &graphql.Field{
+		Type:      node,
+		Subscribe: func(graphql.ResolveParams) (interface{}, error) { return events, nil },
+	}})
+	// Each fragment nests the next, past the depth that planning allows.
+	var query strings.Builder
+	query.WriteString("subscription { tick { ...F0 } }")
+	const fragments = parser.DefaultMaxDepth
+	for i := 0; i < fragments; i++ {
+		fmt.Fprintf(&query, " fragment F%d on Node { node { ...F%d } }", i, i+1)
+	}
+	fmt.Fprintf(&query, " fragment F%d on Node { a }", fragments)
+	send := startSubscription(t, schema, events, query.String())
+	var first string
+	for i := 0; i < 2; i++ {
+		result := send(1)
+		if len(result.Errors) != 1 || result.Data != nil || len(result.Errors[0].Locations) == 0 {
+			t.Fatalf("event %d: got %v, %v, want one error with its location", i, result.Data, result.Errors)
+		}
+		got := fmt.Sprint(result.Errors[0].Message, result.Errors[0].Locations)
+		if i == 0 {
+			first = got
+		} else if got != first {
+			t.Errorf("event %d: got %s, want %s", i, got, first)
+		}
+		// What the caller changes is of this event only.
+		result.Errors[0].Message = "changed"
+		result.Errors[0].Locations[0].Line = -1
+	}
+}
