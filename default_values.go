@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -528,8 +529,13 @@ func describeDefault(value interface{}) string {
 		return "a " + v.Type().String()
 	}
 	switch v.Type() {
-	case reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int](), reflect.TypeFor[float64]():
+	case reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int]():
 		return text
+	case reflect.TypeFor[float64]():
+		// A whole one is written as an int literal.
+		if v.Float() != math.Trunc(v.Float()) || strings.Contains(text, "e") {
+			return text
+		}
 	}
 	return v.Type().String() + "(" + text + ")"
 }

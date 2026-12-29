@@ -179,6 +179,8 @@ func TestNewSchema_ReportsInvalidDefaultValues(t *testing.T) {
 		"enum int for uint":            {types.level, 2, []string{`: 2 is not a value of the enum Level, which has HIGH, LOW. Did you mean uint8(2), the value of HIGH?`}},
 		"enum uint for int":            {types.level, uint(1), []string{`: uint(1) is not a value of the enum Level, which has HIGH, LOW. Did you mean 1, the value of LOW?`}},
 		"enum other uint":              {types.level, uint16(2), []string{`: uint16(2) is not a value of the enum Level, which has HIGH, LOW. Did you mean uint8(2), the value of HIGH?`}},
+		"enum whole float":             {types.level, 1.0, []string{`: float64(1) is not a value of the enum Level, which has HIGH, LOW.`}},
+		"enum float":                   {types.level, 1.5, []string{`: 1.5 is not a value of the enum Level, which has HIGH, LOW.`}},
 		"enum of many values":          {types.wide, "x", []string{`V18, V19 and 5 more.`}},
 		"no JSON":                      {graphql.JSON, map[string]interface{}{"f": func() {}}, []string{`: a map[string]interface {} is not a value of JSON.`}},
 		"JSON of a list for an object": {graphql.JSONObject, []interface{}{1}, []string{`: a []interface {} is not a value of JSONObject.`}},
