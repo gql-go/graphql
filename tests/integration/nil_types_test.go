@@ -157,6 +157,9 @@ func TestNewSchema_NilPointersInWrapperLiterals(t *testing.T) {
 		{"list in an input field", "In.f field type must be Input Type but got: [<nil>].", nilTypeInArgument(graphql.NewInputObject(graphql.InputObjectConfig{
 			Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: &graphql.List{OfType: input}}},
 		}))},
+		{"list in a field of an interface", "I.f field type must be Output Type but got: [<nil>].", nilTypeInConfig(graphql.SchemaConfig{
+			Types: []graphql.Type{graphql.NewInterface(graphql.InterfaceConfig{Name: "I", Fields: graphql.Fields{"f": {Type: &graphql.List{OfType: object}}}})},
+		})},
 		{"list in an argument of a directive", "The type of @d(x:) must be Input Type but got: [<nil>].", nilTypeInConfig(graphql.SchemaConfig{
 			Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
 				Name: "d", Locations: []string{graphql.DirectiveLocationField},
@@ -324,6 +327,9 @@ func TestTypedField_NilPointerInAnArgument(t *testing.T) {
 		Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: objects}},
 	}))
 	notObjects.Fields()
+	if mismatched.Error() == nil || notObjects.Error() == nil || matching.Error() != nil {
+		t.Errorf("errors before the types are set = %v, %v and %v; want the first two only", mismatched.Error(), notObjects.Error(), matching.Error())
+	}
 	list.OfType = graphql.String
 	objects.OfType = graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: graphql.Int}}})
 	if err := nilTypeInConfig(graphql.SchemaConfig{Query: mismatched}); err == nil {
