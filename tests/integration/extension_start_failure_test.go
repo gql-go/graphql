@@ -10,16 +10,21 @@ import (
 	"github.com/gql-go/graphql/gqlerrors"
 )
 
-// startFailureExtension logs the calls of its finish functions. The start of
-// the stage failsOn panics, and so does the finish function of failsToFinish.
+// startFailureExtension logs the calls of its finish functions, and in starts,
+// when set, those of its hooks. The start of the stage failsOn panics, and so
+// does the finish function of failsToFinish.
 type startFailureExtension struct {
 	name          string
 	failsOn       string
 	failsToFinish string
 	log           *[]string
+	starts        *[]string
 }
 
 func (e *startFailureExtension) start(stage string) {
+	if e.starts != nil && !slices.Contains(*e.starts, stage) {
+		*e.starts = append(*e.starts, stage)
+	}
 	if stage == e.failsOn {
 		panic("no start")
 	}
@@ -93,7 +98,7 @@ func TestExtensionsAreFinishedWhenOneFailsToStart(t *testing.T) {
 					if finishPanics {
 						failsToFinish = stage
 					}
-					var log []string
+					var log, starts []string
 					ran := false
 					schema := mustSchema(t, graphql.SchemaConfig{
 						Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {
@@ -101,9 +106,9 @@ func TestExtensionsAreFinishedWhenOneFailsToStart(t *testing.T) {
 							Resolve: func(graphql.ResolveParams) (interface{}, error) { ran = true; return 1, nil },
 						}}}),
 						Extensions: []graphql.Extension{
-							&startFailureExtension{name: "first", log: &log},
-							&startFailureExtension{name: "broken", failsOn: failsOn, log: &log},
-							&startFailureExtension{name: "last", failsToFinish: failsToFinish, log: &log},
+							&startFailureExtension{name: "first", log: &log, starts: &starts},
+							&startFailureExtension{name: "broken", failsOn: failsOn, log: &log, starts: &starts},
+							&startFailureExtension{name: "last", failsToFinish: failsToFinish, log: &log, starts: &starts},
 						},
 					})
 					params := graphql.Params{Schema: schema, RequestString: "{ a }"}
@@ -127,6 +132,10 @@ func TestExtensionsAreFinishedWhenOneFailsToStart(t *testing.T) {
 					}
 					if !slices.Equal(log, want) {
 						t.Errorf("finish functions called: %q, want %q", log, want)
+					}
+					hooks := []string{"Parse", "Validation", "Operation", "Execution"}
+					if wantStarts := hooks[:slices.Index(hooks, stage)+1]; !slices.Equal(starts, wantStarts) {
+						t.Errorf("stages started: %q, want %q", starts, wantStarts)
 					}
 					wantErrors := []string{failure}
 					if finishPanics {
