@@ -127,6 +127,10 @@ func (pr PlanResult) validationFailed() bool {
 // again, and validation errors recorded for another query text, which
 // carry that query's locations, do not answer it.
 func (pr PlanResult) reusableFor(query string, opts parser.ParseOptions, rules validationRulesID, within ValidationOptions) bool {
+	if !pr.validationFailed() {
+		// It has no error with a suggestion to hide or show.
+		pr.validatedWithin.HideSuggestions = within.HideSuggestions
+	}
 	if pr.parsedWith != opts || pr.validatedWith != rules || pr.validatedWithin != within {
 		return false
 	}

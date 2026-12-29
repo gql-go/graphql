@@ -413,3 +413,59 @@ func TestRecursivelyReferencedFragments_CountsLongNames(t *testing.T) {
 		}
 	}
 }
+
+// suggestionsSchema has names close to those the documents of the tests use.
+func suggestionsSchema(t *testing.T) graphql.Schema {
+	t.Helper()
+	pet := graphql.NewInterface(graphql.InterfaceConfig{
+		Name: "Pet", Fields: graphql.Fields{"name": {Type: graphql.String}},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	dog := graphql.NewObject(graphql.ObjectConfig{Name: "Dog", Interfaces: []*graphql.Interface{pet}, Fields: graphql.Fields{
+		"name":  {Type: graphql.String, Args: graphql.FieldConfigArgument{"surname": {Type: graphql.Boolean}}},
+		"barks": {Type: graphql.Boolean},
+	}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"dog": {Type: dog}, "pet": {Type: pet}}}),
+		Types: []graphql.Type{dog},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// HideSuggestions takes the suggestion out of the message of every rule that
+// makes one, and changes nothing else.
+func TestHideSuggestions(t *testing.T) {
+	schema := suggestionsSchema(t)
+	for _, c := range []struct{ query, message, suggestion string }{
+		{`{ dog { nme } }`, `Cannot query field "nme" on type "Dog".`, ` Did you mean "name"?`},
+		{`{ pet { barks } }`, `Cannot query field "barks" on type "Pet".`, ` Did you mean to use an inline fragment on "Dog"?`},
+		{`{ dog { name(surnam: true) } }`, `Unknown argument "surnam" on field "name" of type "Dog".`, ` Did you mean "surname"?`},
+		{`{ dog { name @include(iff: true, if: true) } }`, `Unknown argument "iff" on directive "@include".`, ` Did you mean "if"?`},
+		{`{ dog { ... on Dgo { name } } }`, `Unknown type "Dgo".`, ` Did you mean "Dog"?`},
+		{`query($d: Dgo) { dog { name(surname: $d) } }`, `Unknown type "Dgo".`, ` Did you mean "Dog"?`},
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: c.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := graphql.ValidateDocumentWithOptions(&schema, doc, nil, graphql.ValidationOptions{}).Errors
+		hidden := graphql.ValidateDocumentWithOptions(&schema, doc, nil, graphql.ValidationOptions{HideSuggestions: true}).Errors
+		if len(shown) == 0 || len(shown) != len(hidden) {
+			t.Fatalf("%s: %d errors, and %d without suggestions", c.query, len(shown), len(hidden))
+		}
+		if shown[0].Message != c.message+c.suggestion || hidden[0].Message != c.message {
+			t.Errorf("%s: got %q and %q, want %q with and without %q", c.query, shown[0].Message, hidden[0].Message, c.message, c.suggestion)
+		}
+		for i := range hidden {
+			if want, _, _ := strings.Cut(shown[i].Message, " Did you mean"); hidden[i].Message != want {
+				t.Errorf("%s: error %d is %q, want %q", c.query, i, hidden[i].Message, want)
+			}
+			if !reflect.DeepEqual(shown[i].Locations, hidden[i].Locations) || shown[i].Rule() != hidden[i].Rule() {
+				t.Errorf("%s: the location or the rule of error %d changed", c.query, i)
+			}
+		}
+	}
+}

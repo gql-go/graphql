@@ -8,10 +8,10 @@ import (
 )
 
 // ValidationOptions bound the work validation does on a document, so that a
-// document written to be costly cannot keep a server busy. The zero value
-// has the default limits. The error of each limit matches its sentinel,
-// ErrMaxMergedFields, ErrMaxFragmentVisits or ErrMaxErrors, and
-// gqlerrors.ErrLimit with errors.Is.
+// document written to be costly cannot keep a server busy, and tell what its
+// errors reveal. The zero value has the default limits. The error of each limit
+// matches its sentinel, ErrMaxMergedFields, ErrMaxFragmentVisits or
+// ErrMaxErrors, and gqlerrors.ErrLimit with errors.Is.
 type ValidationOptions struct {
 	// MaxMergedFields is the largest number of fields and fragment spreads
 	// that the check that fields of the same response name can be merged,
@@ -41,6 +41,12 @@ type ValidationOptions struct {
 	// errors.Is matches that error, and no other, with ErrMaxErrors. Zero
 	// means DefaultMaxErrors and a negative value means no limit.
 	MaxErrors int
+
+	// HideSuggestions leaves the names of the schema that are close to an
+	// unknown one, as in 'Did you mean "name"?', out of the errors of the
+	// library's rules. A server that hides its schema sets it together with
+	// NoSchemaIntrospectionRule.
+	HideSuggestions bool
 }
 
 // DefaultMaxErrors is the number of errors ValidationOptions allows
