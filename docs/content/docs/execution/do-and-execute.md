@@ -120,6 +120,18 @@ meets, the error is a field error of that field. A lower limit on the depth
 of the selections a query reaches is a validation rule; see
 [Adding rules]({{< relref "validation#adding-rules" >}}).
 
+Fragments can also make an operation select far more than its text. The same
+selections are planned once, however many places have them, such as aliases that
+select only `...BookFields`. Where a fragment is spread next to other selections,
+it is planned again with them, and planning stops once this adds 100,000 fields
+and fragments (`v0.20.2` and `v0.9.8`) to those that the document has. The
+operation fails as one nested too deep does, with `Repeated fragments add more
+than 100000 fields and fragments to the operation; it is too costly to plan.`
+This limit is
+fixed. A response can still be as large as the operation selects where resolvers
+return data for all of it; limit the depth with
+[`MaxDepthRule`]({{< relref "validation#limits-and-introspection" >}}).
+
 ## Operations
 
 A document can hold several named operations. `OperationName` selects one; it

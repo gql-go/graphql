@@ -52,6 +52,8 @@ type Plan struct {
 	// which happens at execute time (concurrently across fields) the
 	// first time each concrete type is encountered for an abstract field.
 	abstractMu sync.Mutex
+	// planning is that of the operation, unless it has variants.
+	planning planning
 
 	// argPlansMu guards argPlans, the plans of arguments that a field planned
 	// more than once shares; see planArguments.
@@ -100,10 +102,9 @@ type fieldPlan struct {
 	// sub-selection contained inputs we don't yet handle — falls
 	// back to runtime collectFields).
 	sub                  *selectionPlan
-	abstractAlternatives map[*Object]*selectionPlan
-	// subDepth is the depth of the field's own selection set, with which
-	// abstractAlternatives are planned.
-	subDepth int
+	abstractAlternatives map[*Object]abstractPlan
+	// run is set with abstractAlternatives' types, which are planned with it.
+	run *planning
 	// pathKey is responseKey as the Key of a ResponsePath, converted once.
 	pathKey interface{}
 }
@@ -210,9 +211,16 @@ func PlanQuery(schema *Schema, doc *ast.Document, operationName string) (*Plan, 
 
 // errPlanTooDeep is the panic value with which planning stops at
 // parser.DefaultMaxDepth levels; node is where it stopped.
-type errPlanTooDeep struct{ node ast.Node }
+type errPlanTooDeep struct {
+	node ast.Node
+	// tooMany is set when it stopped past maxPlannedSelections instead.
+	tooMany bool
+}
 
 func (e errPlanTooDeep) Error() string {
+	if e.tooMany {
+		return fmt.Sprintf("Repeated fragments add more than %d fields and fragments to the operation; it is too costly to plan.", maxPlannedSelections)
+	}
 	return fmt.Sprintf("Operation is nested deeper than %d levels, counting fragment spreads.", parser.DefaultMaxDepth)
 }
 
@@ -235,7 +243,18 @@ func (p *Plan) planRoot(vars map[string]interface{}) (root *selectionPlan, err e
 			err = NewLocatedError(tooDeep.Error(), []ast.Node{tooDeep.node})
 		}
 	}()
-	return p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, vars), nil
+	run := &p.planning
+	if len(p.directiveVars) > 0 {
+		run = &planning{vars: vars}
+	}
+	root = p.planSelectionSet(p.rootType, p.operation.GetSelectionSet(), nil, run)
+	if !run.inUse {
+		*run = planning{}
+	}
+	run.before = run.examined
+	// Other requests use run with their variables.
+	run.vars = nil
+	return root, nil
 }
 
 // planTooDeep returns r, recovered from planning, as the depth error, and
@@ -360,6 +379,231 @@ func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.De
 	return names
 }
 
+// maxPlannedSelections is how many selections planning may examine besides those
+// that the document has, because fragments are spread in several places with
+// other selections. The same selections are planned once, and do not count again.
+const maxPlannedSelections = 100_000
+
+// planning is the state of the planner for an operation, or for one variant of
+// it. Fields of abstract types keep it, to plan what is below them during
+// execution with what is already planned; Plan.abstractMu guards it then.
+type planning struct {
+	// vars are the variables that @include and @skip are evaluated with.
+	vars map[string]interface{}
+	// entered has the first fragments met, and others the ones after them.
+	entered [8]*ast.FragmentDefinition
+	others  map[*ast.FragmentDefinition]bool
+	// repeated is set once a fragment is met in a second place. From then on
+	// selections are counted in examined, up to limit, and kept in shared, so
+	// that a document that repeats none is planned without that work. examined
+	// starts from what the request has used when planning during execution.
+	repeated bool
+	examined int
+	limit    int
+	// before is what planning counted before execution, for every request.
+	before int
+	shared map[selectionsKey]sharedSelections
+	lists  map[fieldListKey]int
+	// deepest is the depth reached by the selections being planned.
+	deepest int
+	// inUse is set when a field of an abstract type keeps the planning.
+	inUse bool
+}
+
+// selectionsKey identifies what is selected on a type by a list of fields.
+type selectionsKey struct {
+	parentType *Object
+	fields     int
+}
+
+// fieldListKey is the list of fields numbered before followed by one that
+// selects what node has: the field, or the fragment that is all it selects.
+type fieldListKey struct {
+	before int
+	node   ast.Node
+}
+
+// abstractPlan is what is planned below a field of an abstract type for one
+// object type. examined is what planning it counted. tooDeepAt is set instead
+// when planning went past the depth limit from that depth.
+type abstractPlan struct {
+	sharedSelections
+	examined  int
+	tooDeepAt int
+}
+
+// abstractPlanKey identifies an abstractPlan in a request.
+type abstractPlanKey struct {
+	field  *fieldPlan
+	object *Object
+}
+
+// sharedSelections is a plan used in each place that selects the same. levels
+// is how much deeper than that place its selections go.
+type sharedSelections struct {
+	plan   *selectionPlan
+	levels int
+}
+
+// enter notes that planning follows a spread of fragment.
+func (p *Plan) enter(run *planning, fragment *ast.FragmentDefinition) {
+	if run.repeated {
+		return
+	}
+	for i, known := range run.entered {
+		if known == nil {
+			run.entered[i] = fragment
+			return
+		}
+		if known == fragment {
+			p.countFrom(run)
+			return
+		}
+	}
+	if run.others[fragment] {
+		p.countFrom(run)
+		return
+	}
+	if run.others == nil {
+		run.others = map[*ast.FragmentDefinition]bool{}
+	}
+	run.others[fragment] = true
+}
+
+// countFrom makes run count and share selections. What the document has is
+// within the limit, so that only what its fragments add can go past it.
+func (p *Plan) countFrom(run *planning) {
+	run.repeated = true
+	run.limit = maxPlannedSelections + selectionsWeight(p.operation.GetSelectionSet())
+	for _, definition := range p.fragments {
+		if fragment, ok := definition.(*ast.FragmentDefinition); ok {
+			run.limit += selectionsWeight(fragment.SelectionSet)
+		}
+	}
+}
+
+// selectionsWeight is what the selections of set, at every level, count.
+func selectionsWeight(set *ast.SelectionSet) int {
+	if set == nil {
+		return 0
+	}
+	weight := 0
+	for _, selection := range set.Selections {
+		weight += selectionWeight(selection)
+		switch selection := selection.(type) {
+		case *ast.Field:
+			weight += selectionsWeight(selection.SelectionSet)
+		case *ast.InlineFragment:
+			weight += selectionsWeight(selection.SelectionSet)
+		}
+	}
+	return weight
+}
+
+// selectionWeight is what selection counts: one, and more with many directives
+// or with long names, which planning goes over each time.
+func selectionWeight(selection ast.Selection) int {
+	var directives []*ast.Directive
+	letters := 0
+	switch selection := selection.(type) {
+	case *ast.Field:
+		directives, letters = selection.Directives, len(getFieldEntryKey(selection))
+		if selection.Alias != nil && selection.Name != nil {
+			letters += len(selection.Name.Value)
+		}
+	case *ast.InlineFragment:
+		directives, letters = selection.Directives, typeConditionLength(selection.TypeCondition)
+	case *ast.FragmentSpread:
+		directives = selection.Directives
+		if selection.Name != nil {
+			letters = len(selection.Name.Value)
+		}
+	}
+	steps := len(directives)
+	for _, directive := range directives {
+		if directive == nil {
+			continue
+		}
+		steps += len(directive.Arguments)
+		for _, argument := range directive.Arguments {
+			if argument == nil {
+				continue
+			}
+			if argument.Name != nil {
+				letters += len(argument.Name.Value)
+			}
+			if variable, ok := argument.Value.(*ast.Variable); ok && variable.Name != nil {
+				letters += len(variable.Name.Value)
+			}
+		}
+	}
+	return 1 + steps/8 + letters/100
+}
+
+func typeConditionLength(condition *ast.Named) int {
+	if condition == nil || condition.Name == nil {
+		return 0
+	}
+	return len(condition.Name.Value)
+}
+
+// examine counts selection, and stops planning past the limit.
+func (run *planning) examine(selection ast.Selection) {
+	if run.repeated {
+		node, _ := selection.(ast.Node)
+		run.count(selectionWeight(selection), node)
+	}
+}
+
+// count counts weight for node, once a fragment is repeated.
+func (run *planning) count(weight int, node ast.Node) {
+	if !run.repeated {
+		return
+	}
+	if run.examined += weight; run.examined > run.limit {
+		panic(errPlanTooDeep{node: node, tooMany: true})
+	}
+}
+
+// planKey returns the key of what fields select on parentType.
+func (p *Plan) planKey(run *planning, parentType *Object, fields []*ast.Field) selectionsKey {
+	key := selectionsKey{parentType: parentType}
+	for _, field := range fields {
+		if field == nil || field.SelectionSet == nil {
+			continue
+		}
+		next := fieldListKey{before: key.fields, node: field}
+		if fragment := p.onlyFragment(run, field.SelectionSet); fragment != nil {
+			next.node = fragment
+		}
+		number, ok := run.lists[next]
+		if !ok {
+			if run.lists == nil {
+				run.lists = map[fieldListKey]int{}
+			}
+			number = len(run.lists) + 1
+			run.lists[next] = number
+		}
+		key.fields = number
+	}
+	return key
+}
+
+// onlyFragment returns the fragment that is all that set selects, or nil.
+func (p *Plan) onlyFragment(run *planning, set *ast.SelectionSet) *ast.FragmentDefinition {
+	if len(set.Selections) != 1 {
+		return nil
+	}
+	spread, ok := set.Selections[0].(*ast.FragmentSpread)
+	if !ok || len(spread.Directives) > 0 || spread.Name == nil {
+		return nil
+	}
+	// The lookup reads the name, also when the plan of the fragment is shared.
+	run.count(len(spread.Name.Value)/100, spread)
+	fragment, _ := p.fragments[spread.Name.Value].(*ast.FragmentDefinition)
+	return fragment
+}
+
 // planSelectionSet pre-collects the fields under one selection-set
 // for a known parent type, recursing into sub-selections. Two-phase:
 //
@@ -374,7 +618,7 @@ func directiveVariables(op *ast.OperationDefinition, fragments map[string]ast.De
 // visitedFragmentNames is threaded along to avoid infinite recursion
 // in mutually-referencing fragments — same shape as the runtime
 // collectFields uses.
-func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, vars map[string]interface{}) *selectionPlan {
+func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, run *planning) *selectionPlan {
 	if selectionSet == nil {
 		return nil
 	}
@@ -383,7 +627,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 	}
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
-	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, vars, 1)
+	p.collectInto(parentType, selectionSet, visitedFragmentNames, sp, keyed, run, 1)
 	if len(sp.fields) == 0 {
 		return nil
 	}
@@ -392,7 +636,7 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp, vars, 2)
+		p.planMergedFieldChildren(fp, run, 2)
 	}
 	return sp
 }
@@ -402,13 +646,16 @@ func (p *Plan) planSelectionSet(parentType *Object, selectionSet *ast.SelectionS
 // abstract alternatives). Mirrors completeObjectValue's loop over
 // fieldASTs, but at plan time so the executor can use the result
 // directly.
-func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{}, depth int) {
-	fp.subDepth = depth
+func (p *Plan) planMergedFieldChildren(fp *fieldPlan, run *planning, depth int) {
 	// Object returns resolve to a single concrete type, so plan their
 	// sub-selection eagerly.
 	if obj, ok := unwrapNamedType(fp.returnType).(*Object); ok {
-		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, vars, depth)
+		fp.sub = p.planMergedSelectionsForType(obj, fp.fieldASTs, run, depth)
 		return
+	}
+	switch unwrapNamedType(fp.returnType).(type) {
+	case *Interface, *Union:
+		fp.run, run.inUse = run, true
 	}
 	// Abstract returns (Interface / Union) are planned lazily, per
 	// concrete type, the first time that type is actually encountered at
@@ -421,37 +668,136 @@ func (p *Plan) planMergedFieldChildren(fp *fieldPlan, vars map[string]interface{
 	// resolves one concrete type per level.
 }
 
+// keepAbstract keeps plan for the values of type object of fp.
+func (fp *fieldPlan) keepAbstract(object *Object, plan abstractPlan) {
+	if fp.abstractAlternatives == nil {
+		fp.abstractAlternatives = map[*Object]abstractPlan{}
+	}
+	fp.abstractAlternatives[object] = plan
+}
+
+// abandon notes that planning below fp for object, at depth, stopped with r.
+func (p *Plan) abandon(eCtx *executionContext, fp *fieldPlan, object *Object, depth int, r interface{}) {
+	run := fp.run
+	eCtx.examinedSelections = max(eCtx.examinedSelections, run.examined-run.before)
+	// What was planned until here would let a later request go further than
+	// this one.
+	run.shared, run.lists = nil, nil
+	if stopped, ok := r.(errPlanTooDeep); ok && !stopped.tooMany {
+		fp.keepAbstract(object, abstractPlan{tooDeepAt: depth})
+	}
+}
+
+// selectionDepth is the depth at which what is selected below the field at path
+// is planned: one more than the fields that lead to it. The same plan may be used
+// at several depths.
+func selectionDepth(path *ResponsePath) int {
+	depth := 1
+	for ; path != nil; path = path.Prev {
+		if _, index := path.Key.(int); !index {
+			depth++
+		}
+	}
+	return depth
+}
+
 // abstractAlternative returns the planned sub-selection for an abstract
 // field's runtime concrete type, planning (and caching) it on first use.
 // Concurrency-safe: ExecutePlan resolves fields concurrently, so several
 // goroutines may reach the same abstract field at once. vars are the
 // request's variables; they include the same selections for every request
 // that reaches fp, since fp belongs to one variant.
-func (p *Plan) abstractAlternative(fp *fieldPlan, runtimeType *Object, vars map[string]interface{}) *selectionPlan {
+func (p *Plan) abstractAlternative(eCtx *executionContext, fp *fieldPlan, runtimeType *Object, path *ResponsePath) *selectionPlan {
 	p.abstractMu.Lock()
 	defer p.abstractMu.Unlock()
+	run := fp.run
+	depth := selectionDepth(path)
+	planning := false
 	defer func() {
+		run.vars = nil
 		// Too deep is a field error here, located at the field.
 		if r := recover(); r != nil {
+			if planning {
+				p.abandon(eCtx, fp, runtimeType, depth, r)
+			}
 			panic(errors.New(planTooDeep(r).Error()))
 		}
 	}()
-	if fp.abstractAlternatives == nil {
-		fp.abstractAlternatives = map[*Object]*selectionPlan{}
+	key := abstractPlanKey{field: fp, object: runtimeType}
+	known, ok := fp.abstractAlternatives[runtimeType]
+	if known.tooDeepAt > 0 {
+		if depth >= known.tooDeepAt {
+			panic(errPlanTooDeep{})
+		}
+		known, ok = abstractPlan{}, false
 	}
-	if sub, ok := fp.abstractAlternatives[runtimeType]; ok {
-		return sub
+	if ok && depth+known.levels > parser.DefaultMaxDepth {
+		panic(errPlanTooDeep{})
 	}
-	sub := p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, vars, fp.subDepth)
-	fp.abstractAlternatives[runtimeType] = sub
-	return sub
+	if ok && (known.examined == 0 || eCtx.abstractPlans[key]) {
+		return known.plan
+	}
+	if !ok {
+		run.vars = eCtx.VariableValues
+		run.examined = run.before + eCtx.examinedSelections
+		run.deepest = depth
+		planning = true
+		known.plan = p.planMergedSelectionsForType(runtimeType, fp.fieldASTs, run, depth)
+		planning = false
+		known.levels = run.deepest - depth
+		known.examined = run.examined - run.before - eCtx.examinedSelections
+		fp.keepAbstract(runtimeType, known)
+	}
+	if known.examined == 0 {
+		return known.plan
+	}
+	// The request counts a plan that another one made too, so that its result
+	// does not depend on which came first.
+	if eCtx.examinedSelections += known.examined; run.before+eCtx.examinedSelections > run.limit {
+		panic(errPlanTooDeep{tooMany: true})
+	}
+	if eCtx.abstractPlans == nil {
+		eCtx.abstractPlans = map[abstractPlanKey]bool{}
+	}
+	eCtx.abstractPlans[key] = true
+	return known.plan
 }
 
 // planMergedSelectionsForType collects the union of every AST's
 // SelectionSet under one concrete parent type, returning a
 // selectionPlan that mirrors what completeObjectValue's runtime
 // collectFields loop would produce.
-func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, vars map[string]interface{}, depth int) *selectionPlan {
+func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.Field, run *planning, depth int) *selectionPlan {
+	keyed := run.repeated
+	var key selectionsKey
+	if keyed {
+		key = p.planKey(run, parentType, fieldASTs)
+		// Selections that may go past the depth limit here are planned again,
+		// to report where they do.
+		if known, ok := run.shared[key]; ok && depth+known.levels <= parser.DefaultMaxDepth {
+			run.deepest = max(run.deepest, depth+known.levels)
+			return known.plan
+		}
+	}
+	deepest := run.deepest
+	run.deepest = depth
+	sp := p.planSelectionsOf(parentType, fieldASTs, run, depth)
+	if run.repeated {
+		if !keyed {
+			key = p.planKey(run, parentType, fieldASTs)
+		}
+		if run.shared == nil {
+			run.shared = map[selectionsKey]sharedSelections{}
+		}
+		run.shared[key] = sharedSelections{plan: sp, levels: run.deepest - depth}
+	}
+	run.deepest = max(run.deepest, deepest)
+	return sp
+}
+
+// planSelectionsOf is planMergedSelectionsForType for selections that no plan is
+// kept for.
+func (p *Plan) planSelectionsOf(parentType *Object, fieldASTs []*ast.Field, run *planning, depth int) *selectionPlan {
 	sp := &selectionPlan{parentType: parentType}
 	keyed := map[string]int{}
 	visited := map[string]bool{}
@@ -460,7 +806,7 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 			continue
 		}
 		checkPlanDepth(depth, f)
-		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, vars, depth)
+		p.collectInto(parentType, f.SelectionSet, visited, sp, keyed, run, depth)
 	}
 	if len(sp.fields) == 0 {
 		return nil
@@ -469,7 +815,7 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 		if fp.fieldDef == nil {
 			continue
 		}
-		p.planMergedFieldChildren(fp, vars, depth+1)
+		p.planMergedFieldChildren(fp, run, depth+1)
 	}
 	return sp
 }
@@ -481,9 +827,11 @@ func (p *Plan) planMergedSelectionsForType(parentType *Object, fieldASTs []*ast.
 // so repeated selections of a response key merge their fieldASTs. nesting
 // is the depth of selectionSet, counting the inline fragments and fragment
 // spreads that led to it.
-func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, vars map[string]interface{}, nesting int) {
-	eCtx := &executionContext{VariableValues: vars}
+func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, visitedFragmentNames map[string]bool, sp *selectionPlan, keyed map[string]int, run *planning, nesting int) {
+	run.deepest = max(run.deepest, nesting)
+	eCtx := &executionContext{VariableValues: run.vars}
 	for _, iSelection := range selectionSet.Selections {
+		run.examine(iSelection)
 		switch sel := iSelection.(type) {
 		case *ast.Field:
 			if !shouldIncludeNode(eCtx, sel.Directives) {
@@ -533,7 +881,7 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			}
 			if sel.SelectionSet != nil {
 				checkPlanDepth(nesting+1, sel)
-				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, vars, nesting+1)
+				p.collectInto(parentType, sel.SelectionSet, visitedFragmentNames, sp, keyed, run, nesting+1)
 			}
 
 		case *ast.FragmentSpread:
@@ -553,12 +901,14 @@ func (p *Plan) collectInto(parentType *Object, selectionSet *ast.SelectionSet, v
 			if !ok {
 				continue
 			}
+			p.enter(run, fragDef)
+			run.count(typeConditionLength(fragDef.TypeCondition)/100, sel)
 			if !planFragmentMatches(*p.schema, fragDef.TypeCondition, parentType) {
 				continue
 			}
 			if fragDef.GetSelectionSet() != nil {
 				checkPlanDepth(nesting+1, sel)
-				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, vars, nesting+1)
+				p.collectInto(parentType, fragDef.GetSelectionSet(), visitedFragmentNames, sp, keyed, run, nesting+1)
 			}
 		}
 	}
@@ -667,6 +1017,9 @@ func smallArguments(argASTs []*ast.Argument) bool {
 		return false
 	}
 	for _, arg := range argASTs {
+		if arg != nil && arg.Name != nil && len(arg.Name.Value) > maxSmallLiteral {
+			return false
+		}
 		if arg == nil {
 			continue
 		}
@@ -682,6 +1035,10 @@ func smallArguments(argASTs []*ast.Argument) bool {
 			literal = value.Value
 		case *ast.EnumValue:
 			literal = value.Value
+		case *ast.Variable:
+			if value.Name != nil {
+				literal = value.Name.Value
+			}
 		}
 		if len(literal) > maxSmallLiteral {
 			return false
@@ -1904,7 +2261,7 @@ func completePlannedAbstractValue(eCtx *executionContext, returnType Abstract, f
 	// request actually resolves are ever planned — see
 	// planMergedFieldChildren.
 	if eCtx.plan != nil {
-		if sub := eCtx.plan.abstractAlternative(fp, runtimeType, eCtx.VariableValues); sub != nil {
+		if sub := eCtx.plan.abstractAlternative(eCtx, fp, runtimeType, path); sub != nil {
 			return executePlannedSelection(eCtx, sub, result, runtimeType, path)
 		}
 	}
