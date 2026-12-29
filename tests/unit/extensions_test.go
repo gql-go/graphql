@@ -981,3 +981,16 @@ func TestExtensionNamePanics(t *testing.T) {
 		})
 	}
 }
+
+// An extension whose Name panics from the start stops the request at the first
+// stage that reads it, with an error, as before.
+func TestExtensionNameAlwaysPanics(t *testing.T) {
+	broken := true
+	schema := tinit(t)
+	schema.AddExtensions(namePanics{broken: &broken})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`})
+	if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != "unit_test.namePanics.ParseDidStart: no name" {
+		t.Errorf("data %v, errors %v", result.Data, result.Errors)
+	}
+}
+
