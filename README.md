@@ -351,7 +351,8 @@ any other item leaves the list.
   advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
 - An option to keep panic details out of the errors sent to clients. In the
   next release. ([#73](https://github.com/gql-go/graphql/issues/73))
-- An option to disable field suggestions in validation errors. ([#74](https://github.com/gql-go/graphql/issues/74))
+- An option to disable field suggestions in validation errors. In the next
+  release. ([#74](https://github.com/gql-go/graphql/issues/74))
 - Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
 - A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
 - An error presenter that hides errors not marked as safe for clients. In the

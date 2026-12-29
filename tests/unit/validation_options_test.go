@@ -413,3 +413,108 @@ func TestRecursivelyReferencedFragments_CountsLongNames(t *testing.T) {
 		}
 	}
 }
+
+// suggestionsSchema has names close to those the documents of the tests use.
+func suggestionsSchema(t *testing.T) graphql.Schema {
+	t.Helper()
+	pet := graphql.NewInterface(graphql.InterfaceConfig{
+		Name: "Pet", Fields: graphql.Fields{"name": {Type: graphql.String}},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return nil },
+	})
+	dog := graphql.NewObject(graphql.ObjectConfig{Name: "Dog", Interfaces: []*graphql.Interface{pet}, Fields: graphql.Fields{
+		"name":  {Type: graphql.String, Args: graphql.FieldConfigArgument{"surname": {Type: graphql.Boolean}}},
+		"barks": {Type: graphql.Boolean},
+	}})
+	fields := graphql.Fields{"dog": {Type: dog}, "pet": {Type: pet}}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:        graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: fields}),
+		Types:        []graphql.Type{dog},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// HideSuggestions takes the suggestion out of the message of every rule that
+// makes one, and changes nothing else.
+func TestHideSuggestions(t *testing.T) {
+	schema := suggestionsSchema(t)
+	for _, c := range []struct{ query, message, suggestion string }{
+		{`{ dog { nme } }`, `Cannot query field "nme" on type "Dog".`, ` Did you mean "name"?`},
+		{`{ pet { barks } }`, `Cannot query field "barks" on type "Pet".`, ` Did you mean to use an inline fragment on "Dog"?`},
+		{`{ dog { name(surnam: true) } }`, `Unknown argument "surnam" on field "name" of type "Dog".`, ` Did you mean "surname"?`},
+		{`{ dog { name @include(iff: true, if: true) } }`, `Unknown argument "iff" on directive "@include".`, ` Did you mean "if"?`},
+		{`{ dog { ... on Dgo { name } } }`, `Unknown type "Dgo".`, ` Did you mean "Dog"?`},
+		{`query($d: Dgo) { dog { name(surname: $d) } }`, `Unknown type "Dgo".`, ` Did you mean "Dog"?`},
+	} {
+		doc, err := parser.Parse(parser.ParseParams{Source: c.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := graphql.ValidateDocumentWithOptions(&schema, doc, nil, graphql.ValidationOptions{}).Errors
+		hidden := graphql.ValidateDocumentWithOptions(&schema, doc, nil, graphql.ValidationOptions{HideSuggestions: true}).Errors
+		if len(shown) == 0 || len(shown) != len(hidden) {
+			t.Fatalf("%s: %d errors, and %d without suggestions", c.query, len(shown), len(hidden))
+		}
+		if shown[0].Message != c.message+c.suggestion || hidden[0].Message != c.message {
+			t.Errorf("%s: got %q and %q, want %q with and without %q", c.query, shown[0].Message, hidden[0].Message, c.message, c.suggestion)
+		}
+		for i := range hidden {
+			if strings.Contains(hidden[i].Message, "Did you mean") {
+				t.Errorf("%s: %q", c.query, hidden[i].Message)
+			}
+			if !reflect.DeepEqual(shown[i].Locations, hidden[i].Locations) || shown[i].Rule() != hidden[i].Rule() {
+				t.Errorf("%s: the location or the rule of error %d changed", c.query, i)
+			}
+		}
+	}
+}
+
+// Every way to run a request passes the option on.
+func TestHideSuggestions_EveryPath(t *testing.T) {
+	schema := suggestionsSchema(t)
+	const query, subscription = `{ dog { nme } }`, `subscription { dog { nme } }`
+	for _, hide := range []bool{false, true} {
+		options := graphql.ValidationOptions{HideSuggestions: hide}
+		plans := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+		for name, errs := range map[string][]gqlerrors.FormattedError{
+			"Do":               graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: options}).Errors,
+			"Do with a cache":  graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: options, PlanCache: plans}).Errors,
+			"Subscribe":        (<-graphql.Subscribe(graphql.Params{Schema: schema, RequestString: subscription, ValidationOptions: options})).Errors,
+			"Get":              graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: options}).Get(&schema, query, "").Errors,
+			"Get, normalizing": graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: options, Normalize: true}).Get(&schema, query, "").Errors,
+			"Get, too large":   graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: options, MaxQueryBytes: 1}).Get(&schema, query, "").Errors,
+			"Do with a limit":  graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.ValidationOptions{MaxErrors: 1, HideSuggestions: hide}}).Errors,
+		} {
+			if len(errs) != 1 || strings.Contains(errs[0].Message, "Did you mean") == hide {
+				t.Errorf("%s, hiding %v: %v", name, hide, errs)
+			}
+		}
+	}
+}
+
+// A cached error is not served to a request with the other setting, and a cached
+// plan, which has none, is.
+func TestHideSuggestions_PlanCache(t *testing.T) {
+	schema := suggestionsSchema(t)
+	plans := graphql.NewPlanCache(graphql.PlanCacheOptions{})
+	do := func(query string, hide bool) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: plans, ValidationOptions: graphql.ValidationOptions{HideSuggestions: hide}})
+	}
+	for _, hide := range []bool{true, false, true} {
+		if errs := do(`{ dog { nme } }`, hide).Errors; len(errs) != 1 || strings.Contains(errs[0].Message, "Did you mean") == hide {
+			t.Errorf("hiding %v: %v", hide, errs)
+		}
+	}
+	hits, _ := plans.HitsMisses()
+	for _, hide := range []bool{true, false, true} {
+		if errs := do(`{ dog { name } }`, hide).Errors; len(errs) != 0 {
+			t.Fatal(errs)
+		}
+	}
+	if after, _ := plans.HitsMisses(); after-hits != 2 {
+		t.Errorf("%d hits of a valid query, want 2", after-hits)
+	}
+}
