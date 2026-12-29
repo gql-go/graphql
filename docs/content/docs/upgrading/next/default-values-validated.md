@@ -16,7 +16,8 @@ argument whose `DefaultValue` is not a valid value of its type:
   back to it, as `next: Node = {}` in `input Node`.
 
 These apply inside lists and input objects too. In a struct, a nil pointer, slice
-or map is null for a nullable field, and leaves out one that cannot be null.
+or map is null for a nullable field, and leaves out a non-null field or one of a
+OneOf input object.
 A custom scalar and `DateTime` accept
 any value, and a `DefaultValue` of `nil` still means no default.
 
