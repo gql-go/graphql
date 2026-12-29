@@ -367,7 +367,7 @@ func TestValidateSDL_ReportsNodesWithoutAName(t *testing.T) {
 		"EnumValueDefinition has no name.",
 	}
 	if !reflect.DeepEqual(messages, want) {
-		t.Errorf("errors = %q, want %q", messages, want)
+		t.Fatalf("errors = %q, want %q", messages, want)
 	}
 	if locations := result.Errors[1].Locations; len(locations) != 1 || locations[0].Line != 3 {
 		t.Errorf("locations = %v, want the line of the field", locations)

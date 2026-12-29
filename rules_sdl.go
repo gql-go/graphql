@@ -265,12 +265,12 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 			locations := DirectiveLocationEnumType.getNameLookup()
 			seenLocations := make(map[string]*ast.Name, len(def.Locations))
 			for _, location := range def.Locations {
+				if context.aborted {
+					break
+				}
 				if location == nil {
 					// Reported by sdlInputLiteralsRule.
 					continue
-				}
-				if context.aborted {
-					break
 				}
 				if locations[location.Value] == nil {
 					report(fmt.Sprintf(`Unknown directive location "%s".`, location.Value), location)

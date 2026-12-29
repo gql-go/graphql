@@ -12,4 +12,6 @@ directive with arguments
 ([#638](https://github.com/gql-go/graphql/issues/638)). The default values and the
 arguments of directives are checked once every node has its name.
 
-**How to adjust:** set the `Name` of each node that the error points to.
+**How to adjust:** set the `Name` of each node that the error points to. For a
+location without a name, set the nil entry of `Locations` in the directive
+definition, or remove it.
