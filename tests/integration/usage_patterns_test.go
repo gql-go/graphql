@@ -944,3 +944,27 @@ func TestUsagePattern_AppendTypeWithDefaultValues(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+// A field added to a type after NewSchema has a default that nothing checked,
+// which AppendType meets through the types it adds.
+func TestUsagePattern_AppendTypeAfterAddFieldConfigWithInvalidDefault(t *testing.T) {
+	cyclic := map[string]interface{}{}
+	cyclic["self"] = cyclic
+	for name, value := range map[string]interface{}{"string": "x", "cyclic": cyclic} {
+		t.Run(name, func(t *testing.T) {
+			node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"node": {Type: node}}},
+			}})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			node.AddFieldConfig("self", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: value})
+			if err := schema.AppendType(graphql.NewInputObject(graphql.InputObjectConfig{Name: "Late", Fields: graphql.InputObjectConfigFieldMap{
+				"node": {Type: node, DefaultValue: map[string]interface{}{}},
+			}})); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

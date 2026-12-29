@@ -462,3 +462,13 @@ func TestNewSchema_DefaultCyclesThroughASharedValue(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestNewSchema_ReportsCyclesNextToInvalidDefaultValues(t *testing.T) {
+	node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+	node.AddFieldConfig("next", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: map[string]interface{}{}})
+	_, err := graphql.NewSchema(defaultConfig(node, "x"))
+	if err == nil || !strings.Contains(err.Error(), "Query.f(a:) has invalid default value: \"x\" is not an object") ||
+		!strings.Contains(err.Error(), "Node.next has invalid default value: it leads back to itself.") {
+		t.Fatalf("got %v", err)
+	}
+}

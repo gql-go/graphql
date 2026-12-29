@@ -14,7 +14,7 @@ import (
 // assertDefaultValues returns an error that lists the default values, of the
 // arguments and input fields of the named types and of the arguments of the
 // directives, that are not valid values of their types, in the order of their
-// coordinates.
+// coordinates, and then those that lead back to themselves.
 func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directive) error {
 	var errs []error
 	check := func(coordinate string, value interface{}, t Type) {
@@ -51,10 +51,7 @@ func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directiv
 	for _, directive := range directives {
 		arguments("@"+directive.Name, directive.Args)
 	}
-	if len(errs) == 0 {
-		// Only valid values can be followed.
-		errs = defaultCycles(typeMap, names)
-	}
+	errs = append(errs, defaultCycles(typeMap, names)...)
 	if len(errs) == 0 {
 		return nil
 	}
@@ -65,7 +62,7 @@ func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directiv
 // default value leaves out a field whose default leads back to it: applying
 // them would not end.
 func defaultCycles(typeMap TypeMap, names []string) []error {
-	walker := defaultCycleWalker{fields: map[string]bool{}, values: map[checkedDefault]bool{}}
+	walker := defaultCycleWalker{active: map[string]int{}, fields: map[string]bool{}, onPath: map[checkedDefault]int{}, values: map[checkedDefault]bool{}}
 	for _, name := range names {
 		if object, ok := typeMap[name].(*InputObject); ok {
 			fields := object.Fields()
@@ -81,6 +78,11 @@ type defaultCycleWalker struct {
 	errs []error
 	// path has the coordinates of the fields whose defaults are being followed.
 	path []string
+	// active has the index of each of them in path.
+	active map[string]int
+	// onPath has the values that lead to the one being followed, with the
+	// length of path at each, to stop at an invalid one that contains itself.
+	onPath map[checkedDefault]int
 	// fields and values hold what was followed to the end, values for a type.
 	fields map[string]bool
 	values map[checkedDefault]bool
@@ -92,7 +94,7 @@ func (w *defaultCycleWalker) field(object *InputObject, field *InputObjectField)
 	if isNilDefault(field.DefaultValue) || w.fields[coordinate] {
 		return
 	}
-	if start := slices.Index(w.path, coordinate); start >= 0 {
+	if start, ok := w.active[coordinate]; ok {
 		through := "."
 		if others := w.path[start+1:]; len(others) > 0 {
 			through = " through " + strings.Join(others, ", ") + "."
@@ -100,13 +102,16 @@ func (w *defaultCycleWalker) field(object *InputObject, field *InputObjectField)
 		w.errs = append(w.errs, fmt.Errorf("%s has invalid default value: it leads back to itself%s", coordinate, through))
 		return
 	}
+	w.active[coordinate] = len(w.path)
 	w.path = append(w.path, coordinate)
 	w.value(field.DefaultValue, field.Type)
 	w.path = w.path[:len(w.path)-1]
+	delete(w.active, coordinate)
 	w.fields[coordinate] = true
 }
 
-// value follows the fields that a valid value of t leaves out.
+// value follows the fields that a value of t leaves out. It passes over what is
+// not valid, which the check of its own coordinate reports.
 func (w *defaultCycleWalker) value(value interface{}, t Type) {
 	if nonNull, ok := t.(*NonNull); ok {
 		t = nonNull.OfType
@@ -115,9 +120,25 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 		return
 	}
 	v := indirectDefault(value)
-	visit, shareable := visitOf(v)
-	if shareable && w.values[checkedDefault{visit, t}] {
-		return
+	if visit, shareable := visitOf(v); shareable {
+		key := checkedDefault{visit, t}
+		if w.values[key] {
+			return
+		}
+		// Under another field, the value is followed again: it may lead to it.
+		length, leading := w.onPath[key]
+		if leading && length == len(w.path) {
+			return
+		}
+		w.onPath[key] = len(w.path)
+		defer func() {
+			if leading {
+				w.onPath[key] = length
+				return
+			}
+			delete(w.onPath, key)
+			w.values[key] = true
+		}()
 	}
 	switch t := t.(type) {
 	case *List:
@@ -130,6 +151,9 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 		}
 	case *InputObject:
 		given := objectDefaultFields(v, t)
+		if given == nil {
+			return
+		}
 		fields := t.Fields()
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			if inner, ok := given(name); ok {
@@ -138,9 +162,6 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 				w.field(t, fields[name])
 			}
 		}
-	}
-	if shareable {
-		w.values[checkedDefault{visit, t}] = true
 	}
 }
 
