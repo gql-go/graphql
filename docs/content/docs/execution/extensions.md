@@ -88,12 +88,13 @@ func (Tracing) GetResult(ctx context.Context) interface{} {
 }
 ```
 
-Give every extension a distinct name. The results and the finish functions of
-parsing, validation and execution are kept by name, so of two extensions with
-the same name, only one has them called and its result returned, and those
-finish functions run in no particular order. The finish functions of a field are
-called for every extension, in the order the extensions were registered (since
-`v0.21.0`).
+Give every extension a distinct name. The results are kept by name, so of two
+extensions with the same name, only the result of the last one is returned.
+
+In each stage that a request reaches, the hooks run in the order the extensions
+were registered, and so do the finish functions they return, also for extensions
+with the same name (since `v0.21.0`; before, the finish functions of a stage or
+field ran in no particular order, and only the last of those with one name did).
 
 ## The operation
 

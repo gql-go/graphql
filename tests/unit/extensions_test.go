@@ -716,3 +716,113 @@ func TestExtensionExecutionDidStartContextReachesResolvers(t *testing.T) {
 		t.Fatalf("context values: got %v, want %v", seen, expected)
 	}
 }
+
+// The finish functions of every stage run in the order of the extensions, for
+// those with the same name too, and so do the errors of the ones that panic.
+func TestExtensionFinishFuncsRunInOrder(t *testing.T) {
+	const extensions = 8
+	stages := []string{"Parse", "Validation", "Execution"}
+	for last, panicking := range stages {
+		t.Run(panicking, func(t *testing.T) {
+			var calls, wantCalls, wantErrors []string
+			schema := tinit(t)
+			for i := range extensions {
+				// The last two have the names of the first two.
+				ext := newtestExt(fmt.Sprintf("ext%d", i%(extensions-2)))
+				wantErrors = append(wantErrors, fmt.Sprintf("%s.%sFinishFunc: %d", ext.name, panicking, i))
+				finish := func(stage string) {
+					calls = append(calls, fmt.Sprintf("%s %d", stage, i))
+					if stage == panicking {
+						panic(i)
+					}
+				}
+				ext.parseDidStartFn = func(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+					return ctx, func(error) { finish("Parse") }
+				}
+				ext.validationDidStartFn = func(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+					return ctx, func([]gqlerrors.FormattedError) { finish("Validation") }
+				}
+				ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+					return ctx, func(*graphql.Result) { finish("Execution") }
+				}
+				schema.AddExtensions(ext)
+			}
+			// The errors of a stage stop the request.
+			for _, stage := range stages[:last+1] {
+				for i := range extensions {
+					wantCalls = append(wantCalls, fmt.Sprintf("%s %d", stage, i))
+				}
+			}
+			for range 20 {
+				calls = nil
+				result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`})
+				if !reflect.DeepEqual(calls, wantCalls) {
+					t.Fatalf("finish functions called: %v, want %v", calls, wantCalls)
+				}
+				var messages []string
+				for _, err := range result.Errors {
+					messages = append(messages, err.Message)
+				}
+				if !reflect.DeepEqual(messages, wantErrors) {
+					t.Fatalf("errors: %v, want %v", messages, wantErrors)
+				}
+			}
+		})
+	}
+}
+
+// brokenNameExt is an extension whose Name panics once broken is set.
+type brokenNameExt struct {
+	*testExt
+	broken bool
+}
+
+func (e *brokenNameExt) Name() string {
+	if e.broken {
+		panic("no name")
+	}
+	return e.testExt.Name()
+}
+
+// A finish function that panics and leaves the extension without a name is
+// reported with the name it had, and the ones after it run.
+func TestExtensionFinishFuncPanicBreaksName(t *testing.T) {
+	for _, stage := range []string{"Parse", "Validation", "Execution"} {
+		t.Run(stage, func(t *testing.T) {
+			broken := &brokenNameExt{testExt: newtestExt("first")}
+			next := newtestExt("next")
+			finished := 0
+			for _, c := range []struct {
+				ext    *testExt
+				finish func()
+			}{
+				{broken.testExt, func() { broken.broken = true; panic("finish") }},
+				{next, func() { finished++ }},
+			} {
+				call := func(of string) {
+					if of == stage {
+						c.finish()
+					}
+				}
+				c.ext.parseDidStartFn = func(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+					return ctx, func(error) { call("Parse") }
+				}
+				c.ext.validationDidStartFn = func(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+					return ctx, func([]gqlerrors.FormattedError) { call("Validation") }
+				}
+				c.ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+					return ctx, func(*graphql.Result) { call("Execution") }
+				}
+			}
+			// GetResult of an extension without a name is not what is tested.
+			broken.hasResultFn = func() bool { return false }
+			schema := tinit(t)
+			schema.AddExtensions(broken, next)
+			result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`})
+			want := "first." + stage + "FinishFunc: finish"
+			if len(result.Errors) != 1 || result.Errors[0].Message != want || finished != 1 {
+				t.Errorf("errors = %v, the next extension finished %d times; want %q and once", result.Errors, finished, want)
+			}
+		})
+	}
+}
