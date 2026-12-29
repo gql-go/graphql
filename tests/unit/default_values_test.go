@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"math"
@@ -363,6 +364,7 @@ func TestNewSchema_SharedDefaultValuesOfScalars(t *testing.T) {
 	for range 100 {
 		value = map[string]interface{}{"a": value, "b": value}
 	}
+	inStruct := struct{ In interface{} }{value}
 	for _, c := range []struct {
 		scalar graphql.Input
 		valid  bool
@@ -373,8 +375,25 @@ func TestNewSchema_SharedDefaultValuesOfScalars(t *testing.T) {
 		if _, err := graphql.NewSchema(defaultConfig(c.scalar, value)); (err == nil) != c.valid {
 			t.Errorf("%v: got %v", c.scalar, err)
 		}
+		if _, err := graphql.NewSchema(defaultConfig(c.scalar, inStruct)); (err == nil) != c.valid {
+			t.Errorf("%v in a struct: got %v", c.scalar, err)
+		}
 	}
-	if _, err := graphql.NewSchema(defaultConfig(graphql.Int64, defaultValuer{5})); err != nil {
+	pointer := &defaultValuer{5}
+	for _, valuer := range []interface{}{defaultValuer{5}, pointer, &pointer, sql.NullInt64{Int64: 5, Valid: true}} {
+		if _, err := graphql.NewSchema(defaultConfig(graphql.Int64, valuer)); err != nil {
+			t.Errorf("%T: %v", valuer, err)
+		}
+	}
+	var list interface{} = 1
+	var listType graphql.Type = graphql.Int
+	for range 100 {
+		list, listType = []interface{}{list, list}, graphql.NewList(listType)
+	}
+	node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Lists", Fields: graphql.InputObjectConfigFieldMap{
+		"list": {Type: listType, DefaultValue: list},
+	}})
+	if _, err := graphql.NewSchema(defaultConfig(node, nil)); err != nil {
 		t.Error(err)
 	}
 }
@@ -389,20 +408,28 @@ func TestNewSchema_ReportsDefaultValuesThatLeadToThemselves(t *testing.T) {
 	type link struct {
 		N *int `json:"n"`
 	}
+	type nullable struct {
+		A *int `json:"a"`
+	}
+	type optional struct {
+		A *graphql.Optional[int] `json:"a"`
+	}
 	for name, test := range map[string]struct {
 		a, b interface{}
 		want []string
 	}{
-		"both given":     {object{"a": nil}, object{"b": nil}, nil},
-		"one stops":      {object{}, object{"b": nil}, nil},
-		"no default":     {object{}, nil, nil},
-		"nested stops":   {object{"a": object{"b": object{"a": nil}}}, object{}, nil},
-		"shared value":   {object{"a": nil, "list": []interface{}{stops, stops}}, nil, nil},
-		"both omit":      {object{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
-		"struct omits":   {link{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
-		"list omits":     {object{"a": nil, "list": []interface{}{object{"b": nil}, object{}}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
-		"single item":    {object{"a": nil, "list": object{}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
-		"inner of value": {object{"a": object{}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
+		"both given":      {object{"a": nil}, object{"b": nil}, nil},
+		"one stops":       {object{}, object{"b": nil}, nil},
+		"no default":      {object{}, nil, nil},
+		"nested stops":    {object{"a": object{"b": object{"a": nil}}}, object{}, nil},
+		"shared value":    {object{"a": nil, "list": []interface{}{stops, stops}}, nil, nil},
+		"struct with nil": {nullable{}, object{}, nil},
+		"nil Optional":    {optional{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
+		"both omit":       {object{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
+		"struct omits":    {link{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
+		"list omits":      {object{"a": nil, "list": []interface{}{object{"b": nil}, object{}}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
+		"single item":     {object{"a": nil, "list": object{}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
+		"inner of value":  {object{"a": object{}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := graphql.NewInputObject(graphql.InputObjectConfig{Name: "A", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})

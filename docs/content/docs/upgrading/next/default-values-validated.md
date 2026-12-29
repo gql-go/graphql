@@ -15,8 +15,9 @@ argument whose `DefaultValue` is not a valid value of its type:
 - the default of an input field that leaves out a field whose own default leads
   back to it, as `next: Node = {}` in `input Node`.
 
-These apply inside lists and input objects too. A nil pointer, slice or map in a
-struct counts as a field that is not set. A custom scalar and `DateTime` accept
+These apply inside lists and input objects too. In a struct, a nil pointer, slice
+or map is null for a nullable field, and leaves out one that cannot be null.
+A custom scalar and `DateTime` accept
 any value, and a `DefaultValue` of `nil` still means no default.
 
 **What changed:** `NewSchema`, `BuildSchema` and `AppendType` return an error that

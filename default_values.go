@@ -115,6 +115,10 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 		return
 	}
 	v := indirectDefault(value)
+	visit, shareable := visitOf(v)
+	if shareable && w.values[checkedDefault{visit, t}] {
+		return
+	}
 	switch t := t.(type) {
 	case *List:
 		if !isListOfValues(v) {
@@ -125,11 +129,7 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 			w.value(v.Index(i).Interface(), t.OfType)
 		}
 	case *InputObject:
-		visit, shareable := visitOf(v)
-		if shareable && w.values[checkedDefault{visit, t}] {
-			return
-		}
-		given := objectDefaultFields(v)
+		given := objectDefaultFields(v, t)
 		fields := t.Fields()
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			if inner, ok := given(name); ok {
@@ -138,9 +138,9 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 				w.field(t, fields[name])
 			}
 		}
-		if shareable {
-			w.values[checkedDefault{visit, t}] = true
-		}
+	}
+	if shareable {
+		w.values[checkedDefault{visit, t}] = true
 	}
 }
 
@@ -224,13 +224,15 @@ func (c *defaultChecker) checkScalar(value interface{}, scalar *Scalar, path str
 			return
 		}
 		switch v.Kind() {
-		case reflect.Map, reflect.Slice, reflect.Array:
+		case reflect.Map, reflect.Slice, reflect.Array, reflect.Struct:
 			// Converting it would format all of it. String, ID and Boolean take
-			// any value; the numbers, only one that has another in its place.
+			// any value, Int and Float none, and Int64 and Uint64 one that has
+			// another in its place.
 			if scalar == String || scalar == ID || scalar == Boolean {
 				return
 			}
-			if _, isValuer := value.(driver.Valuer); !isValuer {
+			valuer := reflect.TypeFor[driver.Valuer]()
+			if scalar == Int || scalar == Float || !v.Type().Implements(valuer) && !reflect.PointerTo(v.Type()).Implements(valuer) {
 				c.report(path, "%s is not a value of %v.", describeDefault(value), scalar)
 				return
 			}
@@ -266,7 +268,7 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 	}
 	defer leave()
 	fields := object.Fields()
-	field := objectDefaultFields(v)
+	field := objectDefaultFields(v, object)
 	if field == nil {
 		c.report(path, "%s is not an object, which the input object %v needs.", describeDefault(value), object)
 		return
@@ -382,9 +384,9 @@ func containsItself(v reflect.Value, seen map[defaultVisit]bool) bool {
 	return false
 }
 
-// objectDefaultFields returns a function that gives the value v has for an
-// input field, and whether it has one, or nil when v is not an object.
-func objectDefaultFields(v reflect.Value) func(name string) (interface{}, bool) {
+// objectDefaultFields returns a function that gives the value v has for a field
+// of object, and whether it has one, or nil when v is not an object.
+func objectDefaultFields(v reflect.Value, object *InputObject) func(name string) (interface{}, bool) {
 	switch {
 	case v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String:
 		return func(name string) (interface{}, bool) {
@@ -396,20 +398,23 @@ func objectDefaultFields(v reflect.Value) func(name string) (interface{}, bool) 
 		}
 	case v.Kind() == reflect.Struct:
 		structFields, _ := promotedFields(v.Type(), true, true)
-		return func(name string) (interface{}, bool) { return structDefault(v, structFields, name) }
+		return func(name string) (interface{}, bool) { return structDefault(v, structFields, object, name) }
 	}
 	return nil
 }
 
-// structDefault returns the value that the struct v gives the input field name,
-// and whether it gives one: a nil pointer, slice, map or interface, and an
-// omitted Optional, do not.
-func structDefault(v reflect.Value, fields []structField, name string) (interface{}, bool) {
+// structDefault returns the value that the struct v gives the field name of
+// object, and whether it gives one: an omitted Optional does not, nor does a nil
+// pointer, slice, map or interface where the field cannot be null.
+func structDefault(v reflect.Value, fields []structField, object *InputObject, name string) (interface{}, bool) {
 	field, ok := inputStructFieldValue(v, fields, name)
 	if !ok {
 		return nil, false
 	}
-	if field.Kind() == reflect.Pointer && !field.IsNil() && isOptionalType(field.Type().Elem()) {
+	if field.Kind() == reflect.Pointer && isOptionalType(field.Type().Elem()) {
+		if field.IsNil() {
+			return nil, false
+		}
 		field = field.Elem()
 	}
 	if isOptionalType(field.Type()) {
@@ -426,7 +431,8 @@ func structDefault(v reflect.Value, fields []structField, name string) (interfac
 	switch field.Kind() {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		if field.IsNil() {
-			return nil, false
+			_, nonNull := object.Fields()[name].Type.(*NonNull)
+			return nil, !nonNull && !object.IsOneOf()
 		}
 	}
 	return field.Interface(), true
