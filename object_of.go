@@ -483,13 +483,14 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 			return reg.refuseWithReaders(k, err)
 		}
 		// A ready object replaces the fields derived from t.
-		return reg.configure(k, ready.Name(), true, func() {
+		return reg.configure(k, ready.Name(), true, true, func() {
 			reg.configs[t] = config
 			reg.objects[t] = ready
 			reg.ready[k] = true
 		})
 	}
-	return reg.configure(typeKey{t: t}, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
+	withFields := len(config.Fields) > 0 || len(config.Omit) > 0
+	return reg.configure(typeKey{t: t}, config.Name, withFields, withFields, func() {
 		config.Fields = maps.Clone(config.Fields)
 		config.Interfaces = slices.Clone(config.Interfaces)
 		config.Omit = slices.Clone(config.Omit)
@@ -498,8 +499,9 @@ func (reg *TypeRegistry) configureObject(t reflect.Type, config ObjectOfConfig) 
 }
 
 // configure records the configuration of k, through record, or refuses it.
-// withFields tells whether the configuration gives or omits fields.
-func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, record func()) error {
+// withFields tells whether the configuration gives or omits fields, and
+// changesArgs whether the arguments derived for k would differ with it.
+func (reg *TypeRegistry) configure(k typeKey, name string, withFields, changesArgs bool, record func()) error {
 	if err := reg.refused[k]; err != nil {
 		if withFields {
 			// The types that read k directly cannot get these fields either.
@@ -526,7 +528,7 @@ func (reg *TypeRegistry) configure(k typeKey, name string, withFields bool, reco
 		refusal = fmt.Errorf("graphql: %v maps to the type of its value; configure that type instead", k)
 	case len(reg.readers[k]) > 0 && withFields:
 		refusal = fmt.Errorf("graphql: the fields of %v are already promoted into %v; configure it before deriving the types that embed it", k, reg.readers[k][0])
-	case k.input && reg.argsDerived[k.inputKey()] && withFields:
+	case k.input && reg.argsDerived[k.inputKey()] && changesArgs:
 		// The arguments ArgsOf returned have the fields without this
 		// configuration, and are the caller's: they cannot be invalidated.
 		refusal = fmt.Errorf("graphql: %v is already derived as arguments; configure it before ArgsOf", k)

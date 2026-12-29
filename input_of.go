@@ -81,6 +81,13 @@ type InputOfConfig struct {
 	// those of Update. The input of each operation is configured on its own;
 	// zero is the input without an operation.
 	Operation Operation
+	// DeprecateInputs applies the deprecated option of the gql tag, which
+	// otherwise applies to object types only, to the fields and arguments
+	// derived for this type, those promoted from its embedded structs
+	// included, but not to the types of its fields. A field that is required,
+	// non-null without a default value, cannot be deprecated: it makes the
+	// type invalid.
+	DeprecateInputs bool
 }
 
 // InputOf returns the input object type derived from the struct type T, or
@@ -91,7 +98,7 @@ type InputOfConfig struct {
 // and the nullability, and a field that cannot be derived makes the type
 // invalid. A value is a required field, and a pointer, a slice, a database
 // null type and an Optional are optional ones. The deprecated option of the
-// gql tag applies to object types only.
+// gql tag applies to object types only, unless config.DeprecateInputs is set.
 //
 // The default option of the gql tag gives a field a default value, written as
 // a GraphQL value literal, as in default:10 or default:[RED]. An object
@@ -115,7 +122,7 @@ func InputOf[T any](reg *TypeRegistry, config InputOfConfig) *InputObject {
 		return invalidInput(reflect.TypeFor[T](), err)
 	}
 	k := typeKey{t: t, input: true, op: config.Operation}
-	configured := config.Description != "" || config.Fields != nil || config.Omit != nil || config.Input != nil
+	configured := config.Description != "" || config.Fields != nil || config.Omit != nil || config.Input != nil || config.DeprecateInputs
 	if configured || config.Name != "" && config.Name != reg.name(k) {
 		// The error is in the type InputOf returns.
 		_ = reg.configureInput(t, config)
@@ -128,9 +135,9 @@ func InputOf[T any](reg *TypeRegistry, config InputOfConfig) *InputObject {
 
 // ArgsOf returns the arguments derived from the struct type T, or from the
 // struct T points to, by the rules of InputOf: an argument for each field
-// that an input object type derived from T would have, with the Fields and
-// Omit of its InputOfConfig, which ArgsAs decodes back into the struct, as
-// ArgsAs[S] when T is *S. With an operation, the arguments are those of the
+// that an input object type derived from T would have, with the Fields, Omit
+// and DeprecateInputs of its InputOfConfig, which ArgsAs decodes back into the
+// struct, as ArgsAs[S] when T is *S. With an operation, the arguments are those of the
 // input of that operation, as Operation describes; more than one operation
 // is an error. The result is a new map, which the caller may change. When
 // the arguments cannot be derived, the map holds a single argument named
@@ -249,7 +256,7 @@ func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) er
 	}
 	if ready := config.Input; ready != nil {
 		config.Input = nil
-		if config.Name != "" || config.Description != "" || config.Fields != nil || config.Omit != nil {
+		if config.Name != "" || config.Description != "" || config.Fields != nil || config.Omit != nil || config.DeprecateInputs {
 			// A ready input object gives fields, so the types that promoted
 			// the derived ones cannot keep them.
 			return reg.refuseWithReaders(k, fmt.Errorf("graphql: %v: a ready InputObject has its own name, description and fields; leave the other fields of InputOfConfig empty", t))
@@ -258,13 +265,14 @@ func (reg *TypeRegistry) configureInput(t reflect.Type, config InputOfConfig) er
 			return reg.refuseWithReaders(k, err)
 		}
 		// A ready input object replaces the fields derived from t.
-		return reg.configure(k, ready.Name(), true, func() {
+		return reg.configure(k, ready.Name(), true, true, func() {
 			reg.inputConfigs[k] = config
 			reg.inputs[k] = ready
 			reg.ready[k] = true
 		})
 	}
-	return reg.configure(k, config.Name, len(config.Fields) > 0 || len(config.Omit) > 0, func() {
+	withFields := len(config.Fields) > 0 || len(config.Omit) > 0
+	return reg.configure(k, config.Name, withFields, withFields || config.DeprecateInputs, func() {
 		config.Fields = maps.Clone(config.Fields)
 		config.Omit = slices.Clone(config.Omit)
 		reg.inputConfigs[k] = config
@@ -354,13 +362,20 @@ func (reg *TypeRegistry) deriveInputFields(k typeKey, given InputObjectConfigFie
 		if err != nil {
 			return nil, nil, fmt.Errorf("graphql: field %s of %v: %w", f.field.Name, k.t, err)
 		}
+		// A field left out of a patch keeps its value, so a default would
+		// overwrite it.
+		hasDefault := f.options.defaultValue != "" && k.op != Patch
 		field := &InputObjectFieldConfig{Type: input, Description: f.options.description}
+		if f.options.deprecated != "" && reg.inputConfigs[k.inputKey()].DeprecateInputs {
+			if _, nonNull := input.(*NonNull); nonNull && !hasDefault {
+				return nil, nil, fmt.Errorf("graphql: field %s of %v is required, so InputOfConfig.DeprecateInputs cannot deprecate it; make it optional or give it in InputOfConfig.Fields", f.field.Name, k)
+			}
+			field.DeprecationReason = f.options.deprecated
+		}
 		fields[f.name] = field
 		derived.goNames = append(derived.goNames, f.field.Name)
 		derived.fields = append(derived.fields, field)
-		// A field left out of a patch keeps its value, so a default would
-		// overwrite it.
-		if f.options.defaultValue != "" && k.op != Patch {
+		if hasDefault {
 			reg.defaultsSeen++
 			reg.defaults = append(reg.defaults, &pendingDefault{owner: k, input: derived.input, name: f.name, field: field, goName: f.field.Name, literal: f.options.defaultValue})
 		}
