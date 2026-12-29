@@ -502,9 +502,9 @@ func isNullDefault(value interface{}, t Type) bool {
 	return panicked == nil && serialized == nil
 }
 
-// describeDefault writes a Go value for an error: a scalar as it is, after its
-// type when it has one of the application, and anything else by its type alone,
-// since it may be large or contain itself.
+// describeDefault writes a Go value for an error: a scalar as Go code, with its
+// type unless the literal has it, and anything else by its type alone, since it
+// may be large or contain itself.
 func describeDefault(value interface{}) string {
 	const maxText = 100
 	v := indirectDefault(value)
@@ -527,10 +527,11 @@ func describeDefault(value interface{}) string {
 	default:
 		return "a " + v.Type().String()
 	}
-	if v.Type().PkgPath() != "" {
-		return v.Type().String() + "(" + text + ")"
+	switch v.Type() {
+	case reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int](), reflect.TypeFor[float64]():
+		return text
 	}
-	return text
+	return v.Type().String() + "(" + text + ")"
 }
 
 // enumNames lists the names of the values of an enum, the first ones when they
