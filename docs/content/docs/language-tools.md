@@ -361,11 +361,14 @@ are not executable, such as those of types, are left out.
   the aliases, and sorts the fields, then the fragment spreads, then the inline
   fragments of each selection set, the arguments and the variables, each by
   name, and what has the same name by its own text. Directives keep their
-  order. Requests that differ only in values,
-  aliases, order, layout or in definitions that are not used have the same
-  signature. The short form `{ a }` is printed as `query{a}`.
+  order. Requests that differ only in the values replaced, in aliases, in the
+  order of what is sorted, in layout or in definitions that are not used have
+  the same signature. The short form `{ a }` is printed as `query{a}`.
 
-Hash the signature to get a short key. The signature of an operation does not
+Hash the signature to get a short key. That does not limit how many keys there
+are: clients choose the names of their operations and what they select, so as a
+metric label keep to the signatures of the operations you know, and count the
+others together. The signature of an operation does not
 change between versions of the library: stored data depends on it.
 
 Neither text is safe to record whatever the client is. Both keep the names of

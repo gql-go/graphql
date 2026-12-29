@@ -47,8 +47,9 @@ func RedactLiterals(doc *ast.Document) string {
 // with literal values replaced as RedactLiterals does, without aliases, and
 // with what is selected and given sorted: fields, then fragment spreads, then
 // inline fragments, and arguments and variables, each by name. Requests that
-// differ only in values, aliases, order, layout or definitions that are not
-// used have the same signature. The errors are those of an execution for a
+// differ only in the values replaced, in aliases, in the order of what is
+// sorted, in layout or in definitions that are not used have the same
+// signature; the order of directives is kept. The errors are those of an execution for a
 // document without that operation, and doc is not changed.
 func OperationSignature(doc *ast.Document, operationName string) (string, error) {
 	if doc == nil {
@@ -211,16 +212,23 @@ func (w *signatureWriter) separator() {
 }
 
 func (w *signatureWriter) typeOf(t ast.Type) {
+	// A nil pointer, in a document built by hand, writes nothing.
 	switch t := t.(type) {
 	case *ast.Named:
-		w.b.WriteString(nameOf(t.Name))
+		if t != nil {
+			w.b.WriteString(nameOf(t.Name))
+		}
 	case *ast.List:
-		w.b.WriteByte('[')
-		w.typeOf(t.Type)
-		w.b.WriteByte(']')
+		if t != nil {
+			w.b.WriteByte('[')
+			w.typeOf(t.Type)
+			w.b.WriteByte(']')
+		}
 	case *ast.NonNull:
-		w.typeOf(t.Type)
-		w.b.WriteByte('!')
+		if t != nil {
+			w.typeOf(t.Type)
+			w.b.WriteByte('!')
+		}
 	}
 }
 
@@ -228,7 +236,7 @@ func (w *signatureWriter) value(value ast.Value) {
 	switch v := value.(type) {
 	case *ast.Variable:
 		w.b.WriteByte('$')
-		w.b.WriteString(nameOf(v.Name))
+		w.b.WriteString(variableName(v))
 	case *ast.IntValue, *ast.FloatValue:
 		w.b.WriteByte('0')
 	case *ast.StringValue:
@@ -238,13 +246,17 @@ func (w *signatureWriter) value(value ast.Value) {
 	case *ast.ObjectValue:
 		w.b.WriteString("{}")
 	case *ast.BooleanValue:
-		if v.Value {
+		if v != nil && v.Value {
 			w.b.WriteString("true")
 		} else {
 			w.b.WriteString("false")
 		}
 	case *ast.EnumValue:
-		w.b.WriteString(v.Value)
+		if v == nil {
+			w.b.WriteString("null")
+		} else {
+			w.b.WriteString(v.Value)
+		}
 	default:
 		w.b.WriteString("null")
 	}

@@ -130,6 +130,23 @@ func TestRedactLiterals_NilNodes(t *testing.T) {
 	if got := graphql.RedactLiterals(doc); got != "query Q($a: Int) {\n  f(x: 0) @d(y: 0)\n}" {
 		t.Errorf("got %q", got)
 	}
+	// Values and types that are nil pointers, and nodes without what the parser
+	// always gives them: what is printed for them does not matter, only that
+	// it is printed.
+	operation.VariableDefinitions = append(operation.VariableDefinitions,
+		&ast.VariableDefinition{Variable: &ast.Variable{Name: &ast.Name{Value: "b"}}, Type: (*ast.Named)(nil), DefaultValue: (*ast.EnumValue)(nil)},
+		&ast.VariableDefinition{Type: &ast.List{Type: (*ast.NonNull)(nil)}, DefaultValue: (*ast.BooleanValue)(nil)},
+		&ast.VariableDefinition{Variable: &ast.Variable{Name: &ast.Name{Value: "c"}}, Type: (*ast.List)(nil), DefaultValue: (*ast.Variable)(nil)})
+	doc.Definitions = append(doc.Definitions, &ast.OperationDefinition{}, &ast.FragmentDefinition{})
+	const built = "query Q($a: Int, $b:  = null, $: [] = false, $c:  = $) {\n  f(x: 0) @d(y: 0)\n}\n\nquery {}\n\nfragment  {}"
+	if got := graphql.RedactLiterals(doc); got != built {
+		t.Errorf("got %q", got)
+	}
+	if got, err := graphql.OperationSignature(doc, "Q"); err != nil || got != "query Q($:[]=false,$a:Int,$b:=null,$c:=$){f(x:0)@d(y:0)}" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	operation.VariableDefinitions = operation.VariableDefinitions[:1]
+	doc.Definitions = doc.Definitions[:1]
 	doc.Definitions = append(doc.Definitions, (*ast.FragmentDefinition)(nil), (*ast.OperationDefinition)(nil))
 	if got := graphql.RedactLiterals(doc); got != "query Q($a: Int) {\n  f(x: 0) @d(y: 0)\n}" {
 		t.Errorf("got %q", got)
