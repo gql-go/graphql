@@ -350,7 +350,8 @@ Both replace the same literals, and what they print still parses:
 | Enum value, Boolean, `null`, variable | unchanged |
 
 Enum values and booleans stay, since they tell different requests apart, such
-as `order: ASC` from `order: DESC`. Comments and descriptions are left out.
+as `order: ASC` from `order: DESC`. Comments, descriptions and definitions that
+are not executable, such as those of types, are left out.
 
 - `graphql.RedactLiterals` is for people: every definition of the document in
   its order, with aliases, selections and arguments as written.
@@ -359,7 +360,8 @@ as `order: ASC` from `order: DESC`. Comments and descriptions are left out.
   the name selects, then the fragments it uses, sorted by name. It leaves out
   the aliases, and sorts the fields, then the fragment spreads, then the inline
   fragments of each selection set, the arguments and the variables, each by
-  name. Directives keep their order. Requests that differ only in values,
+  name, and what has the same name by its own text. Directives keep their
+  order. Requests that differ only in values,
   aliases, order, layout or in definitions that are not used have the same
   signature. The short form `{ a }` is printed as `query{a}`.
 

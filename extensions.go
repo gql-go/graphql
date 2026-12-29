@@ -87,7 +87,8 @@ type OperationInfo struct {
 
 	// PlanCached reports whether the plan of the operation came from a
 	// PlanCache, so that the document was not validated or planned for this
-	// execution, and its parse and validation hooks had nothing to wait for.
+	// execution, and its validation hooks had nothing to wait for. It was not
+	// parsed either, unless the cache normalizes.
 	PlanCached bool
 }
 

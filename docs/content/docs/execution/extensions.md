@@ -120,8 +120,9 @@ is in its context instead of creating one.
 `OperationInfo` has the type of the operation, its name, which the client
 chooses and may leave out, and its definition in the document. `PlanCached`
 (`v0.21.0`) tells that the plan came from a
-[plan cache]({{< relref "query-plans" >}}): the parse and validation hooks ran,
-with the result that the cache kept, and took almost no time. The hook runs on
+[plan cache]({{< relref "query-plans" >}}): the document was not validated or
+planned again, so the validation hooks took almost no time, and neither did the
+parse hooks unless the cache normalizes, which parses every request. The hook runs on
 every way to execute an operation: `graphql.Do`, `Execute` and `ExecutePlan`,
 also when the plan comes from a [plan cache]({{< relref "query-plans" >}}), and
 for each event of a subscription.

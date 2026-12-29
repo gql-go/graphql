@@ -8,34 +8,34 @@ import (
 	"strings"
 
 	"github.com/gql-go/graphql/language/ast"
-	"github.com/gql-go/graphql/language/printer"
 )
 
 // RedactLiterals returns the text of doc without the values that a client may
 // have written in it, such as to log it: each number is printed as 0, each
 // string as "", each list as [] and each input object as {}. Enum values,
 // booleans, null and variables stay, since they tell requests of different
-// shapes apart, and so do names and aliases. Comments and descriptions are
-// left out. The text of a document that parses is a document that parses, and
-// doc is not changed. It is "" for a nil document.
+// shapes apart, and so do names and aliases. Comments, descriptions and
+// definitions that are not executable, such as those of types, are left out.
+// The text of a document that parses is a document that parses, and doc is not
+// changed. It is "" for a nil document.
 func RedactLiterals(doc *ast.Document) string {
 	if doc == nil {
 		return ""
 	}
 	w := signatureWriter{}
 	for _, definition := range doc.Definitions {
+		operation, _ := definition.(*ast.OperationDefinition)
+		fragment, _ := definition.(*ast.FragmentDefinition)
+		if operation == nil && fragment == nil {
+			continue
+		}
 		if w.b.Len() > 0 {
 			w.b.WriteString("\n\n")
 		}
-		switch d := definition.(type) {
-		case *ast.OperationDefinition:
-			w.operation(d)
-		case *ast.FragmentDefinition:
-			w.fragment(d)
-		default:
-			// Not executable: it has no values of a client.
-			text, _ := printer.Print(definition).(string)
-			w.b.WriteString(text)
+		if operation != nil {
+			w.operation(operation)
+		} else {
+			w.fragment(fragment)
 		}
 	}
 	return w.b.String()
@@ -163,6 +163,9 @@ func (w *signatureWriter) fragment(f *ast.FragmentDefinition) {
 }
 
 func (w *signatureWriter) variables(definitions []*ast.VariableDefinition) {
+	if slices.Contains(definitions, nil) {
+		definitions = slices.DeleteFunc(slices.Clone(definitions), func(d *ast.VariableDefinition) bool { return d == nil })
+	}
 	if len(definitions) == 0 {
 		return
 	}
@@ -258,6 +261,9 @@ func (w *signatureWriter) directives(directives []*ast.Directive) {
 }
 
 func (w *signatureWriter) arguments(arguments []*ast.Argument) {
+	if slices.Contains(arguments, nil) {
+		arguments = slices.DeleteFunc(slices.Clone(arguments), func(a *ast.Argument) bool { return a == nil })
+	}
 	if len(arguments) == 0 {
 		return
 	}
@@ -283,19 +289,75 @@ func (w *signatureWriter) selectionSet(set *ast.SelectionSet) {
 		w.b.WriteString("{}")
 		return
 	}
-	selections := set.Selections
 	if w.signature {
-		selections = slices.Clone(selections)
-		slices.SortStableFunc(selections, func(a, b ast.Selection) int {
-			rankA, nameA := selectionOrder(a)
-			rankB, nameB := selectionOrder(b)
-			return cmp.Or(cmp.Compare(rankA, rankB), cmp.Compare(nameA, nameB))
-		})
+		w.sortedSelections(set.Selections)
+		return
 	}
 	w.b.WriteByte('{')
 	w.depth++
-	for i, selection := range selections {
+	for _, selection := range set.Selections {
+		if selection != nil {
+			w.line(0)
+			w.selection(selection)
+		}
+	}
+	w.depth--
+	w.line(-1)
+	w.b.WriteByte('}')
+}
+
+// sortedSelections writes a selection set for a signature. Selections with the
+// same name, such as a field selected twice with other arguments, are ordered
+// by their own text, so that the order they were written in does not show.
+func (w *signatureWriter) sortedSelections(selections []ast.Selection) {
+	type sorted struct {
+		selection ast.Selection
+		rank      int
+		name      string
+		text      string
+	}
+	items := make([]sorted, 0, len(selections))
+	for _, selection := range selections {
+		if selection != nil {
+			rank, name := selectionOrder(selection)
+			items = append(items, sorted{selection: selection, rank: rank, name: name})
+		}
+	}
+	byName := func(a, b sorted) int { return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.name, b.name)) }
+	slices.SortStableFunc(items, byName)
+	for i := 0; i < len(items); {
+		end := i + 1
+		for end < len(items) && byName(items[i], items[end]) == 0 {
+			end++
+		}
+		if end-i > 1 {
+			// Each is written apart and put back in the writer below.
+			outer := w.b
+			for j := i; j < end; j++ {
+				w.b = strings.Builder{}
+				w.selection(items[j].selection)
+				items[j].text = w.b.String()
+				items[j].selection = nil
+			}
+			w.b = outer
+			slices.SortFunc(items[i:end], func(a, b sorted) int { return cmp.Compare(a.text, b.text) })
+		}
+		i = end
+	}
+	w.b.WriteByte('{')
+	for i, item := range items {
 		w.line(i)
+		if item.selection == nil {
+			w.b.WriteString(item.text)
+		} else {
+			w.selection(item.selection)
+		}
+	}
+	w.b.WriteByte('}')
+}
+
+func (w *signatureWriter) selection(selection ast.Selection) {
+	{
 		switch s := selection.(type) {
 		case *ast.Field:
 			if alias := nameOf(s.Alias); alias != "" && !w.signature {
@@ -330,9 +392,6 @@ func (w *signatureWriter) selectionSet(set *ast.SelectionSet) {
 			w.selectionSet(s.SelectionSet)
 		}
 	}
-	w.depth--
-	w.line(-1)
-	w.b.WriteByte('}')
 }
 
 // line starts the line of the selection at index i of a set, or with -1 that

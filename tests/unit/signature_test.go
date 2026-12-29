@@ -108,8 +108,25 @@ subscription S {
 func TestRedactLiterals_OtherDefinitions(t *testing.T) {
 	doc := parseSignatureDocument(t, `{ a(x: 1) } type T { f(x: Int = 3): Int }`)
 	got := graphql.RedactLiterals(doc)
-	if !strings.HasPrefix(got, "query {\n  a(x: 0)\n}\n\ntype T {") {
+	if got != "query {\n  a(x: 0)\n}" {
 		t.Errorf("got:\n%s", got)
+	}
+}
+
+// Nodes left nil in a document built by hand are skipped.
+func TestRedactLiterals_NilNodes(t *testing.T) {
+	doc := parseSignatureDocument(t, `query Q($a: Int) { f(x: 1) @d(y: 2) }`)
+	operation := doc.Definitions[0].(*ast.OperationDefinition)
+	operation.VariableDefinitions = append(operation.VariableDefinitions, nil)
+	field := operation.SelectionSet.Selections[0].(*ast.Field)
+	field.Arguments = append([]*ast.Argument{nil}, field.Arguments...)
+	field.Directives = append(field.Directives, nil)
+	operation.SelectionSet.Selections = append(operation.SelectionSet.Selections, nil)
+	if got := graphql.RedactLiterals(doc); got != "query Q($a: Int) {\n  f(x: 0) @d(y: 0)\n}" {
+		t.Errorf("got %q", got)
+	}
+	if got, err := graphql.OperationSignature(doc, "Q"); err != nil || got != "query Q($a:Int){f(x:0)@d(y:0)}" {
+		t.Errorf("got %q, %v", got, err)
 	}
 }
 
@@ -153,6 +170,20 @@ func TestOperationSignature_Groups(t *testing.T) {
 		"order":              `query Q($b: Int, $a: Int) { version user(deep: true, order: ASC, id: 1) { ...F name id } } fragment F on User { email }`,
 		"layout":             "query Q($a:Int,$b:Int){user(id:1,order:ASC,deep:true){id,name,...F},version}\n\n#c\nfragment F on User{email}",
 		"unused definitions": base + ` fragment Unused on User { id } query Other { version }`,
+	} {
+		if got := signature(text, "Q"); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", what, got, want)
+		}
+	}
+	// Selections with one name are ordered by what they are.
+	const same = `query Q { a: user(order: ASC) { id } b: user(order: DESC) { name } ... on User { x } ... on User { a } ... @include(if: $b) { y } ...F @skip(if: $b) ...F @skip(if: $a) }`
+	want = signature(same, "Q")
+	if !strings.HasPrefix(want, "query Q{user(order:ASC){id} user(order:DESC){name} ...F@skip(if:$a) ...F@skip(if:$b) ...@include") {
+		t.Errorf("got %s", want)
+	}
+	for what, text := range map[string]string{
+		"order of one field": `query Q { b: user(order: DESC) { name } a: user(order: ASC) { id } ... on User { x } ... on User { a } ... @include(if: $b) { y } ...F @skip(if: $b) ...F @skip(if: $a) }`,
+		"order of fragments": `query Q { a: user(order: ASC) { id } b: user(order: DESC) { name } ...F @skip(if: $a) ... @include(if: $b) { y } ... on User { a } ...F @skip(if: $b) ... on User { x } }`,
 	} {
 		if got := signature(text, "Q"); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", what, got, want)
