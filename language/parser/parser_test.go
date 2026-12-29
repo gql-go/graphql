@@ -972,3 +972,69 @@ enum E {
 		})
 	}
 }
+
+// The locations of a node with a name and of its name are their own, with
+// what each option leaves out.
+func TestParse_LocationsOfNamedNodes(t *testing.T) {
+	text := `query ($v: Int) { alias: field(arg: {key: $v}) @dir(if: true) }`
+	for name, options := range map[string]ParseOptions{
+		"default":    {},
+		"NoSource":   {NoSource: true},
+		"NoLocation": {NoLocation: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			document, err := Parse(ParseParams{Source: text, Options: options})
+			if err != nil {
+				t.Fatal(err)
+			}
+			operation := document.Definitions[0].(*ast.OperationDefinition)
+			field := operation.SelectionSet.Selections[0].(*ast.Field)
+			argument := field.Arguments[0]
+			key := argument.Value.(*ast.ObjectValue).Fields[0]
+			variable := key.Value.(*ast.Variable)
+			directive := field.Directives[0]
+			named := operation.VariableDefinitions[0].Type.(*ast.Named)
+			seen := map[*ast.Location]bool{}
+			for _, test := range []struct {
+				node ast.Node
+				want string
+			}{
+				{field, "alias: field(arg: {key: $v}) @dir(if: true)"},
+				{field.Alias, "alias"},
+				{field.Name, "field"},
+				{argument, "arg: {key: $v}"},
+				{argument.Name, "arg"},
+				{key, "key: $v"},
+				{key.Name, "key"},
+				{variable, "$v"},
+				{variable.Name, "v"},
+				{directive, "@dir(if: true)"},
+				{directive.Name, "dir"},
+				{named, "Int"},
+				{named.Name, "Int"},
+			} {
+				loc := test.node.GetLoc()
+				if options.NoLocation {
+					if loc != nil {
+						t.Errorf("%s: got a location, want none", test.want)
+					}
+					continue
+				}
+				if loc == nil {
+					t.Errorf("%s: no location", test.want)
+					continue
+				}
+				if seen[loc] {
+					t.Errorf("%s: shares its location with another node", test.want)
+				}
+				seen[loc] = true
+				if got := text[loc.Start:loc.End]; got != test.want {
+					t.Errorf("got the location of %q, want %q", got, test.want)
+				}
+				if (loc.Source == nil) != options.NoSource {
+					t.Errorf("%s: got the source %v", test.want, loc.Source)
+				}
+			}
+		})
+	}
+}

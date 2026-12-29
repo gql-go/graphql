@@ -154,10 +154,39 @@ func parseName(parser *Parser) (*ast.Name, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ast.NewName(&ast.Name{
-		Value: token.Value,
-		Loc:   loc(parser, token.Start),
-	}), nil
+	if parser.Options.NoLocation {
+		return ast.NewName(&ast.Name{Value: token.Value}), nil
+	}
+	// One allocation for the name and its location.
+	own := &struct {
+		name ast.Name
+		loc  ast.Location
+	}{}
+	own.name.Value = token.Value
+	own.name.Loc = locate(parser, &own.loc, token.Start)
+	return ast.NewName(&own.name), nil
+}
+
+// parseOwnName parses the name of a node, and returns with it the location for
+// the node, still to be set with locate, or nil when locations are left out.
+// The name and both locations are one allocation, apart from the node, so that
+// none of them keeps the children of the node in memory.
+func parseOwnName(parser *Parser) (*ast.Name, *ast.Location, error) {
+	token, err := expect(parser, lexer.NAME)
+	if err != nil {
+		return nil, nil, err
+	}
+	if parser.Options.NoLocation {
+		return ast.NewName(&ast.Name{Value: token.Value}), nil, nil
+	}
+	own := &struct {
+		name    ast.Name
+		nameLoc ast.Location
+		nodeLoc ast.Location
+	}{}
+	own.name.Value = token.Value
+	own.name.Loc = locate(parser, &own.nameLoc, token.Start)
+	return ast.NewName(&own.name), &own.nodeLoc, nil
 }
 
 func makeParser(s *source.Source, opts ParseOptions) (*Parser, error) {
@@ -363,19 +392,20 @@ func parseVariableDefinition(parser *Parser) (interface{}, error) {
  */
 func parseVariable(parser *Parser) (*ast.Variable, error) {
 	var (
-		err  error
-		name *ast.Name
+		err     error
+		name    *ast.Name
+		nodeLoc *ast.Location
 	)
 	start := parser.Token.Start
 	if _, err = expect(parser, lexer.DOLLAR); err != nil {
 		return nil, err
 	}
-	if name, err = parseName(parser); err != nil {
+	if name, nodeLoc, err = parseOwnName(parser); err != nil {
 		return nil, err
 	}
 	return ast.NewVariable(&ast.Variable{
 		Name: name,
-		Loc:  loc(parser, start),
+		Loc:  locate(parser, nodeLoc, start),
 	}), nil
 }
 
@@ -422,13 +452,14 @@ func parseSelection(parser *Parser) (interface{}, error) {
 func parseField(parser *Parser) (*ast.Field, error) {
 	var (
 		name       *ast.Name
+		nodeLoc    *ast.Location
 		alias      *ast.Name
 		arguments  []*ast.Argument
 		directives []*ast.Directive
 		err        error
 	)
 	start := parser.Token.Start
-	if name, err = parseName(parser); err != nil {
+	if name, nodeLoc, err = parseOwnName(parser); err != nil {
 		return nil, err
 	}
 	if skp, err := skip(parser, lexer.COLON); err != nil {
@@ -457,7 +488,7 @@ func parseField(parser *Parser) (*ast.Field, error) {
 		Arguments:    arguments,
 		Directives:   directives,
 		SelectionSet: selectionSet,
-		Loc:          loc(parser, start),
+		Loc:          locate(parser, nodeLoc, start),
 	}), nil
 }
 
@@ -494,12 +525,13 @@ func parseConstArgument(parser *Parser) (interface{}, error) {
 
 func parseArgumentWith(parser *Parser, isConst bool) (interface{}, error) {
 	var (
-		err   error
-		name  *ast.Name
-		value ast.Value
+		err     error
+		name    *ast.Name
+		nodeLoc *ast.Location
+		value   ast.Value
 	)
 	start := parser.Token.Start
-	if name, err = parseName(parser); err != nil {
+	if name, nodeLoc, err = parseOwnName(parser); err != nil {
 		return nil, err
 	}
 	if _, err = expect(parser, lexer.COLON); err != nil {
@@ -511,7 +543,7 @@ func parseArgumentWith(parser *Parser, isConst bool) (interface{}, error) {
 	return ast.NewArgument(&ast.Argument{
 		Name:  name,
 		Value: value,
-		Loc:   loc(parser, start),
+		Loc:   locate(parser, nodeLoc, start),
 	}), nil
 }
 
@@ -789,12 +821,13 @@ func parseObject(parser *Parser, isConst bool) (*ast.ObjectValue, error) {
  */
 func parseObjectField(parser *Parser, isConst bool) (*ast.ObjectField, error) {
 	var (
-		name  *ast.Name
-		value ast.Value
-		err   error
+		name    *ast.Name
+		nodeLoc *ast.Location
+		value   ast.Value
+		err     error
 	)
 	start := parser.Token.Start
-	if name, err = parseName(parser); err != nil {
+	if name, nodeLoc, err = parseOwnName(parser); err != nil {
 		return nil, err
 	}
 	if _, err = expect(parser, lexer.COLON); err != nil {
@@ -806,7 +839,7 @@ func parseObjectField(parser *Parser, isConst bool) (*ast.ObjectField, error) {
 	return ast.NewObjectField(&ast.ObjectField{
 		Name:  name,
 		Value: value,
-		Loc:   loc(parser, start),
+		Loc:   locate(parser, nodeLoc, start),
 	}), nil
 }
 
@@ -846,15 +879,16 @@ func parseDirective(parser *Parser) (*ast.Directive, error) {
 
 func parseDirectiveWith(parser *Parser, isConst bool) (*ast.Directive, error) {
 	var (
-		err  error
-		name *ast.Name
-		args []*ast.Argument
+		err     error
+		name    *ast.Name
+		nodeLoc *ast.Location
+		args    []*ast.Argument
 	)
 	start := parser.Token.Start
 	if _, err = expect(parser, lexer.AT); err != nil {
 		return nil, err
 	}
-	if name, err = parseName(parser); err != nil {
+	if name, nodeLoc, err = parseOwnName(parser); err != nil {
 		return nil, err
 	}
 	if args, err = parseArgumentList(parser, isConst); err != nil {
@@ -863,7 +897,7 @@ func parseDirectiveWith(parser *Parser, isConst bool) (*ast.Directive, error) {
 	return ast.NewDirective(&ast.Directive{
 		Name:      name,
 		Arguments: args,
-		Loc:       loc(parser, start),
+		Loc:       locate(parser, nodeLoc, start),
 	}), nil
 }
 
@@ -919,13 +953,13 @@ func parseType(parser *Parser) (ttype ast.Type, err error) {
  */
 func parseNamed(parser *Parser) (*ast.Named, error) {
 	start := parser.Token.Start
-	name, err := parseName(parser)
+	name, nodeLoc, err := parseOwnName(parser)
 	if err != nil {
 		return nil, err
 	}
 	return ast.NewNamed(&ast.Named{
 		Name: name,
-		Loc:  loc(parser, start),
+		Loc:  locate(parser, nodeLoc, start),
 	}), nil
 }
 
@@ -1631,17 +1665,20 @@ func loc(parser *Parser, start int) *ast.Location {
 	if parser.Options.NoLocation {
 		return nil
 	}
-	if parser.Options.NoSource {
-		return ast.NewLocation(&ast.Location{
-			Start: start,
-			End:   parser.PrevEnd,
-		})
+	return locate(parser, &ast.Location{}, start)
+}
+
+// locate sets l, unless it is nil, to the place from start to the end of the
+// last token, and returns it.
+func locate(parser *Parser, l *ast.Location, start int) *ast.Location {
+	if l == nil {
+		return nil
 	}
-	return ast.NewLocation(&ast.Location{
-		Start:  start,
-		End:    parser.PrevEnd,
-		Source: parser.Source,
-	})
+	l.Start, l.End = start, parser.PrevEnd
+	if !parser.Options.NoSource {
+		l.Source = parser.Source
+	}
+	return l
 }
 
 // Moves the internal parser object to the next lexed token.
