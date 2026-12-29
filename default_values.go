@@ -20,7 +20,7 @@ func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directiv
 		if isNilDefault(value) {
 			return
 		}
-		checker := defaultChecker{coordinate: coordinate, onPath: map[defaultVisit]bool{}}
+		checker := defaultChecker{coordinate: coordinate, onPath: map[defaultVisit]bool{}, valid: map[validDefault]bool{}}
 		checker.check(value, t, "")
 		errs = append(errs, checker.errs...)
 	}
@@ -63,6 +63,14 @@ type defaultChecker struct {
 	// onPath holds the pointers and maps that lead to the value being checked,
 	// to stop at one that contains itself.
 	onPath map[defaultVisit]bool
+	// valid holds the ones that are valid for a type, so that a value that
+	// many others share is checked once.
+	valid map[validDefault]bool
+}
+
+type validDefault struct {
+	visit defaultVisit
+	typ   Type
 }
 
 type defaultVisit struct {
@@ -140,8 +148,8 @@ func (c *defaultChecker) checkList(value interface{}, list *List, path string) {
 		c.check(value, list.OfType, path)
 		return
 	}
-	leave, cyclic := c.enter(items, path)
-	if cyclic {
+	leave, skip := c.enter(items, list, path)
+	if skip {
 		return
 	}
 	defer leave()
@@ -152,8 +160,8 @@ func (c *defaultChecker) checkList(value interface{}, list *List, path string) {
 
 func (c *defaultChecker) checkObject(value interface{}, object *InputObject, path string) {
 	v := indirectDefault(value)
-	leave, cyclic := c.enter(v, path)
-	if cyclic {
+	leave, skip := c.enter(v, object, path)
+	if skip {
 		return
 	}
 	defer leave()
@@ -209,8 +217,9 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 }
 
 // enter adds v, when it can contain itself, to the values that lead to the
-// next ones, and reports whether it was one of them.
-func (c *defaultChecker) enter(v reflect.Value, path string) (leave func(), cyclic bool) {
+// next ones. It reports whether to skip v: it is one of them, or is known to be
+// valid for t.
+func (c *defaultChecker) enter(v reflect.Value, t Type, path string) (leave func(), skip bool) {
 	visit := defaultVisit{typ: v.Type()}
 	switch {
 	case v.Kind() == reflect.Map, v.Kind() == reflect.Slice && v.Len() > 0:
@@ -224,8 +233,17 @@ func (c *defaultChecker) enter(v reflect.Value, path string) (leave func(), cycl
 		c.report(path, "the value contains itself.")
 		return nil, true
 	}
+	if c.valid[validDefault{visit, t}] {
+		return nil, true
+	}
 	c.onPath[visit] = true
-	return func() { delete(c.onPath, visit) }, false
+	reported := len(c.errs)
+	return func() {
+		delete(c.onPath, visit)
+		if len(c.errs) == reported {
+			c.valid[validDefault{visit, t}] = true
+		}
+	}, false
 }
 
 // containsItself reports whether v is, or holds without a pointer in between, a

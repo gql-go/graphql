@@ -318,3 +318,32 @@ func TestAllowInvalidDefaultValues_ResolverReceivesTheDefault(t *testing.T) {
 		t.Fatalf("expected the default as it is, got %v", got)
 	}
 }
+
+// Each map is shared by two fields of the one before, so that walking them
+// again from each place would not end.
+func TestNewSchema_SharedDefaultValuesAreCheckedOnce(t *testing.T) {
+	node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMap{
+		"n": {Type: graphql.Int},
+	}})
+	node.AddFieldConfig("left", &graphql.InputObjectFieldConfig{Type: node})
+	node.AddFieldConfig("right", &graphql.InputObjectFieldConfig{Type: graphql.NewList(node)})
+	value := map[string]interface{}{"n": 1}
+	for range 100 {
+		value = map[string]interface{}{"left": value, "right": []interface{}{value}}
+	}
+	if _, err := graphql.NewSchema(defaultConfig(node, value)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildSchema_RejectsNullDefaultsOfNonNullTypes(t *testing.T) {
+	for _, sdl := range []string{
+		"input I { a: Int! = null } type Query { f(i: I): Int }",
+		"type Query { f(i: Int! = null): Int }",
+		"directive @d(i: Int! = null) on FIELD type Query { f: Int }",
+	} {
+		if _, err := graphql.BuildSchema(sdl, graphql.BuildSchemaOptions{}); err == nil || !strings.Contains(err.Error(), "expected Int!, found null") {
+			t.Errorf("%s: got %v", sdl, err)
+		}
+	}
+}
