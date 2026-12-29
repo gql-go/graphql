@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -139,19 +140,62 @@ func TestSubscribe_PlanCacheHits(t *testing.T) {
 	}
 }
 
-func TestSubscribe_PlanCacheValidatesOnce(t *testing.T) {
+// A rule of the application may decide from what changes between requests, so
+// each subscription runs it, once, and the cache does not keep what it decides.
+func TestSubscribe_PlanCacheRunsTheRulesOfTheCaller(t *testing.T) {
 	schema, _ := subscribeCacheSchema(t)
-	runs := 0
-	rules := []graphql.ValidationRuleFn{func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
+	const query = `subscription { tick(x: "1") { a } }`
+	allowed, runs := true, 0
+	rules := []graphql.ValidationRuleFn{func(context *graphql.ValidationContext) *graphql.ValidationRuleInstance {
 		runs++
+		if !allowed {
+			context.ReportError(errors.New("not allowed"))
+		}
 		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
 	}}
-	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{})
-	for i := 0; i < 3; i++ {
-		subscribeAll(t, graphql.Params{Schema: schema, PlanCache: cache, ValidationRules: rules, RequestString: `subscription { tick { a } }`})
+	for name, options := range map[string]graphql.PlanCacheOptions{"text": {}, "normalized": {Normalize: true}} {
+		for _, first := range []bool{true, false} {
+			t.Run(fmt.Sprint(name, "/first allowed ", first), func(t *testing.T) {
+				cache := graphql.NewPlanCache(options)
+				params := graphql.Params{Schema: schema, PlanCache: cache, ValidationRules: rules, RequestString: query}
+				runs = 0
+				for i := 0; i < 5; i++ {
+					allowed = (i%2 == 0) == first
+					got := subscribeAll(t, params)
+					if denied := strings.Contains(got, "not allowed"); denied == allowed || strings.Contains(got, `"tick"`) != allowed {
+						t.Errorf("subscription %d, allowed %v: got %s", i, allowed, got)
+					}
+				}
+				if hits, misses := cache.HitsMisses(); runs != 5 || hits != 4 || misses != 1 {
+					t.Errorf("got %d runs, %d hits and %d misses, want 5, 4 and 1", runs, hits, misses)
+				}
+				allowed = true
+				if result := graphql.Do(params); result.HasErrors() {
+					t.Errorf("Do got the error of a subscription: %v", result.Errors)
+				}
+			})
+		}
 	}
-	if runs != 1 {
-		t.Errorf("the rules ran %d times, want 1", runs)
+
+	// The results are those without a cache for requests that are not run.
+	for name, params := range map[string]graphql.Params{
+		"not valid":   {RequestString: `subscription { tick { b } }`},
+		"not planned": {RequestString: `subscription S { tick { a } }`, OperationName: "T"},
+	} {
+		for _, allow := range []bool{true, false} {
+			t.Run(fmt.Sprint(name, "/allowed ", allow), func(t *testing.T) {
+				allowed = allow
+				params.Schema, params.ValidationRules = schema, rules
+				want := subscribeAll(t, params)
+				params.PlanCache = graphql.NewPlanCache(graphql.PlanCacheOptions{})
+				for i := 0; i < 2; i++ {
+					runs = 0
+					if got := subscribeAll(t, params); got != want || runs != 1 {
+						t.Errorf("subscription %d: got\n%s\nand %d runs, want 1 and\n%s", i, got, runs, want)
+					}
+				}
+			})
+		}
 	}
 }
 

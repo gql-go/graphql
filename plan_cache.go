@@ -481,6 +481,8 @@ type foundRequest struct {
 	// synthArgs the values of the literals that normalization took from it.
 	doc       *ast.Document
 	synthArgs map[string]interface{}
+	// rules are those complete validates with, besides the specified ones.
+	rules []ValidationRuleFn
 	// key and gen are where the result is kept, when cached is set.
 	cached bool
 	key    planCacheKey
@@ -488,16 +490,20 @@ type foundRequest struct {
 }
 
 // find looks the request up, and parses it when it is not there or when the
-// cache normalizes. With current set, an entry made before a field of a type
-// changed is not used. It must not let p escape.
-func (c *PlanCache) find(p *Params, current bool) (r foundRequest) {
+// cache normalizes. For Subscribe, it leaves the rules of the caller's out of
+// the entry, and does not use one made before a field of a type changed. It
+// must not let p escape.
+func (c *PlanCache) find(p *Params, subscribe bool) (r foundRequest) {
+	if !subscribe {
+		r.rules = p.ValidationRules
+	}
 	r.gen = typesGeneration(&p.Schema)
 	if r.gen.types == nil {
 		// An address on the stack could be that of another schema later.
 		r.gen.types = copySchema(&p.Schema)
 	}
-	reuse := c.reusable(p.RequestString, p.ParseOptions, rulesID(p.ValidationRules), p.ValidationOptions)
-	if current {
+	reuse := c.reusable(p.RequestString, p.ParseOptions, rulesID(r.rules), p.ValidationOptions)
+	if subscribe {
 		fields, usable := fieldChanges.Load(), reuse
 		reuse = func(pr PlanResult) bool { return pr.fields == fields && usable(pr) }
 	}
@@ -537,9 +543,9 @@ func (c *PlanCache) complete(r *foundRequest, p *Params, shared *Schema) {
 	if shared == nil {
 		shared = copySchema(&p.Schema)
 	}
-	r.pr = validateAndPlan(shared, r.doc, p.OperationName, p.ValidationRules, p.ValidationOptions)
+	r.pr = validateAndPlan(shared, r.doc, p.OperationName, r.rules, p.ValidationOptions)
 	r.pr.parsedWith = p.ParseOptions
-	r.pr.validatedWith = rulesID(p.ValidationRules)
+	r.pr.validatedWith = rulesID(r.rules)
 	r.pr.validatedWithin = p.ValidationOptions
 	if r.pr.validationFailed() {
 		r.pr.errorsFor = p.RequestString

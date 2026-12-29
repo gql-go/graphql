@@ -1,17 +1,18 @@
 ### Subscribe uses Params.PlanCache
 
-**Who is affected:** programs that set `Params.PlanCache` in the parameters of
-`graphql.Subscribe`.
+**Who is affected:** programs that set `Params.PlanCache`, with a cache whose
+`Normalize` option is on, in the parameters of `graphql.Subscribe`, and whose
+resolvers read the nodes of the document in `ResolveInfo`.
 
-**What changed:** `Subscribe` ignored the cache, and validated each request. It
-now uses it as `graphql.Do` does: a request seen before is not validated again,
-so the rules in `Params.ValidationRules` run only for the first one, and with
-`Normalize` the resolvers see the literals of the arguments as variables in
-`ResolveInfo`. The results are the same.
+**What changed:** `Subscribe` ignored the cache. It now shares the document and
+the plan of a request between its subscriptions. With `Normalize`, as in
+`graphql.Do`, the literals of the arguments are variables in `ResolveInfo`, and
+requests that differ only in layout have the locations of the first one, also in
+the errors of their resolvers. `p.Args` does not change, and
+`Params.ValidationRules` still run for each subscription.
 
-**How to adjust:** nothing, unless a validation rule decides from something other
-than the document and the schema, such as the role of the user. Check that in
-the `Subscribe` function of the field, or leave `PlanCache` out of the parameters
-of `Subscribe` to keep the old behaviour.
+**How to adjust:** nothing, unless a resolver depends on those nodes. Read the
+arguments from `p.Args`, or leave `PlanCache` out of the parameters of `Subscribe`
+to keep the old behaviour.
 
 See [In graphql.Subscribe]({{< relref "/docs/execution/query-plans#in-graphqlsubscribe" >}}).

@@ -25,47 +25,14 @@ type SubscribeParams struct {
 // currently does not support extensions hooks
 //
 // With Params.PlanCache, subscriptions of the same request share its document
-// and its plan, which are validated and made for the first of them.
+// and its plan, which are validated and made for the first of them. The rules
+// in Params.ValidationRules validate the document of each one.
 func Subscribe(p Params) chan *Result {
-	fail := func(result *Result) chan *Result {
-		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, result))
-	}
-
 	// TODO run extensions hooks
 
-	var (
-		document *ast.Document
-		planned  *plannedOperation
-		args     = p.VariableValues
-	)
-	if c := p.PlanCache; c != nil && c.shouldCache(len(p.RequestString)) {
-		r := c.find(&p, true)
-		if r.parseErr != nil {
-			return fail(failedWith(r.parseErr, gqlerrors.KindSyntax))
-		}
-		c.complete(&r, &p, nil)
-		pr := &r.pr
-		if pr.validationFailed() {
-			return fail(&Result{Errors: copyErrors(pr.Errors)})
-		}
-		document, args = r.doc, r.arguments(&p)
-		if pr.Plan != nil {
-			document = pr.Plan.document
-			planned = &plannedOperation{plan: pr.Plan, schema: schemaState{types: r.gen, fields: pr.fields}}
-		} else if document == nil {
-			// The events report the error of planning. The entry was parsed
-			// with the same options, so this does not fail.
-			document, _ = parseRequest(p.RequestString, p.ParseOptions)
-		}
-	} else {
-		var err error
-		if document, err = parseRequest(p.RequestString, p.ParseOptions); err != nil {
-			return fail(failedWith(err, gqlerrors.KindSyntax))
-		}
-		validationResult := validateDocument(&p.Schema, document, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
-		if !validationResult.IsValid {
-			return fail(&Result{Errors: validationResult.Errors})
-		}
+	document, planned, args, failed := p.subscriptionPlan()
+	if failed != nil {
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, failed))
 	}
 	return ExecuteSubscription(ExecuteParams{
 		Schema:         p.Schema,
@@ -84,6 +51,52 @@ func Subscribe(p Params) chan *Result {
 
 		planned: planned,
 	})
+}
+
+// subscriptionPlan returns the validated document of the request and its
+// variables, with the plan when the cache has one, or the result of a request
+// that is not valid.
+func (p *Params) subscriptionPlan() (document *ast.Document, planned *plannedOperation, args map[string]interface{}, failed *Result) {
+	if c := p.PlanCache; c != nil && c.shouldCache(len(p.RequestString)) {
+		r := c.find(p, true)
+		if r.parseErr != nil {
+			return nil, nil, nil, failedWith(r.parseErr, gqlerrors.KindSyntax)
+		}
+		c.complete(&r, p, nil)
+		pr := &r.pr
+		if !pr.validationFailed() {
+			switch document = r.doc; {
+			case pr.Plan != nil:
+				document = pr.Plan.document
+				planned = &plannedOperation{plan: pr.Plan, schema: schemaState{types: r.gen, fields: pr.fields}}
+			case document == nil:
+				// The events report the error of an operation that cannot be
+				// planned. The entry was parsed with the same options, so this
+				// does not fail.
+				document, _ = parseRequest(p.RequestString, p.ParseOptions)
+			}
+			// The rules of the caller's may decide from more than the document,
+			// such as the role of the user, so the cache does not answer for them.
+			if len(p.ValidationRules) != 0 {
+				if vr := validateDocument(&p.Schema, document, p.ValidationRules, p.ValidationOptions); !vr.IsValid {
+					return nil, nil, nil, &Result{Errors: vr.Errors}
+				}
+			}
+			return document, planned, r.arguments(p), nil
+		}
+		if len(p.ValidationRules) == 0 {
+			return nil, nil, nil, &Result{Errors: copyErrors(pr.Errors)}
+		}
+		// Validated below, for the errors of the rules of the caller's as well.
+	}
+	document, err := parseRequest(p.RequestString, p.ParseOptions)
+	if err != nil {
+		return nil, nil, nil, failedWith(err, gqlerrors.KindSyntax)
+	}
+	if vr := validateDocument(&p.Schema, document, withSpecifiedRules(p.ValidationRules), p.ValidationOptions); !vr.IsValid {
+		return nil, nil, nil, &Result{Errors: vr.Errors}
+	}
+	return document, nil, p.VariableValues, nil
 }
 
 // schemaState tells whether the types of a schema changed since it was read.
