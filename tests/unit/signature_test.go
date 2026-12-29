@@ -232,6 +232,10 @@ func TestOperationSignature_Groups(t *testing.T) {
 			t.Errorf("%s does not change the signature", what)
 		}
 	}
+	// A name given twice, which is not valid, keeps the order it has.
+	if got := signature(`query Q($v: Int, $v: ID) { f(x: B, x: A) }`, "Q"); got != "query Q($v:Int,$v:ID){f(x:B,x:A)}" {
+		t.Errorf("repeated names: %s", got)
+	}
 	if short, long := signature(`{ a }`, ""), signature(`query { a }`, ""); short != long || short != "query{a}" {
 		t.Errorf("short form %q, long form %q", short, long)
 	}

@@ -49,7 +49,8 @@ func RedactLiterals(doc *ast.Document) string {
 // inline fragments, and arguments and variables, each by name. Requests that
 // differ only in the values replaced, in aliases, in the order of what is
 // sorted, in layout or in definitions that are not used have the same
-// signature; the order of directives is kept. The errors are those of an execution for a
+// signature; the order of directives is kept, and so is that of arguments or
+// variables that repeat a name, which validation rejects. The errors are those of an execution for a
 // document without that operation, and doc is not changed.
 func OperationSignature(doc *ast.Document, operationName string) (string, error) {
 	if doc == nil {

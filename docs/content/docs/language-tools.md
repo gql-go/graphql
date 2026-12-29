@@ -363,7 +363,8 @@ are not executable, such as those of types, are left out.
   name, and what has the same name by its own text. Directives keep their
   order. Requests that differ only in the values replaced, in aliases, in the
   order of what is sorted, in layout or in definitions that are not used have
-  the same signature. The short form `{ a }` is printed as `query{a}`.
+  the same signature. That holds for requests that are valid: arguments or
+  variables that repeat a name, which validation rejects, keep their order. The short form `{ a }` is printed as `query{a}`.
 
 Hash the signature to get a short key. That does not limit how many keys there
 are: clients choose the names of their operations and what they select, so as a
