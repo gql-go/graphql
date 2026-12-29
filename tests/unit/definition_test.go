@@ -3646,3 +3646,16 @@ func TestFieldDefinition_HasResolver(t *testing.T) {
 		}
 	}
 }
+
+// GetNamed has no named type to return for a nil list or non-null.
+func TestGetNamed_NilWrappers(t *testing.T) {
+	for _, wrapper := range []graphql.Type{
+		(*graphql.List)(nil),
+		(*graphql.NonNull)(nil),
+		&graphql.List{OfType: (*graphql.NonNull)(nil)},
+	} {
+		if named := graphql.GetNamed(wrapper); named != nil {
+			t.Errorf("GetNamed(%T) = %T, want nil", wrapper, named)
+		}
+	}
+}

@@ -180,8 +180,14 @@ func GetNamed(ttype Type) Named {
 	for {
 		switch typ := unmodifiedType.(type) {
 		case *List:
+			if typ == nil {
+				return nil
+			}
 			unmodifiedType = typ.OfType
 		case *NonNull:
+			if typ == nil {
+				return nil
+			}
 			unmodifiedType = typ.OfType
 		default:
 			return unmodifiedType
@@ -819,12 +825,15 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 		return resultFieldMap, err
 	}
 
-	for fieldName, field := range fieldMap {
+	// Sorted, so that the first invalid field reported does not depend on map
+	// iteration.
+	for _, fieldName := range slices.Sorted(maps.Keys(fieldMap)) {
+		field := fieldMap[fieldName]
 		if field == nil {
 			continue
 		}
 		err = invariantf(
-			field.Type != nil,
+			!isNilValue(field.Type),
 			`%v.%v field type must be Output Type but got: %v.`, ttype, fieldName, field.Type,
 		)
 		if err != nil {

@@ -185,6 +185,15 @@ func (c *typedArgCheck) fits(t reflect.Type, declared Input) (bool, error) {
 const maxTypedWrappers = 100
 
 func (c *typedArgCheck) fitsValue(t reflect.Type, declared Input) (bool, error) {
+	if nonNull, ok := declared.(*NonNull); ok && nonNull != nil {
+		declared, _ = nonNull.OfType.(Input)
+	}
+	if isNilValue(declared) {
+		// The schema reports it when it is built, unless it is set by then. An
+		// input object, whatever its fields, needs a struct or a map.
+		_, isObject := declared.(*InputObject)
+		return !isObject || t.Kind() == reflect.Struct || objectMapType.AssignableTo(t), nil
+	}
 	// An interface with methods is checked like any other type: the value of
 	// a built-in scalar, a list or an input object does not implement it.
 	if t.Kind() == reflect.Interface && t.NumMethod() == 0 {
