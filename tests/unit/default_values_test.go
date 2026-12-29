@@ -1,8 +1,10 @@
 package unit_test
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -352,5 +354,84 @@ func TestBuildSchema_RejectsNullDefaultsOfNonNullTypes(t *testing.T) {
 		if _, err := graphql.BuildSchema(sdl, graphql.BuildSchemaOptions{}); err == nil || !strings.Contains(err.Error(), "expected Int!, found null") {
 			t.Errorf("%s: got %v", sdl, err)
 		}
+	}
+}
+
+// Converting such a value would format each map again from each place.
+func TestNewSchema_SharedDefaultValuesOfScalars(t *testing.T) {
+	var value interface{} = 1
+	for range 100 {
+		value = map[string]interface{}{"a": value, "b": value}
+	}
+	for _, c := range []struct {
+		scalar graphql.Input
+		valid  bool
+	}{
+		{graphql.Int, false}, {graphql.Float, false}, {graphql.Int64, false}, {graphql.Uint64, false},
+		{graphql.Boolean, true}, {graphql.ID, true}, {graphql.String, true},
+	} {
+		if _, err := graphql.NewSchema(defaultConfig(c.scalar, value)); (err == nil) != c.valid {
+			t.Errorf("%v: got %v", c.scalar, err)
+		}
+	}
+	if _, err := graphql.NewSchema(defaultConfig(graphql.Int64, defaultValuer{5})); err != nil {
+		t.Error(err)
+	}
+}
+
+type defaultValuer []int64
+
+func (v defaultValuer) Value() (driver.Value, error) { return v[0], nil }
+
+func TestNewSchema_ReportsDefaultValuesThatLeadToThemselves(t *testing.T) {
+	type object = map[string]interface{}
+	stops := object{"b": nil}
+	type link struct {
+		N *int `json:"n"`
+	}
+	for name, test := range map[string]struct {
+		a, b interface{}
+		want []string
+	}{
+		"both given":     {object{"a": nil}, object{"b": nil}, nil},
+		"one stops":      {object{}, object{"b": nil}, nil},
+		"no default":     {object{}, nil, nil},
+		"nested stops":   {object{"a": object{"b": object{"a": nil}}}, object{}, nil},
+		"shared value":   {object{"a": nil, "list": []interface{}{stops, stops}}, nil, nil},
+		"both omit":      {object{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
+		"struct omits":   {link{}, object{}, []string{"A.b has invalid default value: it leads back to itself through B.a."}},
+		"list omits":     {object{"a": nil, "list": []interface{}{object{"b": nil}, object{}}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
+		"single item":    {object{"a": nil, "list": object{}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
+		"inner of value": {object{"a": object{}}, nil, []string{"A.b has invalid default value: it leads back to itself."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := graphql.NewInputObject(graphql.InputObjectConfig{Name: "A", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+			b := graphql.NewInputObject(graphql.InputObjectConfig{Name: "B", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+			a.AddFieldConfig("b", &graphql.InputObjectFieldConfig{Type: b, DefaultValue: test.a})
+			b.AddFieldConfig("a", &graphql.InputObjectFieldConfig{Type: a, DefaultValue: test.b})
+			b.AddFieldConfig("list", &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.NewNonNull(a))})
+			_, err := graphql.NewSchema(defaultConfig(a, nil))
+			var got []string
+			if err != nil {
+				got = strings.Split(err.Error(), "\n")
+				got = got[:len(got)-1]
+			}
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// A value under a field that is being followed is followed again for another.
+func TestNewSchema_DefaultCyclesThroughASharedValue(t *testing.T) {
+	shared := map[string]interface{}{}
+	node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+	node.AddFieldConfig("x", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: shared})
+	node.AddFieldConfig("y", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: shared})
+	_, err := graphql.NewSchema(defaultConfig(node, nil))
+	if err == nil || !strings.Contains(err.Error(), "Node.x has invalid default value: it leads back to itself.") ||
+		!strings.Contains(err.Error(), "Node.y has invalid default value: it leads back to itself.") {
+		t.Fatalf("got %v", err)
 	}
 }

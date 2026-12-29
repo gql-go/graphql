@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"maps"
@@ -51,9 +52,96 @@ func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directiv
 		arguments("@"+directive.Name, directive.Args)
 	}
 	if len(errs) == 0 {
+		// Only valid values can be followed.
+		errs = defaultCycles(typeMap, names)
+	}
+	if len(errs) == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w\nCorrect the default values, or set SchemaConfig.AllowInvalidDefaultValues to build the schema with them", errors.Join(errs...))
+}
+
+// defaultCycles returns an error for each input field, of the named types, whose
+// default value leaves out a field whose default leads back to it: applying
+// them would not end.
+func defaultCycles(typeMap TypeMap, names []string) []error {
+	walker := defaultCycleWalker{fields: map[string]bool{}, values: map[checkedDefault]bool{}}
+	for _, name := range names {
+		if object, ok := typeMap[name].(*InputObject); ok {
+			fields := object.Fields()
+			for _, fieldName := range slices.Sorted(maps.Keys(fields)) {
+				walker.field(object, fields[fieldName])
+			}
+		}
+	}
+	return walker.errs
+}
+
+type defaultCycleWalker struct {
+	errs []error
+	// path has the coordinates of the fields whose defaults are being followed.
+	path []string
+	// fields and values hold what was followed to the end, values for a type.
+	fields map[string]bool
+	values map[checkedDefault]bool
+}
+
+// field follows the default value of a field that a value of object leaves out.
+func (w *defaultCycleWalker) field(object *InputObject, field *InputObjectField) {
+	coordinate := object.Name() + "." + field.Name()
+	if isNilDefault(field.DefaultValue) || w.fields[coordinate] {
+		return
+	}
+	if start := slices.Index(w.path, coordinate); start >= 0 {
+		through := "."
+		if others := w.path[start+1:]; len(others) > 0 {
+			through = " through " + strings.Join(others, ", ") + "."
+		}
+		w.errs = append(w.errs, fmt.Errorf("%s has invalid default value: it leads back to itself%s", coordinate, through))
+		return
+	}
+	w.path = append(w.path, coordinate)
+	w.value(field.DefaultValue, field.Type)
+	w.path = w.path[:len(w.path)-1]
+	w.fields[coordinate] = true
+}
+
+// value follows the fields that a valid value of t leaves out.
+func (w *defaultCycleWalker) value(value interface{}, t Type) {
+	if nonNull, ok := t.(*NonNull); ok {
+		t = nonNull.OfType
+	}
+	if isNilDefault(value) {
+		return
+	}
+	v := indirectDefault(value)
+	switch t := t.(type) {
+	case *List:
+		if !isListOfValues(v) {
+			w.value(value, t.OfType)
+			return
+		}
+		for i := range v.Len() {
+			w.value(v.Index(i).Interface(), t.OfType)
+		}
+	case *InputObject:
+		visit, shareable := visitOf(v)
+		if shareable && w.values[checkedDefault{visit, t}] {
+			return
+		}
+		given := objectDefaultFields(v)
+		fields := t.Fields()
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			if inner, ok := given(name); ok {
+				w.value(inner, fields[name].Type)
+			} else {
+				w.field(t, fields[name])
+			}
+		}
+		if shareable {
+			w.values[checkedDefault{visit, t}] = true
+		}
+	}
 }
 
 // defaultChecker collects what is invalid in one default value.
@@ -129,11 +217,23 @@ func (c *defaultChecker) checkScalar(value interface{}, scalar *Scalar, path str
 			c.report(path, "%s is not a value of %v.", describeDefault(value), scalar)
 		}
 	case Int, Float, String, Boolean, ID, Int64, Uint64:
-		// Formatting such a value, as the error of a scalar does, would
-		// overflow the stack.
-		if containsItself(indirectDefault(value), map[defaultVisit]bool{}) {
+		v := indirectDefault(value)
+		// Formatting such a value, as String does, would overflow the stack.
+		if containsItself(v, map[defaultVisit]bool{}) {
 			c.report(path, "the value contains itself.")
 			return
+		}
+		switch v.Kind() {
+		case reflect.Map, reflect.Slice, reflect.Array:
+			// Converting it would format all of it. String, ID and Boolean take
+			// any value; the numbers, only one that has another in its place.
+			if scalar == String || scalar == ID || scalar == Boolean {
+				return
+			}
+			if _, isValuer := value.(driver.Valuer); !isValuer {
+				c.report(path, "%s is not a value of %v.", describeDefault(value), scalar)
+				return
+			}
 		}
 		if node := astFromValueSeen(value, scalar, true, true, map[astValueVisit]bool{}); node == nil || node == unrepresentableValue {
 			c.report(path, "%s is not a value of %v.", describeDefault(value), scalar)
@@ -166,10 +266,12 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 	}
 	defer leave()
 	fields := object.Fields()
-	// field returns the value given for a field, and whether one is.
-	var field func(name string) (interface{}, bool)
-	switch {
-	case v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String:
+	field := objectDefaultFields(v)
+	if field == nil {
+		c.report(path, "%s is not an object, which the input object %v needs.", describeDefault(value), object)
+		return
+	}
+	if v.Kind() == reflect.Map {
 		var unknown []string
 		for _, key := range v.MapKeys() {
 			if fields[key.String()] == nil {
@@ -180,19 +282,6 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 		for _, name := range unknown {
 			c.report(path, "%v has no field %s.", object, strconv.Quote(name))
 		}
-		field = func(name string) (interface{}, bool) {
-			given := v.MapIndex(reflect.ValueOf(name).Convert(v.Type().Key()))
-			if !given.IsValid() {
-				return nil, false
-			}
-			return given.Interface(), true
-		}
-	case v.Kind() == reflect.Struct:
-		structFields, _ := promotedFields(v.Type(), true, true)
-		field = func(name string) (interface{}, bool) { return structDefault(v, structFields, name) }
-	default:
-		c.report(path, "%s is not an object, which the input object %v needs.", describeDefault(value), object)
-		return
 	}
 	given := 0
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
@@ -220,13 +309,8 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 // next ones. It reports whether to skip v: it is one of them, or was checked for
 // t.
 func (c *defaultChecker) enter(v reflect.Value, t Type, path string) (leave func(), skip bool) {
-	visit := defaultVisit{typ: v.Type()}
-	switch {
-	case v.Kind() == reflect.Map, v.Kind() == reflect.Slice && v.Len() > 0:
-		visit.pointer, visit.length = v.Pointer(), v.Len()
-	case v.CanAddr():
-		visit.pointer = v.UnsafeAddr()
-	default:
+	visit, shareable := visitOf(v)
+	if !shareable {
 		return func() {}, false
 	}
 	if c.onPath[visit] {
@@ -241,6 +325,20 @@ func (c *defaultChecker) enter(v reflect.Value, t Type, path string) (leave func
 		delete(c.onPath, visit)
 		c.checked[checkedDefault{visit, t}] = true
 	}, false
+}
+
+// visitOf identifies v, when other values can hold the same one.
+func visitOf(v reflect.Value) (visit defaultVisit, shareable bool) {
+	visit.typ = v.Type()
+	switch {
+	case v.Kind() == reflect.Map, v.Kind() == reflect.Slice && v.Len() > 0:
+		visit.pointer, visit.length = v.Pointer(), v.Len()
+	case v.CanAddr():
+		visit.pointer = v.UnsafeAddr()
+	default:
+		return visit, false
+	}
+	return visit, true
 }
 
 // containsItself reports whether v is, or holds without a pointer in between, a
@@ -282,6 +380,25 @@ func containsItself(v reflect.Value, seen map[defaultVisit]bool) bool {
 		}
 	}
 	return false
+}
+
+// objectDefaultFields returns a function that gives the value v has for an
+// input field, and whether it has one, or nil when v is not an object.
+func objectDefaultFields(v reflect.Value) func(name string) (interface{}, bool) {
+	switch {
+	case v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String:
+		return func(name string) (interface{}, bool) {
+			given := v.MapIndex(reflect.ValueOf(name).Convert(v.Type().Key()))
+			if !given.IsValid() {
+				return nil, false
+			}
+			return given.Interface(), true
+		}
+	case v.Kind() == reflect.Struct:
+		structFields, _ := promotedFields(v.Type(), true, true)
+		return func(name string) (interface{}, bool) { return structDefault(v, structFields, name) }
+	}
+	return nil
 }
 
 // structDefault returns the value that the struct v gives the input field name,

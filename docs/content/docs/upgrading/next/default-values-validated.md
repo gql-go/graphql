@@ -11,7 +11,9 @@ argument whose `DefaultValue` is not a valid value of its type:
   that the type does not define, a required field that is not set, or a OneOf
   input object without exactly one field set;
 - a null item or field where the type is non-null;
-- a list, map or struct that contains itself.
+- a list, map or struct that contains itself;
+- the default of an input field that leaves out a field whose own default leads
+  back to it, as `next: Node = {}` in `input Node`.
 
 These apply inside lists and input objects too. A nil pointer, slice or map in a
 struct counts as a field that is not set. A custom scalar and `DateTime` accept
