@@ -258,13 +258,15 @@ var fieldsOnCorrectTypeVisits = ruleVisits{
 					if node.Name != nil {
 						nodeName = node.Name.Value
 					}
-					// First determine if there are any suggested types to condition on.
-					suggestedTypeNames := getSuggestedTypeNames(context.Schema(), ttype, nodeName)
+					var suggestedTypeNames, suggestedFieldNames []string
+					if !context.options.HideSuggestions {
+						// First determine if there are any suggested types to condition on.
+						suggestedTypeNames = getSuggestedTypeNames(context.Schema(), ttype, nodeName)
 
-					// If there are no suggested types, then perhaps this was a typo?
-					suggestedFieldNames := []string{}
-					if len(suggestedTypeNames) == 0 {
-						suggestedFieldNames = getSuggestedFieldNames(context.Schema(), ttype, nodeName)
+						// If there are no suggested types, then perhaps this was a typo?
+						if len(suggestedTypeNames) == 0 {
+							suggestedFieldNames = getSuggestedFieldNames(context.Schema(), ttype, nodeName)
+						}
 					}
 					reportRuleError(
 						context,
@@ -512,7 +514,7 @@ var knownArgumentNamesVisits = ruleVisits{
 							unknownArgMessage(
 								argName,
 								fieldDef.Name,
-								parentTypeName, suggestionList(argName, argNames),
+								parentTypeName, context.suggestions(argName, argNames),
 							),
 							[]ast.Node{node},
 						)
@@ -535,7 +537,7 @@ var knownArgumentNamesVisits = ruleVisits{
 							unknownDirectiveArgMessage(
 								argName,
 								directive.Name,
-								suggestionList(argName, argNames),
+								context.suggestions(argName, argNames),
 							),
 							[]ast.Node{node},
 						)
@@ -782,13 +784,15 @@ var knownTypeNamesVisits = ruleVisits{
 				ttype := context.Schema().Type(typeNameValue)
 				if ttype == nil {
 					suggestedTypes := []string{}
-					for key := range context.Schema().TypeMap() {
-						suggestedTypes = append(suggestedTypes, key)
+					if !context.options.HideSuggestions {
+						for key := range context.Schema().TypeMap() {
+							suggestedTypes = append(suggestedTypes, key)
+						}
 					}
 					reportRuleError(
 						context,
 						"KnownTypeNamesRule",
-						unknownTypeMessage(typeNameValue, suggestionList(typeNameValue, suggestedTypes)),
+						unknownTypeMessage(typeNameValue, context.suggestions(typeNameValue, suggestedTypes)),
 						[]ast.Node{node},
 					)
 				}
@@ -2009,6 +2013,14 @@ func digitRunEnd(s string, i int) int {
 
 func isDigit(c byte) bool {
 	return c >= '0' && c <= '9'
+}
+
+// suggestions is suggestionList, unless ValidationOptions.HideSuggestions.
+func (ctx *ValidationContext) suggestions(input string, options []string) []string {
+	if ctx.options.HideSuggestions {
+		return nil
+	}
+	return suggestionList(input, options)
 }
 
 // suggestionList Given an invalid input string and a list of valid options, returns a filtered

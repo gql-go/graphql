@@ -10,7 +10,7 @@ exist, that arguments have the right types, that fragments are used, and so on.
 `graphql.Do` validates every request with the rules of the specification. This
 page shows what those rules cover, how to validate a document yourself, and how
 to write and add rules of your own; the [complete program](#complete-program)
-adds limits on depth and aliases and turns introspection off.
+adds limits on depth and aliases, turns introspection off and hides suggestions.
 
 ## The specified rules
 
@@ -26,8 +26,8 @@ names, a suggestion:
 Validation reports the first 100 problems it finds (`v0.17.0`), as
 `graphql-js` does, and then stops with one more error saying so; see
 [Validation limits](#validation-limits) to change the cap. Suggestions name
-fields and types of the schema; an option to turn them off
-([#74](https://github.com/gql-go/graphql/issues/74)) is on the roadmap.
+fields and types of the schema;
+[Hiding the schema](#hiding-the-schema) tells how to turn them off.
 
 `ExecutableDefinitionsRule` (`v0.19.0`) limits executable documents to
 operations and fragments. It reports type system definitions and extensions
@@ -311,6 +311,32 @@ stops at 1000 levels of nesting and planning rejects operations deeper than
 Query cost analysis ([#21](https://github.com/gql-go/graphql/issues/21)) is on
 the roadmap.
 
+### Hiding the schema
+
+Turning introspection off is not enough to hide a schema: an error for a
+misspelled name suggests the names close to it, so that guesses find the others.
+`ValidationOptions.HideSuggestions` (`v0.21.0`) leaves the suggestions out of the
+errors for unknown fields, arguments and types:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:            schema,
+	RequestString:     document,
+	ValidationRules:   []graphql.ValidationRuleFn{graphql.NoSchemaIntrospectionRule},
+	ValidationOptions: graphql.ValidationOptions{HideSuggestions: true},
+})
+```
+
+```json
+{"message":"Cannot query field \"nme\" on type \"Author\".","locations":[{"line":1,"column":12}]}
+```
+
+Set it wherever requests are validated: in the `Params` of `Do` and of
+`Subscribe`, in `graphql.PlanCacheOptions` for `PlanCache.Get`, and in
+`graphql.ValidateDocumentWithOptions`. An error still tells whether a name
+exists, and names the type it was looked up on, so this makes a schema harder to
+discover and does not protect its data: check permissions in the resolvers.
+
 ## Validation limits
 
 Validation itself has limits (`v0.16.2` and `v0.9.3`), on by default, so that a document
@@ -380,7 +406,8 @@ result := graphql.Do(graphql.Params{
 ```
 
 With `Params.PlanCache`, an entry is reused only by requests with the same
-`ValidationOptions` as the request that validated it.
+`ValidationOptions` as the request that validated it. `HideSuggestions` counts
+only for an entry with validation errors.
 
 ## Cost
 
@@ -467,7 +494,12 @@ func main() {
 		`{ __schema { queryType { name } } }`,
 		`{ author { nme } }`,
 	} {
-		result := graphql.Do(graphql.Params{Schema: schema, RequestString: request, ValidationRules: rules})
+		result := graphql.Do(graphql.Params{
+			Schema:            schema,
+			RequestString:     request,
+			ValidationRules:   rules,
+			ValidationOptions: graphql.ValidationOptions{HideSuggestions: true},
+		})
 		out, _ := json.Marshal(result)
 		fmt.Println(string(out))
 	}
@@ -479,7 +511,8 @@ func main() {
 The program runs six requests through `graphql.Do`, with a depth limit of three and an
 alias limit of two: one within the limits, one four levels deep, one four
 levels deep through fragments, one with three aliases, one that asks for the
-schema, and one with a misspelled field, which the specified rules reject:
+schema, and one with a misspelled field, which the specified rules reject without
+a suggestion:
 
 ```text
 {"data":{"author":{"books":[{"title":"A Wizard of Earthsea"}],"name":"Ursula K. Le Guin"}}}
@@ -487,5 +520,5 @@ schema, and one with a misspelled field, which the specified rules reject:
 {"data":null,"errors":[{"message":"Operation is nested more than 3 levels deep.","locations":[{"line":1,"column":3}]}]}
 {"data":null,"errors":[{"message":"Operation has more than 2 aliases.","locations":[{"line":1,"column":1}]}]}
 {"data":null,"errors":[{"message":"GraphQL introspection has been disabled, but the requested query contained the field \"__schema\".","locations":[{"line":1,"column":3}]},{"message":"GraphQL introspection has been disabled, but the requested query contained the field \"queryType\".","locations":[{"line":1,"column":14}]}]}
-{"data":null,"errors":[{"message":"Cannot query field \"nme\" on type \"Author\". Did you mean \"name\"?","locations":[{"line":1,"column":12}]}]}
+{"data":null,"errors":[{"message":"Cannot query field \"nme\" on type \"Author\".","locations":[{"line":1,"column":12}]}]}
 ```
