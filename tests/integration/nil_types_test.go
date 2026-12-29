@@ -192,7 +192,6 @@ func TestAddFieldConfig_NilPointersAsTypes(t *testing.T) {
 		{list, list, "<nil>"},
 		{nonNull, nonNull, "<nil>"},
 		{&graphql.List{OfType: object}, &graphql.List{OfType: input}, "[<nil>]"},
-		{&graphql.List{OfType: list}, &graphql.List{OfType: list}, "[<nil>]"},
 	} {
 		ok := &graphql.Field{Type: graphql.Int}
 		query := nilTypeQuery(ok)
@@ -223,5 +222,22 @@ func TestGetNamed_NilWrappers(t *testing.T) {
 		if named := graphql.GetNamed(wrapper); named != nil {
 			t.Errorf("GetNamed(%T) = %T, want nil", wrapper, named)
 		}
+	}
+}
+
+// AddFieldConfig rejects at once a type whose position is known to be wrong,
+// and keeps the field that was there.
+func TestAddFieldConfig_NilInputInAnOutputPosition(t *testing.T) {
+	query := nilTypeQuery(&graphql.Field{Type: graphql.Int})
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: query}); err != nil {
+		t.Fatal(err)
+	}
+	query.AddFieldConfig("a", &graphql.Field{Type: &graphql.List{OfType: (*graphql.InputObject)(nil)}})
+	const want = "The type of Query.a must be Output Type but got: [<nil>]."
+	if err := query.Error(); err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if field := query.Fields()["a"]; field == nil || field.Type != graphql.Int {
+		t.Errorf("field = %v, want the Int that was there", field)
 	}
 }
