@@ -318,3 +318,79 @@ func TestPlanningCostIsLinear(t *testing.T) {
 		})
 	}
 }
+
+// TestPlanningCostIsLinear_NestedFragments plans fragments that are spread in
+// many places whose resolvers return no data, so that what is measured is the
+// plan and not the response. Validation, which has limits of its own, is left out.
+func TestPlanningCostIsLinear_NestedFragments(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}}})
+	book := graphql.NewObject(graphql.ObjectConfig{
+		Name: "Book", Interfaces: []*graphql.Interface{node}, Fields: graphql.Fields{"id": &graphql.Field{Type: graphql.ID}},
+		IsTypeOf: func(graphql.IsTypeOfParams) bool { return true },
+	})
+	book.AddFieldConfig("next", &graphql.Field{Type: book})
+	found := func(graphql.ResolveParams) (interface{}, error) { return 1, nil }
+	book.AddFieldConfig("node", &graphql.Field{Type: node, Resolve: found})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		Name: "Query", Fields: graphql.Fields{"book": &graphql.Field{Type: book}, "found": &graphql.Field{Type: book, Resolve: found}},
+	}), Types: []graphql.Type{book}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := func(n int, part func(i int) string) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString(part(i))
+		}
+		return b.String()
+	}
+	for _, test := range []struct {
+		name     string
+		document func(n int) string
+	}{
+		{"nested twice in the one before", func(n int) string {
+			return "{ book { ...F0 } }" + parts(n, func(i int) string {
+				return fmt.Sprintf(" fragment F%d on Book { a: next { ...F%d } b: next { ...F%d } }", i, i+1, i+1)
+			}) + fmt.Sprintf(" fragment F%d on Book { id }", n)
+		}},
+		{"nested at two depths in the one before", func(n int) string {
+			return "{ book { ...F0 } }" + parts(n/2, func(i int) string {
+				return fmt.Sprintf(" fragment F%d on Book { a: next { ...F%d } b: next { next { ...F%d } } }", i, i+1, i+1)
+			}) + fmt.Sprintf(" fragment F%d on Book { id }", n/2)
+		}},
+		{"nested at two depths above a field of an interface type", func(n int) string {
+			return "{ book { ...F0 } }" + parts(n/2, func(i int) string {
+				return fmt.Sprintf(" fragment F%d on Book { a: next { ...F%d } b: next { next { ...F%d } } }", i, i+1, i+1)
+			}) + fmt.Sprintf(" fragment F%d on Book { node { id } }", n/2)
+		}},
+		{"below many aliases", func(n int) string {
+			return "{ book {" + parts(n, func(i int) string {
+				return fmt.Sprintf(" a%d: next { ...F } b%d: next { ...F }", i, i)
+			}) + " } } fragment F on Book {" + parts(n, func(i int) string { return fmt.Sprintf(" i%d: id", i) }) + " }"
+		}},
+		{"below many fields of an interface type with values", func(n int) string {
+			return "{ found {" + parts(n, func(i int) string { return fmt.Sprintf(" a%d: node { ...F } b%d: node { i%d: id ...F }", i, i, i) }) +
+				" } } fragment F on Book { next {" + parts(n, func(i int) string { return fmt.Sprintf(" i%d: id", i) }) + " } }"
+		}},
+		{"nested through two others", func(n int) string {
+			return "{ book { ...F0 } }" + parts(n/2, func(i int) string {
+				return fmt.Sprintf(" fragment F%d on Book { ...A%d ...B%d } fragment A%d on Book { a: next { ...F%d } } fragment B%d on Book { b: next { ...F%d } }", i, i, i, i, i+1, i, i+1)
+			}) + fmt.Sprintf(" fragment F%d on Book { id }", n/2)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The levels stay below the depth limit of an operation.
+			testutil.ExpectLinearCost(t, 100, func(n int) func() {
+				document, err := parser.Parse(parser.ParseParams{Source: test.document(n)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return func() {
+					if r := graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: document}); len(r.Errors) > 0 {
+						t.Fatalf("size %d: %v", n, r.Errors)
+					}
+				}
+			})
+		})
+	}
+}

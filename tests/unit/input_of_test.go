@@ -3,6 +3,7 @@ package unit_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -1833,5 +1834,199 @@ func TestInputOf_Deprecated(t *testing.T) {
 	}
 	if reason := graphql.ArgsOf[Filter](graphql.NewTypeRegistry())["name"].DeprecationReason; reason != "" {
 		t.Errorf("tag applied to an argument: %q", reason)
+	}
+}
+
+type inDeprecatedPart struct {
+	Promoted *string `gql:"deprecated:Promoted."`
+}
+
+type inDeprecatedNested struct {
+	City *string `gql:"deprecated:City."`
+}
+
+type inDeprecated struct {
+	inDeprecatedPart
+	ID       string                `gql:"key"`
+	Kept     *string               `gql:"input"`
+	Pointer  *string               `gql:"input;deprecated:Pointer."`
+	Null     sql.NullString        `gql:"input;deprecated:Null."`
+	Optional graphql.Optional[int] `gql:"input;deprecated:Optional."`
+	List     []string              `gql:"input;deprecated:List."`
+	Tagged   int                   `gql:"input;?;deprecated:Tagged."`
+	Default  int                   `gql:"input;default:1;deprecated:Default."`
+	Nested   *inDeprecatedNested   `gql:"input;deprecated:Nested."`
+}
+
+func deprecationReasons(fields map[string]string) map[string]string {
+	for name, reason := range fields {
+		if reason == "" {
+			delete(fields, name)
+		}
+	}
+	return fields
+}
+
+func argReasons(t *testing.T, args graphql.FieldConfigArgument) map[string]string {
+	t.Helper()
+	if invalid := args["invalid"]; invalid != nil {
+		t.Fatal(invalid.Type.Error())
+	}
+	reasons := map[string]string{}
+	for name, arg := range args {
+		reasons[name] = arg.DeprecationReason
+	}
+	return deprecationReasons(reasons)
+}
+
+func inputReasons(t *testing.T, input *graphql.InputObject) map[string]string {
+	t.Helper()
+	reasons := map[string]string{}
+	for name, field := range inputFields(t, input) {
+		reasons[name] = field.DeprecationReason
+	}
+	return deprecationReasons(reasons)
+}
+
+// With DeprecateInputs, the deprecated option applies to each optional field of
+// the type, as an input object and as arguments, and to no other type.
+func TestInputOf_DeprecateInputs(t *testing.T) {
+	want := map[string]string{
+		"promoted": "Promoted.", "pointer": "Pointer.", "null": "Null.", "optional": "Optional.", "list": "List.",
+		"tagged": "Tagged.", "default": "Default.", "nested": "Nested.",
+	}
+	reg := graphql.NewTypeRegistry()
+	input := graphql.InputOf[inDeprecated](reg, graphql.InputOfConfig{DeprecateInputs: true})
+	if got := inputReasons(t, input); !reflect.DeepEqual(got, want) {
+		t.Errorf("input: got %v, want %v", got, want)
+	}
+	if got := inputReasons(t, graphql.InputOf[inDeprecatedNested](reg, graphql.InputOfConfig{})); len(got) != 0 {
+		t.Errorf("the type of a field: %v, want none", got)
+	}
+	args := graphql.ArgsOf[inDeprecated](reg)
+	if got := argReasons(t, args); !reflect.DeepEqual(got, want) {
+		t.Errorf("arguments: got %v, want %v", got, want)
+	}
+	// NewSchema accepts them, and prints them.
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"byArgs":  {Type: graphql.String, Args: args},
+		"byInput": {Type: graphql.String, Args: graphql.FieldConfigArgument{"input": {Type: input}}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sdl := graphql.PrintSchema(schema); strings.Count(sdl, `default: Int! = 1 @deprecated(reason: "Default.")`) != 2 {
+		t.Errorf("the schema is\n%s", sdl)
+	}
+
+	// Without it, nothing is deprecated, in an embedding type neither.
+	reg = graphql.NewTypeRegistry()
+	if err := graphql.ConfigureType[inDeprecatedPart](reg, graphql.InputOfConfig{DeprecateInputs: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := inputReasons(t, graphql.InputOf[inDeprecated](reg, graphql.InputOfConfig{})); len(got) != 0 {
+		t.Errorf("without the option: %v, want none", got)
+	}
+	if got := argReasons(t, graphql.ArgsOf[inDeprecated](reg)); len(got) != 0 {
+		t.Errorf("arguments without the option: %v, want none", got)
+	}
+	if got := argReasons(t, graphql.ArgsOf[inDeprecatedPart](reg)); !reflect.DeepEqual(got, map[string]string{"promoted": "Promoted."}) {
+		t.Errorf("the embedded type: %v", got)
+	}
+}
+
+// A field given or omitted by the configuration is not that of the tag.
+func TestInputOf_DeprecateInputsWithFields(t *testing.T) {
+	type Filter struct {
+		Required string  `gql:"deprecated:Tag."`
+		Omitted  string  `gql:"deprecated:Tag."`
+		Name     *string `gql:"deprecated:Tag."`
+	}
+	config := graphql.InputOfConfig{
+		DeprecateInputs: true,
+		Fields:          graphql.InputObjectConfigFieldMap{"required": {Type: graphql.NewNonNull(graphql.String)}},
+		Omit:            []string{"omitted"},
+	}
+	if got := inputReasons(t, graphql.InputOf[Filter](graphql.NewTypeRegistry(), config)); !reflect.DeepEqual(got, map[string]string{"name": "Tag."}) {
+		t.Errorf("got %v, want name alone", got)
+	}
+}
+
+// A required field cannot be deprecated: the error names it and the input, for
+// the operations in which it is required.
+func TestInputOf_DeprecateInputsRequired(t *testing.T) {
+	type Product struct {
+		ID    string `gql:"key"`
+		Price int    `gql:"input;deprecated:Use cost."`
+		Stock int    `gql:"input;default:1;deprecated:Use units."`
+	}
+	const message = "graphql: field Price of unit_test.Product as %s is required, so InputOfConfig.DeprecateInputs cannot deprecate it; make it optional or give it in InputOfConfig.Fields"
+	for _, c := range []struct {
+		op          graphql.Operation
+		input, args string
+		want        map[string]string
+	}{
+		{0, "an input", "arguments", nil},
+		{graphql.Create, "a create input", "create arguments", nil},
+		{graphql.Update, "an update input", "update arguments", nil},
+		{graphql.Patch, "", "", map[string]string{"price": "Use cost.", "stock": "Use units."}},
+		{graphql.Delete, "", "", map[string]string{}},
+	} {
+		reg := graphql.NewTypeRegistry()
+		input := graphql.InputOf[Product](reg, graphql.InputOfConfig{Operation: c.op, DeprecateInputs: true})
+		args := graphql.ArgsOf[Product](reg, c.op)
+		if c.want != nil {
+			if got := inputReasons(t, input); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%v: input %v, want %v", c.op, got, c.want)
+			}
+			if got := argReasons(t, args); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%v: arguments %v, want %v", c.op, got, c.want)
+			}
+			continue
+		}
+		if err := input.Error(); err == nil || err.Error() != fmt.Sprintf(message, c.input) {
+			t.Errorf("%v: input: %v", c.op, err)
+		}
+		if arg := args["invalid"]; arg == nil || arg.Type.Error() == nil || arg.Type.Error().Error() != fmt.Sprintf(message, c.args) {
+			t.Errorf("%v: arguments: %v", c.op, args)
+		}
+	}
+}
+
+// The option is part of the configuration: it is refused once the type was
+// derived without it, and with a ready input object type.
+func TestConfigureType_DeprecateInputsRefused(t *testing.T) {
+	type Filter struct {
+		Name *string `gql:"deprecated:Use title."`
+	}
+	type Embedding struct{ Filter }
+	config := graphql.InputOfConfig{DeprecateInputs: true}
+
+	reg := graphql.NewTypeRegistry()
+	graphql.ArgsOf[Filter](reg)
+	want := "graphql: unit_test.Filter as an input is already derived as arguments; configure it before ArgsOf"
+	if err := graphql.ConfigureType[Filter](reg, config); err == nil || err.Error() != want {
+		t.Errorf("after ArgsOf: %v", err)
+	}
+	if graphql.ArgsOf[Filter](reg)["invalid"] == nil {
+		t.Error("the arguments must be invalid after a refused configuration")
+	}
+
+	reg = graphql.NewTypeRegistry()
+	graphql.InputOf[Filter](reg, graphql.InputOfConfig{})
+	if err := graphql.InputOf[Filter](reg, config).Error(); err == nil || !strings.Contains(err.Error(), "already derived as FilterInput") {
+		t.Errorf("after InputOf: %v", err)
+	}
+
+	// It does not apply to the fields that another type promoted.
+	reg = graphql.NewTypeRegistry()
+	embedding := graphql.InputOf[Embedding](reg, graphql.InputOfConfig{})
+	if err := graphql.ConfigureType[Filter](reg, config); err != nil || embedding.Error() != nil {
+		t.Errorf("after an embedding type: %v, %v", err, embedding.Error())
+	}
+
+	ready := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Ready", Fields: graphql.InputObjectConfigFieldMap{"name": {Type: graphql.String}}})
+	if err := graphql.ConfigureType[Filter](graphql.NewTypeRegistry(), graphql.InputOfConfig{Input: ready, DeprecateInputs: true}); err == nil || !strings.Contains(err.Error(), "leave the other fields of InputOfConfig empty") {
+		t.Errorf("with a ready input: %v", err)
 	}
 }

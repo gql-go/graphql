@@ -293,7 +293,7 @@ have no location or path.
 
 | Hook that panics | Effect |
 |------------------|--------|
-| `Init`, `ParseDidStart`, `ValidationDidStart`, `OperationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. |
+| `Init`, `ParseDidStart`, `ValidationDidStart`, `OperationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. When a `DidStart` hook panics, the finish functions of the extensions that started that stage are called with its error (since `v0.21.0`; before, they were not called), and an error of theirs is added. |
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
 | `BatchDidStart`, `BatchContextFunc` | The batch runs as usual, with the error added; after a panic in `BatchDidStart`, that extension's finish function is not called for it. As for `BatchFinishFunc`, the error is left out when the failure of another field discarded every result of the batch, unless `WaitForResolvers` is set. |
 | `BatchFinishFunc`, `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |

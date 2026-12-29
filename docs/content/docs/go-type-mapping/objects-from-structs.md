@@ -71,7 +71,7 @@ type User struct {
 |--------|--------|
 | `name:N` | The GraphQL name. |
 | `description:D` | The field's description. |
-| `deprecated:R` | Marks the field deprecated with that reason. |
+| `deprecated:R` | Marks the field deprecated with that reason, and in [inputs and arguments]({{< relref "inputs-from-structs#deprecated-fields" >}}) when configured to (`v0.21.0`). |
 | `!` | Makes the field non-null. |
 | `?` | Makes the field nullable. |
 | `noinput` | Leaves the field out of [input object types and arguments]({{< relref "inputs-from-structs#one-struct-two-roles" >}}). |

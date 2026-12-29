@@ -177,6 +177,7 @@ type startedExtension[F any] struct {
 }
 
 // handleExtensionsParseDidStart runs the ParseDidStart functions for each extension
+// and, when one panics, finishes those that started before it returns the errors.
 func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parseFinishFuncHandler) {
 	if len(p.Schema.extensions) == 0 {
 		return nil, noParseFinish
@@ -201,7 +202,7 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 			fs = append(fs, startedExtension[ParseFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
-	return errs, func(err error) []gqlerrors.FormattedError {
+	finish := func(err error) []gqlerrors.FormattedError {
 		errs := gqlerrors.FormattedErrors{}
 		for _, started := range fs {
 			func() {
@@ -216,9 +217,15 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 		}
 		return errs
 	}
+	if len(errs) != 0 {
+		// The stage ends here for the extensions that did start.
+		errs = append(errs, finish(errs[0])...)
+	}
+	return errs, finish
 }
 
 // handleExtensionsValidationDidStart notifies the extensions about the start of the validation process
+// and, when one panics, finishes those that started before it returns the errors.
 func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, validationFinishFuncHandler) {
 	if len(p.Schema.extensions) == 0 {
 		return nil, noValidationFinish
@@ -243,7 +250,7 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 			fs = append(fs, startedExtension[ValidationFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
-	return errs, func(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
+	finish := func(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
 		extErrs := gqlerrors.FormattedErrors{}
 		for _, started := range fs {
 			func() {
@@ -258,6 +265,10 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 		}
 		return extErrs
 	}
+	if len(errs) != 0 {
+		errs = append(errs, finish(errs)...)
+	}
+	return errs, finish
 }
 
 // handleExecutionDidStart handles the ExecutionDidStart functions, and before
