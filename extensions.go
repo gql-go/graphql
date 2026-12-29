@@ -231,7 +231,7 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 			ctx, finishFn = ext.ParseDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ParseFinishFunc]{name: extensionName(ext), finish: finishFn})
+			fs = append(fs, startedExtension[ParseFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	finish := func(err error) []gqlerrors.FormattedError {
@@ -279,7 +279,7 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 			ctx, finishFn = ext.ValidationDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ValidationFinishFunc]{name: extensionName(ext), finish: finishFn})
+			fs = append(fs, startedExtension[ValidationFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	finish := func(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
@@ -348,7 +348,7 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 			ctx, finishFn = ext.ExecutionDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ExecutionFinishFunc]{name: extensionName(ext), finish: finishFn})
+			fs = append(fs, startedExtension[ExecutionFinishFunc]{name: ext.Name(), finish: finishFn})
 		}()
 	}
 	return errs, func(result *Result) []gqlerrors.FormattedError {
