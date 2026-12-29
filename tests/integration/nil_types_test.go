@@ -329,9 +329,19 @@ func TestTypedField_NilPointerInAnArgument(t *testing.T) {
 	if err, want := nilTypeInConfig(graphql.SchemaConfig{Query: nonNull}), "Query.a(x:) argument type must be Input Type but got: <nil>!."; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %s", err, want)
 	}
+	var input *graphql.InputObject
+	objects := graphql.NewList(input)
+	notObjects := nilTypeQuery(graphql.TypedField(graphql.TypedFieldConfig[any, struct{ X []int }, int]{
+		Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: objects}},
+	}))
+	notObjects.Fields()
 	list.OfType = graphql.String
+	objects.OfType = graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: graphql.Int}}})
 	if err := nilTypeInConfig(graphql.SchemaConfig{Query: mismatched}); err == nil {
 		t.Error("an int took a list")
+	}
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: notObjects}); err == nil {
+		t.Error("an int took an input object")
 	}
 	if err := nilTypeInConfig(graphql.SchemaConfig{Query: matching}); err != nil {
 		t.Error(err)
