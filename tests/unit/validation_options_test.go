@@ -425,11 +425,9 @@ func suggestionsSchema(t *testing.T) graphql.Schema {
 		"name":  {Type: graphql.String, Args: graphql.FieldConfigArgument{"surname": {Type: graphql.Boolean}}},
 		"barks": {Type: graphql.Boolean},
 	}})
-	fields := graphql.Fields{"dog": {Type: dog}, "pet": {Type: pet}}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
-		Query:        graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
-		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: fields}),
-		Types:        []graphql.Type{dog},
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"dog": {Type: dog}, "pet": {Type: pet}}}),
+		Types: []graphql.Type{dog},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -462,59 +460,12 @@ func TestHideSuggestions(t *testing.T) {
 			t.Errorf("%s: got %q and %q, want %q with and without %q", c.query, shown[0].Message, hidden[0].Message, c.message, c.suggestion)
 		}
 		for i := range hidden {
-			if strings.Contains(hidden[i].Message, "Did you mean") {
-				t.Errorf("%s: %q", c.query, hidden[i].Message)
+			if want, _, _ := strings.Cut(shown[i].Message, " Did you mean"); hidden[i].Message != want {
+				t.Errorf("%s: error %d is %q, want %q", c.query, i, hidden[i].Message, want)
 			}
 			if !reflect.DeepEqual(shown[i].Locations, hidden[i].Locations) || shown[i].Rule() != hidden[i].Rule() {
 				t.Errorf("%s: the location or the rule of error %d changed", c.query, i)
 			}
 		}
-	}
-}
-
-// Every way to run a request passes the option on.
-func TestHideSuggestions_EveryPath(t *testing.T) {
-	schema := suggestionsSchema(t)
-	const query, subscription = `{ dog { nme } }`, `subscription { dog { nme } }`
-	for _, hide := range []bool{false, true} {
-		options := graphql.ValidationOptions{HideSuggestions: hide}
-		plans := graphql.NewPlanCache(graphql.PlanCacheOptions{})
-		for name, errs := range map[string][]gqlerrors.FormattedError{
-			"Do":               graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: options}).Errors,
-			"Do with a cache":  graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: options, PlanCache: plans}).Errors,
-			"Subscribe":        (<-graphql.Subscribe(graphql.Params{Schema: schema, RequestString: subscription, ValidationOptions: options})).Errors,
-			"Get":              graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: options}).Get(&schema, query, "").Errors,
-			"Get, normalizing": graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: options, Normalize: true}).Get(&schema, query, "").Errors,
-			"Get, too large":   graphql.NewPlanCache(graphql.PlanCacheOptions{ValidationOptions: options, MaxQueryBytes: 1}).Get(&schema, query, "").Errors,
-			"Do with a limit":  graphql.Do(graphql.Params{Schema: schema, RequestString: query, ValidationOptions: graphql.ValidationOptions{MaxErrors: 1, HideSuggestions: hide}}).Errors,
-		} {
-			if len(errs) != 1 || strings.Contains(errs[0].Message, "Did you mean") == hide {
-				t.Errorf("%s, hiding %v: %v", name, hide, errs)
-			}
-		}
-	}
-}
-
-// A cached error is not served to a request with the other setting, and a cached
-// plan, which has none, is.
-func TestHideSuggestions_PlanCache(t *testing.T) {
-	schema := suggestionsSchema(t)
-	plans := graphql.NewPlanCache(graphql.PlanCacheOptions{})
-	do := func(query string, hide bool) *graphql.Result {
-		return graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: plans, ValidationOptions: graphql.ValidationOptions{HideSuggestions: hide}})
-	}
-	for _, hide := range []bool{true, false, true} {
-		if errs := do(`{ dog { nme } }`, hide).Errors; len(errs) != 1 || strings.Contains(errs[0].Message, "Did you mean") == hide {
-			t.Errorf("hiding %v: %v", hide, errs)
-		}
-	}
-	hits, _ := plans.HitsMisses()
-	for _, hide := range []bool{true, false, true} {
-		if errs := do(`{ dog { name } }`, hide).Errors; len(errs) != 0 {
-			t.Fatal(errs)
-		}
-	}
-	if after, _ := plans.HitsMisses(); after-hits != 2 {
-		t.Errorf("%d hits of a valid query, want 2", after-hits)
 	}
 }

@@ -784,8 +784,10 @@ var knownTypeNamesVisits = ruleVisits{
 				ttype := context.Schema().Type(typeNameValue)
 				if ttype == nil {
 					suggestedTypes := []string{}
-					for key := range context.Schema().TypeMap() {
-						suggestedTypes = append(suggestedTypes, key)
+					if !context.options.HideSuggestions {
+						for key := range context.Schema().TypeMap() {
+							suggestedTypes = append(suggestedTypes, key)
+						}
 					}
 					reportRuleError(
 						context,
