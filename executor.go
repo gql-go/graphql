@@ -63,6 +63,12 @@ type executionContext struct {
 	// plan is set on the ExecutePlan path; it lets abstract fields plan
 	// their concrete-type sub-selections lazily at execute time.
 	plan *Plan
+
+	// examinedSelections is what planning below fields of abstract types
+	// counted for this request, and abstractPlans the plans it counted.
+	// Plan.abstractMu guards both.
+	examinedSelections int
+	abstractPlans      map[abstractPlanKey]bool
 }
 
 func buildExecutionContext(p buildExecutionCtxParams) (*executionContext, error) {
