@@ -346,7 +346,11 @@ func operationDidStart(ext OperationExtension, p *ExecuteParams, operation *ast.
 
 // handleResolveFieldDidStart notifies exts about the start of a resolve function.
 func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext, i *ResolveInfo) ([]gqlerrors.FormattedError, resolveFieldFinishFuncHandler) {
-	fs := make([]startedExtension[ResolveFieldFinishFunc], 0, len(exts))
+	type startedField struct {
+		ext    Extension
+		finish ResolveFieldFinishFunc
+	}
+	fs := make([]startedField, 0, len(exts))
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range exts {
 		// catch panic from an extension's resolveFieldDidStart function
@@ -359,7 +363,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 			ctx, finishFn := ext.ResolveFieldDidStart(p.Context, i)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedExtension[ResolveFieldFinishFunc]{name: ext.Name(), finish: finishFn})
+			fs = append(fs, startedField{ext: ext, finish: finishFn})
 		}()
 	}
 	return errs, func(val interface{}, err error) []gqlerrors.FormattedError {
@@ -369,7 +373,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", started.name, r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", started.ext.Name(), r)))
 					}
 				}()
 				started.finish(val, err)

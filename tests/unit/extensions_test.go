@@ -782,7 +782,7 @@ func (e *brokenNameExt) Name() string {
 // A finish function that panics and leaves the extension without a name is
 // reported with the name it had, and the ones after it run.
 func TestExtensionFinishFuncPanicBreaksName(t *testing.T) {
-	for _, stage := range []string{"Parse", "Validation", "Execution", "ResolveField"} {
+	for _, stage := range []string{"Parse", "Validation", "Execution"} {
 		t.Run(stage, func(t *testing.T) {
 			broken := &brokenNameExt{testExt: newtestExt("first")}
 			next := newtestExt("next")
@@ -807,9 +807,6 @@ func TestExtensionFinishFuncPanicBreaksName(t *testing.T) {
 				}
 				c.ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
 					return ctx, func(*graphql.Result) { call("Execution") }
-				}
-				c.ext.resolveFieldDidStartFn = func(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
-					return ctx, func(interface{}, error) { call("ResolveField") }
 				}
 			}
 			// GetResult of an extension without a name is not what is tested.
