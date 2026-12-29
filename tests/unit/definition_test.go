@@ -3594,7 +3594,6 @@ func TestFieldDefinition_HasResolver(t *testing.T) {
 	bound := graphql.NewObject(graphql.ObjectConfig{Name: "Bound", Fields: graphql.BindFields(person{})})
 	for _, object := range []*graphql.Object{derived, bound} {
 		object.Fields()["replaced"].Resolve = resolve
-		object.Fields()["batched"].Resolve = nil
 		object.Fields()["batched"].BatchResolve = batch
 	}
 	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{

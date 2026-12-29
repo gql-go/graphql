@@ -1141,8 +1141,9 @@ func (field *FieldDefinition) HasResolver() bool {
 // one of the application, as opposed to the default resolver and to one of the
 // library.
 func (field *FieldDefinition) resolvedBy(resolve FieldResolveFn) bool {
-	return (field.Resolve != nil || field.BatchResolve != nil) &&
-		(field.reader == 0 || codePointer(resolve) != field.reader)
+	// A BatchResolve is the application's, and takes the place of a Resolve.
+	return field.BatchResolve != nil ||
+		field.Resolve != nil && (field.reader == 0 || codePointer(resolve) != field.reader)
 }
 
 type FieldArgument struct {
