@@ -53,8 +53,8 @@ optional:
 | `graphql.Optional[T]` | optional, and the resolver can tell a field left out from an explicit `null` |
 
 The `!` and `?` options of the `gql` tag override this. `InputOf`
-and `ArgsOf` do not apply the `deprecated:` option, which applies to object
-types only. A Go array has no GraphQL input type, since a list has no length;
+and `ArgsOf` apply the `deprecated:` option only when
+[configured to](#deprecated-fields). A Go array has no GraphQL input type, since a list has no length;
 use a slice. An input object that reaches itself through singular non-null
 fields only, such as ``Next *Node `gql:"!"` ``, is an error, since no
 value could fill it; a list, such as `children: [NodeInput!]!`, ends with an
@@ -437,6 +437,39 @@ from an embedded struct included, with the same rules:
 `create` puts it in create inputs, and `input`, `update` and `noinput` are
 errors. When `KeyField` reports a key of a struct, a `key` option on another
 of its fields is an error, so a model says its keys one way.
+
+### Deprecated fields
+
+The `deprecated:` option of the `gql` tag applies to object types. With
+`InputOfConfig.DeprecateInputs` (`v0.21.0`) it also deprecates, with the same
+reason, the input field that `InputOf` derives and the argument that `ArgsOf`
+derives:
+
+```go
+type ListArgs struct {
+	Query  *string
+	Sort   *string `gql:"deprecated:Use orderBy."`
+	Offset int     `gql:"default:0;deprecated:Use after."`
+}
+
+err := graphql.ConfigureType[ListArgs](reg, graphql.InputOfConfig{DeprecateInputs: true})
+args := graphql.ArgsOf[ListArgs](reg) // sort and offset are deprecated
+```
+
+Only an optional field can be deprecated, since a client cannot stop sending a
+required one: one that can hold no value, or has a default value. A tag on a
+required field is an error, so that it is not ignored:
+
+```text
+graphql: field Sort of main.ListArgs as arguments is required, so InputOfConfig.DeprecateInputs cannot deprecate it; make it optional or give it in InputOfConfig.Fields
+```
+
+The option is of one type. It covers the fields promoted from embedded structs, and
+not the input object types of its struct fields, which are configured apart, as are
+the inputs of each [operation](#create-update-and-patch-inputs). The same tag may be
+an error in the input of `Create`, where the field is required, and deprecate it in
+that of `Patch`, where it is optional. A field given in `Fields` has its own
+`DeprecationReason`.
 
 ## Errors
 

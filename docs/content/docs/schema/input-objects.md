@@ -88,8 +88,9 @@ introspection lists it in `inputFields` only with `includeDeprecated: true`,
 and `NewSchema` rejects it when it is required, non-null without a
 `DefaultValue` (`Required input field AddBookInput.title cannot be
 deprecated.`). The input objects and arguments that `InputOf` and `ArgsOf`
-derive do not apply the `deprecated:` option of the `gql` tag; give the field
-in `InputOfConfig.Fields` instead.
+derive apply the `deprecated:` option of the `gql` tag with
+[`InputOfConfig.DeprecateInputs`]({{< relref "../go-type-mapping/inputs-from-structs#deprecated-fields" >}})
+(`v0.21.0`).
 
 A field that the client omits is absent from the map, unless it has a
 `DefaultValue`. As with arguments, the default is passed as it is, without
