@@ -983,7 +983,7 @@ func TestExtensionNamePanics(t *testing.T) {
 }
 
 // An extension whose Name panics from the start stops the request at the first
-// stage that reads it, with an error, as before.
+// stage that reads it, with an error.
 func TestExtensionNameAlwaysPanics(t *testing.T) {
 	broken := true
 	schema := tinit(t)
