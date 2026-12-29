@@ -459,7 +459,8 @@ args := graphql.ArgsOf[ListArgs](reg) // sort and offset are deprecated
 
 Only an optional field can be deprecated, since a client cannot stop sending a
 required one: one that can hold no value, or has a default value. A tag on a
-required field is an error, so that it is not ignored:
+required field is an error, so that it is not ignored. With `Sort` a `string` and
+not a `*string`, and no default, `ArgsOf` reports:
 
 ```text
 graphql: field Sort of main.ListArgs as arguments is required, so InputOfConfig.DeprecateInputs cannot deprecate it; make it optional or give it in InputOfConfig.Fields

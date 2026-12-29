@@ -1867,7 +1867,11 @@ func deprecationReasons(fields map[string]string) map[string]string {
 	return fields
 }
 
-func argReasons(args graphql.FieldConfigArgument) map[string]string {
+func argReasons(t *testing.T, args graphql.FieldConfigArgument) map[string]string {
+	t.Helper()
+	if invalid := args["invalid"]; invalid != nil {
+		t.Fatal(invalid.Type.Error())
+	}
 	reasons := map[string]string{}
 	for name, arg := range args {
 		reasons[name] = arg.DeprecationReason
@@ -1900,7 +1904,7 @@ func TestInputOf_DeprecateInputs(t *testing.T) {
 		t.Errorf("the type of a field: %v, want none", got)
 	}
 	args := graphql.ArgsOf[inDeprecated](reg)
-	if got := argReasons(args); !reflect.DeepEqual(got, want) {
+	if got := argReasons(t, args); !reflect.DeepEqual(got, want) {
 		t.Errorf("arguments: got %v, want %v", got, want)
 	}
 	// NewSchema accepts them, and prints them.
@@ -1923,10 +1927,10 @@ func TestInputOf_DeprecateInputs(t *testing.T) {
 	if got := inputReasons(t, graphql.InputOf[inDeprecated](reg, graphql.InputOfConfig{})); len(got) != 0 {
 		t.Errorf("without the option: %v, want none", got)
 	}
-	if got := argReasons(graphql.ArgsOf[inDeprecated](reg)); len(got) != 0 {
+	if got := argReasons(t, graphql.ArgsOf[inDeprecated](reg)); len(got) != 0 {
 		t.Errorf("arguments without the option: %v, want none", got)
 	}
-	if got := argReasons(graphql.ArgsOf[inDeprecatedPart](reg)); !reflect.DeepEqual(got, map[string]string{"promoted": "Promoted."}) {
+	if got := argReasons(t, graphql.ArgsOf[inDeprecatedPart](reg)); !reflect.DeepEqual(got, map[string]string{"promoted": "Promoted."}) {
 		t.Errorf("the embedded type: %v", got)
 	}
 }
@@ -1975,7 +1979,7 @@ func TestInputOf_DeprecateInputsRequired(t *testing.T) {
 			if got := inputReasons(t, input); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("%v: input %v, want %v", c.op, got, c.want)
 			}
-			if got := argReasons(args); !reflect.DeepEqual(got, c.want) {
+			if got := argReasons(t, args); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("%v: arguments %v, want %v", c.op, got, c.want)
 			}
 			continue
