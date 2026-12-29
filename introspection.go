@@ -886,11 +886,7 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 	// [16]byte UUID implementing fmt.Stringer), convert the value using the list's
 	// item type.
 	if ttype, ok := ttype.(*List); ok {
-		isArrayList := valueVal.Kind() == reflect.Array &&
-			valueVal.Type().Elem().Kind() != reflect.Uint8 &&
-			!valueVal.Type().Implements(reflect.TypeFor[fmt.Stringer]()) &&
-			!reflect.PointerTo(valueVal.Type()).Implements(reflect.TypeFor[fmt.Stringer]())
-		if valueVal.Kind() == reflect.Slice || isArrayList {
+		if isListOfValues(valueVal) {
 			if valueVal.Kind() == reflect.Slice && valueVal.Len() > 0 {
 				key := astValueVisit{ptr: valueVal.Pointer(), typ: valueVal.Type(), length: valueVal.Len()}
 				if seen[key] {
@@ -1132,6 +1128,16 @@ func astFromValueUnchecked(value interface{}, ttype Type, compoundScalars, check
 	return ast.NewStringValue(&ast.StringValue{
 		Value: fmt.Sprintf("%v", value),
 	})
+}
+
+// isListOfValues reports whether v, a default value of a list type, is a list
+// and not a single item.
+func isListOfValues(v reflect.Value) bool {
+	isArrayList := v.Kind() == reflect.Array &&
+		v.Type().Elem().Kind() != reflect.Uint8 &&
+		!v.Type().Implements(reflect.TypeFor[fmt.Stringer]()) &&
+		!reflect.PointerTo(v.Type()).Implements(reflect.TypeFor[fmt.Stringer]())
+	return v.Kind() == reflect.Slice || isArrayList
 }
 
 // serializeDefault serializes a default value with its type, as graphql-js

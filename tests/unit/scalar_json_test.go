@@ -184,7 +184,7 @@ func TestJSON_Defaults(t *testing.T) {
 		{"number out of range", json.RawMessage(`1E400`), ""},
 		{"inner number out of range", json.RawMessage(`{"a": 1E400}`), ""},
 	} {
-		schema := typedSchema(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"v": {Type: graphql.JSON, DefaultValue: c.value}}}})
+		schema := typedSchemaAnyDefaults(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"v": {Type: graphql.JSON, DefaultValue: c.value}}}})
 		field, defaultValue := "  f(v: JSON): Int", "null"
 		if c.want != "" {
 			field = "  f(v: JSON = " + c.want + "): Int"
@@ -208,7 +208,7 @@ func TestJSON_NilDefault(t *testing.T) {
 		"f(v: JSON = null): JSON\n": graphql.JSON,
 		"f(v: JSON!): JSON\n":       graphql.NewNonNull(graphql.JSON),
 	} {
-		schema := typedSchema(t, graphql.Fields{"f": {
+		schema := typedSchemaAnyDefaults(t, graphql.Fields{"f": {
 			Type:    graphql.JSON,
 			Args:    graphql.FieldConfigArgument{"v": {Type: scalar, DefaultValue: map[string]interface{}(nil)}},
 			Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["v"], nil },
@@ -266,7 +266,7 @@ func TestJSON_ConfigureType(t *testing.T) {
 // change to it is still reported, since execution uses it.
 func TestJSON_DefaultChanges(t *testing.T) {
 	schema := func(value interface{}) graphql.Schema {
-		return typedSchema(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"v": {Type: graphql.JSON, DefaultValue: value}}}})
+		return typedSchemaAnyDefaults(t, graphql.Fields{"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"v": {Type: graphql.JSON, DefaultValue: value}}}})
 	}
 	cyclic := map[string]interface{}{}
 	cyclic["self"] = cyclic
@@ -356,4 +356,18 @@ func TestJSON_ExecuteVariableWithoutAName(t *testing.T) {
 			t.Errorf("%s: got %v, %v; want %v", scalar.Name(), result.Data, result.Errors, want)
 		}
 	}
+}
+
+// typedSchemaAnyDefaults is typedSchema for default values that NewSchema
+// reports.
+func typedSchemaAnyDefaults(t *testing.T, fields graphql.Fields) graphql.Schema {
+	t.Helper()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		AllowInvalidDefaultValues: true,
+		Query:                     graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
 }

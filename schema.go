@@ -63,6 +63,12 @@ type SchemaConfig struct {
 	// field types. By default a nil map is not null: it is completed as any
 	// other value.
 	Completion CompletionConfig
+
+	// AllowInvalidDefaultValues makes NewSchema and AppendType accept default
+	// values that are not valid for their types, which they otherwise report.
+	// Resolvers receive such a default as it is, and PrintSchema and
+	// introspection may leave it out or print a literal that is not valid.
+	AllowInvalidDefaultValues bool
 }
 
 type TypeMap map[string]Type
@@ -118,6 +124,8 @@ type schemaOptions struct {
 	description    string
 	concurrency    *concurrencyOptions
 	completion     CompletionConfig
+	// allowInvalidDefaults is SchemaConfig.AllowInvalidDefaultValues.
+	allowInvalidDefaults bool
 }
 
 func (gq *Schema) concurrencyOptions() *concurrencyOptions {
@@ -139,6 +147,10 @@ func (gq *Schema) completionConfig() CompletionConfig {
 		return CompletionConfig{}
 	}
 	return gq.options.completion
+}
+
+func (gq *Schema) allowsInvalidDefaults() bool {
+	return gq.options != nil && gq.options.allowInvalidDefaults
 }
 
 func (gq *Schema) coercionConfig() *CoercionConfig {
@@ -259,6 +271,11 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if err := assertTypePositions(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap)), schema.directives); err != nil {
 		return schema, err
 	}
+	if !config.AllowInvalidDefaultValues {
+		if err := assertDefaultValues(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap)), schema.directives); err != nil {
+			return schema, err
+		}
+	}
 	schema.possibleTypes = &possibleTypeIndex{}
 	schema.possibleTypes.store(buildPossibleTypeMap(&schema))
 
@@ -266,7 +283,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata, description: config.Description, completion: config.Completion}
+	options := schemaOptions{metadata: config.Metadata, description: config.Description, completion: config.Completion, allowInvalidDefaults: config.AllowInvalidDefaultValues}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
@@ -429,6 +446,9 @@ func (gq *Schema) AppendType(objectType Type) error {
 	}
 	if err == nil {
 		err = assertTypePositions(gq.typeMap, slices.Clone(added), nil)
+	}
+	if err == nil && !gq.allowsInvalidDefaults() {
+		err = assertDefaultValues(gq.typeMap, slices.Clone(added), nil)
 	}
 	var wrapped map[*FieldDefinition]FieldResolveFn
 	if err == nil {

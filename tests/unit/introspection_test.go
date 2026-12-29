@@ -1743,7 +1743,7 @@ func TestIntrospection_DefaultValueIsPrintedWithItsType(t *testing.T) {
 	for _, tc := range tests {
 		args[tc.name] = &graphql.ArgumentConfig{Type: tc.typ, DefaultValue: tc.value}
 	}
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{AllowInvalidDefaultValues: true, Query: graphql.NewObject(graphql.ObjectConfig{
 		Name: "Query",
 		Fields: graphql.Fields{
 			"f":      {Type: graphql.String, Args: args},
@@ -2114,7 +2114,7 @@ func TestIntrospectionAndPrintSchema_StructAndCompositeDefaults(t *testing.T) {
 		},
 	})
 
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: queryType, AllowInvalidDefaultValues: true})
 	if err != nil {
 		t.Fatalf("NewSchema: %v", err)
 	}
@@ -2438,6 +2438,7 @@ func TestIntrospectionAndPrintSchema_DefaultEdgeCases(t *testing.T) {
 	cycMap["next"] = cycMap
 
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		AllowInvalidDefaultValues: true,
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
 			Fields: graphql.Fields{
@@ -2696,7 +2697,7 @@ func TestIntrospectionAndPrintSchema_UnrepresentableDefaults(t *testing.T) {
 	for _, tc := range tests {
 		args[tc.name] = &graphql.ArgumentConfig{Type: tc.typ, DefaultValue: tc.value}
 	}
-	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{AllowInvalidDefaultValues: true, Query: graphql.NewObject(graphql.ObjectConfig{
 		Name:   "Query",
 		Fields: graphql.Fields{"f": {Type: graphql.String, Args: args}},
 	})})
@@ -2766,7 +2767,7 @@ func TestIntrospection_RequiredDefaultChainCostIsLinear(t *testing.T) {
 			}
 			types[i] = graphql.NewInputObject(graphql.InputObjectConfig{Name: fmt.Sprintf("T%d", i), Fields: fields})
 		}
-		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{AllowInvalidDefaultValues: true, Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
 			Fields: graphql.Fields{"f": {
 				Type: graphql.String,

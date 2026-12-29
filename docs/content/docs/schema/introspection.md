@@ -63,7 +63,8 @@ For an argument, `defaultValue` is a string
 containing a GraphQL literal, or `null` if there is no default. A default
 that its type cannot represent, such as a Go value that is not one of an
 enum's values, is `null` too, and a field of an input object that holds one
-is left out of the literal (`v0.19.0`).
+is left out of the literal (`v0.19.0`). Since `v0.21.0`, `NewSchema` rejects most
+of them, unless `SchemaConfig.AllowInvalidDefaultValues` is set.
 
 For a field of type `[Book]!`, read `kind` from the outside in. The first
 level is `NON_NULL`, the next is `LIST` and the last is `OBJECT` with
