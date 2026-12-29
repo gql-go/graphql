@@ -90,7 +90,8 @@ way.
 
 `graphql.ExecuteSubscription` does the same for a document that is already
 parsed, like [`graphql.Execute`]({{< relref "do-and-execute#execute" >}}),
-and likewise does not validate it.
+and likewise does not validate it. The document must not change while the
+subscription runs.
 
 `graphql.Do` and `graphql.Execute` do not run subscriptions: given a
 subscription operation, they call `Resolve` once with the root value and never
