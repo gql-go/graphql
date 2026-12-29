@@ -472,3 +472,19 @@ func TestNewSchema_ReportsCyclesNextToInvalidDefaultValues(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// The two fields share a value whose maps share the ones below, so that
+// following them again under each field would not end.
+func TestNewSchema_DefaultCyclesInSharedValuesAreReportedOnce(t *testing.T) {
+	value := map[string]interface{}{"a": nil}
+	for range 100 {
+		value = map[string]interface{}{"a": value, "b": value}
+	}
+	node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+	node.AddFieldConfig("a", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: value})
+	node.AddFieldConfig("b", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: value})
+	_, err := graphql.NewSchema(defaultConfig(node, nil))
+	if err == nil || strings.Count(err.Error(), "Node.b has invalid default value: it leads back to itself.") != 1 {
+		t.Fatalf("got %v", err)
+	}
+}

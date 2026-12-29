@@ -62,7 +62,7 @@ func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directiv
 // default value leaves out a field whose default leads back to it: applying
 // them would not end.
 func defaultCycles(typeMap TypeMap, names []string) []error {
-	walker := defaultCycleWalker{active: map[string]int{}, fields: map[string]bool{}, onPath: map[checkedDefault]int{}, values: map[checkedDefault]bool{}}
+	walker := defaultCycleWalker{active: map[string]int{}, done: map[string]bool{}}
 	for _, name := range names {
 		if object, ok := typeMap[name].(*InputObject); ok {
 			fields := object.Fields()
@@ -76,22 +76,18 @@ func defaultCycles(typeMap TypeMap, names []string) []error {
 
 type defaultCycleWalker struct {
 	errs []error
-	// path has the coordinates of the fields whose defaults are being followed.
-	path []string
-	// active has the index of each of them in path.
+	// path has the coordinates of the fields whose defaults are being followed,
+	// and active the index of each one in it.
+	path   []string
 	active map[string]int
-	// onPath has the values that lead to the one being followed, with the
-	// length of path at each, to stop at an invalid one that contains itself.
-	onPath map[checkedDefault]int
-	// fields and values hold what was followed to the end, values for a type.
-	fields map[string]bool
-	values map[checkedDefault]bool
+	// done has the coordinates of the fields followed to the end.
+	done map[string]bool
 }
 
 // field follows the default value of a field that a value of object leaves out.
 func (w *defaultCycleWalker) field(object *InputObject, field *InputObjectField) {
 	coordinate := object.Name() + "." + field.Name()
-	if isNilDefault(field.DefaultValue) || w.fields[coordinate] {
+	if w.done[coordinate] {
 		return
 	}
 	if start, ok := w.active[coordinate]; ok {
@@ -104,15 +100,32 @@ func (w *defaultCycleWalker) field(object *InputObject, field *InputObjectField)
 	}
 	w.active[coordinate] = len(w.path)
 	w.path = append(w.path, coordinate)
-	w.value(field.DefaultValue, field.Type)
+	omitted := omittedFields{seen: map[checkedDefault]bool{}, added: map[*InputObjectField]bool{}}
+	omitted.add(field.DefaultValue, field.Type)
+	for _, next := range omitted.fields {
+		w.field(next.object, next.field)
+	}
 	w.path = w.path[:len(w.path)-1]
 	delete(w.active, coordinate)
-	w.fields[coordinate] = true
+	w.done[coordinate] = true
 }
 
-// value follows the fields that a value of t leaves out. It passes over what is
-// not valid, which the check of its own coordinate reports.
-func (w *defaultCycleWalker) value(value interface{}, t Type) {
+// omittedFields collects the fields with a default that one value leaves out.
+type omittedFields struct {
+	fields []omittedField
+	added  map[*InputObjectField]bool
+	// seen has the values visited, each for a type.
+	seen map[checkedDefault]bool
+}
+
+type omittedField struct {
+	object *InputObject
+	field  *InputObjectField
+}
+
+// add collects from a value of t. It passes over what is not valid, which the
+// check of its own coordinate reports.
+func (o *omittedFields) add(value interface{}, t Type) {
 	if nonNull, ok := t.(*NonNull); ok {
 		t = nonNull.OfType
 	}
@@ -121,33 +134,19 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 	}
 	v := indirectDefault(value)
 	if visit, shareable := visitOf(v); shareable {
-		key := checkedDefault{visit, t}
-		if w.values[key] {
+		if o.seen[checkedDefault{visit, t}] {
 			return
 		}
-		// Under another field, the value is followed again: it may lead to it.
-		length, leading := w.onPath[key]
-		if leading && length == len(w.path) {
-			return
-		}
-		w.onPath[key] = len(w.path)
-		defer func() {
-			if leading {
-				w.onPath[key] = length
-				return
-			}
-			delete(w.onPath, key)
-			w.values[key] = true
-		}()
+		o.seen[checkedDefault{visit, t}] = true
 	}
 	switch t := t.(type) {
 	case *List:
 		if !isListOfValues(v) {
-			w.value(value, t.OfType)
+			o.add(value, t.OfType)
 			return
 		}
 		for i := range v.Len() {
-			w.value(v.Index(i).Interface(), t.OfType)
+			o.add(v.Index(i).Interface(), t.OfType)
 		}
 	case *InputObject:
 		given := objectDefaultFields(v, t)
@@ -156,10 +155,12 @@ func (w *defaultCycleWalker) value(value interface{}, t Type) {
 		}
 		fields := t.Fields()
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			field := fields[name]
 			if inner, ok := given(name); ok {
-				w.value(inner, fields[name].Type)
-			} else {
-				w.field(t, fields[name])
+				o.add(inner, field.Type)
+			} else if !isNilDefault(field.DefaultValue) && !o.added[field] {
+				o.added[field] = true
+				o.fields = append(o.fields, omittedField{t, field})
 			}
 		}
 	}
