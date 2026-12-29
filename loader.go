@@ -33,6 +33,10 @@ const (
 // request, fetches any number of keys at once and follows the concurrency
 // of the schema.
 type LoaderConfig struct {
+	// Name identifies the loader to a BatchExtension, as BatchInfo.Name. Nothing
+	// else reads it.
+	Name string
+
 	// NoCache fetches a key again in each batch that asks for it, instead
 	// of keeping its result for the rest of the request. Keys repeated
 	// within one batch are fetched once either way.
@@ -111,15 +115,19 @@ func (l *Loader[K, V]) Thunk(p ResolveParams, key K) func() (V, error) {
 		}
 	}
 	call := l.enqueue(p, key)
+	receiver := p.path
+	if p.received != nil {
+		receiver = p.received
+	}
 	return func() (V, error) {
 		// A fetch that has not started is run here, since the caller may
 		// hold what it waits for: a place, or its turn in its batch.
 		call.takeIfWaiting(eCtx)
-		r, err := eCtx.receive(nil, call)
+		r, err := eCtx.receiveFor(receiver, nil, call)
 		if err == nil {
 			// The value of key may be what Load returned for another key.
 			var chain loadChain
-			r, err = eCtx.follow(r, &chain, call, true)
+			r, err = eCtx.follow(r, &chain, call, true, receiver)
 		}
 		if err != nil {
 			var zero V
@@ -313,6 +321,9 @@ type loaderBatch[K comparable, V any] struct {
 
 func (lb *loaderBatch[K, V]) count() int    { return len(lb.keys) }
 func (lb *loaderBatch[K, V]) maxBatch() int { return lb.loader.config.MaxBatch }
+func (lb *loaderBatch[K, V]) name() string  { return lb.loader.config.Name }
+
+func (lb *loaderBatch[K, V]) context() context.Context { return lb.ctx }
 
 func (lb *loaderBatch[K, V]) takeLoads() []panicReport {
 	loads := lb.loads
@@ -320,8 +331,8 @@ func (lb *loaderBatch[K, V]) takeLoads() []panicReport {
 	return loads
 }
 
-func (lb *loaderBatch[K, V]) fetch(from, to int, report panicReport) []resolved {
+func (lb *loaderBatch[K, V]) fetch(ctx context.Context, from, to int, report panicReport) []resolved {
 	// Capped, so that a fetch function that appends to its keys cannot
 	// write over those of the next part.
-	return lb.loader.fetchKeys(lb.ctx, lb.keys[from:to:to], report)
+	return lb.loader.fetchKeys(ctx, lb.keys[from:to:to], report)
 }

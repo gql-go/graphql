@@ -66,7 +66,7 @@ When a request stops early, the later hooks are not called: after a syntax
 error, `ParseFinishFunc` is the last one, and after validation errors,
 `ValidationFinishFunc`.
 
-Return a finish function from every hook, even one that does nothing: a nil
+Return a finish function from each of these hooks, even one that does nothing: a nil
 function panics when it is called, with the effects described in
 [Hook failures](#hook-failures).
 
@@ -88,10 +88,83 @@ func (Tracing) GetResult(ctx context.Context) interface{} {
 }
 ```
 
-Give every extension a distinct name. The finish functions and results are kept
-by name, so of two extensions with the same name, only one has its finish
-functions called and its result returned. The finish functions of different
-extensions run in no particular order.
+Give every extension a distinct name. The results and the finish functions of
+parsing, validation and execution are kept by name, so of two extensions with
+the same name, only one has them called and its result returned, and those
+finish functions run in no particular order. The finish functions of a field are
+called for every extension, in the order the extensions were registered (since
+`v0.21.0`).
+
+## The operation
+
+An extension that also implements
+[`graphql.OperationExtension`](https://pkg.go.dev/github.com/gql-go/graphql#OperationExtension)
+(`v0.21.0`) receives the operation when the execution starts, right before its
+`ExecutionDidStart`, which gets the context it returns:
+
+```go
+func (Tracing) OperationDidStart(ctx context.Context, operation graphql.OperationInfo) (context.Context, graphql.OperationHooks) {
+	t := &trace{start: time.Now(), operation: operation.Type + " " + operation.Name}
+	return context.WithValue(ctx, traceKey{}, t), graphql.OperationHooks{
+		SkipFields: !sampled(ctx),
+	}
+}
+```
+
+With it, the `ExecutionDidStart` of the example on this page leaves the trace that
+is in its context instead of creating one.
+
+`OperationInfo` has the type of the operation, its name, which the client
+chooses and may leave out, and its definition in the document. The hook runs on
+every way to execute an operation: `graphql.Do`, `Execute` and `ExecutePlan`,
+also when the plan comes from a [plan cache]({{< relref "query-plans" >}}), and
+for each event of a subscription.
+
+With `SkipFields`, the extension gets no `ResolveFieldDidStart` in this
+execution. Each extension decides for itself, and when all of them skip the
+fields, a field [costs](#cost) what it does without extensions. Use it for
+requests that are not sampled, or when the extension records no fields.
+
+## Batches
+
+A [batch resolver]({{< relref "../resolvers/batch-resolvers" >}}) and the fetch
+function of a [loader]({{< relref "../resolvers/loaders" >}}) do the work of many
+fields in one call, which the field hooks do not show: they only see each field
+wait. An extension that also implements
+[`graphql.BatchExtension`](https://pkg.go.dev/github.com/gql-go/graphql#BatchExtension)
+(`v0.21.0`) is called around each of these calls:
+
+```go
+func (Tracing) BatchDidStart(ctx context.Context, batch graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
+	start := time.Now()
+	return nil, func(failed int, err error) {
+		log.Printf("%s: %d keys, %d failed, %s", batch.Name, batch.Size, failed, time.Since(start))
+	}
+}
+```
+
+- `BatchInfo.Kind` tells a batch resolver, `BatchField`, from a loader,
+  `BatchLoader`. The name of the first is its field, such as `Book.author`; that
+  of a loader is its `LoaderConfig.Name`, empty unless you set it.
+- `MaxBatch` splits a batch in several calls, each with its hook.
+- The finish function receives how many calls or keys failed and the error of the
+  first of them. After a panic, all of them failed.
+- The hook receives the context of the first call, or of the first `Load`. The
+  function that it returns adds what the hook made, such as a span, to a context.
+  It is called with the context of a fetch and with that of each call of a batch
+  resolver, since these may have several parents, each with its
+  [context for the fields below]({{< relref "../resolvers/context" >}}). Derive the
+  result from the context the function receives, not from the one of the hook:
+
+  ```go
+  return func(ctx context.Context) context.Context {
+  	return context.WithValue(ctx, spanKey{}, span)
+  }, finish
+  ```
+
+  Return nil when there is nothing to add. The finish function may be nil too.
+- Concurrent batches call the hook, and its finish function, concurrently. Guard
+  what they share.
 
 ## Timing fields
 
@@ -130,9 +203,9 @@ that is the function the executor calls later, so the measured time covers
 starting the work, not waiting for it. Fields without a resolver are timed too,
 since the default resolver runs for them.
 
-When a resolver panics, the executor recovers the panic outside the call, and
-the finish function is not called: the field is missing from the trace. Do not
-rely on the finish function to release what `ResolveFieldDidStart` acquired.
+When a resolver panics, the finish function is called with a nil value and an
+error for the panic, a `gqlerrors.FormattedError` whose `Kind()` is
+`gqlerrors.KindPanic` (since `v0.21.0`; before, it was not called).
 
 ### Concurrent fields
 
@@ -150,8 +223,8 @@ field, the finish function is called at the end of the execution with a nil
 value and `graphql.ErrFieldDiscarded`, while the resolver may still be
 running. When the context of the request ends while the field waits for its
 turn or for its resolver, the finish function is called with a nil value and
-the error of the context. A resolver that panics leaves its field without a
-finish call, as without concurrency.
+the error of the context. When the resolver panics, the finish function receives
+the error for the panic, as without concurrency.
 
 The same holds for a field with a
 [batch resolver]({{< relref "../resolvers/batch-resolvers" >}}) and for one
@@ -219,9 +292,10 @@ have no location or path.
 
 | Hook that panics | Effect |
 |------------------|--------|
-| `Init`, `ParseDidStart`, `ValidationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. |
+| `Init`, `ParseDidStart`, `ValidationDidStart`, `OperationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. |
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
-| `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
+| `BatchDidStart`, `BatchContextFunc` | The batch runs as usual, with the error added; after a panic in `BatchDidStart`, that extension's finish function is not called for it. As for `BatchFinishFunc`, the error is left out when the failure of another field discarded every result of the batch, unless `WaitForResolvers` is set. |
+| `BatchFinishFunc`, `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |
 
 When `Params.Context` or `ExecuteParams.Context` is not set, the hooks receive
 `context.Background()`, as resolvers do.
@@ -232,14 +306,15 @@ Without extensions, the field hooks are skipped. With one extension, every
 resolved field allocates and calls the hooks. For a query of 1,001 fields
 measured on `master`, an extension whose hooks do nothing took:
 
-| Extensions | Time | Allocations |
-|------------|------|-------------|
-| none | 0.51 ms | 7,048 |
-| one, doing nothing | 0.73 ms | 10,054 |
+| Extensions | Memory | Allocations |
+|------------|--------|-------------|
+| none | 460 KB | 4,780 |
+| one, doing nothing | 765 KB | 8,790 |
+| one, with `SkipFields` | 460 KB | 4,780 |
 
-That is about three allocations per field before the extension does any work,
-so keep the field hooks cheap, or leave them out of schemas that serve large
-responses.
+That is about four allocations per field before the extension does any work, so
+keep the field hooks cheap, or leave them out with
+[`SkipFields`](#the-operation) for the requests that do not need them.
 
 ## Limits
 

@@ -2,9 +2,11 @@ package graphql
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 type (
@@ -54,6 +56,93 @@ type Extension interface {
 
 	// GetResult returns the data that the extension wants to add to the result
 	GetResult(context.Context) interface{}
+}
+
+// OperationExtension is implemented by an Extension that needs the operation
+// of a request, such as to name a span after it, or that has work to do in the
+// fields of some requests only.
+type OperationExtension interface {
+	Extension
+
+	// OperationDidStart is called right before the ExecutionDidStart of the
+	// extension, which receives the context it returns; a nil one is ignored.
+	// It runs for each execution: also for a plan served by a PlanCache, and for
+	// each event of a subscription. A panic in it stops the request, as one in
+	// ExecutionDidStart does.
+	OperationDidStart(context.Context, OperationInfo) (context.Context, OperationHooks)
+}
+
+// OperationInfo describes the operation that an execution runs.
+type OperationInfo struct {
+	// Type is "query", "mutation" or "subscription".
+	Type string
+
+	// Name is the name of the operation, empty for an anonymous one. The client
+	// chooses it.
+	Name string
+
+	// Definition is the operation in the document, as ResolveInfo.Operation has
+	// it. Other requests may share it: do not change it.
+	Definition *ast.OperationDefinition
+}
+
+// OperationHooks chooses the hooks that an OperationExtension gets in one
+// execution. The zero value keeps them all.
+type OperationHooks struct {
+	// SkipFields leaves out the ResolveFieldDidStart of the extension. When every
+	// extension skips it, the fields cost what they do without extensions.
+	SkipFields bool
+}
+
+// BatchKind is what a call that resolves many fields at once belongs to.
+type BatchKind int
+
+const (
+	// BatchField is a call of a Field.BatchResolve.
+	BatchField BatchKind = iota
+	// BatchLoader is a call of the fetch function of a Loader.
+	BatchLoader
+)
+
+// BatchInfo describes a call that resolves many fields at once.
+type BatchInfo struct {
+	Kind BatchKind
+
+	// Name is the field of a batch resolver, as "Type.field", or the
+	// LoaderConfig.Name of a loader, which may be empty.
+	Name string
+
+	// Size is the number of calls the batch resolver receives, or of keys the
+	// fetch function does.
+	Size int
+}
+
+// BatchFinishFunc is called when a batch resolver or a fetch function has
+// returned, with the number of its calls or keys that failed and the error of
+// the first of them, nil when none did. After a panic all of them failed, and
+// the error is a gqlerrors.FormattedError of the kind gqlerrors.KindPanic.
+type BatchFinishFunc func(failed int, err error)
+
+// BatchContextFunc returns a context derived from the one it receives, with what
+// a BatchDidStart made for the batch, such as a span.
+type BatchContextFunc func(context.Context) context.Context
+
+// BatchExtension is implemented by an Extension that observes the calls that
+// resolve many fields at once: those of a Field.BatchResolve and the fetches
+// of a Loader, one for each part when MaxBatch splits a batch.
+type BatchExtension interface {
+	Extension
+
+	// BatchDidStart is called right before such a call, on its goroutine: for
+	// concurrent batches, it runs concurrently. The context is that of the first
+	// call, or of the first Load, of the batch. The calls of a batch resolver may
+	// have several parents, so the function that it returns is called with the
+	// context of each, or with that of a fetch, once. A nil function, or a nil
+	// context from it, changes nothing, and the BatchFinishFunc may be nil too. A
+	// panic in the hook, or in a function that it returns, adds an error to the
+	// result, unless the failure of another field discarded all that the call
+	// resolved and WaitForResolvers is not set.
+	BatchDidStart(context.Context, BatchInfo) (BatchContextFunc, BatchFinishFunc)
 }
 
 // handleExtensionsInits handles all the init functions for all the extensions in the schema
@@ -164,14 +253,37 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 	}
 }
 
-// handleExecutionDidStart handles the ExecutionDidStart functions
-func handleExtensionsExecutionDidStart(p *ExecuteParams) ([]gqlerrors.FormattedError, executionFinishFuncHandler) {
+// handleExecutionDidStart handles the ExecutionDidStart functions, and before
+// each the OperationDidStart of an extension that has one. It sets in p the
+// extensions whose field and batch hooks run in this execution.
+func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.OperationDefinition) ([]gqlerrors.FormattedError, executionFinishFuncHandler) {
 	if len(p.Schema.extensions) == 0 {
 		return nil, noExecutionFinish
 	}
 	fs := map[string]ExecutionFinishFunc{}
 	errs := gqlerrors.FormattedErrors{}
-	for _, ext := range p.Schema.extensions {
+	p.fieldExtensions = p.Schema.extensions
+	skipped := false
+	for i, ext := range p.Schema.extensions {
+		skip := false
+		if ext, ok := ext.(OperationExtension); ok {
+			var extErrs []gqlerrors.FormattedError
+			if skip, extErrs = operationDidStart(ext, p, operation); len(extErrs) != 0 {
+				errs = append(errs, extErrs...)
+				continue
+			}
+		}
+		switch {
+		case skip && !skipped:
+			skipped = true
+			p.fieldExtensions = append([]Extension(nil), p.Schema.extensions[:i]...)
+		case !skip && skipped:
+			p.fieldExtensions = append(p.fieldExtensions, ext)
+		}
+		if ext, ok := ext.(BatchExtension); ok {
+			p.batchExtensions = append(p.batchExtensions, ext)
+		}
+
 		var (
 			ctx      context.Context
 			finishFn ExecutionFinishFunc
@@ -206,15 +318,34 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams) ([]gqlerrors.FormattedE
 	}
 }
 
-// handleResolveFieldDidStart handles the notification of the extensions about the start of a resolve function
+// operationDidStart calls the OperationDidStart of ext and reports whether the
+// field hooks of ext are left out of the execution.
+func operationDidStart(ext OperationExtension, p *ExecuteParams, operation *ast.OperationDefinition) (skipFields bool, errs []gqlerrors.FormattedError) {
+	defer func() {
+		if r := recover(); r != nil {
+			errs = []gqlerrors.FormattedError{gqlerrors.FormatError(fmt.Errorf("%s.OperationDidStart: %v", ext.Name(), r))}
+		}
+	}()
+	info := OperationInfo{Type: operation.Operation, Definition: operation}
+	if operation.Name != nil {
+		info.Name = operation.Name.Value
+	}
+	ctx, hooks := ext.OperationDidStart(p.Context, info)
+	if ctx != nil {
+		p.Context = ctx
+	}
+	return hooks.SkipFields, nil
+}
+
+// handleResolveFieldDidStart notifies exts about the start of a resolve function.
 func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext, i *ResolveInfo) ([]gqlerrors.FormattedError, resolveFieldFinishFuncHandler) {
-	fs := map[string]ResolveFieldFinishFunc{}
+	type startedField struct {
+		ext    Extension
+		finish ResolveFieldFinishFunc
+	}
+	fs := make([]startedField, 0, len(exts))
 	errs := gqlerrors.FormattedErrors{}
-	for _, ext := range p.Schema.extensions {
-		var (
-			ctx      context.Context
-			finishFn ResolveFieldFinishFunc
-		)
+	for _, ext := range exts {
 		// catch panic from an extension's resolveFieldDidStart function
 		func() {
 			defer func() {
@@ -222,27 +353,175 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldDidStart: %v", ext.Name(), r)))
 				}
 			}()
-			ctx, finishFn = ext.ResolveFieldDidStart(p.Context, i)
+			ctx, finishFn := ext.ResolveFieldDidStart(p.Context, i)
 			// update context
 			p.Context = ctx
-			fs[ext.Name()] = finishFn
+			fs = append(fs, startedField{ext: ext, finish: finishFn})
 		}()
 	}
 	return errs, func(val interface{}, err error) []gqlerrors.FormattedError {
 		extErrs := gqlerrors.FormattedErrors{}
-		for name, finishFn := range fs {
+		for _, started := range fs {
 			func() {
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", name, r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", started.ext.Name(), r)))
 					}
 				}()
-				finishFn(val, err)
+				started.finish(val, err)
 			}()
 		}
 		return extErrs
 	}
+}
+
+// finishField calls finish, the finish hooks of a field, and keeps their errors.
+func (eCtx *executionContext) finishField(finish resolveFieldFinishFuncHandler, value interface{}, err error) {
+	if extErrs := finish(value, err); len(extErrs) != 0 {
+		eCtx.Errors = append(eCtx.Errors, extErrs...)
+	}
+}
+
+// hookFailure returns the error that a finish hook receives when the code it
+// observes panicked with r, or, for a nil r, ended its goroutine.
+func hookFailure(r interface{}) (failure error) {
+	// The Error method of what it panicked with may panic too, and a batch has
+	// no caller that recovers it.
+	defer func() {
+		if recover() != nil {
+			failure = formatKind(errors.New("graphql: the resolver panicked with an error that panics"), gqlerrors.KindPanic)
+		}
+	}()
+	if r == nil {
+		return errResolverExited
+	}
+	value, kind := failureOf(r)
+	err, ok := value.(error)
+	if !ok {
+		err = fmt.Errorf("%v", value)
+	}
+	// The error of the context, which the executor raises formatted.
+	if formatted, ok := err.(gqlerrors.FormattedError); ok && kind == gqlerrors.KindContext && formatted.OriginalError() != nil {
+		return formatted.OriginalError()
+	}
+	return formatKind(err, kind)
+}
+
+// batchHooks are the hooks of the extensions for one part of a batch, and the
+// errors of those that panicked.
+type batchHooks struct {
+	started []startedBatch
+	size    int
+	errs    []gqlerrors.FormattedError
+	// first is the context of the first call, or of the fetch, with what the
+	// extensions add.
+	first context.Context
+}
+
+type startedBatch struct {
+	ext     Extension
+	context BatchContextFunc
+	finish  BatchFinishFunc
+	// failed tells that context panicked, which adds one error whatever the
+	// number of calls.
+	failed bool
+}
+
+// startBatchHooks notifies exts about the start of a part. Each hook receives ctx
+// with what those before it add.
+func startBatchHooks(exts []BatchExtension, ctx context.Context, info BatchInfo) *batchHooks {
+	h := &batchHooks{started: make([]startedBatch, 0, len(exts)), size: info.Size}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for _, ext := range exts {
+		func() {
+			defer h.recovered(ext, "BatchDidStart")
+			contextFn, finish := ext.BatchDidStart(ctx, info)
+			h.started = append(h.started, startedBatch{ext: ext, context: contextFn, finish: finish})
+			ctx = h.started[len(h.started)-1].extend(h, ctx)
+		}()
+	}
+	h.first = ctx
+	return h
+}
+
+func (h *batchHooks) recovered(ext Extension, hook string) {
+	if r := recover(); r != nil {
+		h.fail(ext, hook, r)
+	}
+}
+
+func (h *batchHooks) fail(ext Extension, hook string, r interface{}) {
+	h.errs = append(h.errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
+}
+
+// extend returns ctx with what the extension adds, or ctx when that panics.
+func (s *startedBatch) extend(h *batchHooks, ctx context.Context) (extended context.Context) {
+	if s.context == nil {
+		return ctx
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			extended = ctx
+			if !s.failed {
+				s.failed = true
+				h.fail(s.ext, "BatchContextFunc", r)
+			}
+		}
+	}()
+	if extended = s.context(ctx); extended == nil {
+		return ctx
+	}
+	return extended
+}
+
+// contextOf returns ctx, that of a call after the first, with what the extensions
+// add.
+func (h *batchHooks) contextOf(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for i := range h.started {
+		ctx = h.started[i].extend(h, ctx)
+	}
+	return ctx
+}
+
+func (h *batchHooks) finish(results []resolved) {
+	failed, err := batchFailures(results, h.size)
+	for _, started := range h.started {
+		if started.finish == nil {
+			continue
+		}
+		func() {
+			defer h.recovered(started.ext, "BatchFinishFunc")
+			started.finish(failed, err)
+		}()
+	}
+}
+
+// batchFailures returns how many of results failed and the first error. Nil
+// results are those of a call that ended its goroutine.
+func batchFailures(results []resolved, size int) (failed int, first error) {
+	if results == nil {
+		return size, hookFailure(nil)
+	}
+	for i := range results {
+		r := &results[i]
+		if !r.panicked && r.err == nil {
+			continue
+		}
+		failed++
+		if first != nil {
+			continue
+		}
+		if first = r.err; r.panicked {
+			first = hookFailure(r.panic)
+		}
+	}
+	return failed, first
 }
 
 func addExtensionResults(p *ExecuteParams, result *Result) {
