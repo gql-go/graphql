@@ -220,8 +220,15 @@ func TestSubscribe_PlanCacheAfterAddFieldConfig(t *testing.T) {
 		`subscription { tick { a } }`:     `{"data":{"tick":{"a":"replaced"}}}`,
 		`subscription { tick { added } }`: `{"data":{"tick":{"added":"new"}}}`,
 	} {
-		if got := subscribe(query); got != want+"\n"+want {
-			t.Errorf("%s: got\n%s\nwant twice\n%s", query, got, want)
+		for call, wantHits := range []uint64{0, 1} {
+			hitsBefore, missesBefore := cache.HitsMisses()
+			if got := subscribe(query); got != want+"\n"+want {
+				t.Errorf("%s: got\n%s\nwant twice\n%s", query, got, want)
+			}
+			hits, misses := cache.HitsMisses()
+			if hits-hitsBefore != wantHits || misses-missesBefore != 1-wantHits {
+				t.Errorf("%s, call %d: got %d hits and %d misses", query, call, hits-hitsBefore, misses-missesBefore)
+			}
 		}
 	}
 }

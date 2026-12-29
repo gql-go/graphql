@@ -158,6 +158,8 @@ the cache can be the one that serves `graphql.Do`. Some details:
 - `Params.ValidationRules` run for each subscription, also when the cache holds
   the request, unlike in `graphql.Do`, so they can check what changes between
   requests.
+- The subscriptions share the nodes of the document, which rules and resolvers
+  must not change.
 - An entry made before `AddFieldConfig` changed a type is not used. A running
   subscription plans again after such a change, or after `AppendType`, on its
   own.
