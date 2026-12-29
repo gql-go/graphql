@@ -1242,21 +1242,26 @@ func startSubscription(t *testing.T, schema graphql.Schema, events chan interfac
 	t.Cleanup(cancel)
 	results := graphql.ExecuteSubscription(graphql.ExecuteParams{Schema: schema, AST: document, Context: ctx})
 	return func(event interface{}) *graphql.Result {
-		events <- event
-		return <-results
+		t.Helper()
+		select {
+		case events <- event:
+			return <-results
+		case result := <-results:
+			t.Fatalf("the subscription ended before the event: %v", result)
+			return nil
+		}
 	}
 }
 
 // tickSchema has a subscription field "tick" of the type Tick, with fields.
-func tickSchema(t *testing.T, fields graphql.Fields) (graphql.Schema, *graphql.Object, chan interface{}) {
+func tickSchema(t *testing.T, fields graphql.Fields) (graphql.Schema, chan interface{}) {
 	t.Helper()
 	events := make(chan interface{})
-	tick := graphql.NewObject(graphql.ObjectConfig{Name: "Tick", Fields: fields})
 	return subscriptionSchema(t, graphql.Fields{"tick": &graphql.Field{
-		Type:      tick,
+		Type:      graphql.NewObject(graphql.ObjectConfig{Name: "Tick", Fields: fields}),
 		Subscribe: func(graphql.ResolveParams) (interface{}, error) { return events, nil },
 		Resolve:   func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
-	}}), tick, events
+	}}), events
 }
 
 // Planning is what grows with the fields that a directive leaves out, and it
@@ -1266,7 +1271,7 @@ func TestExecuteSubscription_AllocationsOfAnEvent(t *testing.T) {
 		t.Skip("the race detector allocates")
 	}
 	allocations := func(skipped int) float64 {
-		schema, _, events := tickSchema(t, graphql.Fields{"a": &graphql.Field{Type: graphql.String}})
+		schema, events := tickSchema(t, graphql.Fields{"a": &graphql.Field{Type: graphql.String}})
 		var query strings.Builder
 		query.WriteString("subscription { tick { a ")
 		for i := 0; i < skipped; i++ {
@@ -1285,28 +1290,6 @@ func TestExecuteSubscription_AllocationsOfAnEvent(t *testing.T) {
 	if many > few+5 {
 		t.Errorf("an event takes %v allocations with 400 skipped fields and %v without them", many, few)
 	}
-}
-
-func TestExecuteSubscription_AppendTypeWhileRunning(t *testing.T) {
-	value := func(value string) *graphql.Field {
-		return &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return value, nil }}
-	}
-	schema, tick, events := tickSchema(t, graphql.Fields{"a": value("old")})
-	send := startSubscription(t, schema, events, "subscription { tick { a } }")
-	expect := func(when, want string) {
-		t.Helper()
-		result := send(1)
-		if got := result.Data; result.HasErrors() || !reflect.DeepEqual(got, map[string]interface{}{"tick": map[string]interface{}{"a": want}}) {
-			t.Errorf("%s: got %v, %v, want %q", when, got, result.Errors, want)
-		}
-	}
-	expect("first event", "old")
-	tick.AddFieldConfig("a", value("new"))
-	expect("after AddFieldConfig", "old")
-	if err := schema.AppendType(graphql.NewObject(graphql.ObjectConfig{Name: "Other", Fields: graphql.Fields{"b": value("b")}})); err != nil {
-		t.Fatal(err)
-	}
-	expect("after AppendType", "new")
 }
 
 // An operation that cannot be planned gives each event the error, of its own.

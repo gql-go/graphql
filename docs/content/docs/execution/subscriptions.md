@@ -58,9 +58,8 @@ such as `map[string]interface{}{"bookAdded": book}`, or return `p.Source` from
 `Resolve` as above. This is the same contract as `graphql-js`.
 
 The operation is planned for the first event, and the next ones use the same
-plan (`v0.21.0`). `Schema.AppendType` makes a running subscription plan again;
-a field that `Object.AddFieldConfig` replaces does not, so that subscription
-keeps the field it had.
+plan (`v0.21.0`), unless `AddFieldConfig` or `Schema.AppendType` changed a type
+in between.
 
 Only a value of type `chan interface{}` is a stream. Any other value, including
 a typed channel such as `chan *Book`, is treated as a single event: the client
