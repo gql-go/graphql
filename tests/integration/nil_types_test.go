@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -42,6 +43,12 @@ var nilTypePositions = []struct {
 		return nilTypeInConfig(graphql.SchemaConfig{Directives: []*graphql.Directive{graphql.NewDirective(graphql.DirectiveConfig{
 			Name: "d", Locations: []string{graphql.DirectiveLocationField}, Args: graphql.FieldConfigArgument{"x": {Type: input}},
 		})}})
+	}},
+	{"list in a list", "The type of Query.a must be Output Type but got: [].", func(output graphql.Output, _ graphql.Input) error {
+		return nilTypeInField(&graphql.Field{Type: graphql.NewList(graphql.NewList(output))})
+	}},
+	{"list in a list in SchemaConfig.Types", "Schema types must be Types but got: [].", func(output graphql.Output, _ graphql.Input) error {
+		return nilTypeInConfig(graphql.SchemaConfig{Types: []graphql.Type{graphql.NewList(graphql.NewList(output))}})
 	}},
 	{"SchemaConfig.Types", "Schema types must be Types but got: <nil>.", func(output graphql.Output, _ graphql.Input) error {
 		return nilTypeInConfig(graphql.SchemaConfig{Types: []graphql.Type{output}})
@@ -111,5 +118,45 @@ func TestNewSchema_NilPointersAsTypes(t *testing.T) {
 		for kind, input := range inputs {
 			check("input "+kind, nil, input)
 		}
+	}
+}
+
+// A list or a non-null written as a literal skips the check of NewList and
+// NewNonNull, so its nil type is found when the schema is built.
+func TestNewSchema_NilPointersInWrapperLiterals(t *testing.T) {
+	var object *graphql.Object
+	var input *graphql.InputObject
+	var list *graphql.List
+	for name, err := range map[string]error{
+		"list in a field":        nilTypeInField(&graphql.Field{Type: &graphql.List{OfType: object}}),
+		"non-null in a field":    nilTypeInField(&graphql.Field{Type: &graphql.NonNull{OfType: object}}),
+		"list of a nil list":     nilTypeInField(&graphql.Field{Type: &graphql.List{OfType: list}}),
+		"list in an argument":    nilTypeInArgument(&graphql.List{OfType: input}),
+		"non-null in a non-null": nilTypeInArgument(&graphql.NonNull{OfType: &graphql.List{OfType: input}}),
+		"list in an input field": nilTypeInArgument(graphql.NewInputObject(graphql.InputObjectConfig{
+			Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: &graphql.List{OfType: input}}},
+		})),
+		"SchemaConfig.Types": nilTypeInConfig(graphql.SchemaConfig{Types: []graphql.Type{&graphql.List{OfType: object}}}),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// AppendType tells that it is called while another one is in progress before it
+// looks at the type.
+func TestAppendType_NilWhileAppending(t *testing.T) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: nilTypeQuery(&graphql.Field{Type: graphql.Int})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nested error
+	err = schema.AppendType(graphql.NewObject(graphql.ObjectConfig{Name: "Late", Fields: graphql.FieldsThunk(func() graphql.Fields {
+		nested = schema.AppendType(nil)
+		return graphql.Fields{"a": {Type: graphql.Int}}
+	})}))
+	if err != nil || !errors.Is(nested, graphql.ErrAppendTypeInProgress) {
+		t.Errorf("errors = %v and %v, want none and ErrAppendTypeInProgress", err, nested)
 	}
 }

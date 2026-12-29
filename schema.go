@@ -228,9 +228,6 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		if err = assertSchemaType(ttype); err != nil {
 			return schema, err
 		}
-		if ttype.Error() != nil {
-			return schema, ttype.Error()
-		}
 		if typeMap, err = typeMapReducer(&schema, typeMap, ttype, nil); err != nil {
 			return schema, err
 		}
@@ -400,9 +397,6 @@ var ErrAppendTypeInProgress = errors.New("graphql: AppendType called while anoth
 //Edited. To check add Types at RunTime..
 //Append Runtime schema to typeMap
 func (gq *Schema) AppendType(objectType Type) error {
-	if err := assertSchemaType(objectType); err != nil {
-		return err
-	}
 	if gq.possibleTypes == nil {
 		gq.possibleTypes = &possibleTypeIndex{}
 	}
@@ -417,8 +411,8 @@ func (gq *Schema) AppendType(objectType Type) error {
 	// swap out, and it covers Error too, which a Type may implement.
 	index.appending = true
 	defer func() { index.appending = false }()
-	if objectType.Error() != nil {
-		return objectType.Error()
+	if err := assertSchemaType(objectType); err != nil {
+		return err
 	}
 	// After Error, which may have changed the schema value.
 	if gq.typeMap == nil {
@@ -583,7 +577,14 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 // that the caller can take them out again.
 func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
-	if isNilValue(objectType) || objectType.Name() == "" {
+	if objectType == nil {
+		return typeMap, nil
+	}
+	if isNilValue(objectType) {
+		// In a List or NonNull that NewList or NewNonNull did not make.
+		return typeMap, assertSchemaType(objectType)
+	}
+	if objectType.Name() == "" {
 		return typeMap, nil
 	}
 

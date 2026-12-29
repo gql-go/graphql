@@ -5,10 +5,16 @@ import (
 	"slices"
 )
 
-// assertSchemaType returns an error for a nil that is given as a type of the
-// schema, such as a package variable read before it is set.
+// assertSchemaType returns the error of a type given to the schema. A nil one,
+// alone or in lists and non-nulls, such as a package variable read before it is
+// set, is an error too.
 func assertSchemaType(ttype Type) error {
-	return invariantf(!isNilValue(ttype), `Schema types must be Types but got: %v.`, ttype)
+	if !isNilValue(ttype) {
+		if err := ttype.Error(); err != nil {
+			return err
+		}
+	}
+	return invariantf(!isNilValue(GetNamed(ttype)), `Schema types must be Types but got: %v.`, ttype)
 }
 
 // assertTypePositions reports the first type in a position the specification
@@ -64,7 +70,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 	}
 	for _, directive := range directives {
 		for _, arg := range directive.Args {
-			if isNilValue(arg.Type) || !IsInputType(arg.Type) {
+			if !IsInputType(arg.Type) {
 				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 			}
 			if arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) && isRequiredInput(arg.Type, arg.DefaultValue) {
