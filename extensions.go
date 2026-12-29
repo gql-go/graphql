@@ -169,12 +169,19 @@ func noParseFinish(error) []gqlerrors.FormattedError                           {
 func noValidationFinish([]gqlerrors.FormattedError) []gqlerrors.FormattedError { return nil }
 func noExecutionFinish(*Result) []gqlerrors.FormattedError                     { return nil }
 
+// startedExtension is an extension that started a stage and the finish function
+// that it returned.
+type startedExtension[F any] struct {
+	ext    Extension
+	finish F
+}
+
 // handleExtensionsParseDidStart runs the ParseDidStart functions for each extension
 func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parseFinishFuncHandler) {
 	if len(p.Schema.extensions) == 0 {
 		return nil, noParseFinish
 	}
-	fs := map[string]ParseFinishFunc{}
+	fs := make([]startedExtension[ParseFinishFunc], 0, len(p.Schema.extensions))
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range p.Schema.extensions {
 		var (
@@ -191,20 +198,20 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 			ctx, finishFn = ext.ParseDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs[ext.Name()] = finishFn
+			fs = append(fs, startedExtension[ParseFinishFunc]{ext: ext, finish: finishFn})
 		}()
 	}
 	return errs, func(err error) []gqlerrors.FormattedError {
 		errs := gqlerrors.FormattedErrors{}
-		for name, fn := range fs {
+		for _, started := range fs {
 			func() {
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ParseFinishFunc: %v", name, r)))
+						errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ParseFinishFunc: %v", started.ext.Name(), r)))
 					}
 				}()
-				fn(err)
+				started.finish(err)
 			}()
 		}
 		return errs
@@ -216,7 +223,7 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 	if len(p.Schema.extensions) == 0 {
 		return nil, noValidationFinish
 	}
-	fs := map[string]ValidationFinishFunc{}
+	fs := make([]startedExtension[ValidationFinishFunc], 0, len(p.Schema.extensions))
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range p.Schema.extensions {
 		var (
@@ -233,20 +240,20 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 			ctx, finishFn = ext.ValidationDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs[ext.Name()] = finishFn
+			fs = append(fs, startedExtension[ValidationFinishFunc]{ext: ext, finish: finishFn})
 		}()
 	}
 	return errs, func(errs []gqlerrors.FormattedError) []gqlerrors.FormattedError {
 		extErrs := gqlerrors.FormattedErrors{}
-		for name, finishFn := range fs {
+		for _, started := range fs {
 			func() {
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ValidationFinishFunc: %v", name, r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ValidationFinishFunc: %v", started.ext.Name(), r)))
 					}
 				}()
-				finishFn(errs)
+				started.finish(errs)
 			}()
 		}
 		return extErrs
@@ -260,7 +267,7 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 	if len(p.Schema.extensions) == 0 {
 		return nil, noExecutionFinish
 	}
-	fs := map[string]ExecutionFinishFunc{}
+	fs := make([]startedExtension[ExecutionFinishFunc], 0, len(p.Schema.extensions))
 	errs := gqlerrors.FormattedErrors{}
 	p.fieldExtensions = p.Schema.extensions
 	skipped := false
@@ -298,20 +305,20 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 			ctx, finishFn = ext.ExecutionDidStart(p.Context)
 			// update context
 			p.Context = ctx
-			fs[ext.Name()] = finishFn
+			fs = append(fs, startedExtension[ExecutionFinishFunc]{ext: ext, finish: finishFn})
 		}()
 	}
 	return errs, func(result *Result) []gqlerrors.FormattedError {
 		extErrs := gqlerrors.FormattedErrors{}
-		for name, finishFn := range fs {
+		for _, started := range fs {
 			func() {
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ExecutionFinishFunc: %v", name, r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ExecutionFinishFunc: %v", started.ext.Name(), r)))
 					}
 				}()
-				finishFn(result)
+				started.finish(result)
 			}()
 		}
 		return extErrs
@@ -339,11 +346,7 @@ func operationDidStart(ext OperationExtension, p *ExecuteParams, operation *ast.
 
 // handleResolveFieldDidStart notifies exts about the start of a resolve function.
 func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext, i *ResolveInfo) ([]gqlerrors.FormattedError, resolveFieldFinishFuncHandler) {
-	type startedField struct {
-		ext    Extension
-		finish ResolveFieldFinishFunc
-	}
-	fs := make([]startedField, 0, len(exts))
+	fs := make([]startedExtension[ResolveFieldFinishFunc], 0, len(exts))
 	errs := gqlerrors.FormattedErrors{}
 	for _, ext := range exts {
 		// catch panic from an extension's resolveFieldDidStart function
@@ -356,7 +359,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 			ctx, finishFn := ext.ResolveFieldDidStart(p.Context, i)
 			// update context
 			p.Context = ctx
-			fs = append(fs, startedField{ext: ext, finish: finishFn})
+			fs = append(fs, startedExtension[ResolveFieldFinishFunc]{ext: ext, finish: finishFn})
 		}()
 	}
 	return errs, func(val interface{}, err error) []gqlerrors.FormattedError {

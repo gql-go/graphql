@@ -716,3 +716,52 @@ func TestExtensionExecutionDidStartContextReachesResolvers(t *testing.T) {
 		t.Fatalf("context values: got %v, want %v", seen, expected)
 	}
 }
+
+// The finish functions of every stage run in the order of the extensions, for
+// those with the same name too, and so do the errors of the ones that panic.
+func TestExtensionFinishFuncsRunInOrder(t *testing.T) {
+	const extensions = 8
+	var calls []string
+	schema := tinit(t)
+	for i := range extensions {
+		// The last two have the names of the first two.
+		ext := newtestExt(fmt.Sprintf("ext%d", i%(extensions-2)))
+		finish := func(stage string) { calls = append(calls, fmt.Sprintf("%s %d", stage, i)) }
+		ext.parseDidStartFn = func(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+			return ctx, func(error) { finish("parse") }
+		}
+		ext.validationDidStartFn = func(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+			return ctx, func([]gqlerrors.FormattedError) { finish("validation") }
+		}
+		ext.executionDidStartFn = func(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+			return ctx, func(*graphql.Result) {
+				finish("execution")
+				panic(i)
+			}
+		}
+		schema.AddExtensions(ext)
+	}
+	var wantCalls, wantErrors []string
+	for _, stage := range []string{"parse", "validation", "execution"} {
+		for i := range extensions {
+			wantCalls = append(wantCalls, fmt.Sprintf("%s %d", stage, i))
+		}
+	}
+	for i := range extensions {
+		wantErrors = append(wantErrors, fmt.Sprintf("ext%d.ExecutionFinishFunc: %d", i%(extensions-2), i))
+	}
+	for range 20 {
+		calls = nil
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`})
+		if !reflect.DeepEqual(calls, wantCalls) {
+			t.Fatalf("finish functions called: %v, want %v", calls, wantCalls)
+		}
+		var messages []string
+		for _, err := range result.Errors {
+			messages = append(messages, err.Message)
+		}
+		if !reflect.DeepEqual(messages, wantErrors) {
+			t.Fatalf("errors: %v, want %v", messages, wantErrors)
+		}
+	}
+}
