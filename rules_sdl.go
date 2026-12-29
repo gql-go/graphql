@@ -265,6 +265,10 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 			locations := DirectiveLocationEnumType.getNameLookup()
 			seenLocations := make(map[string]*ast.Name, len(def.Locations))
 			for _, location := range def.Locations {
+				if location == nil {
+					// Reported by sdlInputLiteralsRule.
+					continue
+				}
 				if context.aborted {
 					break
 				}
@@ -411,7 +415,7 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 		}
 		signature := sdlDirectiveSignature{locations: map[string]bool{}, argNames: map[string]bool{}}
 		for _, location := range definition.Locations {
-			signature.locations[location.Value] = true
+			signature.locations[sdlName(location)] = true
 		}
 		for _, arg := range definition.Arguments {
 			_, required := arg.Type.(*ast.NonNull)

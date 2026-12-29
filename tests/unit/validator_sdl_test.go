@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -334,5 +335,41 @@ func TestValidateSDLErrorLimits(t *testing.T) {
 		if res.IsValid || len(res.Errors) != 101 || !strings.Contains(res.Errors[100].Message, "Validation aborted") {
 			t.Fatalf("case %d expected 100 errors plus abort sentinel, got %d errors: %v", i, len(res.Errors), res.Errors)
 		}
+	}
+}
+
+// A node without a name is reported with its kind, once for each, also when no
+// default value or directive makes the rules build the types.
+func TestValidateSDL_ReportsNodesWithoutAName(t *testing.T) {
+	doc, err := parser.ParseSDL(parser.ParseParams{Source: `
+		directive @tag on ENUM | OBJECT
+		type Query { a: Color }
+		enum Color { RED BLUE }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directive := doc.Definitions[0].(*ast.DirectiveDefinition)
+	directive.Locations[1] = nil
+	query := doc.Definitions[1].(*ast.ObjectDefinition)
+	query.Fields[0].Name = nil
+	color := doc.Definitions[2].(*ast.EnumDefinition)
+	color.Values[0].Name = nil
+	color.Values[1].Name = nil
+	result := graphql.ValidateSDL(nil, doc, nil)
+	var messages []string
+	for _, err := range result.Errors {
+		messages = append(messages, err.Message)
+	}
+	want := []string{
+		`Directive "@tag" has a location without a name.`,
+		"FieldDefinition has no name.",
+		"EnumValueDefinition has no name.",
+		"EnumValueDefinition has no name.",
+	}
+	if !reflect.DeepEqual(messages, want) {
+		t.Errorf("errors = %q, want %q", messages, want)
+	}
+	if locations := result.Errors[1].Locations; len(locations) != 1 || locations[0].Line != 3 {
+		t.Errorf("locations = %v, want the line of the field", locations)
 	}
 }

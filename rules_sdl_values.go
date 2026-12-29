@@ -8,6 +8,9 @@ import (
 	"github.com/gql-go/graphql/language/visitor"
 )
 
+// sdlInputLiteralsRule checks the default values and the arguments of
+// directives against their types, which it builds from the document. A document
+// with a node without a name cannot be built, so it reports those nodes instead.
 func sdlInputLiteralsRule(context *ValidationContext) *ValidationRuleInstance {
 	var builder *sdlSchemaBuilder
 	var directives map[string]map[string]Input
@@ -27,6 +30,12 @@ func sdlInputLiteralsRule(context *ValidationContext) *ValidationRuleInstance {
 	}
 	return &ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{
 		KindFuncMap: map[string]visitor.NamedVisitFuncs{
+			kinds.Document: {Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+				if reportNodesWithoutName(context) {
+					return visitor.ActionSkip, nil
+				}
+				return visitor.ActionNoChange, nil
+			}},
 			kinds.InputValueDefinition: {Kind: func(p visitor.VisitFuncParams) (string, interface{}) {
 				field := p.Node.(*ast.InputValueDefinition)
 				if field.DefaultValue != nil {
@@ -59,6 +68,50 @@ func sdlInputLiteralsRule(context *ValidationContext) *ValidationRuleInstance {
 			}},
 		},
 	}}
+}
+
+// reportNodesWithoutName reports each node of the document that has to have a
+// name and does not. The parser always sets it, so only a document built or
+// edited in Go has one.
+func reportNodesWithoutName(context *ValidationContext) (found bool) {
+	report := func(node ast.Node, name *ast.Name) {
+		if name == nil && !context.aborted {
+			found = true
+			reportError(context, node.GetKind()+" has no name.", []ast.Node{node})
+		}
+	}
+	visitor.Visit(context.Document(), &visitor.VisitorOptions{
+		Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+			switch node := p.Node.(type) {
+			case sdlNamedDefinition:
+				report(node, node.GetName())
+			case *ast.DirectiveDefinition:
+				report(node, node.Name)
+				for _, location := range node.Locations {
+					if location == nil && !context.aborted {
+						found = true
+						reportError(context, fmt.Sprintf(`Directive "@%s" has a location without a name.`, sdlName(node.Name)), []ast.Node{node})
+					}
+				}
+			case *ast.FieldDefinition:
+				report(node, node.Name)
+			case *ast.InputValueDefinition:
+				report(node, node.Name)
+			case *ast.EnumValueDefinition:
+				report(node, node.Name)
+			case *ast.Named:
+				report(node, node.Name)
+			case *ast.Directive:
+				report(node, node.Name)
+			case *ast.Argument:
+				report(node, node.Name)
+			case *ast.ObjectField:
+				report(node, node.Name)
+			}
+			return visitor.ActionNoChange, nil
+		},
+	}, nil)
+	return found
 }
 
 func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]map[string]Input) {
