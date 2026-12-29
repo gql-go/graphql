@@ -84,13 +84,13 @@ func (c *defaultChecker) report(path, format string, args ...interface{}) {
 func (c *defaultChecker) check(value interface{}, t Type, path string) {
 	named := t
 	if nonNull, ok := t.(*NonNull); ok {
-		if isNilDefault(value) {
+		if isNullDefault(value, nonNull.OfType) {
 			c.report(path, "null is not a value of the non-null type %v.", t)
 			return
 		}
 		named = nonNull.OfType
 	}
-	if isNilDefault(value) {
+	if isNullDefault(value, named) {
 		return
 	}
 	switch named := named.(type) {
@@ -105,23 +105,20 @@ func (c *defaultChecker) check(value interface{}, t Type, path string) {
 			c.report(path, "%s is not a value of the enum %v, which has %s.%s", describeDefault(value), named, enumNames(named), suggestEnumValue(value, named))
 		}
 	case *Scalar:
-		c.checkScalar(value, named, t, path)
+		c.checkScalar(value, named, path)
 	}
 }
 
 // checkScalar checks a value of a scalar whose values the library knows. Any
 // other scalar takes every value, since its Serialize may be made for results
 // alone.
-func (c *defaultChecker) checkScalar(value interface{}, scalar *Scalar, t Type, path string) {
+func (c *defaultChecker) checkScalar(value interface{}, scalar *Scalar, path string) {
 	switch scalar {
 	case JSON, JSONObject:
 		// Not by its literal: an object with a key that is not a GraphQL name
 		// has none.
-		var serialized interface{}
-		if catchPanic(func() { serialized = scalar.Serialize(value) }) != nil {
+		if catchPanic(func() { scalar.Serialize(value) }) != nil {
 			c.report(path, "%s is not a value of %v.", describeDefault(value), scalar)
-		} else if _, nonNull := t.(*NonNull); nonNull && serialized == nil {
-			c.report(path, "null is not a value of the non-null type %v.", t)
 		}
 	case Int, Float, String, Boolean, ID, Int64, Uint64:
 		// Formatting such a value, as the error of a scalar does, would
@@ -194,13 +191,13 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 		def := fields[name]
 		inner, ok := field(name)
 		if !ok {
-			if _, nonNull := def.Type.(*NonNull); nonNull && def.DefaultValue == nil && !def.hasNullDefault {
+			if _, nonNull := def.Type.(*NonNull); nonNull && isNilDefault(def.DefaultValue) && !def.hasNullDefault {
 				c.report(path, "the required field %v.%s is not set.", object, name)
 			}
 			continue
 		}
 		given++
-		if object.IsOneOf() && isNilDefault(inner) {
+		if object.IsOneOf() && isNullDefault(inner, def.Type) {
 			c.report(path+"."+name, "null is not a value of a field of the OneOf input object %v.", object)
 			continue
 		}
@@ -329,6 +326,20 @@ func isNilDefault(value interface{}) bool {
 	}
 	v := indirectDefault(value)
 	return (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil()
+}
+
+// isNullDefault reports whether value is null as a value of the nullable type t:
+// nil, or a value whose JSON is null for a JSON scalar.
+func isNullDefault(value interface{}, t Type) bool {
+	if isNilDefault(value) {
+		return true
+	}
+	if t != JSON && t != JSONObject {
+		return false
+	}
+	var serialized interface{}
+	panicked := catchPanic(func() { serialized = t.(*Scalar).Serialize(value) })
+	return panicked == nil && serialized == nil
 }
 
 // describeDefault writes a Go value for an error: a scalar as it is, after its

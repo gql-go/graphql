@@ -26,9 +26,9 @@ type defaultRequiredStruct struct {
 }
 
 type defaultTypes struct {
-	dir, level, wide        *graphql.Enum
-	filter, required, oneOf *graphql.InputObject
-	panics, custom          *graphql.Scalar
+	dir, level, wide                    *graphql.Enum
+	filter, required, oneOf, nilDefault *graphql.InputObject
+	panics, custom                      *graphql.Scalar
 }
 
 func newDefaultTypes() defaultTypes {
@@ -60,6 +60,10 @@ func newDefaultTypes() defaultTypes {
 	types.oneOf = graphql.NewInputObject(graphql.InputObjectConfig{Name: "By", IsOneOf: true, Fields: graphql.InputObjectConfigFieldMap{
 		"id":   {Type: graphql.Int},
 		"name": {Type: graphql.String},
+		"data": {Type: graphql.JSON},
+	}})
+	types.nilDefault = graphql.NewInputObject(graphql.InputObjectConfig{Name: "NilDefault", Fields: graphql.InputObjectConfigFieldMap{
+		"id": {Type: graphql.NewNonNull(graphql.Int), DefaultValue: (*int)(nil)},
 	}})
 	types.panics = graphql.NewScalar(graphql.ScalarConfig{
 		Name:         "Panics",
@@ -187,19 +191,21 @@ func TestNewSchema_ReportsInvalidDefaultValues(t *testing.T) {
 		"map fields": {types.filter, map[string]interface{}{"dir": "asc", "next": map[string]interface{}{"tags": []interface{}{"a", nil}}}, []string{
 			` at .dir: "asc" `, ` at .next.tags[1]: null is not`,
 		}},
-		"struct field":            {types.filter, defaultFilterStruct{Dir: new(graphql.Optional[defaultSortDir]), Next: 1}, []string{` at .next: 1 is not an object`}},
-		"missing field":           {types.required, map[string]interface{}{}, []string{`: the required field Required.id is not set.`}},
-		"missing struct field":    {types.required, defaultRequiredStruct{}, []string{`: the required field Required.id is not set.`}},
-		"null for non-null":       {types.required, map[string]interface{}{"id": 1, "size": nil}, []string{` at .size: null is not a value of the non-null type Int!.`}},
-		"one of without fields":   {types.oneOf, map[string]interface{}{}, []string{`: 0 fields are set, and the OneOf input object By needs exactly one.`}},
-		"one of two fields":       {types.oneOf, map[string]interface{}{"id": 1, "name": "x"}, []string{`: 2 fields are set`}},
-		"one of null":             {types.oneOf, map[string]interface{}{"id": nil}, []string{` at .id: null is not a value of a field of the OneOf input object By.`}},
-		"cyclic map":              {types.filter, cyclicMap, []string{` at .next: the value contains itself.`}},
-		"cyclic struct":           {types.filter, cyclicStruct, []string{` at .next: the value contains itself.`}},
-		"cyclic list":             {graphql.NewList(graphql.NewList(graphql.Int)), cyclicList, []string{` at [0]: the value contains itself.`}},
-		"cyclic map for a scalar": {graphql.Int, cyclicMap, []string{`: the value contains itself.`}},
-		"cycle in a struct":       {graphql.String, struct{ In [1]interface{} }{[1]interface{}{cyclicList}}, []string{`: the value contains itself.`}},
-		"cyclic pointer":          {graphql.Int, cyclicPointer, []string{` is not a value of Int.`}},
+		"struct field":                     {types.filter, defaultFilterStruct{Dir: new(graphql.Optional[defaultSortDir]), Next: 1}, []string{` at .next: 1 is not an object`}},
+		"missing field":                    {types.required, map[string]interface{}{}, []string{`: the required field Required.id is not set.`}},
+		"missing struct field":             {types.required, defaultRequiredStruct{}, []string{`: the required field Required.id is not set.`}},
+		"null for non-null":                {types.required, map[string]interface{}{"id": 1, "size": nil}, []string{` at .size: null is not a value of the non-null type Int!.`}},
+		"one of without fields":            {types.oneOf, map[string]interface{}{}, []string{`: 0 fields are set, and the OneOf input object By needs exactly one.`}},
+		"one of two fields":                {types.oneOf, map[string]interface{}{"id": 1, "name": "x"}, []string{`: 2 fields are set`}},
+		"one of null":                      {types.oneOf, map[string]interface{}{"id": nil}, []string{` at .id: null is not a value of a field of the OneOf input object By.`}},
+		"one of a JSON null":               {types.oneOf, map[string]interface{}{"data": map[string]interface{}(nil)}, []string{` at .data: null is not a value of a field of the OneOf input object By.`}},
+		"missing field with a nil default": {types.nilDefault, map[string]interface{}{}, []string{`: the required field NilDefault.id is not set.`}},
+		"cyclic map":                       {types.filter, cyclicMap, []string{` at .next: the value contains itself.`}},
+		"cyclic struct":                    {types.filter, cyclicStruct, []string{` at .next: the value contains itself.`}},
+		"cyclic list":                      {graphql.NewList(graphql.NewList(graphql.Int)), cyclicList, []string{` at [0]: the value contains itself.`}},
+		"cyclic map for a scalar":          {graphql.Int, cyclicMap, []string{`: the value contains itself.`}},
+		"cycle in a struct":                {graphql.String, struct{ In [1]interface{} }{[1]interface{}{cyclicList}}, []string{`: the value contains itself.`}},
+		"cyclic pointer":                   {graphql.Int, cyclicPointer, []string{` is not a value of Int.`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			config := defaultConfig(test.typ, test.value)
