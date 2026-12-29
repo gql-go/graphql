@@ -179,6 +179,12 @@ type executionContext struct {
 	// writtenValues indexes long lists of arguments and of object fields of
 	// the document by name; see writtenValue.
 	writtenValues sync.Map
+
+	// examinedSelections is what planning below fields of abstract types
+	// counted for this request, and abstractPlans the plans it counted.
+	// Plan.abstractMu guards both.
+	examinedSelections int
+	abstractPlans      map[abstractPlanKey]bool
 }
 
 // variableDefaults returns the default values that the operation gives to its
