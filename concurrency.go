@@ -227,9 +227,7 @@ func (h *concurrentHook) call(eCtx *executionContext, value interface{}, err err
 		return
 	}
 	h.called = true
-	if extErrs := h.finish(value, err); len(extErrs) != 0 {
-		eCtx.Errors = append(eCtx.Errors, extErrs...)
-	}
+	eCtx.finishField(h.finish, value, err)
 }
 
 // ErrFieldDiscarded is the error that the ResolveFieldFinishFunc of an
@@ -276,6 +274,7 @@ func (eCtx *executionContext) resolveConcurrently(resolve FieldResolveFn, params
 		slots = nil
 	}
 	result := make(chan resolved, 1)
+	eCtx.holdHookErrors(path)
 	c.running.Add(1)
 	go func() {
 		defer c.running.Done()
@@ -321,14 +320,22 @@ func (eCtx *executionContext) awaitResult(result chan resolved, call *batchCall,
 // concurrent resolver or held by its batch for call, and returns the error
 // of the caller's context when that ends first.
 func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (resolved, error) {
+	return eCtx.receiveFor(nil, result, call)
+}
+
+// receiveFor is receive for the resolver of the field at path, which waits with
+// Thunk, or for the execution when path is nil.
+func (eCtx *executionContext) receiveFor(path *ResponsePath, result chan resolved, call *batchCall) (resolved, error) {
 	done := eCtx.callerContext.Done()
 	if call != nil {
 		ready, r, err := call.result(eCtx)
 		if err != nil {
 			return resolved{}, err
 		}
+		part := &call.batch.parts[call.index/call.batch.size]
 		select {
 		case <-ready:
+			eCtx.collectHookErrors(part.hooks, path)
 			return *r, nil
 		case <-done:
 		}
@@ -336,6 +343,7 @@ func (eCtx *executionContext) receive(result chan resolved, call *batchCall) (re
 		// concurrent would have returned it.
 		select {
 		case <-ready:
+			eCtx.collectHookErrors(part.hooks, path)
 			return *r, nil
 		default:
 			return resolved{}, eCtx.callerContext.Err()
@@ -369,18 +377,17 @@ func completeConcurrentValueCatchingError(eCtx *executionContext, result chan re
 	// A concurrent resolver, or a batch resolver, may resolve to what
 	// Loader.Load returned: the field's value is the value loaded.
 	if err == nil {
+		eCtx.acceptHookErrors(path)
 		var chain loadChain
-		r, err = eCtx.follow(r, &chain, call, false)
+		r, err = eCtx.follow(r, &chain, call, false, nil)
 	}
 	if err != nil {
 		hook.call(eCtx, nil, err)
 		panic(raised{value: gqlerrors.FormatError(err), kind: waitErrorKind(err)})
 	}
 	if r.panicked {
-		// As for a resolver that is not concurrent, a panic leaves the
-		// field without a call of its finish hook.
 		if hook != nil {
-			hook.called = true
+			hook.call(eCtx, nil, hookFailure(r.panic))
 		}
 		panic(r.panic)
 	}

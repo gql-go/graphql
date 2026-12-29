@@ -727,7 +727,7 @@ func (e *hookExtension) recorded(event string) bool {
 // the finish when the result of the resolver is collected, with its value
 // and error. A field whose value was discarded before that is finished with
 // ErrFieldDiscarded before the execution is, and a failure of that call is
-// in the result. A resolver that panics has no finish call.
+// in the result. A resolver that panics is finished with the panic.
 func TestConcurrency_ExtensionHooks(t *testing.T) {
 	ext := &hookExtension{where: map[string]bool{}}
 	release := make(chan struct{})
@@ -787,6 +787,7 @@ func TestConcurrency_ExtensionHooks(t *testing.T) {
 	wantEvents := []string{
 		"seen finished with /seen, <nil>",
 		"fails finished with <nil>, fails failed",
+		"panics finished with <nil>, panics panicked",
 		"inner finished with 1, <nil>",
 		"outer finished with 1, <nil>",
 		"required finished with <nil>, required failed",

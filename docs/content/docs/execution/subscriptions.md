@@ -205,9 +205,10 @@ a fragment, counts as one field.
 The parse, validation and `Init` hooks of
 [extensions]({{< relref "extensions" >}}) do not run for
 subscriptions, and no hook wraps the `Subscribe` call. Every event is executed
-like a query, so `ExecutionDidStart` runs once per event and
-`ResolveFieldDidStart` once per resolved field of each event, and each result
-carries the value of every extension whose `HasResult` returns true.
+like a query, so `ExecutionDidStart`, and `OperationDidStart` before it, run once
+per event and `ResolveFieldDidStart` once per resolved field of each event, unless
+the extension [skips the fields]({{< relref "extensions#the-operation" >}}), and
+each result carries the value of every extension whose `HasResult` returns true.
 
 `RequestExtensions` (`v0.21.0`) reaches the `Subscribe` function and the resolvers
 of every event. The entries that resolvers

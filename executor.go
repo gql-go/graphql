@@ -59,6 +59,11 @@ type ExecuteParams struct {
 	// ownGoroutine runs the operation in a goroutine of its own in every
 	// case, so that runtime.Goexit in a resolver ends that goroutine alone.
 	ownGoroutine bool
+
+	// fieldExtensions and batchExtensions are those of the executionContext,
+	// which handleExtensionsExecutionDidStart sets.
+	fieldExtensions []Extension
+	batchExtensions []BatchExtension
 }
 
 // Execute runs an operation against a schema. Behavior is unchanged
@@ -122,6 +127,15 @@ type executionContext struct {
 
 	concurrency concurrency
 	batching    batching
+
+	// fieldExtensions and batchExtensions are the extensions whose field and
+	// batch hooks run in this execution.
+	fieldExtensions []Extension
+	batchExtensions []BatchExtension
+	hookOwner       *hookOwner
+
+	// waits is ExecuteParams.WaitForResolvers.
+	waits bool
 
 	panicHandler PanicHandler
 
