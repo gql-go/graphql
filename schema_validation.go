@@ -5,13 +5,10 @@ import (
 	"slices"
 )
 
-// isNilType reports whether ttype is nil or a nil pointer, or has a nil pointer
-// inside its lists and non-nulls. NewList and NewNonNull take one, since the
-// type may be set in OfType later, until the schema is built.
-func isNilType(ttype Type) bool {
-	if ttype == nil {
-		return true
-	}
+// hasNilPointer reports whether ttype is a nil pointer or has one inside its
+// lists and non-nulls. NewList and NewNonNull take one, and so do the fields of
+// a type, since OfType may be set later, until the schema is built.
+func hasNilPointer(ttype Type) bool {
 	for ttype != nil && !isNilValue(ttype) {
 		switch wrapper := ttype.(type) {
 		case *List:
@@ -23,6 +20,20 @@ func isNilType(ttype Type) bool {
 		}
 	}
 	return ttype != nil
+}
+
+// assertNoNilPointers returns an error for a field of the type typeName, or an
+// argument of it, whose type has a nil pointer.
+func assertNoNilPointers(typeName string, field *FieldDefinition) error {
+	if hasNilPointer(field.Type) {
+		return invariantf(false, `%v.%v field type must be Output Type but got: %v.`, typeName, field.Name, field.Type)
+	}
+	for _, arg := range field.Args {
+		if hasNilPointer(arg.Type) {
+			return invariantf(false, `%v.%v(%v:) argument type must be Input Type but got: %v.`, typeName, field.Name, arg.Name(), arg.Type)
+		}
+	}
+	return nil
 }
 
 // assertSchemaType returns the error of a type given to the schema. A nil one,

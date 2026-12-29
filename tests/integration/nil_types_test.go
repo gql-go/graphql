@@ -278,10 +278,37 @@ func TestNewSchema_NilPointersSetBeforeTheSchema(t *testing.T) {
 	}
 	object = nilTypeQuery(&graphql.Field{Type: graphql.Int})
 	object.PrivateName = "Item"
+	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"list": {Type: list}, "nonNull": {Type: nonNull}}})
+	if fields := query.Fields(); len(fields) != 2 || query.Error() != nil {
+		t.Errorf("fields = %v, err = %v; want both before the type is set", fields, query.Error())
+	}
 	list.OfType, nonNull.OfType = object, object
 	directive.Args[0].Type = graphql.Int
-	query := graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"list": {Type: list}, "nonNull": {Type: nonNull}}})
 	if err := nilTypeInConfig(graphql.SchemaConfig{Query: query, Directives: []*graphql.Directive{directive}}); err != nil {
 		t.Error(err)
+	}
+}
+
+// The types are looked at when the schema is built, also those of fields that
+// were read before.
+func TestNewSchema_NilPointersSetAfterTheFieldsAreRead(t *testing.T) {
+	output, input, inner := graphql.NewList(graphql.Int), graphql.NewList(graphql.Int), graphql.NewList(graphql.Int)
+	in := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: inner}}})
+	for _, c := range []struct {
+		list  *graphql.List
+		field *graphql.Field
+		want  string
+	}{
+		{output, &graphql.Field{Type: output}, "Query.a field type must be Output Type but got: [<nil>]."},
+		{input, &graphql.Field{Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: input}}}, "Query.a(x:) argument type must be Input Type but got: [<nil>]."},
+		{inner, &graphql.Field{Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: in}}}, "In.f field type must be Input Type but got: [<nil>]."},
+	} {
+		query := nilTypeQuery(c.field)
+		query.Fields()
+		in.Fields()
+		c.list.OfType = (*graphql.Enum)(nil)
+		if err := nilTypeInConfig(graphql.SchemaConfig{Query: query}); err == nil || err.Error() != c.want {
+			t.Errorf("err = %v, want %s", err, c.want)
+		}
 	}
 }

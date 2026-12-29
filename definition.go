@@ -830,7 +830,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			continue
 		}
 		err = invariantf(
-			!isNilType(field.Type),
+			!isNilValue(field.Type),
 			`%v.%v field type must be Output Type but got: %v.`, ttype, fieldName, field.Type,
 		)
 		if err != nil {
@@ -877,7 +877,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				return resultFieldMap, err
 			}
 			if err = invariantf(
-				!isNilType(arg.Type),
+				!isNilValue(arg.Type),
 				`%v.%v(%v:) argument type must be Input Type but got: %v.`, ttype, fieldName, argName, arg.Type,
 			); err != nil {
 				return resultFieldMap, err
@@ -1815,7 +1815,7 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 			continue
 		}
 		if checkErr := invariantf(
-			!isNilType(fieldConfig.Type),
+			!isNilValue(fieldConfig.Type),
 			`%v.%v field type must be Input Type but got: %v.`, gt, fieldName, fieldConfig.Type,
 		); checkErr != nil {
 			return resultFieldMap, checkErr, false

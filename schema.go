@@ -236,7 +236,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	// graphql-js, so that variables of those types validate.
 	for _, dir := range schema.directives {
 		for _, arg := range dir.Args {
-			if isNilType(arg.Type) {
+			if isNilValue(arg.Type) || hasNilPointer(arg.Type) {
 				return schema, directiveArgTypeError(dir, arg)
 			}
 			if typeMap, err = typeMapReducer(&schema, typeMap, arg.Type, nil); err != nil {
@@ -662,6 +662,9 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			return typeMap, err
 		}
 		for _, field := range fieldMap {
+			if err := assertNoNilPointers(objectType.Name(), field); err != nil {
+				return typeMap, err
+			}
 			for _, arg := range field.Args {
 				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
@@ -679,6 +682,9 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			return typeMap, err
 		}
 		for _, field := range fieldMap {
+			if err := assertNoNilPointers(objectType.Name(), field); err != nil {
+				return typeMap, err
+			}
 			for _, arg := range field.Args {
 				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
@@ -696,6 +702,9 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 			return typeMap, err
 		}
 		for _, field := range fieldMap {
+			if hasNilPointer(field.Type) {
+				return typeMap, invariantf(false, `%v.%v field type must be Input Type but got: %v.`, objectType.Name(), field.PrivateName, field.Type)
+			}
 			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
