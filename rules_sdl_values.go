@@ -71,24 +71,32 @@ func sdlInputLiteralsRule(context *ValidationContext) *ValidationRuleInstance {
 }
 
 // reportNodesWithoutName reports each node of the document that has to have a
-// name and does not. The parser always sets it, so only a document built or
-// edited in Go has one.
+// name and does not, up to the limit of errors, and whether the types cannot be
+// built. The parser always sets the name, so only a document built or edited in
+// Go lacks one.
 func reportNodesWithoutName(context *ValidationContext) (found bool) {
 	report := func(node ast.Node, name *ast.Name) {
-		if name == nil && !context.aborted {
+		if name == nil {
 			found = true
 			reportError(context, node.GetKind()+" has no name.", []ast.Node{node})
 		}
 	}
 	visitor.Visit(context.Document(), &visitor.VisitorOptions{
+		ShareAncestors: true,
 		Enter: func(p visitor.VisitFuncParams) (string, interface{}) {
+			if context.aborted {
+				return visitor.ActionBreak, nil
+			}
 			switch node := p.Node.(type) {
 			case sdlNamedDefinition:
 				report(node, node.GetName())
 			case *ast.DirectiveDefinition:
 				report(node, node.Name)
 				for _, location := range node.Locations {
-					if location == nil && !context.aborted {
+					if context.aborted {
+						break
+					}
+					if location == nil {
 						found = true
 						reportError(context, fmt.Sprintf(`Directive "@%s" has a location without a name.`, sdlName(node.Name)), []ast.Node{node})
 					}
@@ -111,7 +119,7 @@ func reportNodesWithoutName(context *ValidationContext) (found bool) {
 			return visitor.ActionNoChange, nil
 		},
 	}, nil)
-	return found
+	return found || context.aborted
 }
 
 func sdlLiteralTypes(context *ValidationContext) (*sdlSchemaBuilder, map[string]map[string]Input) {

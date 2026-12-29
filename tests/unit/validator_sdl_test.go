@@ -373,3 +373,26 @@ func TestValidateSDL_ReportsNodesWithoutAName(t *testing.T) {
 		t.Errorf("locations = %v, want the line of the field", locations)
 	}
 }
+
+// The nodes without a name count for the limit of errors.
+func TestValidateSDL_NodesWithoutANameUpToTheLimit(t *testing.T) {
+	values := strings.Repeat("A ", 300)
+	doc, err := parser.ParseSDL(parser.ParseParams{Source: "directive @tag on " + strings.Repeat("| ENUM ", 300) + " type Query { a(c: Color = A): Int } enum Color { " + values + "}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, remove := range []func(){
+		func() {
+			for _, value := range doc.Definitions[2].(*ast.EnumDefinition).Values {
+				value.Name = nil
+			}
+		},
+		func() { clear(doc.Definitions[0].(*ast.DirectiveDefinition).Locations) },
+	} {
+		remove()
+		result := graphql.ValidateSDL(nil, doc, nil)
+		if len(result.Errors) != 101 {
+			t.Errorf("%d errors, want 100 and the one of the limit", len(result.Errors))
+		}
+	}
+}
