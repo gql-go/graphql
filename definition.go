@@ -825,7 +825,10 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 		return resultFieldMap, err
 	}
 
-	for fieldName, field := range fieldMap {
+	// Sorted, so that the first invalid field reported does not depend on map
+	// iteration.
+	for _, fieldName := range slices.Sorted(maps.Keys(fieldMap)) {
+		field := fieldMap[fieldName]
 		if field == nil {
 			continue
 		}
@@ -877,7 +880,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				return resultFieldMap, err
 			}
 			if err = invariantf(
-				!isNilValue(arg.Type),
+				arg.Type != nil,
 				`%v.%v(%v:) argument type must be Input Type but got: %v.`, ttype, fieldName, argName, arg.Type,
 			); err != nil {
 				return resultFieldMap, err
@@ -1815,7 +1818,7 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 			continue
 		}
 		if checkErr := invariantf(
-			!isNilValue(fieldConfig.Type),
+			fieldConfig.Type != nil,
 			`%v.%v field type must be Input Type but got: %v.`, gt, fieldName, fieldConfig.Type,
 		); checkErr != nil {
 			return resultFieldMap, checkErr, false

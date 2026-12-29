@@ -576,7 +576,8 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 
 // map-reduce
 //
-// The names it adds to typeMap are also appended to added, when not nil, so
+// It goes through the fields in order, so that the first error does not depend
+// on map iteration. The names it adds to typeMap are also appended to added, when not nil, so
 // that the caller can take them out again.
 func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
@@ -661,7 +662,8 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 		if err := objectType.Error(); err != nil {
 			return typeMap, err
 		}
-		for _, field := range fieldMap {
+		for _, name := range slices.Sorted(maps.Keys(fieldMap)) {
+			field := fieldMap[name]
 			if err := assertNoNilPointers(objectType.Name(), field); err != nil {
 				return typeMap, err
 			}
@@ -681,7 +683,8 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 		if err := objectType.Error(); err != nil {
 			return typeMap, err
 		}
-		for _, field := range fieldMap {
+		for _, name := range slices.Sorted(maps.Keys(fieldMap)) {
+			field := fieldMap[name]
 			if err := assertNoNilPointers(objectType.Name(), field); err != nil {
 				return typeMap, err
 			}
@@ -701,7 +704,8 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 		if err := objectType.Error(); err != nil {
 			return typeMap, err
 		}
-		for _, field := range fieldMap {
+		for _, name := range slices.Sorted(maps.Keys(fieldMap)) {
+			field := fieldMap[name]
 			if hasNilPointer(field.Type) {
 				return typeMap, invariantf(false, `%v.%v field type must be Input Type but got: %v.`, objectType.Name(), field.PrivateName, field.Type)
 			}

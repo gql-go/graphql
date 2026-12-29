@@ -347,3 +347,64 @@ func TestTypedField_NilPointerInAnArgument(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// An argument or input field with a nil pointer can be read and set before the
+// schema is built.
+func TestNewSchema_NilPointerOfAnArgumentSetAfterTheFieldsAreRead(t *testing.T) {
+	var enum *graphql.Enum
+	in := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"f": {Type: enum}}})
+	query := nilTypeQuery(&graphql.Field{Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: enum}, "in": {Type: in}}})
+	in.Fields()["f"].Type = graphql.Int
+	for _, arg := range query.Fields()["a"].Args {
+		if arg.Name() == "x" {
+			arg.Type = graphql.Int
+		}
+	}
+	if err := nilTypeInConfig(graphql.SchemaConfig{Query: query}); err != nil {
+		t.Error(err)
+	}
+}
+
+// Of several nil pointers, the error is that of the first one in the order of
+// the names of the fields, in every build.
+func TestNewSchema_NilPointersAreReportedInOrder(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e", "f"}
+	inputs := func(name string, input graphql.Input) *graphql.InputObject {
+		fields := graphql.InputObjectConfigFieldMap{}
+		for _, field := range names {
+			fields[field] = &graphql.InputObjectFieldConfig{Type: input}
+		}
+		return graphql.NewInputObject(graphql.InputObjectConfig{Name: name, Fields: fields})
+	}
+	outputs := func(output func(name string) graphql.Output) *graphql.Object {
+		fields := graphql.Fields{}
+		for _, name := range names {
+			fields[name] = &graphql.Field{Type: output(name)}
+		}
+		return graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: fields})
+	}
+	var object *graphql.Object
+	for want, build := range map[string]func() error{
+		"Query.a field type must be Output Type but got: <nil>.": func() error {
+			return nilTypeInConfig(graphql.SchemaConfig{Query: outputs(func(string) graphql.Output { return object })})
+		},
+		"Query.a field type must be Output Type but got: [<nil>].": func() error {
+			return nilTypeInConfig(graphql.SchemaConfig{Query: outputs(func(string) graphql.Output { return graphql.NewList(object) })})
+		},
+		"Type_a.f field type must be Output Type but got: [<nil>].": func() error {
+			return nilTypeInConfig(graphql.SchemaConfig{Query: outputs(func(name string) graphql.Output {
+				return graphql.NewObject(graphql.ObjectConfig{Name: "Type_" + name, Fields: graphql.Fields{"f": {Type: graphql.NewList(object)}}})
+			})})
+		},
+		"In.a field type must be Input Type but got: <nil>.": func() error {
+			return nilTypeInArgument(inputs("In", (*graphql.InputObject)(nil)))
+		},
+	} {
+		for range 20 {
+			if err := build(); err == nil || err.Error() != want {
+				t.Errorf("err = %v, want %s", err, want)
+				break
+			}
+		}
+	}
+}
