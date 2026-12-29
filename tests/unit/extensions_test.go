@@ -993,4 +993,3 @@ func TestExtensionNameAlwaysPanics(t *testing.T) {
 		t.Errorf("data %v, errors %v", result.Data, result.Errors)
 	}
 }
-
