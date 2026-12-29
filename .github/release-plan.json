@@ -27,6 +27,8 @@
     {"name": "Variable of a rounded integer", "required": false, "issues": [620]},
     {"name": "Invalid 64-bit integer defaults", "required": false, "issues": [621]},
     {"name": "Arguments without a name", "required": false, "issues": [622]},
+    {"name": "SDL documents without a name", "required": false, "issues": [638]},
+    {"name": "Nil pointers as types", "required": false, "issues": [641]},
     {"name": "Parser allocations", "required": false, "issues": [122]},
     {"name": "Order of the finish functions of extensions", "required": false, "issues": [639]},
     {"name": "Finish functions after a failed start", "required": false, "issues": [640]},
