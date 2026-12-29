@@ -1000,7 +1000,12 @@ func executePlan(plan *Plan, p ExecuteParams) (result *Result) {
 
 	extErrs, executionFinishFn := handleExtensionsExecutionDidStart(&p, plan.operation)
 	if len(extErrs) != 0 {
-		return &Result{Errors: extErrs}
+		// The execution ends here for the extensions that did start.
+		result = &Result{Errors: extErrs}
+		// Called first, since a finish function may change result.Errors.
+		finishErrs := executionFinishFn(result)
+		result.Errors = append(result.Errors, finishErrs...)
+		return result
 	}
 	// Resolvers get the context returned by the extensions; the wait below
 	// watches the caller's context (or Background when none was given).
