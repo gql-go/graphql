@@ -850,3 +850,68 @@ func TestUsagePattern_NullWrappersInInt64Fields(t *testing.T) {
 		t.Errorf("errors = %v, want one for the null row_id", result.Errors)
 	}
 }
+
+// A running subscription follows AppendType and AddFieldConfig, although its
+// events share a plan.
+func TestUsagePattern_SchemaChangesDuringASubscription(t *testing.T) {
+	value := func(value string) *graphql.Field {
+		return &graphql.Field{Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return value, nil }}
+	}
+	node := graphql.NewInterface(graphql.InterfaceConfig{
+		Name:        "Node",
+		Fields:      graphql.Fields{"a": &graphql.Field{Type: graphql.String}},
+		ResolveType: func(p graphql.ResolveTypeParams) *graphql.Object { return p.Value.(*graphql.Object) },
+	})
+	implementation := func(name string) *graphql.Object {
+		return graphql.NewObject(graphql.ObjectConfig{
+			Name: name, Interfaces: []*graphql.Interface{node}, Fields: graphql.Fields{"a": value(name)},
+		})
+	}
+	filter := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Filter", Fields: graphql.InputObjectConfigFieldMap{
+		"x": &graphql.InputObjectFieldConfig{Type: graphql.Int},
+	}})
+	first := implementation("First")
+	first.AddFieldConfig("filtered", &graphql.Field{
+		Type:    graphql.String,
+		Args:    graphql.FieldConfigArgument{"by": &graphql.ArgumentConfig{Type: filter}},
+		Resolve: func(p graphql.ResolveParams) (interface{}, error) { return fmt.Sprint(p.Args["by"]), nil },
+	})
+	events := make(chan interface{})
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": value("ok")}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{"tick": &graphql.Field{
+			Type:      node,
+			Subscribe: func(graphql.ResolveParams) (interface{}, error) { return events, nil },
+			Resolve:   func(p graphql.ResolveParams) (interface{}, error) { return p.Source, nil },
+		}}}),
+		Types: []graphql.Type{first},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	results := graphql.Subscribe(graphql.Params{
+		Schema: schema, Context: ctx, RequestString: `subscription { tick { a ... on First { filtered(by: {x: 1}) } } }`,
+	})
+	expect := func(when string, event *graphql.Object, want map[string]interface{}) {
+		t.Helper()
+		select {
+		case events <- event:
+		case result := <-results:
+			t.Fatalf("%s: the subscription ended: %v", when, result)
+		}
+		result := <-results
+		if result.HasErrors() || !reflect.DeepEqual(result.Data, map[string]interface{}{"tick": want}) {
+			t.Errorf("%s: got %v, %v, want %v", when, result.Data, result.Errors, want)
+		}
+	}
+
+	expect("first event", first, map[string]interface{}{"a": "First", "filtered": "map[x:1]"})
+	first.AddFieldConfig("a", value("replaced"))
+	expect("field replaced", first, map[string]interface{}{"a": "replaced", "filtered": "map[x:1]"})
+	filter.AddFieldConfig("y", &graphql.InputObjectFieldConfig{Type: graphql.Int, DefaultValue: 2})
+	expect("input field added", first, map[string]interface{}{"a": "replaced", "filtered": "map[x:1 y:2]"})
+	second := implementation("Second")
+	if err := schema.AppendType(second); err != nil {
+		t.Fatal(err)
+	}
+	expect("type appended", second, map[string]interface{}{"a": "Second"})
+}

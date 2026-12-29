@@ -84,9 +84,30 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		p.Context = context.Background()
 	}
 
+	// The events share a plan, made for the first one and again for the first
+	// one after AppendType or AddFieldConfig changes the types of the schema.
+	type schemaState struct {
+		types  planCacheSchemaKey
+		fields uint64
+	}
+	var (
+		plan       *Plan
+		planErr    error
+		plannedFor schemaState
+	)
 	// Every result goes through send, which presents its errors.
 	var mapSourceToResponse = func(payload interface{}) *Result {
-		return execute(ExecuteParams{
+		// Read before planning, so that a change during it is not missed.
+		current := schemaState{types: typesGeneration(&p.Schema), fields: fieldChanges.Load()}
+		if plan == nil && planErr == nil || current != plannedFor {
+			plan, planErr = PlanQuery(&p.Schema, p.AST, p.OperationName)
+			plannedFor = current
+		}
+		if planErr != nil {
+			// A copy, since callers may change the errors they receive.
+			return &Result{Errors: copyErrors(failedWith(planErr, gqlerrors.KindOperation).Errors)}
+		}
+		return executePlan(plan, ExecuteParams{
 			Schema:        p.Schema,
 			Root:          payload,
 			AST:           p.AST,

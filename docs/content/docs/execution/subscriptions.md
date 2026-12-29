@@ -57,6 +57,10 @@ field's name from the event, so either publish events shaped like the response,
 such as `map[string]interface{}{"bookAdded": book}`, or return `p.Source` from
 `Resolve` as above. This is the same contract as `graphql-js`.
 
+The operation is planned for the first event, and the next ones use the same
+plan (`v0.21.0`), unless `AddFieldConfig` or `Schema.AppendType` changed a type
+in between.
+
 Only a value of type `chan interface{}` is a stream. Any other value, including
 a typed channel such as `chan *Book`, is treated as a single event: the client
 gets one result and the stream ends
@@ -86,7 +90,8 @@ way.
 
 `graphql.ExecuteSubscription` does the same for a document that is already
 parsed, like [`graphql.Execute`]({{< relref "do-and-execute#execute" >}}),
-and likewise does not validate it.
+and likewise does not validate it. The document must not change while the
+subscription runs.
 
 `graphql.Do` and `graphql.Execute` do not run subscriptions: given a
 subscription operation, they call `Resolve` once with the root value and never

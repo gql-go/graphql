@@ -714,6 +714,11 @@ func (c *fieldsCache[M]) setError(errp *error, err error) {
 	*errp = err
 }
 
+// fieldChanges counts the changes of the fields of every type, so that a plan
+// made before one is known to be old. It counts those of other schemas too,
+// which only costs planning again.
+var fieldChanges atomic.Uint64
+
 // change runs update, which changes the config, and drops the defined
 // fields, so that the next read defines them again.
 func (c *fieldsCache[M]) change(update func()) {
@@ -722,6 +727,7 @@ func (c *fieldsCache[M]) change(update func()) {
 	update()
 	c.version++
 	c.defined.Store(nil)
+	fieldChanges.Add(1)
 }
 
 // copyFieldsConfig returns a copy of a fields config that is a map, which
