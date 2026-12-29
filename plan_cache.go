@@ -451,7 +451,7 @@ func doCached(p *Params, shared *Schema, c *PlanCache) *Result {
 		return &Result{Errors: extErrs}
 	}
 	if pr.planFailed {
-		return &Result{Errors: copyErrors(pr.Errors)}
+		return rejectOperation(p.Context, &p.Schema, copyErrors(pr.Errors))
 	}
 
 	return executePlan(pr.Plan, ExecuteParams{

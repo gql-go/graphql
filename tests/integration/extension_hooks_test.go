@@ -174,6 +174,130 @@ func TestOperationExtension_Paths(t *testing.T) {
 	})
 }
 
+// rejectionExtension records the requests rejected for their operation, after
+// changing the errors it receives, and panics when fail is set.
+type rejectionExtension struct {
+	operationExtension
+	fail bool
+}
+
+func (e rejectionExtension) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	return context.WithValue(ctx, operationKey{}, "validated"), func(errs []gqlerrors.FormattedError) {
+		e.log.add("%s: %d validation errors", e.name, len(errs))
+	}
+}
+
+func (e rejectionExtension) OperationRejected(ctx context.Context, errs []gqlerrors.FormattedError) {
+	for i := range errs {
+		e.log.add("%s: rejected, %v, %s, %v", e.name, ctx.Value(operationKey{}), errs[i].Message, errs[i].Kind() == gqlerrors.KindOperation)
+		errs[i].Message = "changed"
+	}
+	if e.fail {
+		panic("cannot record")
+	}
+}
+
+func newRejectionExtension(name string, log *eventLog) rejectionExtension {
+	return rejectionExtension{operationExtension: operationExtension{quietExtension: quietExtension{name}, log: log, skip: "-"}}
+}
+
+// A request whose operation cannot be executed calls OperationRejected once,
+// with the errors of the result, and no hook of the execution.
+func TestRejectionExtension_Paths(t *testing.T) {
+	log := &eventLog{}
+	// The second extension does not implement the hook.
+	schema := operationSchema(t, newRejectionExtension("r", log), quietExtension{"quiet"})
+	for _, test := range []struct{ name, query, operation, message string }{
+		{"unknown name", `query A { a } query B { a }`, "C", `Unknown operation named "C".`},
+		{"several operations", `query A { a } query B { a }`, "", "Must provide operation name if query contains multiple operations."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			check := func(t *testing.T, result *graphql.Result, events ...string) {
+				t.Helper()
+				if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != test.message {
+					t.Errorf("result = %v, %v, want the error %q", result.Data, result.Errors, test.message)
+				}
+				log.expect(t, events...)
+			}
+			params := graphql.Params{Schema: schema, RequestString: test.query, OperationName: test.operation}
+			events := []string{"r: 0 validation errors", "r: rejected, validated, " + test.message + ", true"}
+			check(t, graphql.Do(params), events...)
+			for _, normalize := range []bool{false, true} {
+				params.PlanCache = graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: normalize})
+				for range 2 {
+					check(t, graphql.Do(params), events...)
+				}
+				if hits, misses := params.PlanCache.HitsMisses(); hits != 1 || misses != 1 {
+					t.Errorf("Normalize %v: %d hits and %d misses, want 1 of each", normalize, hits, misses)
+				}
+			}
+			doc, err := parser.Parse(parser.ParseParams{Source: test.query})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, graphql.Execute(graphql.ExecuteParams{Schema: schema, AST: doc, OperationName: test.operation}),
+				"r: rejected, <nil>, "+test.message+", true")
+		})
+	}
+}
+
+// An operation whose root type the schema does not have is rejected too.
+func TestRejectionExtension_NoRootType(t *testing.T) {
+	log := &eventLog{}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:      graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.String}}}),
+		Extensions: []graphql.Extension{newRejectionExtension("r", log)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation { a }`})
+	if len(result.Errors) != 1 {
+		t.Fatalf("errors %v, want 1", result.Errors)
+	}
+	log.expect(t, "r: 0 validation errors", "r: rejected, validated, "+result.Errors[0].Message+", true")
+}
+
+// The other failures of a request do not call OperationRejected.
+func TestRejectionExtension_OtherFailures(t *testing.T) {
+	log := &eventLog{}
+	schema := operationSchema(t, newRejectionExtension("r", log))
+	for query, kind := range map[string]gqlerrors.Kind{
+		`{`:           gqlerrors.KindSyntax,
+		`{ missing }`: gqlerrors.KindValidation,
+		`query A($v: Boolean!) { a @skip(if: $v) }`: gqlerrors.KindVariables,
+	} {
+		result := graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+		if len(result.Errors) != 1 || result.Errors[0].Kind() != kind {
+			t.Errorf("%s: errors %v, want one of the kind %v", query, result.Errors, kind)
+		}
+	}
+	for _, event := range log.take() {
+		if strings.Contains(event, "rejected") {
+			t.Error(event)
+		}
+	}
+}
+
+// A panic in OperationRejected adds its error, and the next extension is
+// still called.
+func TestRejectionExtension_Panic(t *testing.T) {
+	log := &eventLog{}
+	failing := newRejectionExtension("failing", log)
+	failing.fail = true
+	schema := operationSchema(t, failing, newRejectionExtension("next", log))
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `query A { a }`, OperationName: "C"})
+	var messages []string
+	for _, err := range result.Errors {
+		messages = append(messages, err.Message)
+	}
+	if want := []string{`Unknown operation named "C".`, "failing.OperationRejected: cannot record"}; !slices.Equal(messages, want) {
+		t.Errorf("errors %q, want %q", messages, want)
+	}
+	log.expect(t, "failing: 0 validation errors", "next: 0 validation errors",
+		`failing: rejected, validated, Unknown operation named "C"., true`, `next: rejected, validated, Unknown operation named "C"., true`)
+}
+
 // plainExtension records its field hooks, and does not implement
 // OperationExtension.
 type plainExtension struct {
