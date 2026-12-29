@@ -5,6 +5,16 @@ import (
 	"slices"
 )
 
+// isNilType reports whether ttype is nil or a nil pointer, or has one inside the
+// lists and non-nulls that a literal makes, which NewList and NewNonNull do not.
+func isNilType(ttype Type) bool {
+	if isNilValue(ttype) {
+		return true
+	}
+	named := GetNamed(ttype)
+	return named != nil && isNilValue(named)
+}
+
 // assertSchemaType returns the error of a type given to the schema. A nil one,
 // alone or in lists and non-nulls, such as a package variable read before it is
 // set, is an error too.

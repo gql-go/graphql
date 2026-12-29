@@ -181,12 +181,12 @@ func GetNamed(ttype Type) Named {
 		switch typ := unmodifiedType.(type) {
 		case *List:
 			if typ == nil {
-				return nil
+				return typ
 			}
 			unmodifiedType = typ.OfType
 		case *NonNull:
 			if typ == nil {
-				return nil
+				return typ
 			}
 			unmodifiedType = typ.OfType
 		default:
@@ -830,7 +830,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 			continue
 		}
 		err = invariantf(
-			!isNilValue(field.Type),
+			!isNilType(field.Type),
 			`%v.%v field type must be Output Type but got: %v.`, ttype, fieldName, field.Type,
 		)
 		if err != nil {
@@ -877,7 +877,7 @@ func defineFieldMap(ttype Named, fieldMap Fields) (FieldDefinitionMap, error) {
 				return resultFieldMap, err
 			}
 			if err = invariantf(
-				!isNilValue(arg.Type),
+				!isNilType(arg.Type),
 				`%v.%v(%v:) argument type must be Input Type but got: %v.`, ttype, fieldName, argName, arg.Type,
 			); err != nil {
 				return resultFieldMap, err
@@ -1815,7 +1815,7 @@ func (gt *InputObject) defineFieldMap(config interface{}) (InputObjectFieldMap, 
 			continue
 		}
 		if checkErr := invariantf(
-			!isNilValue(fieldConfig.Type),
+			!isNilType(fieldConfig.Type),
 			`%v.%v field type must be Input Type but got: %v.`, gt, fieldName, fieldConfig.Type,
 		); checkErr != nil {
 			return resultFieldMap, checkErr, false
