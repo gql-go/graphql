@@ -20,7 +20,7 @@ func assertDefaultValues(typeMap TypeMap, names []string, directives []*Directiv
 		if isNilDefault(value) {
 			return
 		}
-		checker := defaultChecker{coordinate: coordinate, onPath: map[defaultVisit]bool{}, valid: map[validDefault]bool{}}
+		checker := defaultChecker{coordinate: coordinate, onPath: map[defaultVisit]bool{}, checked: map[checkedDefault]bool{}}
 		checker.check(value, t, "")
 		errs = append(errs, checker.errs...)
 	}
@@ -63,12 +63,12 @@ type defaultChecker struct {
 	// onPath holds the pointers and maps that lead to the value being checked,
 	// to stop at one that contains itself.
 	onPath map[defaultVisit]bool
-	// valid holds the ones that are valid for a type, so that a value that
-	// many others share is checked once.
-	valid map[validDefault]bool
+	// checked holds the ones checked for a type, so that a value that many
+	// others share is checked, and reported, once.
+	checked map[checkedDefault]bool
 }
 
-type validDefault struct {
+type checkedDefault struct {
 	visit defaultVisit
 	typ   Type
 }
@@ -217,8 +217,8 @@ func (c *defaultChecker) checkObject(value interface{}, object *InputObject, pat
 }
 
 // enter adds v, when it can contain itself, to the values that lead to the
-// next ones. It reports whether to skip v: it is one of them, or is known to be
-// valid for t.
+// next ones. It reports whether to skip v: it is one of them, or was checked for
+// t.
 func (c *defaultChecker) enter(v reflect.Value, t Type, path string) (leave func(), skip bool) {
 	visit := defaultVisit{typ: v.Type()}
 	switch {
@@ -233,16 +233,13 @@ func (c *defaultChecker) enter(v reflect.Value, t Type, path string) (leave func
 		c.report(path, "the value contains itself.")
 		return nil, true
 	}
-	if c.valid[validDefault{visit, t}] {
+	if c.checked[checkedDefault{visit, t}] {
 		return nil, true
 	}
 	c.onPath[visit] = true
-	reported := len(c.errs)
 	return func() {
 		delete(c.onPath, visit)
-		if len(c.errs) == reported {
-			c.valid[validDefault{visit, t}] = true
-		}
+		c.checked[checkedDefault{visit, t}] = true
 	}, false
 }
 

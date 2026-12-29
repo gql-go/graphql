@@ -327,12 +327,19 @@ func TestNewSchema_SharedDefaultValuesAreCheckedOnce(t *testing.T) {
 	}})
 	node.AddFieldConfig("left", &graphql.InputObjectFieldConfig{Type: node})
 	node.AddFieldConfig("right", &graphql.InputObjectFieldConfig{Type: graphql.NewList(node)})
-	value := map[string]interface{}{"n": 1}
-	for range 100 {
-		value = map[string]interface{}{"left": value, "right": []interface{}{value}}
+	shared := func(n interface{}) interface{} {
+		value := map[string]interface{}{"n": n}
+		for range 100 {
+			value = map[string]interface{}{"left": value, "right": []interface{}{value}}
+		}
+		return value
 	}
-	if _, err := graphql.NewSchema(defaultConfig(node, value)); err != nil {
+	if _, err := graphql.NewSchema(defaultConfig(node, shared(1))); err != nil {
 		t.Fatal(err)
+	}
+	_, err := graphql.NewSchema(defaultConfig(node, shared("bad")))
+	if err == nil || strings.Count(err.Error(), "has invalid default value") != 1 {
+		t.Fatalf("expected the shared value to be reported once, got %v", err)
 	}
 }
 
