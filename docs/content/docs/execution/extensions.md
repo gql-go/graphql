@@ -64,7 +64,9 @@ func (Tracing) ExecutionDidStart(ctx context.Context) (context.Context, graphql.
 
 When a request stops early, the later hooks are not called: after a syntax
 error, `ParseFinishFunc` is the last one, and after validation errors,
-`ValidationFinishFunc`.
+`ValidationFinishFunc`. When the document is valid but its operation cannot be
+executed, only an extension with [`OperationRejected`](#rejected-operations) is
+told.
 
 Return a finish function from each of these hooks, even one that does nothing: a nil
 function panics when it is called, with the effects described in
@@ -125,6 +127,26 @@ With `SkipFields`, the extension gets no `ResolveFieldDidStart` in this
 execution. Each extension decides for itself, and when all of them skip the
 fields, a field [costs](#cost) what it does without extensions. Use it for
 requests that are not sampled, or when the extension records no fields.
+
+### Rejected operations
+
+A valid document may still have no operation to execute: `OperationName` names
+none of its operations, or is empty while there are several. The execution does
+not start, so neither `OperationDidStart` nor `ExecutionDidStart` runs. An
+extension that counts failed requests, or has a span for each request, also
+implements
+[`graphql.RejectionExtension`](https://pkg.go.dev/github.com/gql-go/graphql#RejectionExtension)
+(`v0.21.0`), which receives the errors instead:
+
+```go
+func (Tracing) OperationRejected(ctx context.Context, errs []gqlerrors.FormattedError) {
+	log.Printf("rejected: %v", errs)
+}
+```
+
+It is called by `graphql.Do`, with or without a
+[plan cache]({{< relref "query-plans" >}}), and by `Execute`. `ExecutePlan` has
+its operation already, and `Subscribe` calls no hook before its first event.
 
 ## Batches
 
@@ -294,6 +316,7 @@ have no location or path.
 | Hook that panics | Effect |
 |------------------|--------|
 | `Init`, `ParseDidStart`, `ValidationDidStart`, `OperationDidStart`, `ExecutionDidStart`, and the parse and validation finish functions | The request stops and `data` is `null`. When a parse or validation finish function panics after a syntax or validation error, the response has both errors; otherwise the hook's error is the only one. When a `DidStart` hook panics, the finish functions of the extensions that started that stage are called with its error (since `v0.21.0`; before, they were not called), and an error of theirs is added. |
+| `OperationRejected` | The error is added to those of the request. |
 | `ResolveFieldDidStart` | The field resolves as usual, with the error added; that extension's finish function is not called for the field. |
 | `BatchDidStart`, `BatchContextFunc` | The batch runs as usual, with the error added; after a panic in `BatchDidStart`, that extension's finish function is not called for it. As for `BatchFinishFunc`, the error is left out when the failure of another field discarded every result of the batch, unless `WaitForResolvers` is set. |
 | `BatchFinishFunc`, `ExecutionFinishFunc`, `ResolveFieldFinishFunc`, `HasResult`, `GetResult` | The error is added to the response, and the data is kept. A panic in `HasResult` is reported as `GetResult`. |

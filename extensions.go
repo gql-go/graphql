@@ -94,6 +94,21 @@ type OperationHooks struct {
 	SkipFields bool
 }
 
+// RejectionExtension is implemented by an Extension that observes the requests
+// whose document is valid but whose operation cannot be executed, such as to
+// count them with those that do not parse or validate.
+type RejectionExtension interface {
+	Extension
+
+	// OperationRejected is called in place of OperationDidStart and
+	// ExecutionDidStart when the operation of the request cannot be chosen or
+	// planned, such as for an unknown OperationName. It receives a copy of the
+	// errors of the result, and the context that the hooks before it returned,
+	// or in Execute that of its ExecuteParams. A panic in it adds an error to
+	// the result.
+	OperationRejected(context.Context, []gqlerrors.FormattedError)
+}
+
 // BatchKind is what a call that resolves many fields at once belongs to.
 type BatchKind int
 
@@ -353,6 +368,36 @@ func operationDidStart(ext OperationExtension, p *ExecuteParams, operation *ast.
 		p.Context = ctx
 	}
 	return hooks.SkipFields, nil
+}
+
+// rejectOperation returns the result of a request whose operation cannot be
+// executed because of errs, after the OperationRejected of the extensions of
+// schema that have one.
+func rejectOperation(ctx context.Context, schema *Schema, errs []gqlerrors.FormattedError) *Result {
+	result := &Result{Errors: errs}
+	if len(schema.extensions) == 0 {
+		return result
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var extErrs []gqlerrors.FormattedError
+	for _, ext := range schema.extensions {
+		ext, ok := ext.(RejectionExtension)
+		if !ok {
+			continue
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.OperationRejected: %v", ext.Name(), r)))
+				}
+			}()
+			ext.OperationRejected(ctx, copyErrors(errs))
+		}()
+	}
+	result.Errors = append(result.Errors, extErrs...)
+	return result
 }
 
 // handleResolveFieldDidStart notifies exts about the start of a resolve function.
