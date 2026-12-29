@@ -181,12 +181,12 @@ func GetNamed(ttype Type) Named {
 		switch typ := unmodifiedType.(type) {
 		case *List:
 			if typ == nil {
-				return typ
+				return nil
 			}
 			unmodifiedType = typ.OfType
 		case *NonNull:
 			if typ == nil {
-				return typ
+				return nil
 			}
 			unmodifiedType = typ.OfType
 		default:

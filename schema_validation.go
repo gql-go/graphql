@@ -8,11 +8,20 @@ import (
 // isNilType reports whether ttype is nil or a nil pointer, or has one inside the
 // lists and non-nulls that a literal makes, which NewList and NewNonNull do not.
 func isNilType(ttype Type) bool {
-	if isNilValue(ttype) {
+	if ttype == nil {
 		return true
 	}
-	named := GetNamed(ttype)
-	return named != nil && isNilValue(named)
+	for ttype != nil && !isNilValue(ttype) {
+		switch wrapper := ttype.(type) {
+		case *List:
+			ttype = wrapper.OfType
+		case *NonNull:
+			ttype = wrapper.OfType
+		default:
+			return false
+		}
+	}
+	return ttype != nil
 }
 
 // assertSchemaType returns the error of a type given to the schema. A nil one,
@@ -288,7 +297,7 @@ func inputFieldPositionError(typeName, fieldName string, field *InputObjectField
 func malformedType(t Type) bool {
 	switch t.(type) {
 	case *List, *NonNull:
-		return t.Error() != nil
+		return isNilType(t) || t.Error() != nil
 	}
 	return false
 }

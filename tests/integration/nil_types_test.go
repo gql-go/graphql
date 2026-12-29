@@ -175,3 +175,53 @@ func TestAppendType_NilWhileAppending(t *testing.T) {
 		t.Errorf("errors = %v and %v, want none and ErrAppendTypeInProgress", err, nested)
 	}
 }
+
+// A field added after its type was created gives the same errors.
+func TestAddFieldConfig_NilPointersAsTypes(t *testing.T) {
+	var object *graphql.Object
+	var input *graphql.InputObject
+	var list *graphql.List
+	var nonNull *graphql.NonNull
+	for _, c := range []struct {
+		output graphql.Output
+		input  graphql.Input
+		got    string
+	}{
+		{nil, nil, "<nil>"},
+		{object, input, "<nil>"},
+		{list, list, "<nil>"},
+		{nonNull, nonNull, "<nil>"},
+		{&graphql.List{OfType: object}, &graphql.List{OfType: input}, "[<nil>]"},
+		{&graphql.List{OfType: list}, &graphql.List{OfType: list}, "[<nil>]"},
+	} {
+		ok := &graphql.Field{Type: graphql.Int}
+		query := nilTypeQuery(ok)
+		query.AddFieldConfig("late", &graphql.Field{Type: c.output})
+		withArgument := nilTypeQuery(ok)
+		withArgument.AddFieldConfig("late", &graphql.Field{Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: c.input}}})
+		in := graphql.NewInputObject(graphql.InputObjectConfig{Name: "In", Fields: graphql.InputObjectConfigFieldMap{"ok": {Type: graphql.Int}}})
+		in.AddFieldConfig("late", &graphql.InputObjectFieldConfig{Type: c.input})
+		for want, err := range map[string]error{
+			"Query.late field type must be Output Type but got: " + c.got + ".":       nilTypeInConfig(graphql.SchemaConfig{Query: query}),
+			"Query.late(x:) argument type must be Input Type but got: " + c.got + ".": nilTypeInConfig(graphql.SchemaConfig{Query: withArgument}),
+			"In.late field type must be Input Type but got: " + c.got + ".":           nilTypeInArgument(in),
+		} {
+			if err == nil || err.Error() != want {
+				t.Errorf("err = %v, want %s", err, want)
+			}
+		}
+	}
+}
+
+// GetNamed has no named type to return for a nil list or non-null.
+func TestGetNamed_NilWrappers(t *testing.T) {
+	for _, wrapper := range []graphql.Type{
+		(*graphql.List)(nil),
+		(*graphql.NonNull)(nil),
+		&graphql.List{OfType: (*graphql.NonNull)(nil)},
+	} {
+		if named := graphql.GetNamed(wrapper); named != nil {
+			t.Errorf("GetNamed(%T) = %T, want nil", wrapper, named)
+		}
+	}
+}

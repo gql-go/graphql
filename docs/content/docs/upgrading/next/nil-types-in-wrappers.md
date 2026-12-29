@@ -5,8 +5,8 @@
 type, such as `graphql.NewList(graphql.NewList(nil))`.
 
 **What changed:** `NewSchema` and `AppendType` return an error. Before, they
-accepted it, and the schema had a type named `[]`, which introspection showed
-without its item type ([#641](https://github.com/gql-go/graphql/issues/641)). A
+accepted it, and introspection showed, among the types of the schema, a list
+without the type of its items ([#641](https://github.com/gql-go/graphql/issues/641)). A
 nil type anywhere else was an error or a panic, and is an error everywhere.
 
 **How to adjust:** set the inner type before it is wrapped, such as a package
