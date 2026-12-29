@@ -202,7 +202,19 @@ The finish function sees what the resolver returned, before the value is
 completed. For a [concurrent resolver]({{< relref "../resolvers/concurrent-resolvers" >}}),
 that is the function the executor calls later, so the measured time covers
 starting the work, not waiting for it. Fields without a resolver are timed too,
-since the default resolver runs for them.
+since the default resolver runs for them. To leave out the fields that only read
+a value, ask their definition whether it `HasResolver` (`v0.21.0`):
+
+```go
+if !info.FieldDefinition().HasResolver() {
+	return ctx, func(interface{}, error) {}
+}
+```
+
+It is true for a field to which the application gave a `Resolve` or a
+`BatchResolve`. `Resolve != nil` does not tell them apart, since the fields that
+[`ObjectOf`]({{< relref "../go-type-mapping/objects-from-structs" >}}) derives
+from a struct have a function of the library, and so do those of introspection.
 
 When a resolver panics, the finish function is called with a nil value and an
 error for the panic, a `gqlerrors.FormattedError` whose `Kind()` is
