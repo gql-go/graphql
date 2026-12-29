@@ -29,7 +29,8 @@
     {"name": "Arguments without a name", "required": false, "issues": [622]},
     {"name": "Parser allocations", "required": false, "issues": [122]},
     {"name": "Order of the finish functions of extensions", "required": false, "issues": [639]},
-    {"name": "Finish functions after a failed start", "required": false, "issues": [640]}
+    {"name": "Finish functions after a failed start", "required": false, "issues": [640]},
+    {"name": "Subscription plans", "required": false, "issues": [562]}
   ],
   "dependencies": {"73": [532], "534": [532]},
   "stabilization": []
