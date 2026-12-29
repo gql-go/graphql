@@ -394,7 +394,7 @@ Divergences from the specification:
 - Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
 - Fields derived by `ObjectOf` kept off the concurrent resolvers. In the next
   release. ([#561](https://github.com/gql-go/graphql/issues/561))
-- A subscription planned once instead of for each event. ([#562](https://github.com/gql-go/graphql/issues/562))
+- A subscription planned once instead of for each event. In the next release. ([#562](https://github.com/gql-go/graphql/issues/562))
 
 ### 6. Go ergonomics
 

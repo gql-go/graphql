@@ -60,6 +60,9 @@ type ExecuteParams struct {
 	// case, so that runtime.Goexit in a resolver ends that goroutine alone.
 	ownGoroutine bool
 
+	// planned, when set, is the plan ExecuteSubscription starts with.
+	planned *plannedOperation
+
 	// fieldExtensions and batchExtensions are those of the executionContext,
 	// which handleExtensionsExecutionDidStart sets.
 	fieldExtensions []Extension

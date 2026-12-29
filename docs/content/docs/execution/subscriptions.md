@@ -59,7 +59,9 @@ such as `map[string]interface{}{"bookAdded": book}`, or return `p.Source` from
 
 The operation is planned for the first event, and the next ones use the same
 plan (`v0.21.0`), unless `AddFieldConfig` or `Schema.AppendType` changed a type
-in between.
+in between. When many clients subscribe with the same request, give
+`graphql.Subscribe` a
+[plan cache]({{< relref "query-plans#in-graphqlsubscribe" >}}), which they share.
 
 Only a value of type `chan interface{}` is a stream. Any other value, including
 a typed channel such as `chan *Book`, is treated as a single event: the client

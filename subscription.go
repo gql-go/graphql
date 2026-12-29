@@ -6,8 +6,6 @@ import (
 
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/language/ast"
-	"github.com/gql-go/graphql/language/parser"
-	"github.com/gql-go/graphql/language/source"
 )
 
 // SubscribeParams parameters for subscribing
@@ -25,48 +23,78 @@ type SubscribeParams struct {
 // Subscribe performs a subscribe operation on the given query and schema
 // To finish a subscription you can simply close the channel from inside the `Subscribe` function
 // currently does not support extensions hooks
+//
+// With Params.PlanCache, subscriptions of the same request share its document
+// and its plan, which are validated and made for the first of them.
 func Subscribe(p Params) chan *Result {
-
-	source := source.NewSource(&source.Source{
-		Body: []byte(p.RequestString),
-		Name: "GraphQL request",
-	})
+	fail := func(result *Result) chan *Result {
+		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, result))
+	}
 
 	// TODO run extensions hooks
 
-	// parse the source
-	AST, err := parser.Parse(parser.ParseParams{Source: source, Options: p.ParseOptions})
-	if err != nil {
-
-		// merge the errors from extensions and the original error from parser
-		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, failedWith(err, gqlerrors.KindSyntax)))
-	}
-
-	// validate document
-	validationResult := validateDocument(&p.Schema, AST, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
-
-	if !validationResult.IsValid {
-		// run validation finish functions for extensions
-		return sendOneResultAndClose(presentErrors(p.Context, &p.Schema, p.ErrorPresenter, &Result{
-			Errors: validationResult.Errors,
-		}))
-
+	var (
+		document *ast.Document
+		planned  *plannedOperation
+		args     = p.VariableValues
+	)
+	if c := p.PlanCache; c != nil && c.shouldCache(len(p.RequestString)) {
+		r := c.find(&p, true)
+		if r.parseErr != nil {
+			return fail(failedWith(r.parseErr, gqlerrors.KindSyntax))
+		}
+		pr := c.complete(&r, &p, nil)
+		if pr.validationFailed() {
+			return fail(&Result{Errors: copyErrors(pr.Errors)})
+		}
+		document, args = r.doc, r.arguments(&p)
+		if pr.Plan != nil {
+			document = pr.Plan.document
+			planned = &plannedOperation{plan: pr.Plan, schema: schemaState{types: r.gen, fields: pr.fields}}
+		} else if document == nil {
+			// The events report the error of planning. The entry was parsed
+			// with the same options, so this does not fail.
+			document, _ = parseRequest(p.RequestString, p.ParseOptions)
+		}
+	} else {
+		var err error
+		if document, err = parseRequest(p.RequestString, p.ParseOptions); err != nil {
+			return fail(failedWith(err, gqlerrors.KindSyntax))
+		}
+		validationResult := validateDocument(&p.Schema, document, withSpecifiedRules(p.ValidationRules), p.ValidationOptions)
+		if !validationResult.IsValid {
+			return fail(&Result{Errors: validationResult.Errors})
+		}
 	}
 	return ExecuteSubscription(ExecuteParams{
 		Schema:         p.Schema,
 		ErrorPresenter: p.ErrorPresenter,
 		PanicHandler:   p.PanicHandler,
 		Root:           p.rootValue(),
-		AST:            AST,
+		AST:            document,
 		OperationName:  p.OperationName,
-		Args:           p.VariableValues,
+		Args:           args,
 		Context:        p.Context,
 		MaxConcurrency: p.MaxConcurrency,
 
 		WaitForResolvers: p.WaitForResolvers,
 
 		RequestExtensions: p.RequestExtensions,
+
+		planned: planned,
 	})
+}
+
+// schemaState tells whether the types of a schema changed since it was read.
+type schemaState struct {
+	types  planCacheSchemaKey
+	fields uint64
+}
+
+// plannedOperation is a plan, and the state of the schema it was made for.
+type plannedOperation struct {
+	plan   *Plan
+	schema schemaState
 }
 
 func sendOneResultAndClose(res *Result) chan *Result {
@@ -86,15 +114,14 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 
 	// The events share a plan, made for the first one and again for the first
 	// one after AppendType or AddFieldConfig changes the types of the schema.
-	type schemaState struct {
-		types  planCacheSchemaKey
-		fields uint64
-	}
 	var (
 		plan       *Plan
 		planErr    error
 		plannedFor schemaState
 	)
+	if p.planned != nil {
+		plan, plannedFor = p.planned.plan, p.planned.schema
+	}
 	// Every result goes through send, which presents its errors.
 	var mapSourceToResponse = func(payload interface{}) *Result {
 		// Read before planning, so that a change during it is not missed.
