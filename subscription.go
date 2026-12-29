@@ -43,7 +43,8 @@ func Subscribe(p Params) chan *Result {
 		if r.parseErr != nil {
 			return fail(failedWith(r.parseErr, gqlerrors.KindSyntax))
 		}
-		pr := c.complete(&r, &p, nil)
+		c.complete(&r, &p, nil)
+		pr := &r.pr
 		if pr.validationFailed() {
 			return fail(&Result{Errors: copyErrors(pr.Errors)})
 		}

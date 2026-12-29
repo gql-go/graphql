@@ -293,21 +293,19 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		pr.SynthArgs = synthArgs
 		return pr
 	}
-	if vr := validateDocument(schema, normDoc, nil, c.opts.ValidationOptions); !vr.IsValid {
+	pr := validateAndPlan(schema, normDoc, operationName, nil, c.opts.ValidationOptions)
+	pr.parsedWith = c.opts.ParseOptions
+	pr.validatedWithin = c.opts.ValidationOptions
+	if pr.validationFailed() {
 		// Kept for this query text only, since the errors carry its
 		// locations; repeating it, a costly query included, is a hit.
-		pr := PlanResult{Errors: vr.Errors, errorsFor: query, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions}
-		c.store(gen, cacheKey, pr)
-		return pr
+		pr.errorsFor = query
 	}
-	plan, err := planSnapshot(schema, normDoc, operationName)
-	if err != nil {
-		pr := PlanResult{Errors: failedWith(err, gqlerrors.KindOperation).Errors, planFailed: true, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions}
-		c.store(gen, cacheKey, pr)
-		return pr
+	c.store(gen, cacheKey, pr)
+	if pr.Plan != nil {
+		pr.SynthArgs = synthArgs
 	}
-	c.store(gen, cacheKey, PlanResult{Plan: plan, parsedWith: c.opts.ParseOptions, validatedWithin: c.opts.ValidationOptions})
-	return PlanResult{Plan: plan, SynthArgs: synthArgs}
+	return pr
 }
 
 // normalizedKey normalizes doc and returns the normalized document, the
@@ -437,7 +435,8 @@ func doCached(p *Params, shared *Schema, c *PlanCache) *Result {
 	if len(extErrs) != 0 {
 		return &Result{Errors: extErrs}
 	}
-	pr := c.complete(&r, p, shared)
+	c.complete(&r, p, shared)
+	pr := &r.pr
 	// The cache keeps the errors; callers and extensions get their own
 	// copy, which the error presenter, for one, changes.
 	var validationErrs []gqlerrors.FormattedError
@@ -528,12 +527,12 @@ func (c *PlanCache) find(p *Params, current bool) (r foundRequest) {
 	return r
 }
 
-// complete returns the result of a request that find parsed or found, which it
-// validates, plans and stores when it was not in the cache. shared is
-// &p.Schema or nil; see doRequest.
-func (c *PlanCache) complete(r *foundRequest, p *Params, shared *Schema) PlanResult {
+// complete sets the result of a request that find parsed, which it validates,
+// plans and stores, and does nothing after a hit. shared is &p.Schema or nil;
+// see doRequest.
+func (c *PlanCache) complete(r *foundRequest, p *Params, shared *Schema) {
 	if r.hit {
-		return r.pr
+		return
 	}
 	if shared == nil {
 		shared = copySchema(&p.Schema)
@@ -548,7 +547,6 @@ func (c *PlanCache) complete(r *foundRequest, p *Params, shared *Schema) PlanRes
 	if r.cached {
 		c.store(r.gen, r.key, r.pr)
 	}
-	return r.pr
 }
 
 // arguments returns the variables of the request with those that normalization

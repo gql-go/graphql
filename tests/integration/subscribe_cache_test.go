@@ -107,24 +107,35 @@ func TestSubscribe_PlanCacheSameResults(t *testing.T) {
 }
 
 // Requests that differ in literals share an entry of a cache that normalizes,
-// and one that Do made.
+// and one that Do or Get made.
 func TestSubscribe_PlanCacheHits(t *testing.T) {
+	const query = `subscription { tick(x: "1") { a } }`
 	schema, _ := subscribeCacheSchema(t)
-	for name, test := range map[string]struct {
+	for cacheName, test := range map[string]struct {
 		options graphql.PlanCacheOptions
 		second  string
 	}{
-		"text":       {graphql.PlanCacheOptions{}, `subscription { tick(x: "1") { a } }`},
+		"text":       {graphql.PlanCacheOptions{}, query},
 		"normalized": {graphql.PlanCacheOptions{Normalize: true}, `subscription { tick(x: "2") { a } }`},
 	} {
-		t.Run(name, func(t *testing.T) {
-			cache := graphql.NewPlanCache(test.options)
-			graphql.Do(graphql.Params{Schema: schema, PlanCache: cache, RequestString: `subscription { tick(x: "1") { a } }`})
-			subscribeAll(t, graphql.Params{Schema: schema, PlanCache: cache, RequestString: test.second})
-			if hits, misses := cache.HitsMisses(); hits != 1 || misses != 1 {
-				t.Errorf("got %d hits and %d misses, want 1 and 1", hits, misses)
-			}
-		})
+		for name, first := range map[string]func(*graphql.PlanCache){
+			"Subscribe": func(c *graphql.PlanCache) {
+				subscribeAll(t, graphql.Params{Schema: schema, PlanCache: c, RequestString: query})
+			},
+			"Do": func(c *graphql.PlanCache) {
+				graphql.Do(graphql.Params{Schema: schema, PlanCache: c, RequestString: query})
+			},
+			"Get": func(c *graphql.PlanCache) { c.Get(&schema, query, "") },
+		} {
+			t.Run(cacheName+"/"+name, func(t *testing.T) {
+				cache := graphql.NewPlanCache(test.options)
+				first(cache)
+				subscribeAll(t, graphql.Params{Schema: schema, PlanCache: cache, RequestString: test.second})
+				if hits, misses := cache.HitsMisses(); hits != 1 || misses != 1 {
+					t.Errorf("got %d hits and %d misses, want 1 and 1", hits, misses)
+				}
+			})
+		}
 	}
 }
 
