@@ -166,6 +166,17 @@ type BatchExtension interface {
 	BatchDidStart(context.Context, BatchInfo) (BatchContextFunc, BatchFinishFunc)
 }
 
+// extensionName returns the name of ext for the error of one of its hooks, or
+// its type when Name panics, so that reporting a failure does not fail.
+func extensionName(ext Extension) (name string) {
+	defer func() {
+		if recover() != nil {
+			name = fmt.Sprintf("%T", ext)
+		}
+	}()
+	return ext.Name()
+}
+
 // handleExtensionsInits handles all the init functions for all the extensions in the schema
 func handleExtensionsInits(p *Params) gqlerrors.FormattedErrors {
 	errs := gqlerrors.FormattedErrors{}
@@ -174,7 +185,7 @@ func handleExtensionsInits(p *Params) gqlerrors.FormattedErrors {
 			// catch panic from an extension init fn
 			defer func() {
 				if r := recover(); r != nil {
-					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.Init: %v", ext.Name(), r)))
+					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.Init: %v", extensionName(ext), r)))
 				}
 			}()
 			// update context
@@ -214,7 +225,7 @@ func handleExtensionsParseDidStart(p *Params) ([]gqlerrors.FormattedError, parse
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ParseDidStart: %v", ext.Name(), r)))
+					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ParseDidStart: %v", extensionName(ext), r)))
 				}
 			}()
 			ctx, finishFn = ext.ParseDidStart(p.Context)
@@ -262,7 +273,7 @@ func handleExtensionsValidationDidStart(p *Params) ([]gqlerrors.FormattedError, 
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ValidationDidStart: %v", ext.Name(), r)))
+					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ValidationDidStart: %v", extensionName(ext), r)))
 				}
 			}()
 			ctx, finishFn = ext.ValidationDidStart(p.Context)
@@ -331,7 +342,7 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ExecutionDidStart: %v", ext.Name(), r)))
+					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ExecutionDidStart: %v", extensionName(ext), r)))
 				}
 			}()
 			ctx, finishFn = ext.ExecutionDidStart(p.Context)
@@ -362,7 +373,7 @@ func handleExtensionsExecutionDidStart(p *ExecuteParams, operation *ast.Operatio
 func operationDidStart(ext OperationExtension, p *ExecuteParams, operation *ast.OperationDefinition) (skipFields bool, errs []gqlerrors.FormattedError) {
 	defer func() {
 		if r := recover(); r != nil {
-			errs = []gqlerrors.FormattedError{gqlerrors.FormatError(fmt.Errorf("%s.OperationDidStart: %v", ext.Name(), r))}
+			errs = []gqlerrors.FormattedError{gqlerrors.FormatError(fmt.Errorf("%s.OperationDidStart: %v", extensionName(ext), r))}
 		}
 	}()
 	info := OperationInfo{Type: operation.Operation, Definition: operation, PlanCached: p.planCached}
@@ -396,7 +407,7 @@ func rejectOperation(ctx context.Context, schema *Schema, errs []gqlerrors.Forma
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.OperationRejected: %v", ext.Name(), r)))
+					extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.OperationRejected: %v", extensionName(ext), r)))
 				}
 			}()
 			ext.OperationRejected(ctx, copyErrors(errs))
@@ -419,7 +430,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldDidStart: %v", ext.Name(), r)))
+					errs = append(errs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldDidStart: %v", extensionName(ext), r)))
 				}
 			}()
 			ctx, finishFn := ext.ResolveFieldDidStart(p.Context, i)
@@ -435,7 +446,7 @@ func handleExtensionsResolveFieldDidStart(exts []Extension, p *executionContext,
 				// catch panic from a finishFn
 				defer func() {
 					if r := recover(); r != nil {
-						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", started.ext.Name(), r)))
+						extErrs = append(extErrs, gqlerrors.FormatError(fmt.Errorf("%s.ResolveFieldFinishFunc: %v", extensionName(started.ext), r)))
 					}
 				}()
 				started.finish(val, err)
@@ -523,7 +534,7 @@ func (h *batchHooks) recovered(ext Extension, hook string) {
 }
 
 func (h *batchHooks) fail(ext Extension, hook string, r interface{}) {
-	h.errs = append(h.errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", ext.Name(), hook, r)))
+	h.errs = append(h.errs, gqlerrors.FormatError(fmt.Errorf("%s.%s: %v", extensionName(ext), hook, r)))
 }
 
 // extend returns ctx with what the extension adds, or ctx when that panics.
@@ -599,7 +610,7 @@ func addExtensionResults(p *ExecuteParams, result *Result) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						result.Errors = append(result.Errors, gqlerrors.FormatError(fmt.Errorf("%s.GetResult: %v", ext.Name(), r)))
+						result.Errors = append(result.Errors, gqlerrors.FormatError(fmt.Errorf("%s.GetResult: %v", extensionName(ext), r)))
 					}
 				}()
 				if ext.HasResult() {
