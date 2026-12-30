@@ -308,8 +308,9 @@ The metrics are recorded all the same.
 
 Measured for a request with a cached plan and one batch, the extension adds
 about 40 allocations to the 68 of the request, 20 of which are the hooks in the
-library itself. Field spans, the document options and `WithPhases` add to that
-only for the requests whose span is recorded.
+library itself. Field spans and the document options add to that only for the
+requests whose span is recorded. `WithPhases` adds its spans for those, and
+the duration of each stage for every request.
 
 A sampler sees the name and the attributes of the span of an operation, so it
 can decide by operation type. Of the spans of batches it sees only the name:
