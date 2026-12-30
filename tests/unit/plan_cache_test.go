@@ -717,6 +717,24 @@ func TestPlanCache_NormalizeEntriesOfRepeatedFields(t *testing.T) {
 	}
 }
 
+// The result of a request is found also when a full cache dropped the entry of
+// its normalized document.
+func TestPlanCache_NormalizeRepeatedFieldsWithOneEntry(t *testing.T) {
+	schema := repeatedFieldsSchema(t)
+	for _, query := range []string{`{ id(x: 1) id(x: 1) }`, `{ id(x: 1) id(x: 2) }`, `{ id(x: 1) }`} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxEntries: 1})
+		want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		for range 3 {
+			if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache})); got != want {
+				t.Errorf("%s:\n got %s\nwant %s", query, got, want)
+			}
+		}
+		if hits, misses := cache.HitsMisses(); hits != 2 || misses != 1 {
+			t.Errorf("%s: %d hits and %d misses, want two and one", query, hits, misses)
+		}
+	}
+}
+
 func TestPlanCache_NormalizeRepeatedFieldsOfSubscribe(t *testing.T) {
 	schema := repeatedFieldsSchema(t)
 	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})

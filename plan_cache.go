@@ -387,15 +387,18 @@ func (c *PlanCache) lookup(gen planCacheSchemaKey, key planCacheKey, reuse func(
 }
 
 // lookupNormalized is lookup for query, whose normalized document has key. When
-// that document is known not to be valid, asSent is true and the entry, if any,
+// that document is known not to be valid, asSent is true and the result, if any,
 // is that of query as it was sent.
 func (c *PlanCache) lookupNormalized(gen planCacheSchemaKey, key planCacheKey, query string, reuse func(PlanResult) bool) (pr PlanResult, asSent, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	pr, ok = c.entry(gen, key, reuse)
-	if ok && pr.asSent {
-		asSent = true
+	if !ok || pr.asSent {
+		// Without the mark, which a full cache may have dropped first, an
+		// entry of the text tells the same.
+		marked := ok
 		pr, ok = c.entry(gen, planCacheKey{operation: key.operation, query: query}, reuse)
+		asSent = marked || ok
 	}
 	c.count(ok)
 	return pr, asSent, ok
