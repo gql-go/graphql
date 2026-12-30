@@ -324,7 +324,7 @@ any other item leaves the list.
   transaction or replace its result. ([#520](https://github.com/gql-go/graphql/issues/520))
 - A context of its own for each event of a subscription. ([#521](https://github.com/gql-go/graphql/issues/521))
 - A validation rule that rejects the use of deprecated fields, arguments
-  and enum values. ([#518](https://github.com/gql-go/graphql/issues/518))
+  and enum values. In the next release. ([#518](https://github.com/gql-go/graphql/issues/518))
 - A schema built from an introspection result, to print a remote schema,
   compare it and validate documents against it. ([#523](https://github.com/gql-go/graphql/issues/523))
 - Errors classified by kind, with optional codes and the rule name on

@@ -84,11 +84,11 @@ func VisitUsingRules(schema *Schema, typeInfo *TypeInfo, astDoc *ast.Document, r
 }
 
 // libraryRules holds the code pointers of the rules SpecifiedRules starts
-// with and of the limit rules, so that onlyLibraryRules can tell them from
+// with and of the optional rules, so that onlyLibraryRules can tell them from
 // rules an application added to or replaced in the exported slice. The limit
 // rules are closures, which share the code pointer of their function literal.
 var libraryRules = rulePointers(append(append(append([]ValidationRuleFn{}, SpecifiedRules...), SpecifiedSDLRules...),
-	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule))
+	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule, NoDeprecatedRule))
 
 func rulePointers(rules []ValidationRuleFn) map[uintptr]bool {
 	pointers := make(map[uintptr]bool, len(rules))

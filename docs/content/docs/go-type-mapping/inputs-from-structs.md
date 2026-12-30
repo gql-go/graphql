@@ -473,6 +473,9 @@ an error in the input of `Create`, where the field is required, and deprecate it
 that of `Patch`, where it is optional. A field given in `Fields` has its own
 `DeprecationReason`.
 
+[`graphql.NoDeprecatedRule`]({{< relref "../execution/validation#deprecated-elements" >}})
+rejects the documents that use a deprecated field or argument.
+
 ## Errors
 
 As with `ObjectOf`, a field that cannot be derived makes the input object type

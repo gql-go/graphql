@@ -57,6 +57,7 @@ func TestValidationWalk_ReportsTheErrorsOfTheVisitor(t *testing.T) {
 	sets := [][]graphql.ValidationRuleFn{
 		graphql.SpecifiedRules,
 		append(slices.Clone(graphql.SpecifiedRules), graphql.MaxDepthRule(1), graphql.MaxAliasesRule(1), graphql.NoSchemaIntrospectionRule),
+		append(slices.Clone(graphql.SpecifiedRules), graphql.MaxDepthRule(1), graphql.MaxAliasesRule(1), graphql.NoSchemaIntrospectionRule, graphql.NoDeprecatedRule),
 	}
 	reversed := slices.Clone(graphql.SpecifiedRules)
 	slices.Reverse(reversed)

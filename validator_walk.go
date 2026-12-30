@@ -17,7 +17,7 @@ import (
 const maxWalkDepth = 4 * parser.DefaultMaxDepth
 
 // walkedKind is a kind of node that documentWalk visits. Names and scalar
-// values are left out, as no rule of the library has something to check there.
+// values, other than those of enums, are left out, as no rule of the library has something to check there.
 type walkedKind int
 
 const (
@@ -34,6 +34,7 @@ const (
 	walkedListValue
 	walkedObjectValue
 	walkedObjectField
+	walkedEnumValue
 	walkedDirective
 	walkedNamed
 	walkedList
@@ -55,6 +56,7 @@ var walkedKindNames = [walkedKinds]string{
 	walkedListValue:           kinds.ListValue,
 	walkedObjectValue:         kinds.ObjectValue,
 	walkedObjectField:         kinds.ObjectField,
+	walkedEnumValue:           kinds.EnumValue,
 	walkedDirective:           kinds.Directive,
 	walkedNamed:               kinds.Named,
 	walkedList:                kinds.List,
@@ -77,7 +79,7 @@ type libraryRule struct {
 // The rules for type system documents are not among them: some read
 // VisitFuncParams.Path.
 var walkedRules = describeRules(append(append([]ValidationRuleFn{}, SpecifiedRules...),
-	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule))
+	MaxDepthRule(1), MaxAliasesRule(1), NoSchemaIntrospectionRule, NoDeprecatedRule))
 
 // staticRules returns the rules written as ruleVisits, by code pointer.
 func staticRules() map[uintptr]ruleVisits {
@@ -111,6 +113,7 @@ func staticRules() map[uintptr]ruleVisits {
 		{UniqueVariableNamesRule, uniqueVariableNamesVisits},
 		{VariablesInAllowedPositionRule, variablesInAllowedPositionVisits},
 		{NoSchemaIntrospectionRule, noSchemaIntrospectionVisits},
+		{NoDeprecatedRule, noDeprecatedVisits},
 		{OverlappingFieldsCanBeMergedRule, overlappingFieldsCanBeMergedVisits},
 		{SingleFieldSubscriptionsRule, singleFieldSubscriptionsVisits},
 		{UniqueDirectivesPerLocationRule, uniqueDirectivesPerLocationVisits},
@@ -583,7 +586,7 @@ func (w *documentWalk) value(value ast.Value, parent ast.Node) {
 	case *ast.NullValue:
 		scalar(w, kinds.NullValue, n)
 	case *ast.EnumValue:
-		scalar(w, kinds.EnumValue, n)
+		walkChild(w, walkedEnumValue, n, parent)
 	case *ast.Variable:
 		walkChild(w, walkedVariable, n, parent)
 	case *ast.ListValue:

@@ -181,7 +181,8 @@ graphql.Do(graphql.Params{
 A value with a `DeprecationReason` keeps working in queries and responses.
 Introspection hides it unless the client asks with `includeDeprecated: true`,
 and then reports `isDeprecated` and the reason, so tools such as GraphiQL show
-it as deprecated.
+it as deprecated. [`graphql.NoDeprecatedRule`]({{< relref "../execution/validation#deprecated-elements" >}})
+(`v0.21.0`) rejects the documents that use it.
 
 ## Order of values
 
