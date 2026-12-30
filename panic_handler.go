@@ -80,15 +80,23 @@ func reportPanic(ctx context.Context, handler PanicHandler, r interface{}, path 
 }
 
 // panicReport is where a panic is reported: to handler, if not nil, as one of
-// the field at path, with its context.
+// the field at path, or at keys when set, with its context.
 type panicReport struct {
 	handler PanicHandler
 	ctx     context.Context
 	path    *ResponsePath
+	keys    []interface{}
 }
 
 func (p panicReport) of(r interface{}) interface{} {
-	return reportPanic(p.ctx, p.handler, r, p.path)
+	path := p.path
+	if len(p.keys) > 0 {
+		path = nil
+		for _, key := range p.keys {
+			path = path.WithKey(key)
+		}
+	}
+	return reportPanic(p.ctx, p.handler, r, path)
 }
 
 // raiseAgain panics with the value of a panic already reported, on its way

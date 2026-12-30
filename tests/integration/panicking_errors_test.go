@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,13 @@ func (panickingUnwrapError) Error() string { return "failed" }
 
 func (panickingUnwrapError) Unwrap() error { panic("no cause") }
 
+// panickingChainError panics in Extensions with an error that does too.
+type panickingChainError struct{}
+
+func (panickingChainError) Error() string { return "failed" }
+
+func (e panickingChainError) Extensions() map[string]interface{} { panic(e) }
+
 // selfPanickingError panics with itself, so its message can never be read.
 type selfPanickingError struct{}
 
@@ -43,6 +51,8 @@ var panickingErrors = []struct {
 	{"nil pointer", (*nilPointerError)(nil), "runtime error: invalid memory address or nil pointer dereference"},
 	{"extensions", panickingExtensionsError{}, "no extensions"},
 	{"unwrap", panickingUnwrapError{}, "no cause"},
+	{"nil pointer of the library", (*gqlerrors.Error)(nil), "nil pointer dereference"},
+	{"extensions that panic again", panickingChainError{}, "graphql: an error panicked with an error that panics"},
 	{"itself", selfPanickingError{}, "graphql: an error panicked with an error that panics"},
 }
 
@@ -84,17 +94,17 @@ func TestErrorsThatPanic(t *testing.T) {
 		for name := range nullable {
 			t.Run(c.name+"/"+name, func(t *testing.T) {
 				var mu sync.Mutex
-				reported := 0
+				var reported []string
 				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"ok": ok, "bad": nonNull[name]}})
 				schema := mustSchema(t, graphql.SchemaConfig{
 					Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
 						"ok": ok, "bad": nullable[name], "required": nonNull[name],
 						"item": {Type: item, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
 					}}),
-					PanicHandler: func(context.Context, graphql.PanicInfo) {
+					PanicHandler: func(_ context.Context, p graphql.PanicInfo) {
 						mu.Lock()
 						defer mu.Unlock()
-						reported++
+						reported = append(reported, fmt.Sprint(p.Path))
 					},
 				})
 				ending, cancel := context.WithCancel(context.Background())
@@ -105,7 +115,7 @@ func TestErrorsThatPanic(t *testing.T) {
 						{`{ ok item { ok bad } }`, `{"item":null,"ok":"x"}`, "[item bad]"},
 						{`{ ok required }`, `null`, "[required]"},
 					} {
-						reported = 0
+						reported = nil
 						result := graphql.Do(graphql.Params{Schema: schema, RequestString: q.query, Context: ctx})
 						data, err := json.Marshal(result.Data)
 						if err != nil || string(data) != q.data {
@@ -118,13 +128,46 @@ func TestErrorsThatPanic(t *testing.T) {
 						if !strings.Contains(got.Message, c.want) || fmt.Sprint(got.Path) != q.path || len(got.Locations) != 1 || got.Kind() != gqlerrors.KindPanic {
 							t.Errorf("%s: error %q at %v %v of kind %v; want %q at %s of KindPanic", q.query, got.Message, got.Path, got.Locations, got.Kind(), c.want, q.path)
 						}
-						if reported == 0 {
-							t.Errorf("%s: the PanicHandler was not told", q.query)
+						if len(reported) == 0 || slices.ContainsFunc(reported, func(path string) bool { return path != q.path }) {
+							t.Errorf("%s: panics reported at %v, want %s only", q.query, reported, q.path)
 						}
 					}
 				}
 			})
 		}
+	}
+}
+
+type fieldContextKey struct{}
+
+// fieldContextExtension gives each field a context of its own.
+type fieldContextExtension struct{ startFailureExtension }
+
+func (e *fieldContextExtension) ResolveFieldDidStart(ctx context.Context, info *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	return context.WithValue(ctx, fieldContextKey{}, info.FieldName), func(interface{}, error) {}
+}
+
+// The PanicHandler receives the context of the field whose error panicked.
+func TestErrorsThatPanic_ContextOfTheField(t *testing.T) {
+	for name, field := range panickingErrorFields(graphql.String, (*nilPointerError)(nil)) {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var log []string
+			var got []interface{}
+			schema := mustSchema(t, graphql.SchemaConfig{
+				Query:      graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"bad": field}}),
+				Extensions: []graphql.Extension{&fieldContextExtension{startFailureExtension{name: "context", log: &log}}},
+				PanicHandler: func(ctx context.Context, _ graphql.PanicInfo) {
+					mu.Lock()
+					defer mu.Unlock()
+					got = append(got, ctx.Value(fieldContextKey{}))
+				},
+			})
+			graphql.Do(graphql.Params{Schema: schema, RequestString: `{ bad }`})
+			if len(got) == 0 || slices.ContainsFunc(got, func(value interface{}) bool { return value != "bad" }) {
+				t.Errorf("contexts of the fields %v, want that of bad", got)
+			}
+		})
 	}
 }
 

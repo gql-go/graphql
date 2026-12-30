@@ -86,7 +86,12 @@ var errPanickingError = errors.New("graphql: an error panicked with an error tha
 func locateFailure(value interface{}, kind gqlerrors.Kind, nodes []ast.Node, path []interface{}, report panicReport) (*gqlerrors.Error, gqlerrors.Kind) {
 	for range 2 {
 		var located *gqlerrors.Error
-		r := catchReported(report, func() { located = NewLocatedErrorWithPath(value, nodes, path) })
+		r := catchReported(report, func() {
+			if err, ok := value.(*gqlerrors.Error); ok && err == nil {
+				_ = err.Error() // Panics, as for a nil pointer of another type.
+			}
+			located = NewLocatedErrorWithPath(value, nodes, path)
+		})
 		if r == nil {
 			return located, kind
 		}
@@ -103,6 +108,7 @@ func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) g
 	var path []interface{}
 	if located, ok := value.(*gqlerrors.Error); ok && located != nil {
 		nodes, path = located.Nodes, located.Path
+		report.keys = path
 	}
 	for range 2 {
 		var formatted gqlerrors.FormattedError

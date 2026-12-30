@@ -1885,7 +1885,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			eCtx.finishField(resolveFieldFinishFn, nil, hookFailure(r))
 		}
 		if r != nil {
-			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
+			handleFieldErrorWithContext(fieldCtx, r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
 	}()

@@ -547,8 +547,14 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
+	handleFieldErrorWithContext(eCtx.Context, r, fieldNodes, path, returnType, eCtx)
+}
+
+// handleFieldErrorWithContext is handleFieldError for a field whose context, ctx,
+// is no longer that of eCtx.
+func handleFieldErrorWithContext(ctx context.Context, r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
 	eCtx.takeChildContext(path)
-	report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: path}
+	report := panicReport{handler: eCtx.panicHandler, ctx: ctx, path: path}
 	value, kind := failureOf(report.of(r))
 	err, kind := locateFailure(value, kind, fieldNodes, path.AsArray(), report)
 	// send panic upstream
