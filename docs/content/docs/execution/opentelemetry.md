@@ -242,15 +242,16 @@ those registered before it.
 
 ### What a client sent
 
-Nothing that a client or a resolver chose is recorded unless an option asks for
-it:
+Of what a client chooses, the spans have by default only the name of its
+operation, in `graphql.operation.name`. The rest is recorded when an option
+asks for it:
 
 | Option | Records | Which may hold |
 |--------|---------|----------------|
-| `WithDocument(nil)` | `graphql.document`: the text of the request without its values | names and aliases |
+| `WithDocument(nil)` | `graphql.document`: the text of the request with its numbers, strings, lists and input objects replaced | names, aliases, enum values and booleans |
 | `WithDocument(fn)` | `graphql.document`: what `fn` returns for the text as sent | anything in the text |
 | `WithDocumentHash()` | `graphql.document.hash`: the SHA-256 of the text as sent | nothing readable |
-| `WithOperationSignature()` | `graphql.operation.signature`: a text that is the same for the requests of one operation | names |
+| `WithOperationSignature()` | `graphql.operation.signature`: a text that is the same for the requests of one operation | names, enum values and booleans |
 | `WithErrorMessages()` | the messages of errors, in events and in span status | values of variables and of resolvers |
 | `WithFieldPaths()` | `graphql.field.path`, such as `books[0].author`, in field spans and error events | aliases |
 
@@ -300,14 +301,15 @@ otelgql.New(otelgql.WithSpanKind(trace.SpanKindServer))
 
 ## Sampling and cost
 
-A request that the sampler drops costs little: the extension asks the library
-to skip its field hooks for that request, and builds no attributes for spans.
+A request whose span is not recorded costs little: the extension asks the
+library to skip its field hooks for that request, and builds no attributes for
+spans.
 The metrics are recorded all the same.
 
 Measured for a request with a cached plan and one batch, the extension adds
 about 40 allocations to the 68 of the request, 20 of which are the hooks in the
 library itself. Field spans, the document options and `WithPhases` add to that
-only for the requests that are sampled.
+only for the requests whose span is recorded.
 
 A sampler sees the name and the attributes of the span of an operation, so it
 can decide by operation type. Of the spans of batches it sees only the name:
@@ -316,7 +318,8 @@ their attributes are set once the span is known to be recorded.
 ## Sending to a collector
 
 The program on this page keeps what it records in memory, to print it. A server
-exports it instead, here with OTLP over HTTP to a collector on the same host:
+exports it instead, here with OTLP over HTTP to a collector on the same host.
+Traces and metrics each have a provider and an exporter:
 
 ```go
 exporter, err := otlptracehttp.New(ctx,
@@ -326,13 +329,30 @@ exporter, err := otlptracehttp.New(ctx,
 if err != nil {
 	log.Fatal(err)
 }
+// The same resource for both, so that they have one service name.
+service := resource.NewSchemaless(semconv.ServiceName("books"))
 provider := sdktrace.NewTracerProvider(
 	sdktrace.WithBatcher(exporter),
-	sdktrace.WithResource(resource.NewSchemaless(semconv.ServiceName("books"))),
+	sdktrace.WithResource(service),
 )
 defer provider.Shutdown(ctx)
 otel.SetTracerProvider(provider)
 
+metrics, err := otlpmetrichttp.New(ctx,
+	otlpmetrichttp.WithEndpoint("localhost:4318"),
+	otlpmetrichttp.WithInsecure(),
+)
+if err != nil {
+	log.Fatal(err)
+}
+meterProvider := sdkmetric.NewMeterProvider(
+	sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics)),
+	sdkmetric.WithResource(service),
+)
+defer meterProvider.Shutdown(ctx)
+otel.SetMeterProvider(meterProvider)
+
+// With no providers given, the extension uses the global ones set above.
 schema, err := newSchema(otelgql.New())
 ```
 
