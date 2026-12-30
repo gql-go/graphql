@@ -22,6 +22,7 @@
     {"name": "Derived fields without goroutines", "required": false, "issues": [561]},
     {"name": "Validation of small documents", "required": false, "issues": [527]},
     {"name": "Result when the context ends", "required": false, "issues": [608]},
+    {"name": "Errors that panic", "required": false, "issues": [672]},
     {"name": "Duplicate fields in nested inputs", "required": false, "issues": [618]},
     {"name": "Valuers in the 64-bit integer scalars", "required": false, "issues": [619]},
     {"name": "Variable of a rounded integer", "required": false, "issues": [620]},
