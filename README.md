@@ -424,7 +424,8 @@ Divergences from the specification:
   and status codes), `graphql-transport-ws`, server-sent events and
   persisted queries. ([handler#4](https://github.com/gql-go/handler/issues/4))
 - Apollo Federation v2 subgraph support. ([#41](https://github.com/gql-go/graphql/issues/41))
-- OpenTelemetry instrumentation. ([#42](https://github.com/gql-go/graphql/issues/42))
+- OpenTelemetry instrumentation, in [`gql-go/otelgql`](https://github.com/gql-go/otelgql).
+  In the next release. ([#42](https://github.com/gql-go/graphql/issues/42))
 - `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
 - A current GraphiQL with a request header editor, in `gql-go/handler`. In
   the next release. ([handler#13](https://github.com/gql-go/handler/issues/13))

@@ -15,6 +15,7 @@ validated.
   {{< card link="errors" title="Errors" icon="exclamation-circle" subtitle="Request and field errors, error codes with extensions, reaching the original error, and masking internal errors." >}}
   {{< card link="serialization" title="Serialization" icon="adjustments" subtitle="Lenient, report and strict serialization of built-in scalars and enums, and moving to strict mode." >}}
   {{< card link="extensions" title="Extensions" icon="puzzle" subtitle="Hooks around parsing, validation, execution and each field, a tracing extension, hook failures and cost." >}}
+  {{< card link="opentelemetry" title="OpenTelemetry" icon="chart-bar" subtitle="Traces and metrics of operations, batches and fields with otelgql, and what is recorded of each request." >}}
   {{< card link="../query-plans" title="Query plans and caching" icon="chip" subtitle="Skipping validation and planning for repeated queries with PlanCache, normalization, and plans you keep." >}}
   {{< card link="../response-cache" title="Response cache" icon="database" subtitle="Serving repeated queries from your own store, with cache hints in the schema, scopes per caller and versioned keys." >}}
   {{< card link="../subscriptions" title="Subscriptions" icon="rss" subtitle="Subscription fields, running them with Subscribe, producing events, and ending them cleanly." >}}
