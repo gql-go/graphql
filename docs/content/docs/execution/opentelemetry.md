@@ -508,7 +508,7 @@ func printSpans(ended []sdktrace.ReadOnlySpan) {
 		fmt.Printf("%s%s [%s]", strings.Repeat("  ", depth), span.Name(), span.SpanKind())
 		if span.InstrumentationScope().Name == otelgql.ScopeName {
 			for _, kv := range span.Attributes() {
-				fmt.Printf(" %s=%q", kv.Key, kv.Value.Emit())
+				fmt.Printf(" %s=%q", kv.Key, kv.Value.String())
 			}
 			for _, event := range span.Events() {
 				set := attribute.NewSet(event.Attributes...)
