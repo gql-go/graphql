@@ -239,8 +239,13 @@ func TestErrorsThatPanic_WithoutAPlace(t *testing.T) {
 					Query:        graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.Int}}}),
 					Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{"event": {Type: graphql.Int, Subscribe: panickingErrorFields(graphql.Int, unplaced)[name].Resolve}}}),
 				})
+				results := 0
 				for result := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: "subscription { event }"}) {
+					results++
 					check(t, result, "[event]")
+				}
+				if results != 1 {
+					t.Errorf("%d results, want one", results)
 				}
 			})
 		}
