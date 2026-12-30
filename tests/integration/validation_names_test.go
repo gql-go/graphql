@@ -20,7 +20,7 @@ func TestValidateDocument_WithoutAName(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := append(append([]graphql.ValidationRuleFn{}, graphql.SpecifiedRules...),
-		graphql.MaxDepthRule(20), graphql.MaxAliasesRule(20), graphql.NoSchemaIntrospectionRule)
+		graphql.MaxDepthRule(20), graphql.MaxAliasesRule(20), graphql.NoSchemaIntrospectionRule, graphql.NoDeprecatedRule)
 	// With a rule of the application, the rules run in visitor.Visit.
 	custom := append([]graphql.ValidationRuleFn{func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
 		return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}

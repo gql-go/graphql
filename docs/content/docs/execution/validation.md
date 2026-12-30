@@ -315,6 +315,40 @@ stops at 1000 levels of nesting and planning rejects operations deeper than
 Query cost analysis ([#21](https://github.com/gql-go/graphql/issues/21)) is on
 the roadmap.
 
+### Deprecated elements
+
+A field, argument, input field or enum value with a `DeprecationReason` keeps
+working. `graphql.NoDeprecatedRule` (`v0.21.0`) rejects the documents that use
+one, as to check the operations of a client before the element is removed:
+
+```go
+result := graphql.Do(graphql.Params{
+	Schema:          schema,
+	RequestString:   document,
+	ValidationRules: []graphql.ValidationRuleFn{graphql.NoDeprecatedRule},
+})
+```
+
+It reports each use, with the reason:
+
+```text
+The field Book.isbn10 is deprecated. Use isbn.
+Field "Query.books" argument "genre" is deprecated. Use genres.
+The input field BookFilter.year is deprecated. Use published.
+The enum value "Format.AUDIOBOOK" is deprecated. Audiobooks are no longer sold.
+```
+
+The rule reads the document alone. It reports a literal in the default value of a
+variable, but not the values that a request sends in its variables: an operation
+that takes a whole `BookFilter` as a variable can set `year` without an error. Nor
+does it report a default value declared in the schema. A field is deprecated on
+the type it is selected on, so one deprecated only in an interface is reported
+when it is selected on the interface, and not on an object that implements it.
+
+The errors carry the name of the rule, `NoDeprecatedRule`, which `Rule` of
+[`gqlerrors.FormattedError`](https://pkg.go.dev/github.com/gql-go/graphql/gqlerrors#FormattedError.Rule)
+returns, so that an application can tell them from those of an invalid document.
+
 ### Hiding the schema
 
 Turning introspection off is not enough to hide a schema: an error for a
