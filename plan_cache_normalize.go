@@ -11,27 +11,15 @@ import (
 	"github.com/gql-go/graphql/language/visitor"
 )
 
-// normalizeDocument walks the given operation in `doc`, replacing
-// fully-literal field-argument values with synthetic variables. Two
-// queries that differ only in literal values now collapse to one
-// normalized form — so a PlanCache keyed on the normalized text can
-// reuse a single *Plan across arbitrary literal variations.
+// normalization is a request whose operation is run with synthetic variables
+// in place of its fully-literal field-argument values. Two queries that differ
+// only in literal values collapse to one normalized form, so a PlanCache keyed
+// on it can reuse a single *Plan across arbitrary literal variations.
 //
-// Returns:
-//   - newDoc: the normalized document (a deep-clone of the operation
-//     with rewritten arguments + appended VariableDefinitions). The
-//     fragments in `doc` are preserved by reference; this first cut
-//     does NOT recurse into fragment definitions, so literals there
-//     remain in-text (still cached, just without de-duplication
-//     across literal variants).
-//   - synthArgs: the extracted literal values, keyed by synth
-//     variable name. Callers merge this into the request's Args
-//     before ExecutePlan.
-//   - cacheKey: the printed normalized document (the canonical
-//     cache identifier). Empty when normalization isn't applicable
-//     (e.g. operationName not found).
-//   - err: only set for document-level malformations; missing
-//     literals to extract is a no-op return, not an error.
+// key gives the key of that form and the values taken out, which every request
+// needs, and document builds the form itself, which only a miss does. Both take
+// the same literals, in the same order, through normCtx.take, so that the
+// names of the values are those of the variables in the plan.
 //
 // Scope (first cut, intentional):
 //   - Only field arguments are normalized. Directive arguments
@@ -52,9 +40,21 @@ import (
 // Synth variable naming uses the prefix `__pcv` (plan-cache-var) to
 // minimize collision with hand-authored variable names. query is the
 // text of doc: without the prefix in it, no name can collide.
-func normalizeDocument(schema *Schema, doc *ast.Document, query, operationName string) (*ast.Document, map[string]interface{}, string, error) {
+type normalization struct {
+	schema *Schema
+	doc    *ast.Document
+	op     *ast.OperationDefinition
+	root   *Object
+	// taken holds the variable names of the document, when one of them may be
+	// that of a synthetic variable.
+	taken map[string]bool
+}
+
+// newNormalization returns the normalization of the operation of doc, or nil
+// when there is none to tell, as when operationName is not found.
+func newNormalization(schema *Schema, doc *ast.Document, query, operationName string) (*normalization, error) {
 	if schema == nil || doc == nil {
-		return doc, nil, "", nil
+		return nil, nil
 	}
 
 	var op *ast.OperationDefinition
@@ -67,39 +67,44 @@ func normalizeDocument(schema *Schema, doc *ast.Document, query, operationName s
 			}
 		}
 	}
-	if op == nil {
-		return doc, nil, "", nil
-	}
-	if foundOps > 1 && operationName == "" {
-		return doc, nil, "", nil
+	if op == nil || foundOps > 1 && operationName == "" {
+		return nil, nil
 	}
 
 	rootType, err := getOperationRootType(*schema, op)
 	if err != nil {
-		return doc, nil, "", err
+		return nil, err
 	}
 
-	ctx := &normCtx{
-		schema:    schema,
-		synthArgs: map[string]interface{}{},
-		newVarDefs: nil,
-	}
-
+	n := &normalization{schema: schema, doc: doc, op: op, root: rootType}
 	// Synthetic names skip every variable name the document declares or
 	// uses: one would otherwise define a reference that validation must
 	// reject as undefined.
 	if strings.Contains(query, syntheticPrefix) {
-		ctx.taken = variableNames(doc)
+		n.taken = variableNames(doc)
 	}
+	return n, nil
+}
 
-	newOp := cloneOperation(op)
-	ctx.normalizeSelectionSet(newOp.SelectionSet, rootType)
+// key returns the key of the normalized document, and the values of its
+// synthetic variables, which callers merge into the request's Args before
+// ExecutePlan.
+func (n *normalization) key(operationName string) (string, map[string]interface{}) {
+	ctx := normCtx{schema: n.schema, taken: n.taken}
+	key := fingerprint(n.doc, n.op, operationName, &ctx, n.root)
+	return key, ctx.synthArgs
+}
+
+// document returns the normalized document: a clone of the operation with
+// its arguments rewritten and the definitions of the synthetic variables added,
+// and the other definitions as they are.
+func (n *normalization) document() *ast.Document {
+	ctx := normCtx{schema: n.schema, taken: n.taken}
+	newOp := cloneOperation(n.op)
+	ctx.normalizeSelectionSet(newOp.SelectionSet, n.root)
 
 	if len(ctx.synthArgs) == 0 {
-		// No literals to extract — return early. Fingerprint the
-		// original doc (over the operation + reachable fragments)
-		// for the cache key.
-		return doc, nil, fingerprintDocument(doc, op, operationName), nil
+		return n.doc
 	}
 
 	// Append the new synth-variable definitions to the operation.
@@ -108,16 +113,15 @@ func normalizeDocument(schema *Schema, doc *ast.Document, query, operationName s
 	// Build a new doc containing the normalized op + the rest of the
 	// definitions (fragments) unchanged. Order preserved: op stays in
 	// its original slot.
-	newDefs := make([]ast.Node, 0, len(doc.Definitions))
-	for _, def := range doc.Definitions {
-		if def == op {
+	newDefs := make([]ast.Node, 0, len(n.doc.Definitions))
+	for _, def := range n.doc.Definitions {
+		if def == n.op {
 			newDefs = append(newDefs, newOp)
 		} else {
 			newDefs = append(newDefs, def)
 		}
 	}
-	newDoc := &ast.Document{Kind: doc.Kind, Loc: doc.Loc, Definitions: newDefs}
-	return newDoc, ctx.synthArgs, fingerprintDocument(newDoc, newOp, operationName), nil
+	return &ast.Document{Kind: n.doc.Kind, Loc: n.doc.Loc, Definitions: newDefs}
 }
 
 // fingerprintDocument produces a canonical string identifying the
@@ -134,11 +138,17 @@ func normalizeDocument(schema *Schema, doc *ast.Document, query, operationName s
 // encoded by kind and content, strings with their length, so that no
 // two different documents write the same bytes.
 func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operationName string) string {
+	return fingerprint(doc, op, operationName, nil, nil)
+}
+
+// fingerprint is fingerprintDocument of the document that norm normalizes, whose
+// operation has the root type root. norm may be nil.
+func fingerprint(doc *ast.Document, op *ast.OperationDefinition, operationName string, norm *normCtx, root *Object) string {
 	// The key is the written bytes themselves, not a hash of them: a hit
 	// reuses the plan without looking at the document, so two documents must
 	// never share a key.
 	var b strings.Builder
-	w := fingerprintWriter{h: &b, fragments: collectFragmentDefs(doc)}
+	w := fingerprintWriter{h: &b, fragments: collectFragmentDefs(doc), norm: norm}
 	w.writeString("OP:")
 	w.writeString(string(op.Operation))
 	w.writeByte(0)
@@ -153,7 +163,7 @@ func fingerprintDocument(doc *ast.Document, op *ast.OperationDefinition, operati
 	w.writeDescription(op.Description)
 	w.writeVariableDefs(op.VariableDefinitions)
 	w.writeDirectives(op.Directives)
-	w.writeSelectionSet(op.SelectionSet)
+	w.writeSelections(op.SelectionSet, root)
 	// Validation, which runs only on a miss, checks the whole document, so
 	// the key covers the definitions the operation does not use as well.
 	wroteSource := false
@@ -202,6 +212,8 @@ type fingerprintWriter struct {
 	// fragments cannot exhaust the stack. The key stays distinct, since
 	// every fragment definition is also written on its own.
 	expanding int
+	// norm, when set, takes literals out of the operation as they are written.
+	norm *normCtx
 }
 
 func (w *fingerprintWriter) writeString(s string) { w.h.WriteString(s) }
@@ -247,7 +259,13 @@ func (w *fingerprintWriter) writeType(t ast.Type) {
 	}
 }
 
-func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
+// writeSelectionSet writes selections with their literals.
+func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) { w.writeSelections(sel, nil) }
+
+// writeSelections writes selections on an object of the type parent, with the
+// literals that normalization takes out as variables, or as they are when
+// parent is nil.
+func (w *fingerprintWriter) writeSelections(sel *ast.SelectionSet, parent *Object) {
 	if sel == nil {
 		return
 	}
@@ -262,9 +280,10 @@ func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
 			if s.Name != nil {
 				w.writeString(s.Name.Value)
 			}
-			w.writeArguments(s.Arguments)
+			defs, below := w.norm.fieldTypes(s, parent)
+			w.writeFieldArguments(s.Arguments, defs)
 			w.writeDirectives(s.Directives)
-			w.writeSelectionSet(s.SelectionSet)
+			w.writeSelections(s.SelectionSet, below)
 			w.writeByte(';')
 		case *ast.InlineFragment:
 			w.writeString("...")
@@ -272,7 +291,7 @@ func (w *fingerprintWriter) writeSelectionSet(sel *ast.SelectionSet) {
 				w.writeString(s.TypeCondition.Name.Value)
 			}
 			w.writeDirectives(s.Directives)
-			w.writeSelectionSet(s.SelectionSet)
+			w.writeSelections(s.SelectionSet, w.norm.conditionType(s, parent))
 			w.writeByte(';')
 		case *ast.FragmentSpread:
 			w.writeString("...")
@@ -365,7 +384,14 @@ func (w *fingerprintWriter) writeFragmentDefinition(frag *ast.FragmentDefinition
 	w.writeSelectionSet(frag.SelectionSet)
 }
 
+// writeArguments writes arguments with their literals.
 func (w *fingerprintWriter) writeArguments(args []*ast.Argument) {
+	w.writeFieldArguments(args, argumentDefs{})
+}
+
+// writeFieldArguments writes the arguments that defs defines, those that
+// normalization takes out as their variable and its type.
+func (w *fingerprintWriter) writeFieldArguments(args []*ast.Argument, defs argumentDefs) {
 	if len(args) == 0 {
 		return
 	}
@@ -376,10 +402,35 @@ func (w *fingerprintWriter) writeArguments(args []*ast.Argument) {
 		}
 		w.writeString(a.Name.Value)
 		w.writeByte('=')
-		w.writeValue(a.Value)
+		if def := defs.named(a.Name.Value); def == nil {
+			w.writeValue(a.Value)
+		} else if name, ok := w.norm.take(a.Value, def.Type); !ok {
+			w.writeValue(a.Value)
+		} else {
+			// The colon, which no name has, tells it from a variable that the
+			// document has.
+			w.writeByte('V')
+			w.writeString(name)
+			w.writeByte(':')
+			w.writeInputType(def.Type)
+		}
 		w.writeByte(',')
 	}
 	w.writeByte(')')
+}
+
+func (w *fingerprintWriter) writeInputType(t Input) {
+	switch t := t.(type) {
+	case *NonNull:
+		w.writeInputType(t.OfType.(Input))
+		w.writeByte('!')
+	case *List:
+		w.writeByte('[')
+		w.writeInputType(t.OfType.(Input))
+		w.writeByte(']')
+	default:
+		w.writeString(t.Name())
+	}
 }
 
 // writeDirectives writes directives with their arguments: the planner
@@ -493,16 +544,7 @@ func (c *normCtx) normalizeSelectionSet(sel *ast.SelectionSet, parentType *Objec
 		case *ast.Field:
 			c.normalizeField(s, parentType)
 		case *ast.InlineFragment:
-			frag := s
-			condType := parentType
-			if frag.TypeCondition != nil {
-				if t, err := typeFromAST(*c.schema, frag.TypeCondition); err == nil {
-					if obj, ok := t.(*Object); ok {
-						condType = obj
-					}
-				}
-			}
-			c.normalizeSelectionSet(frag.SelectionSet, condType)
+			c.normalizeSelectionSet(s.SelectionSet, c.conditionType(s, parentType))
 		case *ast.FragmentSpread:
 			// Skipped: see scope note in normalizeDocument.
 		}
@@ -513,41 +555,77 @@ func (c *normCtx) normalizeSelectionSet(sel *ast.SelectionSet, parentType *Objec
 // AST is already a clone of the original) and recurses into its
 // sub-selection if the return type is a concrete Object.
 func (c *normCtx) normalizeField(f *ast.Field, parentType *Object) {
-	fieldName := ""
-	if f.Name != nil {
-		fieldName = f.Name.Value
-	}
-	fieldDef := getFieldDef(*c.schema, parentType, fieldName)
-	if fieldDef == nil {
-		return
-	}
-	if len(f.Arguments) > 0 {
-		// Build an arg-name → argDef map for O(1) lookup.
-		argDefByName := make(map[string]*Argument, len(fieldDef.Args))
-		for _, ad := range fieldDef.Args {
-			argDefByName[ad.PrivateName] = ad
+	defs, below := c.fieldTypes(f, parentType)
+	for _, arg := range f.Arguments {
+		if arg == nil || arg.Name == nil {
+			continue
 		}
-		for _, arg := range f.Arguments {
-			if arg == nil || arg.Name == nil {
-				continue
-			}
-			ad := argDefByName[arg.Name.Value]
-			if ad == nil {
-				continue
-			}
-			if newVal, ok := c.tryExtract(arg.Value, ad.Type); ok {
+		if def := defs.named(arg.Name.Value); def != nil {
+			if newVal, ok := c.tryExtract(arg.Value, def.Type); ok {
 				arg.Value = newVal
 			}
 		}
 	}
-	// Recurse into sub-selection on concrete object returns. List and
-	// NonNull wrappers are unwrapped here.
-	if f.SelectionSet != nil {
-		t := unwrapToNamed(fieldDef.Type)
-		if obj, ok := t.(*Object); ok {
-			c.normalizeSelectionSet(f.SelectionSet, obj)
+	if below != nil {
+		c.normalizeSelectionSet(f.SelectionSet, below)
+	}
+}
+
+// fieldTypes returns the arguments that the field f of parent defines, and the
+// type of the selections below it, or nil when their literals stay: those of a
+// field that is not known, or that does not return a concrete Object. List and
+// NonNull wrappers are unwrapped.
+func (c *normCtx) fieldTypes(f *ast.Field, parent *Object) (argumentDefs, *Object) {
+	if parent == nil || f.Name == nil || len(f.Arguments) == 0 && f.SelectionSet == nil {
+		return argumentDefs{}, nil
+	}
+	def := getFieldDef(*c.schema, parent, f.Name.Value)
+	if def == nil {
+		return argumentDefs{}, nil
+	}
+	below, _ := unwrapToNamed(def.Type).(*Object)
+	return argumentDefsFor(f.Arguments, def.Args), below
+}
+
+// argumentDefs finds the arguments of a field by name.
+type argumentDefs struct {
+	list   []*Argument
+	byName map[string]*Argument
+}
+
+// argumentDefsFor returns defs to look args up in, with an index only when both
+// are many, so that a common field costs no map and a wide one no search of
+// all of defs for each of args.
+func argumentDefsFor(args []*ast.Argument, defs []*Argument) argumentDefs {
+	const few = 8
+	if len(args) <= few || len(defs) <= few {
+		return argumentDefs{list: defs}
+	}
+	byName := make(map[string]*Argument, len(defs))
+	for _, def := range defs {
+		byName[def.PrivateName] = def
+	}
+	return argumentDefs{byName: byName}
+}
+
+func (d argumentDefs) named(name string) *Argument {
+	if d.byName != nil {
+		return d.byName[name]
+	}
+	return argumentNamed(d.list, name)
+}
+
+// conditionType returns the type of the selections of an inline fragment on
+// parent, or nil when parent is nil.
+func (c *normCtx) conditionType(f *ast.InlineFragment, parent *Object) *Object {
+	if parent != nil && f.TypeCondition != nil {
+		if t, err := typeFromAST(*c.schema, f.TypeCondition); err == nil {
+			if object, ok := t.(*Object); ok {
+				return object
+			}
 		}
 	}
+	return parent
 }
 
 // tryExtract attempts to replace the entire `value` AST with a synth
@@ -555,28 +633,42 @@ func (c *normCtx) normalizeField(f *ast.Field, parentType *Object) {
 // returns the original value + false when extraction isn't safe
 // (variable already present anywhere in the value).
 func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) {
-	if value == nil {
+	name, ok := c.take(value, expected)
+	if !ok {
 		return value, false
+	}
+	c.newVarDefs = append(c.newVarDefs, ast.NewVariableDefinition(&ast.VariableDefinition{
+		Variable: ast.NewVariable(&ast.Variable{Name: ast.NewName(&ast.Name{Value: name})}),
+		Type:     typeASTFromGoType(expected),
+	}))
+	return ast.NewVariable(&ast.Variable{Name: ast.NewName(&ast.Name{Value: name})}), true
+}
+
+// take keeps in synthArgs the value of a literal that a variable can replace,
+// and returns the name of the variable, or false when the literal stays.
+func (c *normCtx) take(value ast.Value, expected Input) (string, bool) {
+	if value == nil {
+		return "", false
 	}
 	if _, isVar := value.(*ast.Variable); isVar {
-		return value, false
+		return "", false
 	}
 	if valueHasVariables(value) {
-		return value, false
+		return "", false
 	}
 	if valueHasNull(value) {
 		// Extraction coerces with the legacy rules, which drop explicit
 		// nulls; keeping the literal preserves them for spec mode and
 		// ArgumentState.
-		return value, false
+		return "", false
 	}
 	if expected == nil {
-		return value, false
+		return "", false
 	}
 	if valueOmitsDefault(value, expected) {
 		// Extraction would store the default as if the field were sent,
 		// and ArgumentState would read it as set.
-		return value, false
+		return "", false
 	}
 	// The executor coerces the extracted value as a variable, so it is
 	// stored as a client would send it. A literal that has no such value,
@@ -584,15 +676,14 @@ func (c *normCtx) tryExtract(value ast.Value, expected Input) (ast.Value, bool) 
 	// original literal, is left in place.
 	coerced, ok := variableValue(value, expected)
 	if !ok {
-		return value, false
+		return "", false
 	}
 	name := c.nextName()
+	if c.synthArgs == nil {
+		c.synthArgs = map[string]interface{}{}
+	}
 	c.synthArgs[name] = coerced
-	c.newVarDefs = append(c.newVarDefs, ast.NewVariableDefinition(&ast.VariableDefinition{
-		Variable: ast.NewVariable(&ast.Variable{Name: ast.NewName(&ast.Name{Value: name})}),
-		Type:     typeASTFromGoType(expected),
-	}))
-	return ast.NewVariable(&ast.Variable{Name: ast.NewName(&ast.Name{Value: name})}), true
+	return name, true
 }
 
 // variableNames returns the names of the variables doc declares or uses.

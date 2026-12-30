@@ -279,7 +279,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	if parseErr != nil {
 		return PlanResult{Errors: failedWith(parseErr, gqlerrors.KindSyntax).Errors}
 	}
-	normDoc, synthArgs, normKey, normErr := normalizedKey(schema, doc, query, operationName)
+	normKey, synthArgs, normalized, normErr := normalizedKey(schema, doc, query, operationName)
 	if normErr != nil {
 		return PlanResult{Errors: failedWith(normErr, gqlerrors.KindOperation).Errors}
 	}
@@ -293,7 +293,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 		pr.SynthArgs = synthArgs
 		return pr
 	}
-	pr := validateAndPlan(schema, normDoc, operationName, nil, c.opts.ValidationOptions)
+	pr := validateAndPlan(schema, normalized(), operationName, nil, c.opts.ValidationOptions)
 	pr.parsedWith = c.opts.ParseOptions
 	pr.validatedWithin = c.opts.ValidationOptions
 	if pr.validationFailed() {
@@ -308,23 +308,25 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	return pr
 }
 
-// normalizedKey normalizes doc and returns the normalized document, the
-// synthetic arguments it takes and its cache key.
-func normalizedKey(schema *Schema, doc *ast.Document, query, operationName string) (*ast.Document, map[string]interface{}, string, error) {
-	normDoc, synthArgs, normKey, err := normalizeDocument(schema, doc, query, operationName)
+// normalizedKey returns the cache key of doc once normalized, with the
+// synthetic arguments it takes, and a function that returns the normalized
+// document, which only a miss needs.
+func normalizedKey(schema *Schema, doc *ast.Document, query, operationName string) (string, map[string]interface{}, func() *ast.Document, error) {
+	n, err := newNormalization(schema, doc, query, operationName)
 	if err != nil {
-		return nil, nil, "", err
+		return "", nil, nil, err
 	}
-	if normKey == "" {
+	if n == nil {
 		// Normalization isn't applicable (op-not-found, ambiguous
 		// multi-op without operationName). Fingerprint the raw query
 		// so unrelated docs don't collide on the empty key: otherwise
 		// any cached parse/validate/plan error from the first such
 		// query would be returned for every subsequent malformed
 		// query under the same operationName.
-		normKey = "raw:" + query
+		return "raw:" + query, nil, func() *ast.Document { return doc }, nil
 	}
-	return normDoc, synthArgs, normKey, nil
+	key, synthArgs := n.key(operationName)
+	return key, synthArgs, n.document, nil
 }
 
 // HitsMisses returns the cumulative hit and miss counts. Useful for
@@ -478,8 +480,9 @@ type foundRequest struct {
 	pr       PlanResult
 	hit      bool
 	parseErr error
-	// doc is the document to run, nil after a hit that did not parse, and
-	// synthArgs the values of the literals that normalization took from it.
+	// doc is the document to validate and plan, or, after a hit, that of the
+	// request as it was sent, nil when it was not parsed. synthArgs holds the
+	// values of the literals that normalization took from it.
 	doc       *ast.Document
 	synthArgs map[string]interface{}
 	// rules are those complete validates with, besides the specified ones.
@@ -515,12 +518,14 @@ func (c *PlanCache) find(p *Params, subscribe bool) (r foundRequest) {
 		// parsed on every call.
 		r.doc, r.parseErr = parseRequest(p.RequestString, p.ParseOptions)
 		if r.parseErr == nil {
-			normDoc, args, normKey, normErr := normalizedKey(copySchema(&p.Schema), r.doc, p.RequestString, p.OperationName)
+			normKey, args, normalized, normErr := normalizedKey(copySchema(&p.Schema), r.doc, p.RequestString, p.OperationName)
 			// A document that cannot be normalized is run as it is, uncached.
 			if normErr == nil {
-				r.doc, r.synthArgs, r.key, r.cached = normDoc, args, planCacheKey{normalized: true, operation: p.OperationName, query: normKey}, true
+				r.synthArgs, r.key, r.cached = args, planCacheKey{normalized: true, operation: p.OperationName, query: normKey}, true
 				// Another layout of the query is validated again.
-				r.pr, r.hit = c.lookup(r.gen, r.key, reuse)
+				if r.pr, r.hit = c.lookup(r.gen, r.key, reuse); !r.hit {
+					r.doc = normalized()
+				}
 			}
 		}
 		return r
