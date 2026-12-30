@@ -311,7 +311,7 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 // normalizedKey normalizes doc and returns the normalized document, the
 // synthetic arguments it takes and its cache key.
 func normalizedKey(schema *Schema, doc *ast.Document, query, operationName string) (*ast.Document, map[string]interface{}, string, error) {
-	normDoc, synthArgs, normKey, err := normalizeDocument(schema, doc, operationName)
+	normDoc, synthArgs, normKey, err := normalizeDocument(schema, doc, query, operationName)
 	if err != nil {
 		return nil, nil, "", err
 	}

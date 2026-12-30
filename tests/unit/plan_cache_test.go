@@ -3,12 +3,14 @@ package unit_test
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gql-go/graphql"
 	"github.com/gql-go/graphql/benchutil"
 	"github.com/gql-go/graphql/language/ast"
+	"github.com/gql-go/graphql/language/parser"
 )
 
 // TestPlanCacheBasicHits exercises the un-normalized path: identical
@@ -554,5 +556,36 @@ func TestPlanCache_ArgumentsAreCoercedOnce(t *testing.T) {
 	}
 	if named != 0 {
 		t.Errorf("a request served by the cache parsed the literal of a string %d times, want 0", named)
+	}
+}
+
+// Besides parsing, what normalization costs a request that takes no literal
+// out does not grow with its arguments.
+func TestPlanCache_AllocationsOfNormalizing(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector allocates")
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: graphql.FieldConfigArgument{"x": {Type: graphql.NewList(graphql.String)}}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizing := func(variables int) float64 {
+		query := "query ($v: String) { f(x: [" + strings.Repeat("$v ", variables) + "]) }"
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+		if result := cache.Get(&schema, query, ""); result.Plan == nil {
+			t.Fatal(result.Errors)
+		}
+		get := testing.AllocsPerRun(20, func() { cache.Get(&schema, query, "") })
+		return get - testing.AllocsPerRun(20, func() {
+			if _, err := parser.Parse(parser.ParseParams{Source: query}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	// The key grows as it is written, which takes a few more.
+	if few, many := normalizing(10), normalizing(1000); many > few+20 {
+		t.Errorf("normalizing takes %v allocations with 1000 variables and %v with 10", many, few)
 	}
 }

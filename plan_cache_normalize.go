@@ -50,8 +50,9 @@ import (
 //     in fragment definitions.
 //
 // Synth variable naming uses the prefix `__pcv` (plan-cache-var) to
-// minimize collision with hand-authored variable names.
-func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) (*ast.Document, map[string]interface{}, string, error) {
+// minimize collision with hand-authored variable names. query is the
+// text of doc: without the prefix in it, no name can collide.
+func normalizeDocument(schema *Schema, doc *ast.Document, query, operationName string) (*ast.Document, map[string]interface{}, string, error) {
 	if schema == nil || doc == nil {
 		return doc, nil, "", nil
 	}
@@ -87,7 +88,9 @@ func normalizeDocument(schema *Schema, doc *ast.Document, operationName string) 
 	// Synthetic names skip every variable name the document declares or
 	// uses: one would otherwise define a reference that validation must
 	// reject as undefined.
-	ctx.taken = variableNames(doc)
+	if strings.Contains(query, syntheticPrefix) {
+		ctx.taken = variableNames(doc)
+	}
 
 	newOp := cloneOperation(op)
 	ctx.normalizeSelectionSet(newOp.SelectionSet, rootType)
@@ -201,8 +204,8 @@ type fingerprintWriter struct {
 	expanding int
 }
 
-func (w *fingerprintWriter) writeString(s string) { _, _ = w.h.Write([]byte(s)) }
-func (w *fingerprintWriter) writeByte(b byte)     { _, _ = w.h.Write([]byte{b}) }
+func (w *fingerprintWriter) writeString(s string) { w.h.WriteString(s) }
+func (w *fingerprintWriter) writeByte(b byte)     { w.h.WriteByte(b) }
 
 func (w *fingerprintWriter) writeVariableDefs(defs []*ast.VariableDefinition) {
 	w.writeString("VD(")
@@ -460,13 +463,17 @@ type normCtx struct {
 	counter    int
 	synthArgs  map[string]interface{}
 	newVarDefs []*ast.VariableDefinition
-	// taken holds the variable names the operation declares.
+	// taken holds the variable names of the document, when one of them may be
+	// that of a synthetic variable.
 	taken map[string]bool
 }
 
+// syntheticPrefix starts the names of the variables normalization adds.
+const syntheticPrefix = "__pcv"
+
 func (c *normCtx) nextName() string {
 	for {
-		n := fmt.Sprintf("__pcv%d", c.counter)
+		n := syntheticPrefix + strconv.Itoa(c.counter)
 		c.counter++
 		if !c.taken[n] {
 			return n

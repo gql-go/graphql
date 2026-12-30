@@ -301,6 +301,42 @@ func BenchmarkDo_RepeatedQuery(b *testing.B) {
 	}
 }
 
+// BenchmarkDo_NormalizedHit measures requests that a normalizing cache holds,
+// which are parsed and normalized each time.
+func BenchmarkDo_NormalizedHit(b *testing.B) {
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+			"echo": {
+				Type:    graphql.String,
+				Args:    graphql.FieldConfigArgument{"text": {Type: graphql.String}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["text"], nil },
+			},
+		}}),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	var many strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&many, "f%d: echo(text: \"%d\") ", i, i)
+	}
+	for _, request := range []struct{ name, query string }{
+		{"no literals", `query Q($t: String) { a: echo(text: $t) b: echo(text: $t) }`},
+		{"one literal", `query Q($t: String) { a: echo(text: $t) b: echo(text: "b") }`},
+		{"100 literals", "{ " + many.String() + "}"},
+	} {
+		b.Run(request.name, func(b *testing.B) {
+			cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+			b.ReportAllocs()
+			for b.Loop() {
+				if result := graphql.Do(graphql.Params{Schema: schema, RequestString: request.query, PlanCache: cache}); len(result.Errors) > 0 {
+					b.Fatal(result.Errors)
+				}
+			}
+		})
+	}
+}
+
 // BenchmarkDo_OneField measures the fixed cost of a request: one field that
 // returns a string, served by the plan cache, with a context that is never
 // done, and with one that may be, as a server's request context is, with and
@@ -618,6 +654,9 @@ func TestDo_PlanCacheNormalizeNamesAndLayout(t *testing.T) {
 		{RequestString: `query Q($__pcv0: String) { a: echo(text: $__pcv0) b: echo(text: "b") }`, VariableValues: map[string]interface{}{"__pcv0": "a"}},
 		// An undefined variable named like a synthetic one stays undefined.
 		{RequestString: `query { a: echo(text: $__pcv0) b: echo(text: "b") }`},
+		// Names used only below a fragment or in a directive count as well.
+		{RequestString: `query Q($__pcv0: String) { b: echo(text: "b") ...F } fragment F on Query { a: echo(text: $__pcv0) }`, VariableValues: map[string]interface{}{"__pcv0": "a"}},
+		{RequestString: `query Q($__pcv0: Boolean!) { b: echo(text: "b") a: echo(text: "a") @include(if: $__pcv0) }`, VariableValues: map[string]interface{}{"__pcv0": false}},
 		{RequestString: `{ unknown }`},
 		{RequestString: "{\n\n  unknown }"},
 	} {
