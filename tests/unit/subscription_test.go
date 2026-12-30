@@ -1140,9 +1140,10 @@ func TestSubscribe_ErrorsCarryFieldLocationAndPath(t *testing.T) {
 			want:  `{"data":null,"errors":[{"message":"no field result","locations":[{"line":1,"column":16}],"path":["empty"]}]}`,
 		},
 		{
-			// A *gqlerrors.Error is kept as it is, as for field resolvers.
+			// A *gqlerrors.Error without a path gets the place of the field, as
+			// for field resolvers.
 			query: `subscription { located }`,
-			want:  `{"data":null,"errors":[{"message":"already located","locations":[]}]}`,
+			want:  `{"data":null,"errors":[{"message":"already located","locations":[{"line":1,"column":16}],"path":["located"]}]}`,
 		},
 	}
 	for _, tt := range tests {

@@ -166,8 +166,7 @@ func TestLimitSentinelsMatchErrLimit(t *testing.T) {
 
 // TestLimitErrorsFromResolver checks what the parser limits guide says of a
 // resolver that returns a limit error of its own call to parser.Parse: it
-// matches, with the field's path when the resolver wraps it, and without one
-// when it returns the *gqlerrors.Error as it is.
+// matches, with the field's path, whether the resolver wraps it or not.
 func TestLimitErrorsFromResolver(t *testing.T) {
 	for _, wrap := range []bool{false, true} {
 		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
@@ -186,7 +185,7 @@ func TestLimitErrorsFromResolver(t *testing.T) {
 		if len(r.Errors) != 1 || !errors.Is(r.Errors[0], parser.ErrMaxTokens) {
 			t.Fatalf("wrapped %v: %v", wrap, r.Errors)
 		}
-		if hasPath := len(r.Errors[0].Path) > 0; hasPath != wrap {
+		if len(r.Errors[0].Path) != 1 {
 			t.Errorf("wrapped %v: path %v", wrap, r.Errors[0].Path)
 		}
 	}
