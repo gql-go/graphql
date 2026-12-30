@@ -5,6 +5,49 @@ import (
 	"slices"
 )
 
+// hasNilPointer reports whether ttype is a nil pointer or has one inside its
+// lists and non-nulls. NewList and NewNonNull take one, and so do the fields of
+// a type, since OfType may be set later, until the schema is built.
+func hasNilPointer(ttype Type) bool {
+	for ttype != nil && !isNilValue(ttype) {
+		switch wrapper := ttype.(type) {
+		case *List:
+			ttype = wrapper.OfType
+		case *NonNull:
+			ttype = wrapper.OfType
+		default:
+			return false
+		}
+	}
+	return ttype != nil
+}
+
+// assertNoNilPointers returns an error for a field of the type typeName, or an
+// argument of it, whose type has a nil pointer.
+func assertNoNilPointers(typeName string, field *FieldDefinition) error {
+	if hasNilPointer(field.Type) {
+		return invariantf(false, `%v.%v field type must be Output Type but got: %v.`, typeName, field.Name, field.Type)
+	}
+	for _, arg := range field.Args {
+		if hasNilPointer(arg.Type) {
+			return invariantf(false, `%v.%v(%v:) argument type must be Input Type but got: %v.`, typeName, field.Name, arg.Name(), arg.Type)
+		}
+	}
+	return nil
+}
+
+// assertSchemaType returns the error of a type given to the schema. A nil one,
+// alone or in lists and non-nulls, such as a package variable read before it is
+// set, is an error too.
+func assertSchemaType(ttype Type) error {
+	if !isNilValue(ttype) {
+		if err := ttype.Error(); err != nil {
+			return err
+		}
+	}
+	return invariantf(!isNilValue(GetNamed(ttype)), `Schema types must be Types but got: %v.`, ttype)
+}
+
 // assertTypePositions reports the first type in a position the specification
 // does not allow among the named types of typeMap and the given directives,
 // with the message graphql-js's validateSchema gives: a field whose type is
@@ -59,7 +102,7 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 	for _, directive := range directives {
 		for _, arg := range directive.Args {
 			if !IsInputType(arg.Type) {
-				return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
+				return directiveArgTypeError(directive, arg)
 			}
 			if arg.sdlDeprecation.isDeprecated(arg.DeprecationReason) && isRequiredInput(arg.Type, arg.DefaultValue) {
 				return invariantf(false, `Required argument @%v(%v:) cannot be deprecated.`, directive.Name, arg.Name())
@@ -67,6 +110,10 @@ func assertTypePositions(typeMap TypeMap, names []string, directives []*Directiv
 		}
 	}
 	return nil
+}
+
+func directiveArgTypeError(directive *Directive, arg *Argument) error {
+	return invariantf(false, `The type of @%v(%v:) must be Input Type but got: %v.`, directive.Name, arg.Name(), arg.Type)
 }
 
 func assertFieldPositions(typeName string, fields FieldDefinitionMap) error {
@@ -266,7 +313,7 @@ func inputFieldPositionError(typeName, fieldName string, field *InputObjectField
 func malformedType(t Type) bool {
 	switch t.(type) {
 	case *List, *NonNull:
-		return t.Error() != nil
+		return isNilValue(t) || t.Error() != nil || hasNilPointer(t) && GetNamed(t) == nil
 	}
 	return false
 }

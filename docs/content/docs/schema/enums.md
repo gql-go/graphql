@@ -154,7 +154,9 @@ as the string `"DESC"`.
 ```
 
 A `DefaultValue` is passed to the resolver as it is, so give it the Go value:
-`Hardcover` for `Format`, `"ASC"` for `SortOrder`.
+`Hardcover` for `Format`, `"ASC"` for `SortOrder`. `NewSchema` reports a default
+that is not the `Value` of one of the enum's values, such as the name
+`"HARDCOVER"` for `Format` (`v0.21.0`).
 
 In a query, an enum value is written as a bare name. A quoted string or an
 unknown name fails validation:

@@ -35,6 +35,7 @@
     {"name": "Subscription plans", "required": false, "issues": [562]},
     {"name": "Requests with no operation to run", "required": false, "issues": [652]},
     {"name": "Fields with a resolver of their own", "required": false, "issues": [653]},
+    {"name": "Hits of a normalizing plan cache", "required": false, "issues": [123]},
     {"name": "Extension names that panic", "required": false, "issues": [665]}
   ],
   "dependencies": {"73": [532], "534": [532]},

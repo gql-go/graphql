@@ -18,7 +18,10 @@ as when it is non-null without a default; a list that holds it is not printed.
 Before, they printed the text of the value, most often a literal that is not valid
 for the type, such as `v: Int64 = "abc"`, or `null` for an infinite float in
 `PrintSchema` ([#621](https://github.com/gql-go/graphql/issues/621)). Resolvers
-still receive the `DefaultValue` as it is.
+still receive the `DefaultValue` as it is. `NewSchema` rejects these defaults in
+the same release, so this applies to a schema built with
+`SchemaConfig.AllowInvalidDefaultValues`
+([#468](https://github.com/gql-go/graphql/issues/468)).
 
 **How to adjust:** set a `DefaultValue` that the scalar serializes, or remove it.
 For a large value, use an integer or a decimal string, such as `int64(1 << 60)` or

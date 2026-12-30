@@ -189,6 +189,7 @@ func TestFindSchemaChangesEdgeCases(t *testing.T) {
 
 	// Regular field arg changed kind + programmatic directive duplicate/unsorted locations + NaN fallback default.
 	progOld, err := graphql.NewSchema(graphql.SchemaConfig{
+		AllowInvalidDefaultValues: true,
 		Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
 			Fields: graphql.Fields{
@@ -298,7 +299,7 @@ func TestFindDangerousChangesUnrepresentableDefault(t *testing.T) {
 	}})
 	schema := func(typ graphql.Input, value interface{}) graphql.Schema {
 		t.Helper()
-		s, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+		s, err := graphql.NewSchema(graphql.SchemaConfig{AllowInvalidDefaultValues: true, Query: graphql.NewObject(graphql.ObjectConfig{
 			Name: "Query",
 			Fields: graphql.Fields{"f": {
 				Type: graphql.String,

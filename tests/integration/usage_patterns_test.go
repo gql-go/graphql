@@ -915,3 +915,56 @@ func TestUsagePattern_SchemaChangesDuringASubscription(t *testing.T) {
 	}
 	expect("type appended", second, map[string]interface{}{"a": "Second"})
 }
+
+func TestUsagePattern_AppendTypeWithDefaultValues(t *testing.T) {
+	node := graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{"id": {Type: graphql.ID}}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"node": {Type: node, Resolve: func(graphql.ResolveParams) (interface{}, error) { return map[string]interface{}{"id": "1"}, nil }},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.AppendType(graphql.NewObject(graphql.ObjectConfig{
+		Name:       "Book",
+		Interfaces: []*graphql.Interface{node},
+		IsTypeOf:   func(graphql.IsTypeOfParams) bool { return true },
+		Fields: graphql.Fields{
+			"id": {Type: graphql.ID},
+			"pages": {
+				Type:    graphql.Int,
+				Args:    graphql.FieldConfigArgument{"from": {Type: graphql.NewNonNull(graphql.Int), DefaultValue: 7}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["from"], nil },
+			},
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ node { id ... on Book { pages } } }`})
+	if got, _ := json.Marshal(result); string(got) != `{"data":{"node":{"id":"1","pages":7}}}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// A field added to a type after NewSchema has a default that nothing checked,
+// which AppendType meets through the types it adds.
+func TestUsagePattern_AppendTypeAfterAddFieldConfigWithInvalidDefault(t *testing.T) {
+	cyclic := map[string]interface{}{}
+	cyclic["self"] = cyclic
+	for name, value := range map[string]interface{}{"string": "x", "cyclic": cyclic} {
+		t.Run(name, func(t *testing.T) {
+			node := graphql.NewInputObject(graphql.InputObjectConfig{Name: "Node", Fields: graphql.InputObjectConfigFieldMap{"n": {Type: graphql.Int}}})
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+				"f": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"node": {Type: node}}},
+			}})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			node.AddFieldConfig("self", &graphql.InputObjectFieldConfig{Type: node, DefaultValue: value})
+			if err := schema.AppendType(graphql.NewInputObject(graphql.InputObjectConfig{Name: "Late", Fields: graphql.InputObjectConfigFieldMap{
+				"node": {Type: node, DefaultValue: map[string]interface{}{}},
+			}})); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

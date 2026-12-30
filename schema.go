@@ -63,6 +63,12 @@ type SchemaConfig struct {
 	// field types. By default a nil map is not null: it is completed as any
 	// other value.
 	Completion CompletionConfig
+
+	// AllowInvalidDefaultValues makes NewSchema and AppendType accept default
+	// values that are not valid for their types, which they otherwise report.
+	// Resolvers receive such a default as it is, and PrintSchema and
+	// introspection may leave it out or print a literal that is not valid.
+	AllowInvalidDefaultValues bool
 }
 
 type TypeMap map[string]Type
@@ -118,6 +124,8 @@ type schemaOptions struct {
 	description    string
 	concurrency    *concurrencyOptions
 	completion     CompletionConfig
+	// allowInvalidDefaults is SchemaConfig.AllowInvalidDefaultValues.
+	allowInvalidDefaults bool
 }
 
 func (gq *Schema) concurrencyOptions() *concurrencyOptions {
@@ -139,6 +147,10 @@ func (gq *Schema) completionConfig() CompletionConfig {
 		return CompletionConfig{}
 	}
 	return gq.options.completion
+}
+
+func (gq *Schema) allowsInvalidDefaults() bool {
+	return gq.options != nil && gq.options.allowInvalidDefaults
 }
 
 func (gq *Schema) coercionConfig() *CoercionConfig {
@@ -222,12 +234,11 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 		initialTypes = append(initialTypes, SchemaType)
 	}
 
-	// assume that user will never add a nil object to config
 	initialTypes = append(initialTypes, config.Types...)
 
 	for _, ttype := range initialTypes {
-		if ttype.Error() != nil {
-			return schema, ttype.Error()
+		if err = assertSchemaType(ttype); err != nil {
+			return schema, err
 		}
 		if typeMap, err = typeMapReducer(&schema, typeMap, ttype, nil); err != nil {
 			return schema, err
@@ -237,6 +248,9 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	// graphql-js, so that variables of those types validate.
 	for _, dir := range schema.directives {
 		for _, arg := range dir.Args {
+			if isNilValue(arg.Type) || hasNilPointer(arg.Type) {
+				return schema, directiveArgTypeError(dir, arg)
+			}
 			if typeMap, err = typeMapReducer(&schema, typeMap, arg.Type, nil); err != nil {
 				return schema, err
 			}
@@ -259,6 +273,11 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if err := assertTypePositions(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap)), schema.directives); err != nil {
 		return schema, err
 	}
+	if !config.AllowInvalidDefaultValues {
+		if err := assertDefaultValues(schema.typeMap, slices.Collect(maps.Keys(schema.typeMap)), schema.directives); err != nil {
+			return schema, err
+		}
+	}
 	schema.possibleTypes = &possibleTypeIndex{}
 	schema.possibleTypes.store(buildPossibleTypeMap(&schema))
 
@@ -266,7 +285,7 @@ func NewSchema(config SchemaConfig) (Schema, error) {
 	if len(config.Extensions) != 0 {
 		schema.extensions = config.Extensions
 	}
-	options := schemaOptions{metadata: config.Metadata, description: config.Description, completion: config.Completion}
+	options := schemaOptions{metadata: config.Metadata, description: config.Description, completion: config.Completion, allowInvalidDefaults: config.AllowInvalidDefaultValues}
 	if config.Coercion.Mode != CoercionLegacy {
 		coercion := config.Coercion
 		options.coercion = &coercion
@@ -412,8 +431,8 @@ func (gq *Schema) AppendType(objectType Type) error {
 	// swap out, and it covers Error too, which a Type may implement.
 	index.appending = true
 	defer func() { index.appending = false }()
-	if objectType.Error() != nil {
-		return objectType.Error()
+	if err := assertSchemaType(objectType); err != nil {
+		return err
 	}
 	// After Error, which may have changed the schema value.
 	if gq.typeMap == nil {
@@ -429,6 +448,9 @@ func (gq *Schema) AppendType(objectType Type) error {
 	}
 	if err == nil {
 		err = assertTypePositions(gq.typeMap, slices.Clone(added), nil)
+	}
+	if err == nil && !gq.allowsInvalidDefaults() {
+		err = assertDefaultValues(gq.typeMap, slices.Clone(added), nil)
 	}
 	var wrapped map[*FieldDefinition]FieldResolveFn
 	if err == nil {
@@ -574,7 +596,8 @@ func (gq *Schema) AddExtensions(e ...Extension) {
 
 // map-reduce
 //
-// The names it adds to typeMap are also appended to added, when not nil, so
+// It goes through the fields in order, so that the first error does not depend
+// on map iteration. The names it adds to typeMap are also appended to added, when not nil, so
 // that the caller can take them out again.
 func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]string) (TypeMap, error) {
 	var err error
@@ -659,7 +682,11 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 		if err := objectType.Error(); err != nil {
 			return typeMap, err
 		}
-		for _, field := range fieldMap {
+		for _, name := range slices.Sorted(maps.Keys(fieldMap)) {
+			field := fieldMap[name]
+			if err := assertNoNilPointers(objectType.Name(), field); err != nil {
+				return typeMap, err
+			}
 			for _, arg := range field.Args {
 				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
@@ -676,7 +703,11 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 		if err := objectType.Error(); err != nil {
 			return typeMap, err
 		}
-		for _, field := range fieldMap {
+		for _, name := range slices.Sorted(maps.Keys(fieldMap)) {
+			field := fieldMap[name]
+			if err := assertNoNilPointers(objectType.Name(), field); err != nil {
+				return typeMap, err
+			}
 			for _, arg := range field.Args {
 				typeMap, err = typeMapReducer(schema, typeMap, arg.Type, added)
 				if err != nil {
@@ -693,7 +724,11 @@ func typeMapReducer(schema *Schema, typeMap TypeMap, objectType Type, added *[]s
 		if err := objectType.Error(); err != nil {
 			return typeMap, err
 		}
-		for _, field := range fieldMap {
+		for _, name := range slices.Sorted(maps.Keys(fieldMap)) {
+			field := fieldMap[name]
+			if hasNilPointer(field.Type) {
+				return typeMap, invariantf(false, `%v.%v field type must be Input Type but got: %v.`, objectType.Name(), field.PrivateName, field.Type)
+			}
 			typeMap, err = typeMapReducer(schema, typeMap, field.Type, added)
 			if err != nil {
 				return typeMap, err
