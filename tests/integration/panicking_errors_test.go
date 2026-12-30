@@ -186,10 +186,10 @@ func TestErrorsThatPanic_ContextOfTheField(t *testing.T) {
 // The PanicHandler receives the path of the field that failed also when its
 // error has a path of its own.
 func TestErrorsThatPanic_PathOfTheField(t *testing.T) {
-	for _, c := range panickingErrors {
-		located := &gqlerrors.Error{Message: "located", Path: []interface{}{"other"}, OriginalError: c.err}
+	for _, err := range []error{panickingExtensionsError{}, panickingUnwrapError{}, panickingChainError{}} {
+		located := &gqlerrors.Error{Message: "located", Path: []interface{}{"other"}, OriginalError: err}
 		for name, field := range panickingErrorFields(graphql.NewNonNull(graphql.String), located) {
-			t.Run(c.name+"/"+name, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%T/%s", err, name), func(t *testing.T) {
 				var mu sync.Mutex
 				var reported []string
 				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"bad": field}})
@@ -204,7 +204,7 @@ func TestErrorsThatPanic_PathOfTheField(t *testing.T) {
 					},
 				})
 				graphql.Do(graphql.Params{Schema: schema, RequestString: "{ item { bad } }"})
-				if slices.ContainsFunc(reported, func(path string) bool { return path != "[item bad]" }) {
+				if len(reported) == 0 || slices.ContainsFunc(reported, func(path string) bool { return path != "[item bad]" }) {
 					t.Errorf("panics reported at %v, want [item bad] only", reported)
 				}
 			})

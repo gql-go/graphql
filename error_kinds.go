@@ -109,9 +109,12 @@ func locateFailure(value interface{}, kind gqlerrors.Kind, nodes []ast.Node, pat
 // with. As in locateFailure, a panic of its methods is the error instead, at the
 // place of value when that is located, and at that of report otherwise.
 func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) gqlerrors.FormattedError {
-	nodes, path := report.nodes, report.path.AsArray()
+	var nodes []ast.Node
+	var path []interface{}
 	if located, ok := value.(*gqlerrors.Error); ok && located != nil {
 		nodes, path = located.Nodes, located.Path
+	} else {
+		nodes, path = report.nodes, report.path.AsArray()
 	}
 	for range 2 {
 		var formatted gqlerrors.FormattedError
