@@ -148,8 +148,7 @@ func TestNoDeprecatedRule_NextToARuleOfTheApplication(t *testing.T) {
 	}
 }
 
-// A deprecation set in Go code, and a node without a name.
-func TestNoDeprecatedRule_SchemaAndDocumentInGo(t *testing.T) {
+func TestNoDeprecatedRule_SchemaInGo(t *testing.T) {
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
 		"old": {Type: graphql.String, DeprecationReason: "Use new."},
 		"new": {Type: graphql.String, Args: graphql.FieldConfigArgument{"a": {Type: graphql.Int, DeprecationReason: "Unused."}}},
@@ -161,15 +160,22 @@ func TestNoDeprecatedRule_SchemaAndDocumentInGo(t *testing.T) {
 		testutil.RuleError("The field Query.old is deprecated. Use new.", 1, 3),
 		testutil.RuleError(`Field "Query.new" argument "a" is deprecated. Unused.`, 1, 11),
 	})
-	document, err := parser.Parse(parser.ParseParams{Source: `{ new(a: {b: 1}) }`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	argument := document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).Arguments[0]
-	argument.Value.(*ast.ObjectValue).Fields[0].Name = nil
-	argument.Name = nil
-	if errs := graphql.ValidateDocument(&schema, document, []graphql.ValidationRuleFn{graphql.NoDeprecatedRule}).Errors; len(errs) != 0 {
-		t.Errorf("got %v", errs)
+}
+
+func TestNoDeprecatedRule_NodesWithoutAName(t *testing.T) {
+	schema := deprecatedTestSchema(t)
+	for name, clearName := range map[string]func(argument *ast.Argument){
+		"argument":    func(argument *ast.Argument) { argument.Name = nil },
+		"input field": func(argument *ast.Argument) { argument.Value.(*ast.ObjectValue).Fields[0].Name = nil },
+	} {
+		document, err := parser.Parse(parser.ParseParams{Source: `{ someField(in: {deprecatedField: ""}) }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clearName(document.Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).Arguments[0])
+		if errs := graphql.ValidateDocument(schema, document, []graphql.ValidationRuleFn{graphql.NoDeprecatedRule}).Errors; len(errs) != 0 {
+			t.Errorf("%s: got %v", name, errs)
+		}
 	}
 }
 
