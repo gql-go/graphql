@@ -88,6 +88,14 @@ type panicReport struct {
 	keys    []interface{}
 }
 
+// at returns p with the context of the field below that failed with r, if any.
+func (p panicReport) at(r interface{}) panicReport {
+	if failed, ok := r.(raised); ok && failed.ctx != nil {
+		p.ctx = failed.ctx
+	}
+	return p
+}
+
 func (p panicReport) of(r interface{}) interface{} {
 	path := p.path
 	if len(p.keys) > 0 {

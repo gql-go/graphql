@@ -147,27 +147,38 @@ func (e *fieldContextExtension) ResolveFieldDidStart(ctx context.Context, info *
 	return context.WithValue(ctx, fieldContextKey{}, info.FieldName), func(interface{}, error) {}
 }
 
-// The PanicHandler receives the context of the field whose error panicked.
+// The PanicHandler receives the context of the field whose error panicked, also
+// when the error is formatted for an object above it.
 func TestErrorsThatPanic_ContextOfTheField(t *testing.T) {
-	for name, field := range panickingErrorFields(graphql.String, (*nilPointerError)(nil)) {
-		t.Run(name, func(t *testing.T) {
-			var mu sync.Mutex
-			var log []string
-			var got []interface{}
-			schema := mustSchema(t, graphql.SchemaConfig{
-				Query:      graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"bad": field}}),
-				Extensions: []graphql.Extension{&fieldContextExtension{startFailureExtension{name: "context", log: &log}}},
-				PanicHandler: func(ctx context.Context, _ graphql.PanicInfo) {
-					mu.Lock()
-					defer mu.Unlock()
-					got = append(got, ctx.Value(fieldContextKey{}))
-				},
+	for _, c := range panickingErrors {
+		nonNull := panickingErrorFields(graphql.NewNonNull(graphql.String), c.err)
+		for name, nullable := range panickingErrorFields(graphql.String, c.err) {
+			t.Run(c.name+"/"+name, func(t *testing.T) {
+				var mu sync.Mutex
+				var log []string
+				var got []interface{}
+				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"bad": nonNull[name]}})
+				schema := mustSchema(t, graphql.SchemaConfig{
+					Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+						"bad": nullable, "required": nonNull[name],
+						"item": {Type: item, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+					}}),
+					Extensions: []graphql.Extension{&fieldContextExtension{startFailureExtension{name: "context", log: &log}}},
+					PanicHandler: func(ctx context.Context, _ graphql.PanicInfo) {
+						mu.Lock()
+						defer mu.Unlock()
+						got = append(got, ctx.Value(fieldContextKey{}))
+					},
+				})
+				for query, want := range map[string]string{"{ bad }": "bad", "{ required }": "required", "{ item { bad } }": "bad"} {
+					got = nil
+					graphql.Do(graphql.Params{Schema: schema, RequestString: query})
+					if len(got) == 0 || slices.ContainsFunc(got, func(value interface{}) bool { return value != want }) {
+						t.Errorf("%s: contexts of the fields %v, want that of %s", query, got, want)
+					}
+				}
 			})
-			graphql.Do(graphql.Params{Schema: schema, RequestString: `{ bad }`})
-			if len(got) == 0 || slices.ContainsFunc(got, func(value interface{}) bool { return value != "bad" }) {
-				t.Errorf("contexts of the fields %v, want that of bad", got)
-			}
-		})
+		}
 	}
 }
 

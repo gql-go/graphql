@@ -1457,7 +1457,7 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			report := panicReport{handler: handler, ctx: execCtx}
+			report := panicReport{handler: handler, ctx: execCtx}.at(r)
 			value, kind := failureOf(report.of(r))
 			out.Errors = append(out.Errors, formatFailure(value, kind, report))
 		} else if exited {
@@ -1726,7 +1726,7 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: p.path}
+			report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: p.path}.at(r)
 			value, kind := failureOf(report.of(r))
 			err, kind := locateFailure(value, kind, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray(), report)
 			// The paths noted move to a set, for the lookups of this and
@@ -1745,7 +1745,7 @@ func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 				}
 			}
 			if at == nil {
-				panic(raised{value: err, kind: kind})
+				panic(raised{value: err, kind: kind, ctx: report.ctx})
 			}
 			eCtx.setNull(at)
 			eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))

@@ -1,6 +1,7 @@
 package graphql
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -21,6 +22,9 @@ const kindOpaque gqlerrors.Kind = -1
 type raised struct {
 	value interface{}
 	kind  gqlerrors.Kind
+	// ctx is the context of the non-null field that failed, for a panic of the
+	// error when it is formatted above that field; nil when it is not known.
+	ctx context.Context
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
