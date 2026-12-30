@@ -36,6 +36,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # The token is given to the step that pushes the tag, not left
+          # where the tests and what they run can read it.
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version: stable
@@ -68,6 +71,11 @@ jobs:
           latest=$(git tag -l "$pattern" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           [ "$(printf '%s\n%s\n' "$latest" "$base" | sort -V | tail -1)" = "$base" ] ||
             fail "$base is not greater than the latest tag $latest."
+          # The announcement and the API check tell a minor release by its
+          # patch number.
+          if [ "$line" != "${latest%.*}" ] && [ "${base##*.}" != 0 ]; then
+            fail "The first release of a minor line ends in .0."
+          fi
           # The scope check reads the commits since the previous release, so it
           # starts at a tag of this branch: a patch of an older line is tagged
           # on its release-X.Y branch, outside master.
@@ -140,11 +148,13 @@ jobs:
           fi
 
       - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "$VERSION"
-          git push origin "$VERSION"
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$VERSION"
 
   # Separate job so that "Re-run failed jobs" can retry publication after the
   # tag exists.
@@ -223,11 +233,11 @@ jobs:
         run: |
           module="github.com/$GITHUB_REPOSITORY"
           # The proxy caches fetch errors for about 30 minutes, and right after
-          # a tag it sometimes cannot reach GitHub; retry for up to an hour.
+          # a tag it sometimes cannot reach GitHub; retry for about an hour.
           for url in "https://proxy.golang.org/$module/@v/$VERSION.info" \
                      "https://sum.golang.org/lookup/$module@$VERSION"; do
             for attempt in $(seq 1 13); do
-              out=$(curl -sS -w '\nHTTP %{http_code}' "$url" 2>&1 || true)
+              out=$(curl -sS --max-time 30 -w '\nHTTP %{http_code}' "$url" 2>&1 || true)
               if [[ "$out" == *"HTTP 200" ]]; then echo "$out"; break; fi
               echo "Attempt $attempt/13: $out"
               if [ "$attempt" -eq 13 ]; then
