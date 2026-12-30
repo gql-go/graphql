@@ -247,6 +247,9 @@ func (g *requestGenerator) selections(depth int, parent string) string {
 			if depth > 0 && parent != "Node" {
 				field = g.pick("id", "item", "item", "items", "node")
 			}
+			if g.Intn(60) == 0 {
+				field = "unknown"
+			}
 			if g.Intn(20) > 0 {
 				g.aliases++
 				fmt.Fprintf(&b, "a%d:", g.aliases)

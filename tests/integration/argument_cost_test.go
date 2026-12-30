@@ -538,8 +538,12 @@ func TestNormalizedArgumentsCostIsLinear(t *testing.T) {
 			t.Fatal(result.Errors)
 		}
 		return func() {
+			before, _ := cache.HitsMisses()
 			if result := cache.Get(&schema, query.String(), ""); len(result.SynthArgs) != n {
 				t.Fatalf("got %d values, want %d", len(result.SynthArgs), n)
+			}
+			if after, _ := cache.HitsMisses(); after != before+1 {
+				t.Fatal("the request was not a hit")
 			}
 		}
 	})

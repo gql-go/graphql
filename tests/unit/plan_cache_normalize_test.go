@@ -2,6 +2,8 @@ package unit_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -552,5 +554,41 @@ func TestPlanCache_NormalizeKeepsOperationDescription(t *testing.T) {
 	}
 	if hits, _ := cache.HitsMisses(); hits != 0 {
 		t.Errorf("%d hits, want none", hits)
+	}
+}
+
+// A field with many arguments finds the definition of each of them.
+func TestPlanCache_NormalizeManyArguments(t *testing.T) {
+	args := graphql.FieldConfigArgument{}
+	var query strings.Builder
+	query.WriteString("{ f(")
+	for i := range 20 {
+		name, typ, value := fmt.Sprintf("x%d", i), graphql.Input(graphql.Int), fmt.Sprint(i)
+		if i%2 == 0 {
+			typ, value = graphql.String, fmt.Sprintf("%q", value)
+		}
+		args[name] = &graphql.ArgumentConfig{Type: typ}
+		fmt.Fprintf(&query, "%s: %s ", name, value)
+	}
+	query.WriteString(") }")
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+		"f": {Type: graphql.String, Args: args, Resolve: func(p graphql.ResolveParams) (interface{}, error) { return fmt.Sprintf("%#v", p.Args), nil }},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := graphql.Do(graphql.Params{Schema: schema, RequestString: query.String()})
+	if want.HasErrors() {
+		t.Fatal(want.Errors)
+	}
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	if result := cache.Get(&schema, query.String(), ""); len(result.SynthArgs) != 20 {
+		t.Fatalf("got %d values, %v, want 20", len(result.SynthArgs), result.Errors)
+	}
+	if got := graphql.Do(graphql.Params{Schema: schema, RequestString: query.String(), PlanCache: cache}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if hits, _ := cache.HitsMisses(); hits != 1 {
+		t.Errorf("got %d hits, want 1", hits)
 	}
 }
