@@ -826,3 +826,173 @@ func TestExtensionFinishFuncPanicBreaksName(t *testing.T) {
 		})
 	}
 }
+
+// namePanics is an extension whose hook named in fail panics, and whose Name
+// panics from then on, as when the hook left its state broken.
+type namePanics struct {
+	fail   string
+	broken *bool
+}
+
+func (e namePanics) hook(name string) {
+	if e.fail == name {
+		*e.broken = true
+		panic("boom")
+	}
+}
+
+func (e namePanics) Name() string {
+	if *e.broken {
+		panic("no name")
+	}
+	return "named"
+}
+
+func (e namePanics) Init(ctx context.Context, _ *graphql.Params) context.Context {
+	e.hook("Init")
+	return ctx
+}
+
+func (e namePanics) ParseDidStart(ctx context.Context) (context.Context, graphql.ParseFinishFunc) {
+	e.hook("ParseDidStart")
+	return ctx, func(error) { e.hook("ParseFinishFunc") }
+}
+
+func (e namePanics) ValidationDidStart(ctx context.Context) (context.Context, graphql.ValidationFinishFunc) {
+	e.hook("ValidationDidStart")
+	return ctx, func([]gqlerrors.FormattedError) { e.hook("ValidationFinishFunc") }
+}
+
+func (e namePanics) OperationDidStart(ctx context.Context, _ graphql.OperationInfo) (context.Context, graphql.OperationHooks) {
+	e.hook("OperationDidStart")
+	return ctx, graphql.OperationHooks{}
+}
+
+func (e namePanics) OperationRejected(context.Context, []gqlerrors.FormattedError) {
+	e.hook("OperationRejected")
+}
+
+func (e namePanics) ExecutionDidStart(ctx context.Context) (context.Context, graphql.ExecutionFinishFunc) {
+	e.hook("ExecutionDidStart")
+	return ctx, func(*graphql.Result) { e.hook("ExecutionFinishFunc") }
+}
+
+func (e namePanics) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	e.hook("ResolveFieldDidStart")
+	return ctx, func(interface{}, error) { e.hook("ResolveFieldFinishFunc") }
+}
+
+func (e namePanics) BatchDidStart(context.Context, graphql.BatchInfo) (graphql.BatchContextFunc, graphql.BatchFinishFunc) {
+	e.hook("BatchDidStart")
+	return func(ctx context.Context) context.Context {
+			e.hook("BatchContextFunc")
+			return ctx
+		}, func(int, error) {
+			e.hook("BatchFinishFunc")
+		}
+}
+
+func (namePanics) HasResult() bool { return true }
+
+func (e namePanics) GetResult(context.Context) interface{} {
+	e.hook("GetResult")
+	return nil
+}
+
+// hookCounter counts the fields it sees start and end, and the operations it
+// sees rejected.
+type hookCounter struct {
+	namePanics
+	started, finished, rejected *int
+}
+
+func (hookCounter) Name() string { return "counter" }
+
+func (hookCounter) GetResult(context.Context) interface{} { return "seen" }
+
+func (c hookCounter) ResolveFieldDidStart(ctx context.Context, _ *graphql.ResolveInfo) (context.Context, graphql.ResolveFieldFinishFunc) {
+	*c.started++
+	return ctx, func(interface{}, error) { *c.finished++ }
+}
+
+func (c hookCounter) OperationRejected(context.Context, []gqlerrors.FormattedError) { *c.rejected++ }
+
+// The failure of a hook is reported, under the type of the extension, when its
+// Name panics too, and the extensions after it are called as usual.
+func TestExtensionNamePanics(t *testing.T) {
+	// The finish functions of a stage are reported under the name read when it
+	// started.
+	const fallback, named = "unit_test.namePanics.", "named."
+	for hook, name := range map[string]string{
+		"Init": fallback, "ParseDidStart": fallback, "ParseFinishFunc": named,
+		"ValidationDidStart": fallback, "ValidationFinishFunc": named,
+		"OperationDidStart": fallback, "OperationRejected": fallback,
+		"ExecutionDidStart": fallback, "ExecutionFinishFunc": named,
+		"ResolveFieldDidStart": fallback, "ResolveFieldFinishFunc": fallback,
+		"BatchDidStart": fallback, "BatchContextFunc": fallback, "BatchFinishFunc": fallback,
+		"GetResult": fallback,
+	} {
+		t.Run(hook, func(t *testing.T) {
+			var started, finished, rejected int
+			broken := false
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+					"a": {Type: graphql.String, Resolve: func(graphql.ResolveParams) (interface{}, error) { return "a", nil }},
+					"b": {Type: graphql.String, BatchResolve: func(calls []graphql.ResolveParams) []graphql.BatchResult {
+						return make([]graphql.BatchResult, len(calls))
+					}},
+				}}),
+				Extensions: []graphql.Extension{
+					namePanics{fail: hook, broken: &broken},
+					hookCounter{namePanics: namePanics{broken: new(bool)}, started: &started, finished: &finished, rejected: &rejected},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := graphql.Params{Schema: schema, RequestString: `query Q { a b }`}
+			if hook == "OperationRejected" {
+				params.OperationName = "Missing"
+			}
+			result := graphql.Do(params)
+			want := name + hook + ": boom"
+			found := false
+			for _, err := range result.Errors {
+				found = found || err.Message == want
+			}
+			if !found || !broken {
+				t.Errorf("errors %v, want one with %q", result.Errors, want)
+			}
+			// The next extension saw whole the fields that ran, and the
+			// rejection.
+			if started != finished {
+				t.Errorf("%d fields started and %d finished", started, finished)
+			}
+			if hook == "GetResult" && result.Extensions["counter"] != "seen" {
+				t.Errorf("extensions %v, want the result of the next extension", result.Extensions)
+			}
+			switch hook {
+			case "OperationRejected":
+				if rejected != 1 {
+					t.Errorf("the next extension saw %d rejections, want 1", rejected)
+				}
+			case "ExecutionFinishFunc", "ResolveFieldDidStart", "ResolveFieldFinishFunc", "BatchDidStart", "BatchContextFunc", "BatchFinishFunc", "GetResult":
+				if started != 2 {
+					t.Errorf("%d fields started, want 2", started)
+				}
+			}
+		})
+	}
+}
+
+// An extension whose Name panics from the start stops the request at the first
+// stage that reads it, with an error.
+func TestExtensionNameAlwaysPanics(t *testing.T) {
+	broken := true
+	schema := tinit(t)
+	schema.AddExtensions(namePanics{broken: &broken})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ a }`})
+	if result.Data != nil || len(result.Errors) != 1 || result.Errors[0].Message != "unit_test.namePanics.ParseDidStart: no name" {
+		t.Errorf("data %v, errors %v", result.Data, result.Errors)
+	}
+}
