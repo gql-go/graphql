@@ -1457,12 +1457,9 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			err, kind := failureOf(reportPanic(execCtx, handler, r, nil))
-			if e, ok := err.(error); ok {
-				out.Errors = append(out.Errors, formatKind(e, kind))
-			} else {
-				out.Errors = append(out.Errors, formatKind(fmt.Errorf("%v", err), kind))
-			}
+			report := panicReport{handler: handler, ctx: execCtx}.at(r)
+			value, kind := failureOf(report.of(r))
+			out.Errors = append(out.Errors, formatFailure(value, kind, report))
 		} else if exited {
 			out.Errors = append(out.Errors, formatKind(errResolverExited, gqlerrors.KindExecution))
 		}
@@ -1729,8 +1726,10 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, p.path))
-			err := NewLocatedErrorWithPath(value, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
+			nodes := FieldASTsToNodeASTs(p.fp.fieldASTs)
+			report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: p.path, nodes: nodes}.at(r)
+			value, kind := failureOf(report.of(r))
+			err, kind := locateFailure(value, kind, nodes, p.path.AsArray(), report)
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
 			if eCtx.nonNullSet == nil {
@@ -1747,10 +1746,11 @@ func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 				}
 			}
 			if at == nil {
-				panic(raised{value: err, kind: kind})
+				failed := report // A copy, so that report stays on the stack.
+				panic(raised{value: err, kind: kind, at: &failed})
 			}
 			eCtx.setNull(at)
-			eCtx.Errors = append(eCtx.Errors, formatKind(err, kind))
+			eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))
 		}
 	}()
 	switch holder := p.holder.(type) {
@@ -1887,7 +1887,7 @@ func resolvePlannedField(eCtx *executionContext, parentType *Object, source inte
 			eCtx.finishField(resolveFieldFinishFn, nil, hookFailure(r))
 		}
 		if r != nil {
-			handleFieldError(r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
+			handleFieldErrorWithContext(fieldCtx, r, FieldASTsToNodeASTs(fp.fieldASTs), path, returnType, eCtx)
 			ok = true
 		}
 	}()

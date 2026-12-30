@@ -547,14 +547,22 @@ func getFieldEntryKey(node *ast.Field) string {
 }
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
+	handleFieldErrorWithContext(eCtx.Context, r, fieldNodes, path, returnType, eCtx)
+}
+
+// handleFieldErrorWithContext is handleFieldError for a field whose context, ctx,
+// is no longer that of eCtx.
+func handleFieldErrorWithContext(ctx context.Context, r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
 	eCtx.takeChildContext(path)
-	value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, path))
-	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
+	report := panicReport{handler: eCtx.panicHandler, ctx: ctx, path: path, nodes: fieldNodes}.at(r)
+	value, kind := failureOf(report.of(r))
+	err, kind := locateFailure(value, kind, fieldNodes, path.AsArray(), report)
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {
-		panic(raised{value: err, kind: kind})
+		failed := report // A copy, so that report stays on the stack.
+		panic(raised{value: err, kind: kind, at: &failed})
 	}
-	eCtx.Errors = append(eCtx.Errors, formatKind(err, kind))
+	eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))
 }
 
 // completeLeafValue complete a leaf value (Scalar / Enum) by serializing to a valid value, returning nil if serialization is not possible.

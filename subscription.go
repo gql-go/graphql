@@ -185,17 +185,15 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		if handler == nil {
 			handler = p.Schema.panicHandler()
 		}
-		// fieldPath is nil until the field is known.
+		// fieldPath and fieldNodes are nil until the field is known.
 		var fieldPath *ResponsePath
+		var fieldNodes []*ast.Field
 		defer close(resultChannel)
 		defer func() {
 			if r := recover(); r != nil {
-				err, kind := failureOf(reportPanic(p.Context, handler, r, fieldPath))
-				e, ok := err.(error)
-				if !ok {
-					e = fmt.Errorf("%v", err)
-				}
-				send(failedWith(e, kind))
+				report := panicReport{handler: handler, ctx: p.Context, path: fieldPath, nodes: FieldASTsToNodeASTs(fieldNodes)}
+				value, kind := failureOf(report.of(r))
+				send(&Result{Errors: []gqlerrors.FormattedError{formatFailure(value, kind, report)}})
 			}
 		}()
 
@@ -244,7 +242,6 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		}
 
 		var responseName string
-		var fieldNodes []*ast.Field
 		for responseName, fieldNodes = range fields {
 			break
 		}
@@ -301,7 +298,9 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		// Subscribe function carry the field's locations and path, like a
 		// field error.
 		if err != nil {
-			send(failedWith(NewLocatedErrorWithPath(err, FieldASTsToNodeASTs(fieldNodes), fieldPath.AsArray()), gqlerrors.KindResolver))
+			report := panicReport{handler: handler, ctx: p.Context, path: fieldPath, nodes: FieldASTsToNodeASTs(fieldNodes)}
+			located, kind := locateFailure(err, gqlerrors.KindResolver, report.nodes, fieldPath.AsArray(), report)
+			send(&Result{Errors: []gqlerrors.FormattedError{formatFailure(located, kind, report)}})
 
 			return
 		}

@@ -1,8 +1,12 @@
 package graphql
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/gql-go/graphql/gqlerrors"
 	"github.com/gql-go/graphql/internal/errkind"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 // kindOpaque is gqlerrors.KindExecution for an error whose message may carry a
@@ -17,6 +21,9 @@ const kindOpaque gqlerrors.Kind = -1
 type raised struct {
 	value interface{}
 	kind  gqlerrors.Kind
+	// at is the non-null field that failed, for a panic of the error when it is
+	// formatted above that field; nil when not known.
+	at *panicReport
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
@@ -70,6 +77,77 @@ func formatKind(err error, kind gqlerrors.Kind) gqlerrors.FormattedError {
 	}
 	errkind.Set(&formatted, int(kind), "")
 	return formatted
+}
+
+// errPanickingError stands for an error whose methods panic again with what
+// they panicked with.
+var errPanickingError = errors.New("graphql: an error panicked with an error that panics")
+
+// locateFailure is NewLocatedErrorWithPath for value, what a field failed with.
+// Its methods are the application's code: when one panics, the panic, which
+// report is told about, is what the field failed with.
+func locateFailure(value interface{}, kind gqlerrors.Kind, nodes []ast.Node, path []interface{}, report panicReport) (*gqlerrors.Error, gqlerrors.Kind) {
+	for range 2 {
+		var located *gqlerrors.Error
+		r := catchReported(report, func() {
+			if err, ok := value.(*gqlerrors.Error); ok && err == nil {
+				_ = err.Error() // Panics, as for a nil pointer of another type.
+			}
+			located = NewLocatedErrorWithPath(value, nodes, path)
+		})
+		if r == nil {
+			return located, kind
+		}
+		value, kind = failureOf(r)
+	}
+	return NewLocatedErrorWithPath(errPanickingError, nodes, path), gqlerrors.KindPanic
+}
+
+// formatFailure is formatKind for value, what a field or the execution failed
+// with. As in locateFailure, a panic of its methods is the error instead, at the
+// place of value when that is located, and at that of report for what it lacks.
+func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) gqlerrors.FormattedError {
+	var nodes []ast.Node
+	var path []interface{}
+	if located, ok := value.(*gqlerrors.Error); ok && located != nil {
+		nodes, path = located.Nodes, located.Path
+	}
+	if len(nodes) == 0 {
+		nodes = report.nodes
+	}
+	if len(path) == 0 {
+		path = report.path.AsArray()
+	}
+	for attempt := range 2 {
+		var formatted gqlerrors.FormattedError
+		r := catchReported(report, func() {
+			err, ok := value.(error)
+			if !ok {
+				err = fmt.Errorf("%v", value)
+			}
+			formatted = formatKind(err, kind)
+		})
+		if r == nil {
+			return formatted
+		}
+		if attempt == 0 {
+			value, kind = failureOf(r)
+			value, kind = locateFailure(value, kind, nodes, path, report)
+		}
+	}
+	return formatKind(NewLocatedErrorWithPath(errPanickingError, nodes, path), gqlerrors.KindPanic)
+}
+
+// catchReported calls f and returns what it panicked with, told to report, or
+// nil.
+func catchReported(report panicReport, f func()) (r interface{}) {
+	defer func() {
+		if r = recover(); r != nil {
+			r = report.of(r)
+		}
+	}()
+	f()
+	return nil
 }
 
 // failedWith returns a result with err alone.

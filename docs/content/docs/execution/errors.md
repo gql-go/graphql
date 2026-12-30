@@ -297,7 +297,7 @@ resolvers return, of the fetch function of a loader, of field middleware, of
 are the errors of [`KindPanic`](#kinds-of-error), but for a scalar that panics in
 [`Selection.Args`]({{< relref "../resolvers/selections" >}}), which gives the
 resolver an error without the text of the panic. It does not receive the errors
-that resolvers return, the panics in the hooks of
+that resolvers return, unless a method of the error panics, the panics in the hooks of
 [extensions]({{< relref "extensions" >}}), or a `ParseLiteral` that panics in
 validation, which is how a scalar rejects a literal.
 

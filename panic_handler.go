@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 
 	"github.com/gql-go/graphql/gqlerrors"
+	"github.com/gql-go/graphql/language/ast"
 )
 
 // PanicHandler is told about a panic of the application's code during the
@@ -80,11 +81,22 @@ func reportPanic(ctx context.Context, handler PanicHandler, r interface{}, path 
 }
 
 // panicReport is where a panic is reported: to handler, if not nil, as one of
-// the field at path, with its context.
+// the field at path, with its context. nodes are those of the field, for an
+// error without a location.
 type panicReport struct {
 	handler PanicHandler
 	ctx     context.Context
 	path    *ResponsePath
+	nodes   []ast.Node
+}
+
+// at returns the report of the field below that failed with r, or p when there
+// is none.
+func (p panicReport) at(r interface{}) panicReport {
+	if failed, ok := r.(raised); ok && failed.at != nil {
+		return *failed.at
+	}
+	return p
 }
 
 func (p panicReport) of(r interface{}) interface{} {
