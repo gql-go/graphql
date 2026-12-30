@@ -23,22 +23,19 @@ env:
   RENAMES: github.com/graphql-go/graphql=github.com/gql-go/graphql
 
 jobs:
-  tag:
-    name: Check and tag ${{ inputs.version }}
+  check:
+    name: Check ${{ inputs.version }}
     runs-on: ubuntu-latest
     outputs:
       previous_tag: ${{ steps.version.outputs.previous_tag }}
     permissions:
-      contents: write
+      contents: read
       issues: read
       pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          # The token is given to the step that pushes the tag, not left
-          # where the tests and what they run can read it.
-          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version: stable
@@ -147,20 +144,28 @@ jobs:
             echo "::error::New exported API since $LATEST requires a minor release, not $BASE."; exit 1
           fi
 
+  # A job of its own, on a runner where no code of the repository ran: the
+  # checks above run with a token that cannot write.
+  tag:
+    name: Tag ${{ inputs.version }}
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
       - name: Tag
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "$VERSION"
-          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$VERSION"
+          git push origin "$VERSION"
 
   # Separate job so that "Re-run failed jobs" can retry publication after the
   # tag exists.
   publish:
     name: Publish ${{ inputs.version }}
-    needs: tag
+    needs: [check, tag]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -180,7 +185,7 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS_TAG: ${{ needs.tag.outputs.previous_tag }}
+          PREVIOUS_TAG: ${{ needs.check.outputs.previous_tag }}
         run: |
           if gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $VERSION already exists."
@@ -237,8 +242,9 @@ jobs:
           for url in "https://proxy.golang.org/$module/@v/$VERSION.info" \
                      "https://sum.golang.org/lookup/$module@$VERSION"; do
             for attempt in $(seq 1 13); do
-              out=$(curl -sS --max-time 30 -w '\nHTTP %{http_code}' "$url" 2>&1 || true)
-              if [[ "$out" == *"HTTP 200" ]]; then echo "$out"; break; fi
+              # Both: a response cut by the time limit still reports its status.
+              if out=$(curl -sS --max-time 30 -w '\nHTTP %{http_code}' "$url" 2>&1) &&
+                 [[ "$out" == *"HTTP 200" ]]; then echo "$out"; break; fi
               echo "Attempt $attempt/13: $out"
               if [ "$attempt" -eq 13 ]; then
                 echo "::error::$url did not resolve within an hour. The release is published; re-run this job later to warm the proxy."
