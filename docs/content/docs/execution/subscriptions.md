@@ -189,8 +189,8 @@ for range results {
 |-------|--------|
 | Syntax, validation or variable error, such as more than one root field | One result with the error; the stream ends. |
 | `ExecuteSubscription`, which does not validate, gets an operation that does not select exactly one root field | `Subscription must select exactly one top level field.`, at the selection set; the stream ends. |
-| `Subscribe` returns an error, or `nil, nil` | One result with the error, which has the field's location and path, as a field error does; the stream ends. |
-| `Subscribe` panics | One result with the error; the stream ends. |
+| `Subscribe` returns an error, or `nil, nil` | One result with the error, at the field's location and path, as a field error is; the stream ends. A `*gqlerrors.Error` with a path of its own is kept as it is, and one with only locations keeps them. |
+| `Subscribe` panics | The same, with the panic as the error. Before `v0.21.0`, it had no location or path. |
 | The field has no `Subscribe` function | `the subscription function "name" is not defined`. |
 | A field fails while executing an event | That event's result has the error, as in a query; the stream goes on. |
 

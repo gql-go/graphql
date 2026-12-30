@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/gql-go/graphql"
@@ -57,6 +58,7 @@ func TestErrorPlace(t *testing.T) {
 		{name: "with a path", err: &gqlerrors.Error{Message: "failed", Path: []interface{}{"other"}}, path: []interface{}{"other"}, locations: []location.SourceLocation{}},
 	} {
 		before := *tt.err
+		before.Path, before.Locations = slices.Clone(before.Path), slices.Clone(before.Locations)
 		nonNull := failingFields(graphql.NewNonNull(graphql.String), tt.err)
 		for field, nullable := range failingFields(graphql.String, tt.err) {
 			t.Run(tt.name+"/"+field, func(t *testing.T) {
