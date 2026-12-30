@@ -654,9 +654,9 @@ func TestDo_PlanCacheNormalizeNamesAndLayout(t *testing.T) {
 		{RequestString: `query Q($__pcv0: String) { a: echo(text: $__pcv0) b: echo(text: "b") }`, VariableValues: map[string]interface{}{"__pcv0": "a"}},
 		// An undefined variable named like a synthetic one stays undefined.
 		{RequestString: `query { a: echo(text: $__pcv0) b: echo(text: "b") }`},
-		// Names used only below a fragment or in a directive count as well.
-		{RequestString: `query Q($__pcv0: String) { b: echo(text: "b") ...F } fragment F on Query { a: echo(text: $__pcv0) }`, VariableValues: map[string]interface{}{"__pcv0": "a"}},
-		{RequestString: `query Q($__pcv0: Boolean!) { b: echo(text: "b") a: echo(text: "a") @include(if: $__pcv0) }`, VariableValues: map[string]interface{}{"__pcv0": false}},
+		// So does one below a fragment or in a directive.
+		{RequestString: `query Q { b: echo(text: "b") ...F } fragment F on Query { a: echo(text: $__pcv0) }`},
+		{RequestString: `query Q { b: echo(text: "b") a: echo(text: "a") @include(if: $__pcv0) }`},
 		{RequestString: `{ unknown }`},
 		{RequestString: "{\n\n  unknown }"},
 	} {
