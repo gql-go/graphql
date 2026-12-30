@@ -103,10 +103,8 @@ The errors keep their message, location and cause, so an
 it did before; the parser limits, `MaxMergedFields` and `MaxFragmentVisits`
 are errors of the client's document, without an original error. A field error also matches when its resolver
 returned such an error, for example from its own call to `parser.Parse`. The
-check on `Path` above leaves it out only when the resolver wraps the error,
-as in `fmt.Errorf("parsing the filter: %w", err)`: a `*gqlerrors.Error`
-returned as it is reaches `Result.Errors` unchanged, without the field's
-`Path`, so wrap the errors of `parser.Parse` in a resolver.
+check on `Path` above leaves it out; before `v0.21.0`, only when the resolver
+wraps the error, as in `fmt.Errorf("parsing the filter: %w", err)`.
 `errors.Is` matches only errors that wrap `gqlerrors.ErrLimit`, such as these
 sentinels, through the `gqlerrors` types; any
 other error a `FormattedError` was built from is reached with `Cause` or
