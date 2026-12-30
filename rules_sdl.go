@@ -268,6 +268,10 @@ func sdlDefinitionNamesRule(context *ValidationContext) *ValidationRuleInstance 
 				if context.aborted {
 					break
 				}
+				if location == nil {
+					// Reported by sdlInputLiteralsRule.
+					continue
+				}
 				if locations[location.Value] == nil {
 					report(fmt.Sprintf(`Unknown directive location "%s".`, location.Value), location)
 				} else if first := seenLocations[location.Value]; first != nil {
@@ -411,7 +415,7 @@ func sdlDirectiveUsesRule(context *ValidationContext) *ValidationRuleInstance {
 		}
 		signature := sdlDirectiveSignature{locations: map[string]bool{}, argNames: map[string]bool{}}
 		for _, location := range definition.Locations {
-			signature.locations[location.Value] = true
+			signature.locations[sdlName(location)] = true
 		}
 		for _, arg := range definition.Arguments {
 			_, required := arg.Type.(*ast.NonNull)
