@@ -18,7 +18,7 @@ const deprecatedSchema = `
 		deprecatedField: String @deprecated(reason: "Some field reason.")
 		noReason: String @deprecated(reason: "")
 		defaultReason: String @deprecated
-		someField(normalArg: String, deprecatedArg: String @deprecated(reason: "Some arg reason."), in: InputType, enumArg: EnumType, enums: [EnumType], any: Any): String
+		someField(normalArg: String, deprecatedArg: String @deprecated(reason: "Some arg reason."), in: InputType, enumArg: EnumType, enums: [EnumType], matrix: [[EnumType]], any: Any): String
 		schemaDefault(enumArg: EnumType = DEPRECATED_VALUE, in: InputType = {deprecatedField: "x"}): String
 		node: Node
 		union: Union
@@ -110,6 +110,9 @@ func TestNoDeprecatedRule_Reports(t *testing.T) {
 		}},
 		{`query ($in: InputType = {deprecatedField: ""}, $e: [EnumType!]! = [DEPRECATED_VALUE]) { someField(enums: [NORMAL_VALUE, DEPRECATED_VALUE]) b: someField(enums: DEPRECATED_VALUE) }`, []gqlerrors.FormattedError{
 			testutil.RuleError(inputField, 1, 26), testutil.RuleError(enumValue, 1, 68), testutil.RuleError(enumValue, 1, 121), testutil.RuleError(enumValue, 1, 160),
+		}},
+		{`{ someField(matrix: [[DEPRECATED_VALUE], DEPRECATED_VALUE]) }`, []gqlerrors.FormattedError{
+			testutil.RuleError(enumValue, 1, 23), testutil.RuleError(enumValue, 1, 42),
 		}},
 	} {
 		testutil.ExpectFailsRuleWithSchema(t, schema, graphql.NoDeprecatedRule, c.query, c.want)

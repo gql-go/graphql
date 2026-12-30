@@ -16,8 +16,6 @@ func NoDeprecatedRule(context *ValidationContext) *ValidationRuleInstance {
 	return noDeprecatedVisits.instance(context)
 }
 
-// noDeprecatedVisits finds an enum value from the node that holds it, since
-// documentWalk does not visit scalar and enum values.
 var noDeprecatedVisits = ruleVisits{
 	kinds.Field: {
 		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
@@ -40,7 +38,6 @@ var noDeprecatedVisits = ruleVisits{
 						reportDeprecated(context, node, arg.DeprecationReason, `Field "%v.%s" argument "%s"`, context.ParentType(), context.FieldDef().Name, arg.Name())
 					}
 				}
-				checkDeprecatedEnumValue(context, node.Value)
 			}
 			return visitor.ActionNoChange, nil
 		},
@@ -54,45 +51,22 @@ var noDeprecatedVisits = ruleVisits{
 						reportDeprecated(context, node, field.DeprecationReason, "The input field %v.%s", object, field.Name())
 					}
 				}
-				checkDeprecatedEnumValue(context, node.Value)
 			}
 			return visitor.ActionNoChange, nil
 		},
 	},
-	kinds.ListValue: {
+	kinds.EnumValue: {
 		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
-			if node, ok := p.Node.(*ast.ListValue); ok {
-				for _, item := range node.Values {
-					checkDeprecatedEnumValue(rule.context, item)
+			context := rule.context
+			node, _ := p.Node.(*ast.EnumValue)
+			if enum, ok := GetNamed(context.InputType()).(*Enum); ok && node != nil {
+				if value := enum.getNameLookup()[node.Value]; value != nil && value.sdlDeprecation.isDeprecated(value.DeprecationReason) {
+					reportDeprecated(context, node, value.DeprecationReason, `The enum value "%v.%s"`, enum, value.Name)
 				}
 			}
 			return visitor.ActionNoChange, nil
 		},
 	},
-	kinds.VariableDefinition: {
-		Kind: func(rule *ruleState, p visitor.VisitFuncParams) (string, interface{}) {
-			if node, ok := p.Node.(*ast.VariableDefinition); ok {
-				checkDeprecatedEnumValue(rule.context, node.DefaultValue)
-			}
-			return visitor.ActionNoChange, nil
-		},
-	},
-}
-
-// checkDeprecatedEnumValue reports value when it is a deprecated value of the
-// enum expected at the current input position.
-func checkDeprecatedEnumValue(context *ValidationContext, value ast.Value) {
-	node, ok := value.(*ast.EnumValue)
-	if !ok || node == nil {
-		return
-	}
-	enum, ok := GetNamed(context.InputType()).(*Enum)
-	if !ok {
-		return
-	}
-	if def := enum.getNameLookup()[node.Value]; def != nil && def.sdlDeprecation.isDeprecated(def.DeprecationReason) {
-		reportDeprecated(context, node, def.DeprecationReason, `The enum value "%v.%s"`, enum, def.Name)
-	}
 }
 
 // reportDeprecated reports the use, at node, of what format and args name.
