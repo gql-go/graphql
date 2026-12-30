@@ -131,7 +131,8 @@ func TestNormalizeDocument_ReleasesTheLiterals(t *testing.T) {
 		t.Fatal(err)
 	}
 	normalize := func() (*ast.Document, []weak.Pointer[ast.StringValue]) {
-		doc, err := parser.Parse(parser.ParseParams{Source: `{ c: a(x: "outer") { b(x: "inner") } }`})
+		const query = `{ c: a(x: "outer") { b(x: "inner") } }`
+		doc, err := parser.Parse(parser.ParseParams{Source: query})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +142,7 @@ func TestNormalizeDocument_ReleasesTheLiterals(t *testing.T) {
 			weak.Make(outer.Arguments[0].Value.(*ast.StringValue)),
 			weak.Make(inner.Arguments[0].Value.(*ast.StringValue)),
 		}
-		normalized, values, _, err := normalizeDocument(&schema, doc, "")
+		normalized, values, _, err := normalizeDocument(&schema, doc, query, "")
 		if err != nil || len(values) != 2 {
 			t.Fatalf("got %d values, %v, want 2", len(values), err)
 		}
