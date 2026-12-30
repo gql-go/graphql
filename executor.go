@@ -548,13 +548,14 @@ func getFieldEntryKey(node *ast.Field) string {
 
 func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
 	eCtx.takeChildContext(path)
-	value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, path))
-	err := NewLocatedErrorWithPath(value, fieldNodes, path.AsArray())
+	report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: path}
+	value, kind := failureOf(report.of(r))
+	err, kind := locateFailure(value, kind, fieldNodes, path.AsArray(), report)
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {
 		panic(raised{value: err, kind: kind})
 	}
-	eCtx.Errors = append(eCtx.Errors, formatKind(err, kind))
+	eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))
 }
 
 // completeLeafValue complete a leaf value (Scalar / Enum) by serializing to a valid value, returning nil if serialization is not possible.

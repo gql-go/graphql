@@ -1457,12 +1457,9 @@ func runPlan(out *Result, plan *Plan, p *ExecuteParams, ctx, execCtx context.Con
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			err, kind := failureOf(reportPanic(execCtx, handler, r, nil))
-			if e, ok := err.(error); ok {
-				out.Errors = append(out.Errors, formatKind(e, kind))
-			} else {
-				out.Errors = append(out.Errors, formatKind(fmt.Errorf("%v", err), kind))
-			}
+			report := panicReport{handler: handler, ctx: execCtx}
+			value, kind := failureOf(report.of(r))
+			out.Errors = append(out.Errors, formatFailure(value, kind, report))
 		} else if exited {
 			out.Errors = append(out.Errors, formatKind(errResolverExited, gqlerrors.KindExecution))
 		}
@@ -1729,8 +1726,9 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			value, kind := failureOf(eCtx.reportPanic(eCtx.Context, r, p.path))
-			err := NewLocatedErrorWithPath(value, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray())
+			report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: p.path}
+			value, kind := failureOf(report.of(r))
+			err, kind := locateFailure(value, kind, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray(), report)
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
 			if eCtx.nonNullSet == nil {
@@ -1750,7 +1748,7 @@ func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 				panic(raised{value: err, kind: kind})
 			}
 			eCtx.setNull(at)
-			eCtx.Errors = append(eCtx.Errors, formatKind(err, kind))
+			eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))
 		}
 	}()
 	switch holder := p.holder.(type) {
