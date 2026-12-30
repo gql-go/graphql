@@ -126,7 +126,7 @@ func TestFingerprintDocument_DefinitionWithoutSource(t *testing.T) {
 
 // A plan is kept with the normalized document, which must not keep the
 // literals that variables replaced.
-func TestNormalizedKey_DocumentReleasesTheLiterals(t *testing.T) {
+func TestNormalizeDocument_ReleasesTheLiterals(t *testing.T) {
 	arguments := FieldConfigArgument{"x": {Type: String}}
 	child := NewObject(ObjectConfig{Name: "Child", Fields: Fields{"b": {Type: String, Args: arguments}}})
 	schema, err := NewSchema(SchemaConfig{Query: NewObject(ObjectConfig{Name: "Query", Fields: Fields{

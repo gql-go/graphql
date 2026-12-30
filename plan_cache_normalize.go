@@ -385,11 +385,13 @@ func (w *fingerprintWriter) writeFragmentDefinition(frag *ast.FragmentDefinition
 }
 
 // writeArguments writes arguments with their literals.
-func (w *fingerprintWriter) writeArguments(args []*ast.Argument) { w.writeFieldArguments(args, nil) }
+func (w *fingerprintWriter) writeArguments(args []*ast.Argument) {
+	w.writeFieldArguments(args, argumentDefs{})
+}
 
 // writeFieldArguments writes the arguments that defs defines, those that
 // normalization takes out as their variable and its type.
-func (w *fingerprintWriter) writeFieldArguments(args []*ast.Argument, defs []*Argument) {
+func (w *fingerprintWriter) writeFieldArguments(args []*ast.Argument, defs argumentDefs) {
 	if len(args) == 0 {
 		return
 	}
@@ -400,7 +402,7 @@ func (w *fingerprintWriter) writeFieldArguments(args []*ast.Argument, defs []*Ar
 		}
 		w.writeString(a.Name.Value)
 		w.writeByte('=')
-		if def := argumentNamed(defs, a.Name.Value); def == nil {
+		if def := defs.named(a.Name.Value); def == nil {
 			w.writeValue(a.Value)
 		} else if name, ok := w.norm.take(a.Value, def.Type); !ok {
 			w.writeValue(a.Value)
@@ -558,7 +560,7 @@ func (c *normCtx) normalizeField(f *ast.Field, parentType *Object) {
 		if arg == nil || arg.Name == nil {
 			continue
 		}
-		if def := argumentNamed(defs, arg.Name.Value); def != nil {
+		if def := defs.named(arg.Name.Value); def != nil {
 			if newVal, ok := c.tryExtract(arg.Value, def.Type); ok {
 				arg.Value = newVal
 			}
@@ -573,16 +575,44 @@ func (c *normCtx) normalizeField(f *ast.Field, parentType *Object) {
 // type of the selections below it, or nil when their literals stay: those of a
 // field that is not known, or that does not return a concrete Object. List and
 // NonNull wrappers are unwrapped.
-func (c *normCtx) fieldTypes(f *ast.Field, parent *Object) ([]*Argument, *Object) {
+func (c *normCtx) fieldTypes(f *ast.Field, parent *Object) (argumentDefs, *Object) {
 	if parent == nil || f.Name == nil || len(f.Arguments) == 0 && f.SelectionSet == nil {
-		return nil, nil
+		return argumentDefs{}, nil
 	}
 	def := getFieldDef(*c.schema, parent, f.Name.Value)
 	if def == nil {
-		return nil, nil
+		return argumentDefs{}, nil
 	}
 	below, _ := unwrapToNamed(def.Type).(*Object)
-	return def.Args, below
+	return argumentDefsFor(f.Arguments, def.Args), below
+}
+
+// argumentDefs finds the arguments of a field by name.
+type argumentDefs struct {
+	list   []*Argument
+	byName map[string]*Argument
+}
+
+// argumentDefsFor returns defs to look args up in, with an index only when both
+// are many, so that a common field costs no map and a wide one no search of
+// all of defs for each of args.
+func argumentDefsFor(args []*ast.Argument, defs []*Argument) argumentDefs {
+	const few = 8
+	if len(args) <= few || len(defs) <= few {
+		return argumentDefs{list: defs}
+	}
+	byName := make(map[string]*Argument, len(defs))
+	for _, def := range defs {
+		byName[def.PrivateName] = def
+	}
+	return argumentDefs{byName: byName}
+}
+
+func (d argumentDefs) named(name string) *Argument {
+	if d.byName != nil {
+		return d.byName[name]
+	}
+	return argumentNamed(d.list, name)
 }
 
 // conditionType returns the type of the selections of an inline fragment on

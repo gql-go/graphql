@@ -516,3 +516,31 @@ func TestNullVariablesCostIsLinear(t *testing.T) {
 		})
 	}
 }
+
+// TestNormalizedArgumentsCostIsLinear normalizes a field with n arguments that
+// the request gives, for a hit of the cache.
+func TestNormalizedArgumentsCostIsLinear(t *testing.T) {
+	testutil.ExpectLinearCost(t, 4000, func(n int) func() {
+		args := graphql.FieldConfigArgument{}
+		var query strings.Builder
+		query.WriteString("{ f(")
+		for i := range n {
+			name := fmt.Sprintf("argument%d", i)
+			args[name] = &graphql.ArgumentConfig{Type: graphql.Int}
+			fmt.Fprintf(&query, "%s: 1 ", name)
+		}
+		query.WriteString(") }")
+		schema := mustSchema(t, graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query", Fields: graphql.Fields{"f": {Type: graphql.Int, Args: args}},
+		})})
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxQueryBytes: 1 << 20})
+		if result := cache.Get(&schema, query.String(), ""); result.Plan == nil {
+			t.Fatal(result.Errors)
+		}
+		return func() {
+			if result := cache.Get(&schema, query.String(), ""); len(result.SynthArgs) != n {
+				t.Fatalf("got %d values, want %d", len(result.SynthArgs), n)
+			}
+		}
+	})
+}
