@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -105,6 +106,36 @@ func TestFingerprintDocument_NilEntries(t *testing.T) {
 	doc := &ast.Document{Definitions: []ast.Node{op}}
 	if got, want := fingerprintDocument(doc, op, ""), fingerprintOf(t, `{ f(a: 1) @d }`); got != want {
 		t.Errorf("fingerprint with nil entries = %s, want %s", got, want)
+	}
+}
+
+// The key and the document leave out what a document built in code leaves nil,
+// and still agree on the literals they take out.
+func TestNormalizedKey_NilEntries(t *testing.T) {
+	schema, err := NewSchema(SchemaConfig{Query: NewObject(ObjectConfig{Name: "Query", Fields: Fields{
+		"f": {Type: String, Args: FieldConfigArgument{"a": {Type: Int}, "b": {Type: Int}}},
+	}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argument := &ast.Argument{Name: &ast.Name{Value: "a"}, Value: &ast.IntValue{Value: "1"}}
+	noValue := &ast.Argument{Name: &ast.Name{Value: "b"}}
+	doc := &ast.Document{Definitions: []ast.Node{&ast.OperationDefinition{
+		Operation: ast.OperationTypeQuery,
+		SelectionSet: &ast.SelectionSet{Selections: []ast.Selection{
+			&ast.Field{Name: &ast.Name{Value: "f"}, Arguments: []*ast.Argument{{}, noValue, argument}},
+		}},
+	}}}
+	_, values, normalized, err := normalizedKey(&schema, doc, "", "")
+	if err != nil || !reflect.DeepEqual(values, map[string]interface{}{"__pcv0": 1}) {
+		t.Fatalf("got %v, %v, want the value of a", values, err)
+	}
+	arguments := normalized().Definitions[0].(*ast.OperationDefinition).SelectionSet.Selections[0].(*ast.Field).Arguments
+	if variable, ok := arguments[2].Value.(*ast.Variable); !ok || variable.Name.Value != "__pcv0" || arguments[1].Value != nil {
+		t.Errorf("got %v and %v, want no value and $__pcv0", arguments[1].Value, arguments[2].Value)
+	}
+	if name, ok := (&normCtx{schema: &schema}).take(argument.Value, nil); ok {
+		t.Errorf("took a literal of no type as %s", name)
 	}
 }
 
