@@ -71,7 +71,7 @@ jobs:
           latest=$(git tag -l "$pattern" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           [ "$(printf '%s\n%s\n' "$latest" "$base" | sort -V | tail -1)" = "$base" ] ||
             fail "$base is not greater than the latest tag $latest."
-          # The announcement and the API check tell a minor release by its
+          # The announcement and the scope check tell a minor release by its
           # patch number.
           if [ "$line" != "${latest%.*}" ] && [ "${base##*.}" != 0 ]; then
             fail "The first release of a minor line ends in .0."
