@@ -1745,7 +1745,7 @@ func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 				}
 			}
 			if at == nil {
-				panic(raised{value: err, kind: kind, ctx: report.ctx})
+				panic(raised{value: err, kind: kind, ctx: report.ctx, path: report.path})
 			}
 			eCtx.setNull(at)
 			eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))

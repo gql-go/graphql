@@ -22,9 +22,10 @@ const kindOpaque gqlerrors.Kind = -1
 type raised struct {
 	value interface{}
 	kind  gqlerrors.Kind
-	// ctx is the context of the non-null field that failed, for a panic of the
-	// error when it is formatted above that field; nil when it is not known.
-	ctx context.Context
+	// ctx and path are those of the non-null field that failed, for a panic of
+	// the error when it is formatted above that field; nil when not known.
+	ctx  context.Context
+	path *ResponsePath
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
@@ -106,13 +107,11 @@ func locateFailure(value interface{}, kind gqlerrors.Kind, nodes []ast.Node, pat
 
 // formatFailure is formatKind for value, what a field or the execution failed
 // with. As in locateFailure, a panic of its methods is the error instead, at the
-// place of value when that is located.
+// place of value when that is located, and at that of report otherwise.
 func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) gqlerrors.FormattedError {
-	var nodes []ast.Node
-	var path []interface{}
+	nodes, path := report.nodes, report.path.AsArray()
 	if located, ok := value.(*gqlerrors.Error); ok && located != nil {
 		nodes, path = located.Nodes, located.Path
-		report.keys = path
 	}
 	for range 2 {
 		var formatted gqlerrors.FormattedError

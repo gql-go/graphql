@@ -559,7 +559,7 @@ func handleFieldErrorWithContext(ctx context.Context, r interface{}, fieldNodes 
 	err, kind := locateFailure(value, kind, fieldNodes, path.AsArray(), report)
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {
-		panic(raised{value: err, kind: kind, ctx: report.ctx})
+		panic(raised{value: err, kind: kind, ctx: report.ctx, path: report.path})
 	}
 	eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -182,6 +183,35 @@ func TestErrorsThatPanic_ContextOfTheField(t *testing.T) {
 	}
 }
 
+// The PanicHandler receives the path of the field that failed also when its
+// error has a path of its own.
+func TestErrorsThatPanic_PathOfTheField(t *testing.T) {
+	for _, c := range panickingErrors {
+		located := &gqlerrors.Error{Message: "located", Path: []interface{}{"other"}, OriginalError: c.err}
+		for name, field := range panickingErrorFields(graphql.NewNonNull(graphql.String), located) {
+			t.Run(c.name+"/"+name, func(t *testing.T) {
+				var mu sync.Mutex
+				var reported []string
+				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"bad": field}})
+				schema := mustSchema(t, graphql.SchemaConfig{
+					Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+						"item": {Type: item, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+					}}),
+					PanicHandler: func(_ context.Context, p graphql.PanicInfo) {
+						mu.Lock()
+						defer mu.Unlock()
+						reported = append(reported, fmt.Sprint(p.Path))
+					},
+				})
+				graphql.Do(graphql.Params{Schema: schema, RequestString: "{ item { bad } }"})
+				if slices.ContainsFunc(reported, func(path string) bool { return path != "[item bad]" }) {
+					t.Errorf("panics reported at %v, want [item bad] only", reported)
+				}
+			})
+		}
+	}
+}
+
 // The error of a Subscribe function is reported like that of a field.
 func TestErrorsThatPanic_Subscribe(t *testing.T) {
 	for _, c := range panickingErrors {
@@ -206,6 +236,10 @@ func TestErrorsThatPanic_Subscribe(t *testing.T) {
 				}
 				if len(results) != 1 || len(results[0].Errors) != 1 || !strings.Contains(results[0].Errors[0].Message, c.want) || results[0].Errors[0].Kind() != gqlerrors.KindPanic {
 					t.Errorf("results = %v, want one with the error %q", results, c.want)
+					return
+				}
+				if err := results[0].Errors[0]; !reflect.DeepEqual(err.Path, []interface{}{"event"}) || len(err.Locations) != 1 {
+					t.Errorf("path = %v, locations = %v, want those of the field", err.Path, err.Locations)
 				}
 			})
 		}

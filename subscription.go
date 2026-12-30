@@ -185,12 +185,13 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		if handler == nil {
 			handler = p.Schema.panicHandler()
 		}
-		// fieldPath is nil until the field is known.
+		// fieldPath and nodes are nil until the field is known.
 		var fieldPath *ResponsePath
+		var nodes []ast.Node
 		defer close(resultChannel)
 		defer func() {
 			if r := recover(); r != nil {
-				report := panicReport{handler: handler, ctx: p.Context, path: fieldPath}
+				report := panicReport{handler: handler, ctx: p.Context, path: fieldPath, nodes: nodes}
 				value, kind := failureOf(report.of(r))
 				send(&Result{Errors: []gqlerrors.FormattedError{formatFailure(value, kind, report)}})
 			}
@@ -264,6 +265,7 @@ func ExecuteSubscription(p ExecuteParams) chan *Result {
 		fieldPath = &ResponsePath{
 			Key: responseName,
 		}
+		nodes = FieldASTsToNodeASTs(fieldNodes)
 
 		rootArgs := &argPlan{hasVariables: true, small: true, fieldDefArgs: fieldDef.Args, argASTs: fieldNode.Arguments}
 		args := getArgumentValues(fieldDef.Args, fieldNode.Arguments, exeContext.VariableValues)
