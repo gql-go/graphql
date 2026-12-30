@@ -82,7 +82,7 @@ func reportPanic(ctx context.Context, handler PanicHandler, r interface{}, path 
 
 // panicReport is where a panic is reported: to handler, if not nil, as one of
 // the field at path, with its context. nodes are those of the field, for an
-// error that is not located.
+// error without a location.
 type panicReport struct {
 	handler PanicHandler
 	ctx     context.Context
@@ -90,11 +90,11 @@ type panicReport struct {
 	nodes   []ast.Node
 }
 
-// at returns p with the context and the path of the field below that failed
-// with r, if any.
+// at returns the report of the field below that failed with r, or p when there
+// is none.
 func (p panicReport) at(r interface{}) panicReport {
-	if failed, ok := r.(raised); ok && failed.path != nil {
-		p.ctx, p.path = failed.ctx, failed.path
+	if failed, ok := r.(raised); ok && failed.at != nil {
+		return *failed.at
 	}
 	return p
 }

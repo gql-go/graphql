@@ -554,12 +554,13 @@ func handleFieldError(r interface{}, fieldNodes []ast.Node, path *ResponsePath, 
 // is no longer that of eCtx.
 func handleFieldErrorWithContext(ctx context.Context, r interface{}, fieldNodes []ast.Node, path *ResponsePath, returnType Output, eCtx *executionContext) {
 	eCtx.takeChildContext(path)
-	report := panicReport{handler: eCtx.panicHandler, ctx: ctx, path: path}.at(r)
+	report := panicReport{handler: eCtx.panicHandler, ctx: ctx, path: path, nodes: fieldNodes}.at(r)
 	value, kind := failureOf(report.of(r))
 	err, kind := locateFailure(value, kind, fieldNodes, path.AsArray(), report)
 	// send panic upstream
 	if _, ok := returnType.(*NonNull); ok {
-		panic(raised{value: err, kind: kind, ctx: report.ctx, path: report.path})
+		failed := report // A copy, so that report stays on the stack.
+		panic(raised{value: err, kind: kind, at: &failed})
 	}
 	eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))
 }

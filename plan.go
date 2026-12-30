@@ -1726,9 +1726,10 @@ func (eCtx *executionContext) callPending() {
 func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 	defer func() {
 		if r := recover(); r != nil {
-			report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: p.path}.at(r)
+			nodes := FieldASTsToNodeASTs(p.fp.fieldASTs)
+			report := panicReport{handler: eCtx.panicHandler, ctx: eCtx.Context, path: p.path, nodes: nodes}.at(r)
 			value, kind := failureOf(report.of(r))
-			err, kind := locateFailure(value, kind, FieldASTsToNodeASTs(p.fp.fieldASTs), p.path.AsArray(), report)
+			err, kind := locateFailure(value, kind, nodes, p.path.AsArray(), report)
 			// The paths noted move to a set, for the lookups of this and
 			// of later failures.
 			if eCtx.nonNullSet == nil {
@@ -1745,7 +1746,8 @@ func (eCtx *executionContext) callNoted(depth int, p pendingFunc) {
 				}
 			}
 			if at == nil {
-				panic(raised{value: err, kind: kind, ctx: report.ctx, path: report.path})
+				failed := report // A copy, so that report stays on the stack.
+				panic(raised{value: err, kind: kind, at: &failed})
 			}
 			eCtx.setNull(at)
 			eCtx.Errors = append(eCtx.Errors, formatFailure(err, kind, report))

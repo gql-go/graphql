@@ -212,6 +212,66 @@ func TestErrorsThatPanic_PathOfTheField(t *testing.T) {
 	}
 }
 
+// An error of the library without a place gets that of the field when it panics.
+func TestErrorsThatPanic_WithoutAPlace(t *testing.T) {
+	for _, err := range []error{panickingExtensionsError{}, panickingUnwrapError{}, panickingChainError{}} {
+		unplaced := &gqlerrors.Error{Message: "unplaced", OriginalError: err}
+		check := func(t *testing.T, result *graphql.Result, want string) {
+			t.Helper()
+			if len(result.Errors) != 1 || fmt.Sprint(result.Errors[0].Path) != want || len(result.Errors[0].Locations) != 1 {
+				t.Errorf("errors = %#v, want one at %s with its location", result.Errors, want)
+			}
+		}
+		nonNull := panickingErrorFields(graphql.NewNonNull(graphql.String), unplaced)
+		for name, nullable := range panickingErrorFields(graphql.String, unplaced) {
+			t.Run(fmt.Sprintf("%T/%s", err, name), func(t *testing.T) {
+				item := graphql.NewObject(graphql.ObjectConfig{Name: "Item", Fields: graphql.Fields{"bad": nullable, "required": nonNull[name]}})
+				schema := mustSchema(t, graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{
+					"item": {Type: item, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+				}})})
+				check(t, graphql.Do(graphql.Params{Schema: schema, RequestString: "{ item { bad } }"}), "[item bad]")
+				check(t, graphql.Do(graphql.Params{Schema: schema, RequestString: "{ item { required } }"}), "[item required]")
+			})
+		}
+		for _, name := range []string{"returned", "panicked"} {
+			t.Run(fmt.Sprintf("%T/Subscribe %s", err, name), func(t *testing.T) {
+				schema := mustSchema(t, graphql.SchemaConfig{
+					Query:        graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"a": {Type: graphql.Int}}}),
+					Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{"event": {Type: graphql.Int, Subscribe: panickingErrorFields(graphql.Int, unplaced)[name].Resolve}}}),
+				})
+				for result := range graphql.Subscribe(graphql.Params{Schema: schema, RequestString: "subscription { event }"}) {
+					check(t, result, "[event]")
+				}
+			})
+		}
+	}
+}
+
+// panickingTwiceError panics in Extensions with the error next.
+type panickingTwiceError struct{ next error }
+
+func (panickingTwiceError) Error() string { return "failed" }
+
+func (e panickingTwiceError) Extensions() map[string]interface{} { panic(e.next) }
+
+// No method of the last panic is called once the error has its fixed message.
+func TestErrorsThatPanic_LastPanic(t *testing.T) {
+	var reported []interface{}
+	schema := mustSchema(t, graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{
+			Name: "Query", Fields: panickingErrorFields(graphql.String, panickingTwiceError{panickingTwiceError{selfPanickingError{}}}),
+		}),
+		PanicHandler: func(_ context.Context, p graphql.PanicInfo) { reported = append(reported, p.Value) },
+	})
+	result := graphql.Do(graphql.Params{Schema: schema, RequestString: "{ returned }"})
+	if len(result.Errors) != 1 || result.Errors[0].Message != "graphql: an error panicked with an error that panics" {
+		t.Errorf("errors = %v, want the fixed message", result.Errors)
+	}
+	if want := []interface{}{panickingTwiceError{selfPanickingError{}}, selfPanickingError{}}; !reflect.DeepEqual(reported, want) {
+		t.Errorf("reported %v, want %v", reported, want)
+	}
+}
+
 // The error of a Subscribe function is reported like that of a field.
 func TestErrorsThatPanic_Subscribe(t *testing.T) {
 	for _, c := range panickingErrors {

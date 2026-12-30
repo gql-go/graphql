@@ -1,7 +1,6 @@
 package graphql
 
 import (
-	"context"
 	"errors"
 	"fmt"
 
@@ -22,10 +21,9 @@ const kindOpaque gqlerrors.Kind = -1
 type raised struct {
 	value interface{}
 	kind  gqlerrors.Kind
-	// ctx and path are those of the non-null field that failed, for a panic of
-	// the error when it is formatted above that field; nil when not known.
-	ctx  context.Context
-	path *ResponsePath
+	// at is the non-null field that failed, for a panic of the error when it is
+	// formatted above that field; nil when not known.
+	at *panicReport
 }
 
 // scalarError is the panic value of a library scalar for a value it cannot
@@ -107,16 +105,20 @@ func locateFailure(value interface{}, kind gqlerrors.Kind, nodes []ast.Node, pat
 
 // formatFailure is formatKind for value, what a field or the execution failed
 // with. As in locateFailure, a panic of its methods is the error instead, at the
-// place of value when that is located, and at that of report otherwise.
+// place of value when that is located, and at that of report for what it lacks.
 func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) gqlerrors.FormattedError {
 	var nodes []ast.Node
 	var path []interface{}
 	if located, ok := value.(*gqlerrors.Error); ok && located != nil {
 		nodes, path = located.Nodes, located.Path
-	} else {
-		nodes, path = report.nodes, report.path.AsArray()
 	}
-	for range 2 {
+	if len(nodes) == 0 {
+		nodes = report.nodes
+	}
+	if len(path) == 0 {
+		path = report.path.AsArray()
+	}
+	for attempt := range 2 {
 		var formatted gqlerrors.FormattedError
 		r := catchReported(report, func() {
 			err, ok := value.(error)
@@ -128,8 +130,10 @@ func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) g
 		if r == nil {
 			return formatted
 		}
-		value, kind = failureOf(r)
-		value, kind = locateFailure(value, kind, nodes, path, report)
+		if attempt == 0 {
+			value, kind = failureOf(r)
+			value, kind = locateFailure(value, kind, nodes, path, report)
+		}
 	}
 	return formatKind(NewLocatedErrorWithPath(errPanickingError, nodes, path), gqlerrors.KindPanic)
 }
