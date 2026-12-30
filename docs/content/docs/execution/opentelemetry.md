@@ -2,6 +2,7 @@
 title: OpenTelemetry
 description: "Trace and measure a GraphQL server in Go with OpenTelemetry: spans for operations, batches and fields, metrics by error type, and what is recorded of each request."
 weight: 9
+next: /docs/serving-over-http
 ---
 
 [`github.com/gql-go/otelgql`](https://pkg.go.dev/github.com/gql-go/otelgql)
@@ -420,7 +421,7 @@ func newSchema(extension graphql.Extension) (graphql.Schema, error) {
 					Type: graphql.NewList(bookType),
 					Args: graphql.FieldConfigArgument{"first": &graphql.ArgumentConfig{Type: graphql.Int}},
 					Resolve: func(p graphql.ResolveParams) (interface{}, error) {
-						if first, ok := p.Args["first"].(int); ok && first < len(books) {
+						if first, ok := p.Args["first"].(int); ok && first >= 0 && first < len(books) {
 							return books[:first], nil
 						}
 						return books, nil

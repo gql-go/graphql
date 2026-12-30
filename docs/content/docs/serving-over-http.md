@@ -3,7 +3,7 @@ title: Serving over HTTP
 description: "Serve a GraphQL API over HTTP in Go: a handler of your own for any router, authentication middleware, or the ready-made gql-go/handler."
 url: /docs/http/serving-over-http/
 weight: 7
-prev: /docs/execution/subscriptions
+prev: /docs/execution/opentelemetry
 ---
 
 This page shows how to serve a schema over HTTP: with a handler of your own,
