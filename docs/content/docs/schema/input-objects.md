@@ -95,7 +95,9 @@ derive apply the `deprecated:` option of the `gql` tag with
 A field that the client omits is absent from the map, unless it has a
 `DefaultValue`. As with arguments, the default is passed as it is, without
 coercion: give it the Go value (`Paperback`, not `"PAPERBACK"`), and the right Go
-type (`10.0` for a `Float` field).
+type (`10.0` for a `Float` field). `NewSchema` reports a default that is
+[not valid for its type]({{< relref "objects-and-fields#arguments" >}})
+(`v0.21.0`).
 
 A non-null field with a `DefaultValue` is optional, as the specification
 requires: the client may omit it, in a literal or in a variable, and the field

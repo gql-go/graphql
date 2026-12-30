@@ -135,6 +135,19 @@ a `map[string]interface{}` as an input object, and a custom scalar through its
 defaults were shown correctly). An `ID` default is shown as given: `7` for an
 `int`, `"7"` for a `string`.
 
+`NewSchema` reports the default values that are not valid for their types, those
+of input fields and directive arguments included (`v0.21.0`). The error lists all
+of them, with the path to the value inside a list or an input object:
+
+```text
+Query.books(limit:) has invalid default value: "ten" is not a value of Int.
+Query.books(where:) has invalid default value at .tags[1]: null is not a value of the non-null type String!.
+```
+
+A default for a custom scalar or `DateTime` is not checked, except that it cannot
+be null where the type is non-null.
+`SchemaConfig.AllowInvalidDefaultValues` builds the schema with the invalid ones.
+
 An argument that the query omits and that has no `DefaultValue` is absent from
 `p.Args`; read it with the two-value form, `v, ok := p.Args["limit"]`.
 
