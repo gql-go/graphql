@@ -87,6 +87,9 @@ type PlanResult struct {
 	// parseFailed tells that Errors come from parsing, which Get caches
 	// and Do does again, so that its parse hooks receive the error.
 	parseFailed bool
+	// asSent marks the entry of a normalized document that is not valid. The
+	// request as it was sent may be, so its result is under its own text.
+	asSent bool
 	// errorsFor is the query whose validation produced Errors: with
 	// Normalize, queries that share an entry may differ in layout, and the
 	// errors carry the locations of that one.
@@ -121,7 +124,7 @@ func rulesID(rules []ValidationRuleFn) validationRulesID {
 
 // validationFailed reports whether pr holds validation errors.
 func (pr PlanResult) validationFailed() bool {
-	return pr.Plan == nil && !pr.planFailed && !pr.parseFailed
+	return pr.Plan == nil && !pr.planFailed && !pr.parseFailed && !pr.asSent
 }
 
 // reusableFor reports whether a cached pr answers query parsed with opts:
@@ -231,7 +234,8 @@ func NewPlanCache(opts PlanCacheOptions) *PlanCache {
 //     repeat-bad-queries don't hammer the validator. With Normalize
 //     they are reused for the same query text only, since queries
 //     that share an entry may differ in layout and the errors carry
-//     locations.
+//     locations. A query that is not valid once normalized is validated
+//     and planned as it is, without SynthArgs.
 //  4. Plan the operation. Plan errors → cached as PlanResult{Errors}.
 //
 // On a hit with normalize=true, the synthetic arguments extracted at
@@ -285,26 +289,37 @@ func (c *PlanCache) get(schema *Schema, query, operationName string) PlanResult 
 	}
 	cacheKey := planCacheKey{normalized: true, operation: operationName, query: normKey}
 	gen := schemaGeneration(schema)
-	if pr, ok := c.lookup(gen, cacheKey, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions)); ok {
+	pr, asSent, ok := c.lookupNormalized(gen, cacheKey, query, c.reusable(query, c.opts.ParseOptions, validationRulesID{}, c.opts.ValidationOptions))
+	if ok {
 		// Stash this call's synthArgs onto the returned result.
 		// The cached PlanResult deliberately stores no synthArgs
 		// — those are per-call, derived freshly from the literals
 		// in the incoming query.
-		pr.SynthArgs = synthArgs
+		if !asSent {
+			pr.SynthArgs = synthArgs
+		}
 		return pr
 	}
-	pr := validateAndPlan(schema, normalized(), operationName, nil, c.opts.ValidationOptions)
-	pr.parsedWith = c.opts.ParseOptions
-	pr.validatedWithin = c.opts.ValidationOptions
-	if pr.validationFailed() {
-		// Kept for this query text only, since the errors carry its
-		// locations; repeating it, a costly query included, is a hit.
-		pr.errorsFor = query
+	if !asSent {
+		pr = validateAndPlan(schema, normalized(), query, operationName, c.opts.ParseOptions, nil, c.opts.ValidationOptions)
+		if !pr.validationFailed() || len(synthArgs) == 0 {
+			c.store(gen, cacheKey, pr)
+			if pr.Plan != nil {
+				pr.SynthArgs = synthArgs
+			}
+			return pr
+		}
+		c.store(gen, cacheKey, pr.markAsSent())
 	}
-	c.store(gen, cacheKey, pr)
-	if pr.Plan != nil {
-		pr.SynthArgs = synthArgs
-	}
+	pr = validateAndPlan(schema, doc, query, operationName, c.opts.ParseOptions, nil, c.opts.ValidationOptions)
+	c.store(gen, planCacheKey{operation: operationName, query: query}, pr)
+	return pr
+}
+
+// markAsSent returns the entry of a normalized document whose validation gave
+// pr.
+func (pr PlanResult) markAsSent() PlanResult {
+	pr.Errors, pr.errorsFor, pr.asSent = nil, "", true
 	return pr
 }
 
@@ -366,24 +381,53 @@ func (c *PlanCache) reusable(query string, opts parser.ParseOptions, rules valid
 func (c *PlanCache) lookup(gen planCacheSchemaKey, key planCacheKey, reuse func(PlanResult) bool) (PlanResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	pr, ok := c.entry(gen, key, reuse)
+	c.count(ok)
+	return pr, ok
+}
+
+// lookupNormalized is lookup for query, whose normalized document has key. When
+// that document is known not to be valid, asSent is true and the result, if any,
+// is that of query as it was sent.
+func (c *PlanCache) lookupNormalized(gen planCacheSchemaKey, key planCacheKey, query string, reuse func(PlanResult) bool) (pr PlanResult, asSent, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pr, ok = c.entry(gen, key, reuse)
+	if !ok || pr.asSent {
+		// Without the mark, which a full cache may have dropped first, an
+		// entry of the text tells the same.
+		marked := ok
+		pr, ok = c.entry(gen, planCacheKey{operation: key.operation, query: query}, reuse)
+		asSent = marked || ok
+	}
+	c.count(ok)
+	return pr, asSent, ok
+}
+
+func (c *PlanCache) count(hit bool) {
+	if hit {
+		c.hits.Add(1)
+	} else {
+		c.misses.Add(1)
+	}
+}
+
+// entry is lookup without the count, for a caller that holds c.mu.
+func (c *PlanCache) entry(gen planCacheSchemaKey, key planCacheKey, reuse func(PlanResult) bool) (PlanResult, bool) {
 	el, ok := c.entries[key]
 	if !ok {
-		c.misses.Add(1)
 		return PlanResult{}, false
 	}
 	item := el.Value.(*planCacheItem)
 	if item.e.schema != gen {
 		c.order.Remove(el)
 		delete(c.entries, key)
-		c.misses.Add(1)
 		return PlanResult{}, false
 	}
 	if !reuse(item.e.result) {
-		c.misses.Add(1)
 		return PlanResult{}, false
 	}
 	c.order.MoveToFront(el)
-	c.hits.Add(1)
 	return item.e.result, true
 }
 
@@ -485,6 +529,9 @@ type foundRequest struct {
 	// values of the literals that normalization took from it.
 	doc       *ast.Document
 	synthArgs map[string]interface{}
+	// sent is the document as it was sent, when doc is another one, made by
+	// normalization.
+	sent *ast.Document
 	// rules are those complete validates with, besides the specified ones.
 	rules []ValidationRuleFn
 	// key and gen are where the result is kept, when cached is set.
@@ -522,8 +569,16 @@ func (c *PlanCache) find(p *Params, subscribe bool) (r foundRequest) {
 			// A document that cannot be normalized is run as it is, uncached.
 			if normErr == nil {
 				r.synthArgs, r.key, r.cached = args, planCacheKey{normalized: true, operation: p.OperationName, query: normKey}, true
-				// Another layout of the query is validated again.
-				if r.pr, r.hit = c.lookup(r.gen, r.key, reuse); !r.hit {
+				var asSent bool
+				r.pr, asSent, r.hit = c.lookupNormalized(r.gen, r.key, p.RequestString, reuse)
+				switch {
+				case asSent:
+					r.asSent(p)
+				case !r.hit:
+					// Another layout of the query is validated again.
+					if len(args) != 0 {
+						r.sent = r.doc
+					}
 					r.doc = normalized()
 				}
 			}
@@ -539,6 +594,11 @@ func (c *PlanCache) find(p *Params, subscribe bool) (r foundRequest) {
 	return r
 }
 
+// asSent makes r the request without normalization.
+func (r *foundRequest) asSent(p *Params) {
+	r.synthArgs, r.key = nil, planCacheKey{operation: p.OperationName, query: p.RequestString}
+}
+
 // complete sets the result of a request that find parsed, which it validates,
 // plans and stores, and does nothing after a hit. shared is &p.Schema or nil;
 // see doRequest.
@@ -549,12 +609,12 @@ func (c *PlanCache) complete(r *foundRequest, p *Params, shared *Schema) {
 	if shared == nil {
 		shared = copySchema(&p.Schema)
 	}
-	r.pr = validateAndPlan(shared, r.doc, p.OperationName, r.rules, p.ValidationOptions)
-	r.pr.parsedWith = p.ParseOptions
-	r.pr.validatedWith = rulesID(r.rules)
-	r.pr.validatedWithin = p.ValidationOptions
-	if r.pr.validationFailed() {
-		r.pr.errorsFor = p.RequestString
+	r.pr = validateAndPlan(shared, r.doc, p.RequestString, p.OperationName, p.ParseOptions, r.rules, p.ValidationOptions)
+	if r.sent != nil && r.pr.validationFailed() {
+		c.store(r.gen, r.key, r.pr.markAsSent())
+		r.asSent(p)
+		r.doc = r.sent
+		r.pr = validateAndPlan(shared, r.doc, p.RequestString, p.OperationName, p.ParseOptions, r.rules, p.ValidationOptions)
 	}
 	if r.cached {
 		c.store(r.gen, r.key, r.pr)
@@ -636,18 +696,23 @@ func parseRequest(query string, opts parser.ParseOptions) (*ast.Document, error)
 	return parser.Parse(parser.ParseParams{Source: src, Options: opts})
 }
 
-// validateAndPlan validates doc against schema, with the specified rules and
-// rules, and plans its operation.
-func validateAndPlan(schema *Schema, doc *ast.Document, operationName string, rules []ValidationRuleFn, within ValidationOptions) PlanResult {
-	fields := fieldChanges.Load()
+// validateAndPlan validates doc, which is query parsed with opts, against
+// schema, with the specified rules and rules, and plans its operation.
+func validateAndPlan(schema *Schema, doc *ast.Document, query, operationName string, opts parser.ParseOptions, rules []ValidationRuleFn, within ValidationOptions) PlanResult {
+	pr := PlanResult{parsedWith: opts, validatedWith: rulesID(rules), validatedWithin: within, fields: fieldChanges.Load()}
 	if vr := validateDocument(schema, doc, withSpecifiedRules(rules), within); !vr.IsValid {
-		return PlanResult{Errors: vr.Errors, fields: fields}
+		// Kept for this query text only, since the errors carry its
+		// locations; repeating it, a costly query included, is a hit.
+		pr.Errors, pr.errorsFor = vr.Errors, query
+		return pr
 	}
 	plan, err := planSnapshot(schema, doc, operationName)
 	if err != nil {
-		return PlanResult{Errors: failedWith(err, gqlerrors.KindOperation).Errors, planFailed: true, fields: fields}
+		pr.Errors, pr.planFailed = failedWith(err, gqlerrors.KindOperation).Errors, true
+		return pr
 	}
-	return PlanResult{Plan: plan, fields: fields}
+	pr.Plan = plan
+	return pr
 }
 
 // planAndValidate is the cache-miss path: parse, validate, plan,
@@ -659,11 +724,5 @@ func planAndValidate(schema *Schema, query, operationName string, opts parser.Pa
 	if parseErr != nil {
 		return PlanResult{Errors: failedWith(parseErr, gqlerrors.KindSyntax).Errors, parseFailed: true, parsedWith: opts, validatedWithin: within}
 	}
-	pr := validateAndPlan(schema, doc, operationName, nil, within)
-	pr.parsedWith = opts
-	pr.validatedWithin = within
-	if pr.validationFailed() {
-		pr.errorsFor = query
-	}
-	return pr
+	return validateAndPlan(schema, doc, query, operationName, opts, nil, within)
 }
