@@ -396,6 +396,7 @@ Divergences from the specification:
 ### 5. Performance
 
 - Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
+- The data of a result already encoded as JSON, as an opt-in. ([#610](https://github.com/gql-go/graphql/issues/610))
 
 ### 6. Go ergonomics
 
@@ -415,6 +416,8 @@ Divergences from the specification:
 - Utilities for testing a schema and its resolvers. ([#547](https://github.com/gql-go/graphql/issues/547))
 - In-process topics for subscriptions. ([#549](https://github.com/gql-go/graphql/issues/549))
 - Order and filter inputs derived from Go structs. ([#551](https://github.com/gql-go/graphql/issues/551))
+- The common scalars: a guide for `UUID` and `Decimal`, and scalars for a
+  calendar date and a time of day. ([#690](https://github.com/gql-go/graphql/issues/690))
 
 ### 7. Ecosystem
 
@@ -423,6 +426,12 @@ Divergences from the specification:
   and status codes), `graphql-transport-ws`, server-sent events and
   persisted queries. ([handler#4](https://github.com/gql-go/handler/issues/4))
 - Apollo Federation v2 subgraph support. ([#41](https://github.com/gql-go/graphql/issues/41))
+- Ready stores for the response cache, such as Redis and Memcached, in a
+  separate module. ([#689](https://github.com/gql-go/graphql/issues/689))
+- Panics and server errors reported to an error tracking service, in a
+  separate module. ([#691](https://github.com/gql-go/graphql/issues/691))
+- A schema served to AI agents through the Model Context Protocol, in a
+  separate module. ([#692](https://github.com/gql-go/graphql/issues/692))
 - `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
 - A current GraphiQL with a request header editor, in `gql-go/handler`. In
   the next release. ([handler#13](https://github.com/gql-go/handler/issues/13))
@@ -441,6 +450,7 @@ Divergences from the specification:
 - Doc comments for every exported symbol. ([#46](https://github.com/gql-go/graphql/issues/46))
 - Examples of using the library with third-party packages, such as an HTTP
   framework or a storage library, without depending on them. ([#256](https://github.com/gql-go/graphql/issues/256))
+- A guide for logging each request with `log/slog`. ([#693](https://github.com/gql-go/graphql/issues/693))
 
 ## Contributing
 
