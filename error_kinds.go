@@ -106,6 +106,7 @@ func locateFailure(value interface{}, kind gqlerrors.Kind, nodes []ast.Node, pat
 // formatFailure is formatKind for value, what a field or the execution failed
 // with. As in locateFailure, a panic of its methods is the error instead, at the
 // place of value when that is located, and at that of report for what it lacks.
+// An error without a path gets its place in the same way, and is not changed.
 func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) gqlerrors.FormattedError {
 	var nodes []ast.Node
 	var path []interface{}
@@ -128,6 +129,12 @@ func formatFailure(value interface{}, kind gqlerrors.Kind, report panicReport) g
 			formatted = formatKind(err, kind)
 		})
 		if r == nil {
+			if len(formatted.Path) == 0 && len(path) > 0 {
+				formatted.Path = path
+				if len(formatted.Locations) == 0 {
+					formatted.Locations = gqlerrors.NewError("", nodes, "", nil, nil, nil).Locations
+				}
+			}
 			return formatted
 		}
 		if attempt == 0 {

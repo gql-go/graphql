@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -587,5 +588,165 @@ func TestPlanCache_AllocationsOfNormalizing(t *testing.T) {
 	// The key grows as it is written, which takes a few more.
 	if few, many := normalizing(10), normalizing(1000); many > few+20 {
 		t.Errorf("normalizing takes %v allocations with 1000 variables and %v with 10", many, few)
+	}
+}
+
+// repeatedFieldsSchema has a field with arguments in the query type, in the
+// interface it implements and in the object of another field.
+func repeatedFieldsSchema(t *testing.T) graphql.Schema {
+	t.Helper()
+	id := func() *graphql.Field {
+		return &graphql.Field{Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: graphql.Int}, "y": {Type: graphql.Int}},
+			Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["x"], nil }}
+	}
+	node := graphql.NewInterface(graphql.InterfaceConfig{Name: "Node", Fields: graphql.Fields{"id": id()},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return nil }})
+	other := graphql.NewInterface(graphql.InterfaceConfig{Name: "Other",
+		Fields:      graphql.Fields{"id": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: graphql.String}}}},
+		ResolveType: func(graphql.ResolveTypeParams) *graphql.Object { return nil }})
+	sub := graphql.NewObject(graphql.ObjectConfig{Name: "Sub", Fields: graphql.Fields{"id": id()}})
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Interfaces: []*graphql.Interface{node}, Fields: graphql.Fields{
+			"id": id(), "sub": {Type: sub, Resolve: func(graphql.ResolveParams) (interface{}, error) { return 1, nil }},
+		}}),
+		Subscription: graphql.NewObject(graphql.ObjectConfig{Name: "Subscription", Fields: graphql.Fields{
+			"event": {Type: graphql.Int, Args: graphql.FieldConfigArgument{"x": {Type: graphql.Int}},
+				Resolve: func(p graphql.ResolveParams) (interface{}, error) { return p.Args["x"], nil },
+				Subscribe: func(graphql.ResolveParams) (interface{}, error) {
+					events := make(chan interface{}, 1)
+					events <- 1
+					close(events)
+					return events, nil
+				}},
+		}}),
+		Types: []graphql.Type{other},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+func resultJSON(t *testing.T, result *graphql.Result) string {
+	t.Helper()
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A request gives with a normalizing cache what it gives without one, also when
+// its normalized document is not valid, on a miss and on a hit.
+func TestPlanCache_NormalizeResultOfRepeatedFields(t *testing.T) {
+	schema := repeatedFieldsSchema(t)
+	shared := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, query := range []string{
+		`{ id(x: 1) id(x: 1) }`,
+		`{ id(x: 2) id(x: 2) }`,
+		`{ id(x: 1) id(x: 2) }`,
+		`{   id(x: 1) id(x: 2) }`,
+		`{ id(x: 1, y: 2) id(y: 2, x: 1) }`,
+		`{ id(x: 1) ... on Node { id(x: 1) } }`,
+		`{ id(x: 1) ... on Query { id(x: 1) } }`,
+		`{ id(x: 1) ... { id(x: 1) } }`,
+		`{ id(x: 1) ...F } fragment F on Query { id(x: 1) }`,
+		`{ id(x: 1) ...F } fragment F on Node { id(x: 1) }`,
+		`{ sub { id(x: 1) } sub { id(x: 1) } }`,
+		`{ sub { id(x: 1) } ...F } fragment F on Query { sub { id(x: 1) } }`,
+		`query Q($v: Int = 3) { id(x: 1) id(x: 1) b: id(x: $v) }`,
+		`{ ... on Other { id(x: 1) } }`,
+		`{ id(x: 1) unknown }`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+			for _, call := range []string{"miss", "hit"} {
+				if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: shared})); got != want {
+					t.Errorf("Do, %s:\n got %s\nwant %s", call, got, want)
+				}
+			}
+			responses, err := graphql.NewResponseCache(graphql.ResponseCacheConfig{Store: newCacheStore()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query, ResponseCache: responses})); got != want {
+				t.Errorf("ResponseCache:\n got %s\nwant %s", got, want)
+			}
+			cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+			for _, call := range []string{"miss", "hit"} {
+				pr := cache.Get(&schema, query, "")
+				got := &graphql.Result{Errors: pr.Errors}
+				if pr.Plan != nil {
+					got = graphql.ExecutePlan(pr.Plan, graphql.ExecuteParams{Schema: schema, Args: pr.SynthArgs})
+				}
+				if got := resultJSON(t, got); got != want {
+					t.Errorf("Get, %s:\n got %s\nwant %s", call, got, want)
+				}
+			}
+			if hits, misses := cache.HitsMisses(); hits != 1 || misses != 1 {
+				t.Errorf("%d hits and %d misses, want one of each", hits, misses)
+			}
+		})
+	}
+}
+
+// Requests that share a normalized document that is not valid have an entry
+// each, and one that does not repeat a field shares its plan as before.
+func TestPlanCache_NormalizeEntriesOfRepeatedFields(t *testing.T) {
+	schema := repeatedFieldsSchema(t)
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	valid, other, invalid := `{ id(x: 1) id(x: 1) }`, `{ id(x: 2) id(x: 2) }`, `{ id(x: 1) id(x: 2) }`
+	for _, query := range []string{valid, other, invalid} {
+		cache.Get(&schema, query, "")
+	}
+	if hits, misses := cache.HitsMisses(); hits != 0 || misses != 3 {
+		t.Fatalf("%d hits and %d misses, want three misses", hits, misses)
+	}
+	first, second, failed := cache.Get(&schema, valid, ""), cache.Get(&schema, other, ""), cache.Get(&schema, invalid, "")
+	if hits, _ := cache.HitsMisses(); hits != 3 {
+		t.Errorf("%d hits, want three", hits)
+	}
+	if first.Plan == nil || second.Plan == nil || first.Plan == second.Plan || len(failed.Errors) != 1 {
+		t.Errorf("plans %p and %p, errors %v; want two plans and one error", first.Plan, second.Plan, failed.Errors)
+	}
+	if len(first.SynthArgs) != 0 {
+		t.Errorf("synthetic arguments %v, want none for a plan of the request as sent", first.SynthArgs)
+	}
+	if one, two := cache.Get(&schema, `{ id(x: 1) }`, ""), cache.Get(&schema, `{ id(x: 2) }`, ""); one.Plan == nil || one.Plan != two.Plan {
+		t.Error("requests that differ in a literal do not share a plan")
+	}
+}
+
+// The result of a request is found also when a full cache dropped the entry of
+// its normalized document.
+func TestPlanCache_NormalizeRepeatedFieldsWithOneEntry(t *testing.T) {
+	schema := repeatedFieldsSchema(t)
+	for _, query := range []string{`{ id(x: 1) id(x: 1) }`, `{ id(x: 1) id(x: 2) }`, `{ id(x: 1) }`} {
+		cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true, MaxEntries: 1})
+		want := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query}))
+		for range 3 {
+			if got := resultJSON(t, graphql.Do(graphql.Params{Schema: schema, RequestString: query, PlanCache: cache})); got != want {
+				t.Errorf("%s:\n got %s\nwant %s", query, got, want)
+			}
+		}
+		if hits, misses := cache.HitsMisses(); hits != 2 || misses != 1 {
+			t.Errorf("%s: %d hits and %d misses, want two and one", query, hits, misses)
+		}
+	}
+}
+
+func TestPlanCache_NormalizeRepeatedFieldsOfSubscribe(t *testing.T) {
+	schema := repeatedFieldsSchema(t)
+	cache := graphql.NewPlanCache(graphql.PlanCacheOptions{Normalize: true})
+	for _, x := range []string{"1", "1", "2"} {
+		var got []string
+		for result := range graphql.Subscribe(graphql.Params{
+			Schema: schema, PlanCache: cache, RequestString: "subscription { event(x: " + x + ") event(x: " + x + ") }",
+		}) {
+			got = append(got, resultJSON(t, result))
+		}
+		if want := `{"data":{"event":` + x + `}}`; len(got) != 1 || got[0] != want {
+			t.Errorf("got %v, want %s", got, want)
+		}
 	}
 }

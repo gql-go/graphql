@@ -203,6 +203,11 @@ has to be parsed to be normalized. And since queries that share a plan may
 differ in layout, an error a field reports while executing carries the
 location of that field in the query the plan was made from.
 
+A query that is valid only with its literals, because it selects a field more
+than once with the same argument, as in `{ book(id: "1") { title } book(id: "1")
+{ author } }`, runs with a plan of its own, without `SynthArgs` (`v0.21.0`;
+before, it was rejected).
+
 Only literal arguments are shared. Queries that differ in anything else, such
 as their directives (`@skip(if: true)` and `@skip(if: false)`), a variable's
 default value, or fragments and operations the executed operation does not use,
