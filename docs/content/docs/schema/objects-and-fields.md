@@ -482,6 +482,9 @@ Names must match /^[_a-zA-Z][_a-zA-Z0-9]*$/ but "Bad-Name" does not.
 Empty fields must be an object with field names as keys or a function which return such an object.
 ```
 
+Do not use the schema returned with an error: it is incomplete, even if it
+answers some requests.
+
 Build the schema once, at startup, and reuse it for every request.
 
 `SchemaConfig.Description` describes the schema itself (`v0.18.0`).
