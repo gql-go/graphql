@@ -190,7 +190,8 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 - [Query plans and caching](https://gql-go.github.io/graphql/docs/query-plans/):
   `PlanQuery`, `ExecutePlan` and `PlanCache`, to reuse the planning work of a
   repeated operation, and [`Params.PlanCache`](https://gql-go.github.io/graphql/docs/query-plans/#in-graphqldo)
-  to validate and plan a repeated operation once in `graphql.Do` and
+  to validate and plan a repeated operation once in `graphql.Do`, and to share
+  the plan of a repeated subscription in
   [`graphql.Subscribe`](https://gql-go.github.io/graphql/docs/query-plans/#in-graphqlsubscribe).
 - [Strict serialization](https://gql-go.github.io/graphql/docs/execution/serialization/)
   of scalars and enums, with a report mode to find the values it would change.
