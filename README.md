@@ -190,14 +190,21 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 - [Query plans and caching](https://gql-go.github.io/graphql/docs/query-plans/):
   `PlanQuery`, `ExecutePlan` and `PlanCache`, to reuse the planning work of a
   repeated operation, and [`Params.PlanCache`](https://gql-go.github.io/graphql/docs/query-plans/#in-graphqldo)
-  to validate and plan a repeated operation once in `graphql.Do`.
+  to validate and plan a repeated operation once in `graphql.Do` and
+  [`graphql.Subscribe`](https://gql-go.github.io/graphql/docs/query-plans/#in-graphqlsubscribe).
 - [Strict serialization](https://gql-go.github.io/graphql/docs/execution/serialization/)
   of scalars and enums, with a report mode to find the values it would change.
 - [Null arguments](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#null-and-omitted-arguments):
   the `null` literal, `ResolveParams.ArgumentState` to tell an explicit `null`
-  from an omitted argument, and the `Coercion` option.
+  from an omitted argument, and the `Coercion` option, whose
+  [spec mode](https://gql-go.github.io/graphql/docs/schema/objects-and-fields/#variables-in-spec-mode)
+  rejects variables of another JSON type.
 - [`Result.ErrorsJoined`](https://gql-go.github.io/graphql/docs/execution/errors/#reaching-the-original-error):
   the errors of a result as one Go `error`, for `errors.Is` and `errors.As`.
+- [Kinds of error](https://gql-go.github.io/graphql/docs/execution/errors/#kinds-of-error):
+  `FormattedError.Kind` tells a syntax, validation, resolver or panic error
+  from the others, and `ErrorCodes` gives
+  [a code to each](https://gql-go.github.io/graphql/docs/execution/errors/#codes-for-every-error).
 - [Metadata](https://gql-go.github.io/graphql/docs/schema/metadata/) on types,
   fields and arguments, the equivalent of `extensions` in `graphql-js`.
 - [Typed resolvers](https://gql-go.github.io/graphql/docs/resolvers/resolve-functions/#typed-fields):
@@ -206,7 +213,7 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   [inputs and arguments](https://gql-go.github.io/graphql/docs/schema/inputs-from-structs/)
   and [scalars and enums](https://gql-go.github.io/graphql/docs/schema/scalars-from-types/)
   derived from Go types, including create, update and patch inputs from one
-  struct.
+  struct, and [deprecated inputs](https://gql-go.github.io/graphql/docs/schema/inputs-from-structs/#deprecated-fields).
 - A [default resolver](https://gql-go.github.io/graphql/docs/resolvers/default-resolver/)
   that can be replaced on the schema and can find fields promoted from embedded
   structs.
@@ -216,15 +223,23 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
 - An [error presenter](https://gql-go.github.io/graphql/docs/execution/errors/#presenting-errors)
   that presents or masks every error of a result in one place, and
   `FormattedError.Cause` to reach the error a resolver returned.
+  [`MaskErrors`](https://gql-go.github.io/graphql/docs/execution/errors/#hiding-internal-errors)
+  is a presenter that hides the errors not meant for clients, panics included.
+- A [panic handler](https://gql-go.github.io/graphql/docs/execution/errors/#reporting-panics):
+  `SchemaConfig.PanicHandler` receives each panic of a request with its stack,
+  for logs and crash reports.
 - [Parser limits](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#parser-limits)
   on the tokens and the nesting of a document.
 - [Custom validation rules in `Do`](https://gql-go.github.io/graphql/docs/validation/#adding-rules),
   and [ready-made rules](https://gql-go.github.io/graphql/docs/validation/#limits-and-introspection)
-  for maximum depth, maximum aliases and disabling introspection.
+  for maximum depth, maximum aliases, disabling introspection and
+  [rejecting deprecated elements](https://gql-go.github.io/graphql/docs/validation/#deprecated-elements).
 - [Validation limits](https://gql-go.github.io/graphql/docs/validation/#validation-limits)
   on the work of validating a document and on the errors it reports, and
   [limit errors](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#parser-limits)
   that `errors.Is` matches, to tell a rejected document from a failed one.
+- [`HideSuggestions`](https://gql-go.github.io/graphql/docs/validation/#hiding-the-schema):
+  validation errors that do not suggest the names of the schema.
 - The [October 2021](https://spec.graphql.org/October2021/) edition of the
   specification: [interfaces that implement interfaces](https://gql-go.github.io/graphql/docs/schema/interfaces-and-unions/#interfaces-that-implement-interfaces),
   [repeatable directives](https://gql-go.github.io/graphql/docs/schema/directives/#declaring-a-directive),
@@ -245,6 +260,22 @@ receives security fixes until Go 1.27 reaches end of support, expected in August
   and `Field.Concurrency`, with concurrency limits.
 - [Batch resolvers](https://gql-go.github.io/graphql/docs/resolvers/batch-resolvers/):
   `Field.BatchResolve`, to resolve a field across sibling items in one call.
+- [Selected fields](https://gql-go.github.io/graphql/docs/resolvers/selections/):
+  `ResolveParams.Selections` tells a resolver which fields the operation
+  selects below it, to load only those.
+- [Context for the fields below](https://gql-go.github.io/graphql/docs/resolvers/context/#passing-values-to-the-fields-below):
+  `SetChildContext` passes values, such as the arguments of a field, to the
+  resolvers below it.
+- [Request extensions](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#request-extensions):
+  resolvers read the `extensions` of a request, and
+  [add to those of the response](https://gql-go.github.io/graphql/docs/execution/extensions/#adding-to-the-response-from-a-resolver)
+  with `AppendResponseExtension`.
+- Hooks for tracing: extensions are told
+  [the operation](https://gql-go.github.io/graphql/docs/execution/extensions/#the-operation),
+  [batch calls](https://gql-go.github.io/graphql/docs/execution/extensions/#batches)
+  and the end of a field that panics, and
+  [`RedactLiterals` and `OperationSignature`](https://gql-go.github.io/graphql/docs/language-tools/#redacted-text-and-signatures)
+  print a document without the values in it.
 - [Custom root values](https://gql-go.github.io/graphql/docs/execution/do-and-execute/#root-value):
   `Params.Root`, to pass any Go value as the root in `Do` and `Subscribe`.
 - Schema utilities: [validate SDL](https://gql-go.github.io/graphql/docs/validation/#validating-sdl)
@@ -297,12 +328,8 @@ any other item leaves the list.
   that returns one. ([#8](https://github.com/gql-go/graphql/issues/8))
 - Strict default resolver: a field it cannot find on the source becomes an
   error instead of a silent `null`. ([#9](https://github.com/gql-go/graphql/issues/9))
-- Variables of the built-in scalars take only the JSON type that the
-  specification gives each one, in `CoercionSpec`. In the next release. ([#10](https://github.com/gql-go/graphql/issues/10))
 - A resolver that returns a value and an error yields `null` for the field,
   as the specification requires. ([#125](https://github.com/gql-go/graphql/issues/125))
-- A failing non-null field keeps the errors raised before it, also when
-  `data` becomes `null`. In the next release. ([#126](https://github.com/gql-go/graphql/issues/126))
 - A cancelled mutation returns the fields that ran, instead of `null`. ([#239](https://github.com/gql-go/graphql/issues/239))
 - An option to skip a field's resolver when an extension's
   `ResolveFieldDidStart` fails. ([#182](https://github.com/gql-go/graphql/issues/182))
@@ -310,27 +337,14 @@ any other item leaves the list.
 ### 2. Building blocks
 
 - Executable custom directives, built on field middleware. ([#13](https://github.com/gql-go/graphql/issues/13))
-- Selection look-ahead: a simple API for a resolver to see which fields were
-  requested below it, enough for an ORM to load only those. In the next
-  release. ([#15](https://github.com/gql-go/graphql/issues/15))
-- Access to the parent field's arguments from a child resolver. In the next
-  release. ([#16](https://github.com/gql-go/graphql/issues/16))
-- A hook to observe panics recovered in resolvers, for logging, metrics and
-  crash reporting. In the next release. ([#67](https://github.com/gql-go/graphql/issues/67))
 - The information a resolver needs reachable in one call: arguments of
   directives applied to the field, argument definitions, the operation
   type. ([#175](https://github.com/gql-go/graphql/issues/175))
 - Middleware around the execution of an operation, to run it inside a
   transaction or replace its result. ([#520](https://github.com/gql-go/graphql/issues/520))
 - A context of its own for each event of a subscription. ([#521](https://github.com/gql-go/graphql/issues/521))
-- A validation rule that rejects the use of deprecated fields, arguments
-  and enum values. In the next release. ([#518](https://github.com/gql-go/graphql/issues/518))
 - A schema built from an introspection result, to print a remote schema,
   compare it and validate documents against it. ([#523](https://github.com/gql-go/graphql/issues/523))
-- Errors classified by kind, with optional codes and the rule name on
-  validation errors. In the next release. ([#532](https://github.com/gql-go/graphql/issues/532))
-- The `extensions` of a request available to resolvers, and resolvers that
-  add to the `extensions` of the response. In the next release. ([#533](https://github.com/gql-go/graphql/issues/533))
 - Declarative authorization, with guards on fields and object types. ([#537](https://github.com/gql-go/graphql/issues/537))
 - An analysis stage that sees the planned operation with its coerced
   variables. ([#542](https://github.com/gql-go/graphql/issues/542))
@@ -338,10 +352,6 @@ any other item leaves the list.
   SDL. ([#543](https://github.com/gql-go/graphql/issues/543))
 - The data resolved so far returned when an execution reaches its
   deadline. ([#545](https://github.com/gql-go/graphql/issues/545))
-- The hooks that tracing needs first: the operation, batch calls and the end
-  of a field that panics. In the next release. ([#615](https://github.com/gql-go/graphql/issues/615))
-- More helpers for tracing: the text of a document without its values, and
-  an operation signature. In the next release. ([#546](https://github.com/gql-go/graphql/issues/546))
 - Arguments and input fields marked as secret, with helpers that keep their
   values out of logs. ([#663](https://github.com/gql-go/graphql/issues/663))
 - The document and schema utilities that tools need, such as separating
@@ -353,14 +363,8 @@ any other item leaves the list.
 - Query cost analysis, with a cost per field. ([#21](https://github.com/gql-go/graphql/issues/21))
 - Persisted and trusted documents: execute only operations registered in
   advance, identified by hash. ([#22](https://github.com/gql-go/graphql/issues/22))
-- An option to keep panic details out of the errors sent to clients. In the
-  next release. ([#73](https://github.com/gql-go/graphql/issues/73))
-- An option to disable field suggestions in validation errors. In the next
-  release. ([#74](https://github.com/gql-go/graphql/issues/74))
 - Parts of the schema hidden per request, in validation and introspection. ([#75](https://github.com/gql-go/graphql/issues/75))
 - A limit on the number of fields of an operation. ([#519](https://github.com/gql-go/graphql/issues/519))
-- An error presenter that hides errors not marked as safe for clients. In the
-  next release. ([#534](https://github.com/gql-go/graphql/issues/534))
 - More opt-in limits (directives, repeated fields, document size, result
   size) and a preset with a report-only mode. ([#544](https://github.com/gql-go/graphql/issues/544))
 - An option to limit the size of the request body, in `gql-go/handler`. ([handler#47](https://github.com/gql-go/handler/issues/47))
@@ -378,7 +382,6 @@ and `deprecationReason` on directives.
 
 Divergences from the specification:
 
-- Type definitions without a field list. In the next release. ([#117](https://github.com/gql-go/graphql/issues/117))
 - The result of a request error has no `data` entry. ([#559](https://github.com/gql-go/graphql/issues/559))
 - An option for the fields of a response to follow the order of the request. ([#560](https://github.com/gql-go/graphql/issues/560))
 - Decide which opt-in behaviours, such as the specification's coercion of
@@ -389,14 +392,7 @@ Divergences from the specification:
 
 ### 5. Performance
 
-- Fewer allocations in the parser. In the next release. ([#122](https://github.com/gql-go/graphql/issues/122))
-- Cheaper hits of a `PlanCache` that normalizes. In the next release. ([#123](https://github.com/gql-go/graphql/issues/123))
-- Fewer allocations in the executor. In the next release. ([#522](https://github.com/gql-go/graphql/issues/522))
-- Cheaper validation of small documents. In the next release. ([#527](https://github.com/gql-go/graphql/issues/527))
 - Cheaper concurrent resolvers on fields that do not block. ([#528](https://github.com/gql-go/graphql/issues/528))
-- Fields derived by `ObjectOf` kept off the concurrent resolvers. In the next
-  release. ([#561](https://github.com/gql-go/graphql/issues/561))
-- A subscription planned once instead of for each event. In the next release. ([#562](https://github.com/gql-go/graphql/issues/562))
 
 ### 6. Go ergonomics
 
