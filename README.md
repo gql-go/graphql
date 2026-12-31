@@ -427,11 +427,11 @@ Divergences from the specification:
   persisted queries. ([handler#4](https://github.com/gql-go/handler/issues/4))
 - Apollo Federation v2 subgraph support. ([#41](https://github.com/gql-go/graphql/issues/41))
 - Ready stores for the response cache, such as Redis and Memcached, in a
-  module of its own. ([#689](https://github.com/gql-go/graphql/issues/689))
+  separate module. ([#689](https://github.com/gql-go/graphql/issues/689))
 - Panics and server errors reported to an error tracking service, in a
-  module of its own. ([#691](https://github.com/gql-go/graphql/issues/691))
+  separate module. ([#691](https://github.com/gql-go/graphql/issues/691))
 - A schema served to AI agents through the Model Context Protocol, in a
-  module of its own. ([#692](https://github.com/gql-go/graphql/issues/692))
+  separate module. ([#692](https://github.com/gql-go/graphql/issues/692))
 - `@defer` and `@stream`, once the proposal is stable. ([#43](https://github.com/gql-go/graphql/issues/43))
 - A current GraphiQL with a request header editor, in `gql-go/handler`. In
   the next release. ([handler#13](https://github.com/gql-go/handler/issues/13))
