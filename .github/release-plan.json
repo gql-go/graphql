@@ -2,7 +2,7 @@
   "version": "v0.21.0",
   "milestone": 2,
   "mode": "enforce",
-  "phase": "development",
+  "phase": "frozen",
   "review_date": null,
   "deliverables": [
     {"name": "Errors for production", "required": true, "issues": [532, 67, 73, 534]},
