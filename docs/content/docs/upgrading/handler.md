@@ -22,7 +22,7 @@ page keeps queries in its URL, but not mutations. Requests that do not get the
 page are answered as before.
 
 **How to adjust:** if a content security policy or a firewall restricts the
-page, allow what [GraphiQL in the handler]({{< relref "../serving-over-http#graphiql-in-the-handler" >}})
+page, allow what [GraphiQL in the handler]({{< relref "../integrations/serving-over-http#graphiql-in-the-handler" >}})
 lists. To keep the old page, which is now legacy, set its version:
 
 ```go
@@ -85,4 +85,4 @@ cookie authentication
 ([GHSA-4gfj-j6mf-x2mh](https://github.com/gql-go/handler/security/advisories/GHSA-4gfj-j6mf-x2mh)).
 
 **How to adjust:** send mutations as a `POST` with JSON; see
-[Serving over HTTP]({{< relref "../serving-over-http#gql-gohandler" >}}).
+[Serving over HTTP]({{< relref "../integrations/serving-over-http#gql-gohandler" >}}).

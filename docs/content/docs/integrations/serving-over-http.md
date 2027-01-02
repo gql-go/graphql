@@ -2,8 +2,8 @@
 title: Serving over HTTP
 description: "Serve a GraphQL API over HTTP in Go: a handler of your own for any router, authentication middleware, or the ready-made gql-go/handler."
 url: /docs/http/serving-over-http/
-weight: 7
-prev: /docs/execution/opentelemetry
+weight: 1
+prev: /docs/execution/subscriptions
 ---
 
 This page shows how to serve a schema over HTTP: with a handler of your own,
@@ -81,7 +81,7 @@ Choices this handler makes, which you can change to suit your API:
 
 The result encodes with `encoding/json` as it is. To change errors before they
 are sent, such as hiding internal details, see
-[Presenting errors]({{< relref "execution/errors#presenting-errors" >}}).
+[Presenting errors]({{< relref "../execution/errors#presenting-errors" >}}).
 
 ## Any router or framework
 
@@ -120,7 +120,7 @@ func WithUser(next http.Handler) http.Handler {
 ```
 
 Resolvers then read the user from `p.Context`, as described in
-[Context]({{< relref "resolvers/context" >}}).
+[Context]({{< relref "../resolvers/context" >}}).
 
 ## Doing more per request
 
@@ -128,22 +128,22 @@ The handler is the place to add work around execution:
 
 - **Limits on the document**, its number of tokens and its nesting depth,
   with `Params.ParseOptions`, as in
-  [Parser limits]({{< relref "execution/do-and-execute#parser-limits" >}}).
+  [Parser limits]({{< relref "../execution/do-and-execute#parser-limits" >}}).
 - **Caching** the parsed and validated document of repeated queries, with
-  a [`PlanCache`]({{< relref "execution/query-plans" >}}), which `graphql.Do` takes
+  a [`PlanCache`]({{< relref "../execution/query-plans" >}}), which `graphql.Do` takes
   in `Params.PlanCache` and `gql-go/handler` in `Config.PlanCache`.
 - **Waiting for the resolvers** of a request whose client went away, with
   `Params.WaitForResolvers` (`v0.20.0`), so that none runs after the response.
   `gql-go/handler` has no option for it. It also makes small requests faster;
   see
-  [when to set it]({{< relref "resolvers/context#waiting-for-the-resolvers" >}}).
+  [when to set it]({{< relref "../resolvers/context#waiting-for-the-resolvers" >}}).
 - **Serving a result from a store**, without running the resolvers again, with
-  a [`ResponseCache`]({{< relref "execution/response-cache" >}}), in
+  a [`ResponseCache`]({{< relref "../execution/response-cache" >}}), in
   `Params.ResponseCache` or in `Config.ResponseCache` of `gql-go/handler`.
 - **Validation rules of your own**, such as a depth limit, by running the
   parse, validate and execute steps yourself, as in
-  [Adding rules]({{< relref "execution/validation#adding-rules" >}}).
-- **Tracing and metrics**, with [extensions]({{< relref "execution/extensions" >}}).
+  [Adding rules]({{< relref "../execution/validation#adding-rules" >}}).
+- **Tracing and metrics**, with [extensions]({{< relref "../execution/extensions" >}}).
 
 ## gql-go/handler
 
@@ -195,10 +195,10 @@ planned ([gql-go/handler#4](https://github.com/gql-go/handler/issues/4)).
 | `Playground`, `PlaygroundConfig` | Serves GraphQL Playground instead. |
 | `RootObjectFn` | Builds the root value from the request. The handler has already read the body, so `r.Body` is empty unless `RestoreRequestBody` is set; the fields of a form body are in `r.FormValue`. |
 | `RestoreRequestBody` | Leaves `r.Body` readable from the start after the handler has read a JSON or `application/graphql` body, for `RootObjectFn` and the code around the handler. It is restored once: a reader that consumes it, such as `RootObjectFn`, leaves it empty for the next unless it restores it in turn. A form body is still consumed (`v0.5.0`). |
-| `PlanCache` | Passed to `graphql.Do` in `Params.PlanCache` for every request, so that a query the cache still holds skips validation and planning; see [Query plans and caching]({{< relref "execution/query-plans" >}}). Nil, the default, plans every request (`v0.5.0`). |
-| `ResponseCache` | Passed to `graphql.Do` in `Params.ResponseCache` for every request. A request that the cache holds a result for is served without running its resolvers; see [Response cache]({{< relref "execution/response-cache" >}}) and [its notes for the handler](#response-cache-in-the-handler). Nil, the default, executes every request (`v0.5.0`). |
+| `PlanCache` | Passed to `graphql.Do` in `Params.PlanCache` for every request, so that a query the cache still holds skips validation and planning; see [Query plans and caching]({{< relref "../execution/query-plans" >}}). Nil, the default, plans every request (`v0.5.0`). |
+| `ResponseCache` | Passed to `graphql.Do` in `Params.ResponseCache` for every request. A request that the cache holds a result for is served without running its resolvers; see [Response cache]({{< relref "../execution/response-cache" >}}) and [its notes for the handler](#response-cache-in-the-handler). Nil, the default, executes every request (`v0.5.0`). |
 | `OmitEmptyLocations` | Leaves the `locations` key out of the errors that have no location, as in the specification, in every response and in the GraphiQL page. By default such an error has `"locations": []`, or `null` when `FormatErrorFn` sets none (`v0.5.0`). |
-| `FormatErrorFn` | Replaces each error with the one it returns. It receives an `error`: for errors in the document and in resolvers, a `*gqlerrors.Error` with `Locations`, `Path` and, for resolvers, `OriginalError`; other errors, such as an empty request, are plain errors, so use `errors.As` rather than a type assertion. The location and path reach the client only if the function copies them. It undoes the [error presenter]({{< relref "execution/errors#hiding-internal-errors" >}}) of the schema, since it receives the original error: use one or the other. |
+| `FormatErrorFn` | Replaces each error with the one it returns. It receives an `error`: for errors in the document and in resolvers, a `*gqlerrors.Error` with `Locations`, `Path` and, for resolvers, `OriginalError`; other errors, such as an empty request, are plain errors, so use `errors.As` rather than a type assertion. The location and path reach the client only if the function copies them. It undoes the [error presenter]({{< relref "../execution/errors#hiding-internal-errors" >}}) of the schema, since it receives the original error: use one or the other. |
 | `ResultCallbackFn` | Called after a JSON response is written, with the request's params, the result and the encoded body; not when GraphiQL or Playground is served. For a rejected mutation, `params.RootObject` is nil, since `RootObjectFn` does not run (`v0.4.2`, `v0.3.3`). |
 
 `handler.NewConfig()` returns a configuration with `Pretty` and `GraphiQL` on;
@@ -298,7 +298,7 @@ copy one to start from.
 ### Response cache in the handler
 
 A result served from the cache runs no resolver, nor the authorization inside
-it. Read [Before you enable it]({{< relref "execution/response-cache#before-you-enable-it" >}})
+it. Read [Before you enable it]({{< relref "../execution/response-cache#before-you-enable-it" >}})
 first: the scopes must tell apart the callers that may see different data.
 
 Three options of `ResponseCacheConfig` matter with `Config.ResponseCache`:
@@ -312,7 +312,7 @@ Three options of `ResponseCacheConfig` matter with `Config.ResponseCache`:
   is set. `Result.FromCache` tells such a result apart.
 - **`AllowExtensions`, with a schema that has extensions.** Its requests are
   not cached without it; see
-  [Schemas with extensions]({{< relref "execution/response-cache#schemas-with-extensions" >}}).
+  [Schemas with extensions]({{< relref "../execution/response-cache#schemas-with-extensions" >}}).
 
 The scopes read the request's context, so the middleware that authenticates
 the caller runs before the handler, as in
@@ -322,7 +322,7 @@ the caller runs before the handler, as in
 
 Subscriptions need a WebSocket or server-sent events transport, which neither
 the library nor `gql-go/handler` provides yet; see
-[Serving subscriptions]({{< relref "execution/subscriptions#serving-subscriptions" >}})
+[Serving subscriptions]({{< relref "../execution/subscriptions#serving-subscriptions" >}})
 and [gql-go/handler#4](https://github.com/gql-go/handler/issues/4). File uploads
 with multipart requests are planned in
 [gql-go/handler#15](https://github.com/gql-go/handler/issues/15).
