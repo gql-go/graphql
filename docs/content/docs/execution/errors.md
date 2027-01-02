@@ -272,7 +272,7 @@ ErrorPresenter: graphql.ErrorPresenters(graphql.MaskErrors(config), graphql.Erro
 ```
 
 The `FormatErrorFn` of
-[gql-go/handler]({{< relref "../serving-over-http" >}}) receives the
+[gql-go/handler]({{< relref "../integrations/serving-over-http" >}}) receives the
 original error and replaces what a presenter returned, so use one or the other.
 
 ## Reporting panics

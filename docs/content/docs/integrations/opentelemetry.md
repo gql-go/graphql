@@ -1,14 +1,15 @@
 ---
 title: OpenTelemetry
 description: "Trace and measure a GraphQL server in Go with OpenTelemetry: spans for operations, batches and fields, metrics by error type, and what is recorded of each request."
-weight: 9
-next: /docs/serving-over-http
+url: /docs/execution/opentelemetry/
+weight: 2
+next: /docs/language-tools
 ---
 
 [`github.com/gql-go/otelgql`](https://pkg.go.dev/github.com/gql-go/otelgql)
 records [OpenTelemetry](https://opentelemetry.io/) traces and metrics of a
 schema. It is a module of its own, so that the library does not depend on
-OpenTelemetry, and it is an [extension]({{< relref "extensions" >}}): nothing in
+OpenTelemetry, and it is an [extension]({{< relref "../execution/extensions" >}}): nothing in
 the resolvers changes. It needs `v0.21.0` of the library.
 
 ```sh
@@ -36,7 +37,7 @@ serves every request, and several schemas may share it.
 
 The spans of a request join the trace of its context, so give each request the
 context of its HTTP request, where the instrumentation of the HTTP server put
-its span. [`gql-go/handler`]({{< relref "/docs/serving-over-http" >}}) does
+its span. [`gql-go/handler`]({{< relref "serving-over-http" >}}) does
 it; with `graphql.Do`, set `Params.Context`:
 
 ```go
@@ -71,7 +72,7 @@ child, and the trace shows where the time went.
 | Operation | `query`, `mutation` or `subscription`; `GraphQL Operation` when the document is not valid or has no operation to run | Each request |
 | Batch | `GraphQL Batch Book.reviews` | Each call of a [batch resolver]({{< relref "../resolvers/batch-resolvers" >}}) |
 | Loader | `GraphQL DataLoader Batch authors` | Each fetch of a loader, named with its `LoaderConfig.Name` |
-| Subscription event | `GraphQL Subscription Event` | Each event of a [subscription]({{< relref "subscriptions" >}}) |
+| Subscription event | `GraphQL Subscription Event` | Each event of a [subscription]({{< relref "../execution/subscriptions" >}}) |
 | Field | `Book.author` | Only with [`WithFieldSpans`](#fields) |
 | Parsing, validation | `GraphQL Document Parsing`, `GraphQL Document Validation` | Only with [`WithPhases`](#stages) |
 
@@ -95,7 +96,7 @@ POST [server]
 ```
 
 A span with errors has the status `Error` and an `error.type`, which is the
-[kind]({{< relref "errors" >}}) of the error:
+[kind]({{< relref "../execution/errors" >}}) of the error:
 
 | `error.type` | The request |
 |--------------|-------------|
@@ -232,7 +233,7 @@ list.
 below that of the operation, as in the trace above, and the duration of each
 stage in `graphql.server.processing.duration`, by `graphql.processing.type`:
 `parse`, `validate` and `execute`. With a plan from a
-[plan cache]({{< relref "query-plans" >}}), the first two take almost no time
+[plan cache]({{< relref "../execution/query-plans" >}}), the first two take almost no time
 and are marked with `graphql.plan.cached`, so that they can be told from the
 requests that were validated.
 
