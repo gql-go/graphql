@@ -10,6 +10,11 @@
   -webkit-line-clamp: 30;
 }
 
+/* Align card text to the top when the cards of a row differ in length. */
+.hextra-card > div {
+  margin-top: 0;
+}
+
 /* Compact footer: one row with credits on the left and links on the right. */
 .gql-footer {
   display: flex;
